@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"fmt"
+	"sort"
 	"strings"
 )
 
@@ -396,6 +397,11 @@ const (
 	// deployment authority. Existing deploy:write keys remain valid.
 	ScopeEventsPublish = "events:publish"
 	ScopeQueuesSend    = "queues:send"
+	// ScopeAppsInvoke calls an app's functions through the API (sync and
+	// async invoke) without deployment authority, for a service that only
+	// triggers work. Existing deploy:write keys remain valid (2026-11-29
+	// async review).
+	ScopeAppsInvoke = "apps:invoke"
 	// Consumer keys can lease, ack, nack and extend pull-queue messages
 	// (ADR-1140) without deployment authority.
 	ScopeQueuesConsume = "queues:consume"
@@ -407,6 +413,11 @@ const (
 	ScopeStorageWrite          = "storage:write"
 	ScopeManagedPostgresManage = "postgres:manage"
 	ScopeManagedPostgresRead   = "postgres:read"
+	// ScopeDataRead returns customer data: read-only SQL rows of managed
+	// databases, queue and dead-letter message bodies, workflow inputs and
+	// outputs (ADR-20261117215858, amended 2026-11-17). The *:read metadata
+	// scopes never return those bodies.
+	ScopeDataRead = "data:read"
 	// Project-environment CI can read non-secret environment state and record
 	// qualification without gaining deployment or secret access.
 	ScopeProjectEnvironmentRead    = "project_environments:read"
@@ -465,12 +476,14 @@ var validScopes = map[string]struct{}{
 	ScopeDelayedTasksWrite:         {},
 	ScopeEventsPublish:             {},
 	ScopeQueuesSend:                {},
+	ScopeAppsInvoke:                {},
 	ScopeQueuesConsume:             {},
 	ScopeStorageManage:             {},
 	ScopeStorageRead:               {},
 	ScopeStorageWrite:              {},
 	ScopeManagedPostgresManage:     {},
 	ScopeManagedPostgresRead:       {},
+	ScopeDataRead:                  {},
 	ScopeProjectEnvironmentRead:    {},
 	ScopeProjectEnvironmentQualify: {},
 	ScopeGithubManage:              {},
@@ -480,6 +493,16 @@ var validScopes = map[string]struct{}{
 func IsValidScope(s string) bool {
 	_, ok := validScopes[s]
 	return ok
+}
+
+// ValidScopeNames lists every API key scope, sorted.
+func ValidScopeNames() []string {
+	out := make([]string, 0, len(validScopes))
+	for s := range validScopes {
+		out = append(out, s)
+	}
+	sort.Strings(out)
+	return out
 }
 
 // NormalizeCreateKeyScopes validates + defaults + dedupes the requested
@@ -503,7 +526,9 @@ func NormalizeCreateKeyScopes(requested []string) ([]string, error) {
 	out := make([]string, 0, len(requested))
 	for _, s := range requested {
 		if !IsValidScope(s) {
-			return nil, fmt.Errorf("unknown scope %q", s)
+			// Name the valid scopes: "unknown scope \"invoke\"" left the
+			// caller guessing (prod 2026-11-15).
+			return nil, fmt.Errorf("unknown scope %q; valid scopes: %s", s, strings.Join(ValidScopeNames(), ", "))
 		}
 		if _, dup := seen[s]; dup {
 			continue
@@ -634,7 +659,10 @@ var (
 	ScopesDelayedTasksWriteSurface = []string{ScopeAdmin, ScopeDeployWrite, ScopeDelayedTasksWrite}
 	ScopesEventsPublishSurface     = []string{ScopeAdmin, ScopeDeployWrite, ScopeEventsPublish}
 	ScopesQueuesSendSurface        = []string{ScopeAdmin, ScopeDeployWrite, ScopeQueuesSend}
-	ScopesQueuesConsumeSurface     = []string{ScopeAdmin, ScopeDeployWrite, ScopeQueuesConsume}
+	// ScopesAppsInvokeSurface: POST /v1/apps/{slug}/invoke and
+	// /invoke/async. Polling an async result stays on the read surface.
+	ScopesAppsInvokeSurface    = []string{ScopeAdmin, ScopeDeployWrite, ScopeAppsInvoke}
+	ScopesQueuesConsumeSurface = []string{ScopeAdmin, ScopeDeployWrite, ScopeQueuesConsume}
 
 	// ScopesRegistryCredentialsReadSurface: GET on
 	// /v1/apps/{slug}/registry-credentials (issue #461 / ADR-062).
@@ -667,6 +695,7 @@ var (
 	ScopesStorageListSurface               = []string{ScopeAdmin, ScopeStorageManage, ScopeStorageRead, ScopeStorageWrite}
 	ScopesManagedPostgresManageSurface     = []string{ScopeAdmin, ScopeManagedPostgresManage}
 	ScopesManagedPostgresReadSurface       = []string{ScopeAdmin, ScopeManagedPostgresRead}
+	ScopesDataReadSurface                  = []string{ScopeAdmin, ScopeDataRead}
 	ScopesProjectEnvironmentReadSurface    = []string{ScopeAdmin, ScopeAppsRead, ScopeProjectEnvironmentRead}
 	ScopesProjectEnvironmentQualifySurface = []string{ScopeAdmin, ScopeDeployWrite, ScopeProjectEnvironmentQualify}
 	ScopesGithubManageSurface              = []string{ScopeAdmin, ScopeGithubManage}

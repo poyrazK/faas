@@ -6,10 +6,10 @@ Account settings cover identity, organizations, members, billing, and data expor
 gregale account status
 gregale account export -o export.json
 gregale orgs ls
-gregale org members ORG_ID
+gregale org members list ORG_ID
 ```
 
-Use organization-scoped keys for automation and grant members the smallest role that supports their work. `gregale org members ORG_ID` lists current membership; invitations and role changes are explicit subcommands under `gregale orgs`.
+Use organization-scoped keys for automation and grant members the smallest role that supports their work. `gregale org members list ORG_ID` lists current membership; invitations and role changes are explicit subcommands under `gregale orgs`.
 
 ## Feature availability
 
@@ -144,10 +144,179 @@ operation still enforces its own authorization and admission checks.
 - **Leaving an org:** `gregale org leave SLUG`. Owners transfer ownership first,
   billing contacts are replaced first, and a personal org cannot be left.
 
+## Members, roles and invitations
+
+An organization shares apps, projects, databases and billing between people.
+Every account also has a personal organization, which cannot take members,
+change owner or be deleted on its own. To work with others, create a team
+organization and invite them:
+
+```bash
+gregale org create --name "Acme" acme
+gregale --org acme billing plan hobby       # a new organization starts on Free
+gregale org members invite --org acme --email ada@example.com --role developer
+```
+
+A new organization starts on the Free plan, which has no seats for other
+members: inviting fails with `403 org_invitation_cap_exceeded` and names the
+upgrade. Hobby seats 10 members, Pro 50 and Scale 200. The owner changes the
+organization's plan with `gregale --org SLUG billing plan PLAN`.
+
+### Working in an organization from the CLI
+
+Put `--org SLUG` before the command to act for the organization instead of
+your personal account:
+
+```bash
+gregale --org acme deploy                 # a new app is created in acme
+gregale --org acme add postgres           # the database belongs to acme
+gregale --org acme billing status         # acme's plan and billing
+gregale --org acme billing portal
+gregale --org acme deploy --project       # acme's projects
+```
+
+`--org` applies to projects, new apps, managed PostgreSQL, buckets, the plan,
+billing status, the billing portal, budgets, overage caps, costs and monthly
+usage. Existing apps need no flag: an app's name is global and your role in
+its organization decides what you can do.
+
+A command that shows or changes only your personal account fails with
+`unsupported_by_cli` under `--org`, rather than acting on your personal
+account or showing its data as if it were the organization's. Examples are
+`gregale billing cancel`, the billing forecast and daily usage. For the
+organization's API keys, use `gregale org key list|create|rotate|delete
+--org SLUG`.
+
+### Roles
+
+Each member has one role. The default for an invitation is `developer`;
+invite people who only need to look, such as support staff or auditors, as
+`viewer`.
+
+| Role | Can |
+|---|---|
+| `owner` | Everything an admin can, plus change roles, remove members, change the plan, require two-factor authentication, transfer ownership and delete the organization. There is exactly one owner. |
+| `admin` | Everything a developer can, plus delete apps and projects, change their access and security settings, manage databases and object storage, replay queue messages, invite members other than admins, and create or revoke organization API keys. |
+| `developer` | Read apps and logs, change app settings, deploy, manage secrets, approve releases, attach databases and storage, and send and consume queue messages. |
+| `viewer` | Read apps, logs, projects, databases, storage and queues. Changes nothing. |
+| `billing` | Manage billing details and the organization's name, and read usage. Cannot see apps. |
+
+`gregale org members list acme` shows each member's user ID, email, name and
+role. An action your role does not allow fails with `403 org_role_forbidden`.
+
+### Invitations
+
+`gregale org members invite` emails the person a link to accept and prints a
+single-use invitation token once. They open the link and sign in with the
+invited email address (someone without an account signs up with that
+address first, then opens the link again), or run
+`gregale org invitation peek TOKEN` to see the organization and role, then
+`gregale org invitation accept TOKEN` while signed in as the invited email
+address. `--no-email` skips the mail, for you to send the token yourself; past
+20 invitation mails in an hour the invitation is still created but not mailed. An invitation expires after 14 days. Accepting an expired, revoked
+or already used token fails with `410 org_invitation_invalid`; send a new
+invitation.
+
+Owners and admins can invite. Only the owner can invite an admin.
+
+```bash
+gregale org invitation list --org acme                  # pending invitations
+gregale org invitation revoke --org acme --invitation ID
+```
+
+Resetting your password, confirming an email change or signing out everywhere
+also cancels the invitations you sent that were not yet accepted.
+
+### Changing roles, removing members and ownership
+
+Only the owner changes roles and removes members:
+
+```bash
+gregale org members update --org acme --user USER_ID --role viewer
+gregale org members rm --org acme --user USER_ID
+gregale org owner set --org acme --to USER_ID
+```
+
+Nobody can be given the `owner` role directly. To transfer ownership,
+`gregale org owner set` hands it to an existing member, and the previous owner
+becomes an admin.
+Transferring ownership and deleting the organization need a signed-in browser,
+so an API key alone cannot do either. `gregale org owner set` and
+`gregale org delete SLUG` open a confirm page in your browser, where you type
+the organization's slug; the organization's page offers the same as **Make
+owner** next to each member and **delete the organization**. Delete an
+organization's apps before deleting it; a deleted organization cannot be
+restored. The last owner cannot be removed or leave (`409 org_last_owner`).
+
+### Member limits
+
+| Plan | Members | Pending invitations |
+|---|---|---|
+| Free | 0 | 0 |
+| Hobby | 10 | 5 |
+| Pro | 50 | 25 |
+| Scale | 200 | 100 |
+
+The plan is the organization's own plan. `gregale org usage --org acme` shows
+how many seats are used. The owner holds a seat; on Free it is the only one.
+
+An invitation is refused when it could never be accepted:
+- when the members and pending invitations already fill the seats, or past
+  the pending limit: `403 org_invitation_cap_exceeded`;
+- when the email already has a pending invitation (`409 conflict`; revoke it
+  first) or belongs to a member (`409 org_already_member`).
+
+Accepting an invitation when the organization is full fails with
+`403 org_member_cap_exceeded`. Accepting while signed in with another email
+fails with `403 org_invitation_email_mismatch`, which names the account to
+use.
+
+A plan change must fit the team. Moving to a plan with fewer seats than the
+organization has members, or a smaller pending limit than its pending
+invitations, fails with `409 conflict`, which says how many to remove or
+revoke first. Besides its personal organization,
+an account can own one team organization on the Free plan; creating or taking
+over another fails with `403 org_free_limit_exceeded` until one is upgraded.
+
+### Organization API keys
+
+Owners and admins create keys that belong to the organization rather than to
+a person:
+
+```bash
+gregale org key create ci-deploy --org acme --scopes deploy:write
+gregale org key list --org acme
+gregale org key rotate --org acme KEY_ID
+gregale org key delete --org acme KEY_ID
+```
+
+Creating one emails the owner. Scopes, lifetime and rotation work as for
+personal keys; see [API keys](auth.md#api-keys).
+
+A key acts with its creator's role, or a narrower one you pick with
+`--role developer` (or `viewer`, `billing`); `gregale org key list` shows
+each key's role. While its creator is a member it follows their role and
+never does more than they can. It keeps working when its creator
+leaves or is removed, at most as an admin, so CI does not break; revoke the
+keys a departing member made with `gregale org key delete` if they may still
+hold them. Transferring ownership and deleting the organization always need
+a signed-in browser. A key cannot make its creator leave the organization.
+
+### Require two-factor authentication
+
+The owner can require every member to use two-factor authentication with
+`PUT /v1/orgs/{slug}/security-policy` and `{"require_mfa": true}`. The owner
+needs it turned on first. Members without it get `403 org_mfa_required` until
+they turn it on.
+
 ## Export and deletion
 
-Exports are rate-limited and produce an audit event; store the resulting archive securely and delete it when no longer needed.
+Export your data with `gregale account export -o export.json`
+(`--no-secrets` leaves out the sealed secret ciphertext). Exports are
+rate-limited and produce an audit event; store the resulting archive securely
+and delete it when no longer needed.
 
-Deletion requests have a grace period. Cancelling a deletion (`gregale
-account restore`, or **Restore** on the account page) needs a full-access
-API key or a browser sign-in, and emails you. Confirm the target account or organization in the command output before continuing, and revoke tokens first. The API rejects cross-organization resource references so a valid user cannot accidentally read or mutate another tenant's data.
+Delete your account with `gregale account delete`. Deletion waits 30 days, and
+until then `gregale account restore` (or **Restore** on the account page)
+cancels it. Cancelling needs a full-access API key or a browser sign-in, and
+emails you. Confirm the target account or organization in the command output before continuing, and revoke tokens first. The API rejects cross-organization resource references so a valid user cannot accidentally read or mutate another tenant's data.

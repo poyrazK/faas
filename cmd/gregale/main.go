@@ -46,7 +46,7 @@ func topLevelUsage(showAll, showOperator bool) string {
 		b.WriteString("\nGet started:\n")
 		writeCliTreeDailyCommands(&b, discovery)
 		b.WriteString("\nExamples:\n")
-		b.WriteString("  gregale start\n  gregale start ./my-api\n  gregale deploy --preview\n")
+		b.WriteString("  gregale start\n  gregale deploy --preview\n")
 		b.WriteString("\nRun 'gregale help --all' for every command, or 'gregale help deploy' for a topic.\n")
 	}
 	b.WriteString("\nRun 'gregale <command> --help' for command details.\n")
@@ -116,10 +116,12 @@ func run(args []string) (status int) {
 	}()
 	resetCapabilityView()
 	previousJSON, previousUsageHelp, previousPath := jsonOutput, jsonUsageHelp, invokedCommandPath
+	previousFlagHelpPath := invokedFlagHelpPath
 	defer func() {
 		jsonOutput = previousJSON
 		jsonUsageHelp = previousUsageHelp
 		invokedCommandPath = previousPath
+		invokedFlagHelpPath = previousFlagHelpPath
 	}()
 	previousRetries := httpReadRetries
 	httpReadRetries = 0
@@ -174,6 +176,12 @@ func run(args []string) (status int) {
 	// ADR-20261026145832: a path in the new command tree runs the command
 	// that implements it today, so help, gating and dispatch see that path.
 	typed := args
+	previousTypedNoun := typedNoun
+	typedNoun = ""
+	if len(typed) > 0 {
+		typedNoun = typed[0]
+	}
+	defer func() { typedNoun = previousTypedNoun }()
 	args, err := rewriteCliTree(args)
 	if err != nil {
 		if errors.As(err, new(errFoldFlagRequired)) {
@@ -230,11 +238,20 @@ func run(args []string) (status int) {
 	defer func() { treeUsageFrom, treeUsageTo = previousUsageFrom, previousUsageTo }()
 	if len(args) > 0 {
 		if noun, ok := lookupCliTreeNoun(args[0]); ok && oldPathDepth(args[:1]) == 0 {
-			return printErr("Unknown command", fmt.Errorf("gregale: unknown command %q; run 'gregale %s --help' for its commands", leadingWords(args), noun.Name))
+			if len(args) > 1 {
+				if path := nestedVerbPath(noun, args[1]); path != "" {
+					return printErr("Unknown command", commandDiagnosticError(fmt.Sprintf("gregale: unknown command %q; did you mean 'gregale %s'? Run 'gregale %s --help' for its usage", leadingWords(args), path, path), cliUnknownCommand, strings.Fields(leadingWords(args))))
+				}
+			}
+			return printErr("Unknown command", commandDiagnosticError(fmt.Sprintf("gregale: unknown command %q; run 'gregale %s --help' for its commands", leadingWords(args), noun.Name), cliUnknownCommand, strings.Fields(leadingWords(args))))
 		}
 	}
 	jsonUsageHelp = hasHelpFlag(args)
 	invokedCommandPath = publicCommandPath(args)
+	invokedFlagHelpPath = ""
+	if jsonOutput {
+		invokedFlagHelpPath = flagDiagnosticInvocationPath(typed)
+	}
 	previousHelpPrinted, previousHelpPath := flagHelpPrinted, helpRequestPath
 	flagHelpPrinted, helpRequestPath = false, ""
 	if jsonUsageHelp {
@@ -268,7 +285,7 @@ func run(args []string) (status int) {
 	// Help is always local and comes from the same manifest as completion and
 	// the generated reference. This also handles flags preceding --help.
 	if len(args) > 1 && args[0] != "help" && hasHelpFlag(args[1:]) {
-		if command, ok := lookupDiscoverableCommand(args[0]); ok {
+		if command, ok := lookupNamedHelpCommand(args[0]); ok {
 			if printManifestHelpAs(typed, args, command, args[1:]) {
 				return 0
 			}
@@ -285,7 +302,8 @@ func run(args []string) (status int) {
 	if err != nil {
 		return printErr("Invalid app target", err)
 	}
-	args = rewritten
+	// …and in a linked checkout the app may be left out entirely.
+	args = linkedAppAsArgument(rewritten)
 	// Help and version must remain available when saved configuration is broken.
 	switch args[0] {
 	case "version", "--version", "-v":
@@ -309,7 +327,7 @@ func run(args []string) (status int) {
 			_, _ = fmt.Fprint(osStdout, topLevelUsage(showAll, showOperator))
 			return 0
 		}
-		if command, ok := lookupDiscoverableCommand(args[1]); ok && cliCommandAvailable(command.Name) {
+		if command, ok := lookupNamedHelpCommand(args[1]); ok && cliCommandAvailable(command.Name) {
 			if printManifestHelpAs(typed, args, command, args[2:]) {
 				return 0
 			}
@@ -326,6 +344,9 @@ func run(args []string) (status int) {
 		// Updating the CLI must work when saved configuration is broken:
 		// a newer CLI may be the fix.
 		return cmdUpdate(args[1:])
+	case "export":
+		// Local integrity checks work without a usable connection profile.
+		return cmdExport(args[1:])
 	case "completion":
 		// Tier A8 / ADR-083. Routes to one of bash|zsh|fish|powershell
 		// via cmdCompletion; the dispatcher is in completion.go. Like help,
@@ -368,6 +389,8 @@ func run(args []string) (status int) {
 			return 1
 		}
 		return cmdLogout()
+	case "claim":
+		return cmdClaim(args[1:])
 	case "whoami":
 		if len(args) > 1 {
 			PrintUsage(os.Stderr, "usage: gregale whoami", "auth")
@@ -443,6 +466,9 @@ func run(args []string) (status int) {
 		if len(args) > 1 && args[1] == subRestore {
 			return cmdAppsRestore(args[2:])
 		}
+		if len(args) > 1 && args[1] == "purge" {
+			return cmdAppsPurge(args[2:])
+		}
 		// `gregale apps routes <slug>` — ADR-093 Tier B item #2
 		// operator entry point. Must come before the default
 		// fall-through so a slug-shaped token ("routes") is never
@@ -500,6 +526,11 @@ func run(args []string) (status int) {
 			return cmdAppsRm(args[1:])
 		}
 		if len(args) > 1 {
+			// `app list --limit 0` printed only the usage line, never that
+			// list takes no flags (prod hunt r76).
+			if strings.HasPrefix(args[1], "-") {
+				printCommandValidation(os.Stderr, "app list does not take %s: it lists every app on one page. Use --json and filter, or `gregale app SLUG` for one app.\n", strings.SplitN(args[1], "=", 2)[0])
+			}
 			PrintUsage(os.Stderr, "usage: gregale app list [ls|list|rm <slug>|restore <slug>|routes <slug>|tcp <slug>|udp <slug>|streaming-cap <slug>|-q|--quiet|--yes <slug>]", "apps")
 			return 1
 		}
@@ -523,6 +554,8 @@ func run(args []string) (status int) {
 		return cmdAuth(args[1:])
 	case dispatchPostgres:
 		return cmdPostgres(args[1:])
+	case "redis":
+		return cmdRedis(args[1:])
 	case "realtime":
 		return cmdRealtime(args[1:])
 	case dispatchDeploys:
@@ -564,6 +597,8 @@ func run(args []string) (status int) {
 		return cmdEnv(args[1:])
 	case "freeze":
 		return cmdFreeze(args[1:])
+	case "verify":
+		return cmdVerify(args[1:])
 	case "release-gates":
 		return cmdReleaseGates(args[1:])
 	case "approvals":
@@ -584,6 +619,9 @@ func run(args []string) (status int) {
 	case "park":
 		return cmdPark(args[1:])
 	case "wake":
+		if isAppProjectCommand(args) {
+			return cmdAppProject(args)
+		}
 		return cmdWake(args[1:])
 	case "wake-ahead":
 		return cmdWakeAhead(args[1:])
@@ -607,10 +645,19 @@ func run(args []string) (status int) {
 		return cmdDeployTokens(args[1:])
 	case "sandbox-templates":
 		return cmdSandboxTemplates(args[1:])
+	case "sandbox-sessions":
+		return cmdSandboxSessions(args[1:])
+	case "sandbox-browser":
+		return cmdSandboxBrowser(args[1:])
+	case "agents":
+		// Hosted agent runs' approvals (ADR-20261027090016 amendment 2).
+		return cmdAgents(args[1:])
 	case "sites":
 		return cmdSites(args[1:])
 	case "tenant-surfaces":
 		return cmdTenantSurfaces(args[1:])
+	case "insights":
+		return cmdInsights(args[1:])
 	case "flags":
 		return cmdFlags(args[1:])
 	case "product":
@@ -817,6 +864,10 @@ func run(args []string) (status int) {
 		// Tier C: --account flips to GET /v1/account/metrics
 		// (account-wide aggregate).
 		return cmdMetrics(args[1:])
+	case "route-resources":
+		// Which routes an app's memory and CPU peaks come from
+		// (ADR-20261121170000).
+		return cmdRouteResources(args[1:])
 	case "analytics":
 		// Customer-facing historical request analytics with bounded
 		// route/country/referrer/client/status groupings.
@@ -876,10 +927,10 @@ func run(args []string) (status int) {
 }
 
 func unknownCommand(name string) int {
-	if suggestion, ok := suggestCommand(name); ok {
-		return printErr("Unknown command", fmt.Errorf("gregale: unknown command %q; did you mean 'gregale %s'?", name, suggestion))
+	if suggestion, ok := rootCommandSuggestion(name); ok {
+		return printErr("Unknown command", commandDiagnosticError(fmt.Sprintf("gregale: unknown command %q; did you mean 'gregale %s'?", name, suggestion), cliUnknownCommand, strings.Fields(name)))
 	}
-	return printErr("Unknown command", fmt.Errorf("gregale: unknown command %q; run 'gregale help' for usage", name))
+	return printErr("Unknown command", commandDiagnosticError(fmt.Sprintf("gregale: unknown command %q; run 'gregale help' for usage", name), cliUnknownCommand, strings.Fields(name)))
 }
 
 // printManifestHelp resolves verb paths without invoking a command parser or

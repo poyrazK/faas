@@ -41,6 +41,10 @@ type ServiceTCPTarget struct {
 	// IdleTimeout ends a quiet session, so an idle pooled connection keeps
 	// the target awake no longer than an idle HTTP app would stay up.
 	IdleTimeout time.Duration
+	// Redis marks a managed Redis cache (ADR-20261116192126). Its sessions
+	// go through redisSession, which decides idleness from Redis commands
+	// and holds the client connection while the cache parks.
+	Redis bool
 }
 
 // ServiceTCPTargetResolver maps a caller and the service address it dialed
@@ -75,7 +79,14 @@ type ServiceTCPProxyConfig struct {
 	Metrics            *tcpmetrics.Metrics
 	Log                *slog.Logger
 	ResolveChaos       ServiceTCPChaosResolver
+	// RedisStats records managed Redis cache usage samples; nil disables
+	// sampling (ADR-20261116192126 amendment 2).
+	RedisStats *RedisStatsRecorder
 }
+
+// serviceEndpointObserverKey carries a func(ServiceEndpoint) that forward
+// calls with the replica it picked.
+type serviceEndpointObserverKey struct{}
 
 // ServiceTCPProxy accepts DNATed guest connections and forwards them to the
 // declared TCP listener of an authorized same-account service.
@@ -178,7 +189,13 @@ func (p *ServiceTCPProxy) ServeConn(ctx context.Context, conn net.Conn) {
 		session.Finish("canceled")
 	default:
 		session.Finish(outcome)
-		if err != nil {
+		switch {
+		case errors.Is(err, errRESPProtocol):
+			// A protocol error means the session lost its place in the
+			// stream (the respReadBulk desync reset pipelines on prod for
+			// days at Debug, hunt 2026-11-28); it is never routine.
+			p.cfg.Log.Warn("gateway: redis session protocol error", "remote", conn.RemoteAddr().String(), "err", err)
+		case err != nil:
 			p.cfg.Log.Debug("gateway: service TCP session ended with error", "err", err)
 		}
 	}
@@ -268,6 +285,12 @@ func (p *ServiceTCPProxy) serve(ctx context.Context, conn net.Conn, session *tcp
 			}
 		}
 	}
+	// A cache calling its own service address is the resize/upgrade
+	// handoff: replication bytes are not commands, so they pass raw.
+	if target.Redis && callerAppID != target.AppID {
+		outcome, reason, woke, err = p.serveRedis(ctx, conn, caller, target, deploymentID, int(dst.Port()))
+		return outcome, reason, err
+	}
 	outcome, reason, woke, err = p.forward(ctx, conn, caller, target, deploymentID, int(dst.Port()))
 	return outcome, reason, err
 }
@@ -336,6 +359,9 @@ func (p *ServiceTCPProxy) forward(ctx context.Context, conn net.Conn, caller Ser
 		services.recordEndpointPick(ctx, ok, eligible, len(endpoints))
 		if !ok {
 			return "", "no_replica", woke, nil
+		}
+		if observe, ok := ctx.Value(serviceEndpointObserverKey{}).(func(ServiceEndpoint)); ok {
+			observe(endpoint)
 		}
 		if !observed {
 			// ADR-1134: the wake-ahead learner sees the session as it starts,

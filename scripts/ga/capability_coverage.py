@@ -32,10 +32,17 @@ INVENTORY = os.path.join(ROOT, "docs", "ga-capability-inventory.md")
 RULES = [
     (r"(^|/|-)support([/-]|$)", "Native customer support"),
     (r"(^|/|-)customer-attention([/-]|$)", "Native customer support"),
+    # Offline export tools belong to the existing CLI capability (row 156).
+    (r"^export$", "`gregale` CLI"),
+    # Per-agent setup guides document driving the CLI from a coding agent.
+    (r"^(claude-code|codex|cursor|antigravity|gemini-cli)$", "`gregale` CLI"),
     # --- test fixtures and generated noise
     (r"^/(a|b|boom|echo|counter|dial|h1|users|untrusted|not-net-http|etc/faas/uuid\.txt|contract|probe-contract|identity|signal|requests|last-capture|price|seal|token|grpc|api|internal/?|ingest|control|control/ack|push\.v1\.pusherservice/push|openapi\.json|\{\$\}|/?|\+route\+|`\+route\+`)$", "TEST"),
     (r"test|fixture|fake|example|scenario-restart|rehearsal-native|qualif|conformance|smoke|e2e|bench|eval$|dryrun|leakcheck|^mutate$", "TOOLING"),
+    # First-hour acceptance and baseline docs describe qualification tooling.
+    (r"^first-hour-(acceptance|baseline)$", "TOOLING"),
     # --- attribution fixes: specific names that broader keywords would misfile
+    (r"hosted-task-source|tasktoolsource|task-tool-source-intents|mcp-hosted-task-source-retention", "Gregale management MCP server"),
     # Agent-authored tools and exact delegated execution remain management MCP preview.
     (r"^/v1/(delegated-)?tool-(publications|registry|invocations|grants|oauth-connections|connections)(/|$)", "Gregale management MCP server"),
     (r"^tool-(publications|invocations|grants|oauth-(connections|authorizations))$|^tool(connection|grant|invocation|publication)$|^mcp-private-tool-invocation$", "Gregale management MCP server"),
@@ -44,6 +51,7 @@ RULES = [
     (r"image-run|interactive-run", "Image runs"),
     (r"wake-page", "Browser wake page"),
     (r"session-affinity", "Session affinity"),
+    (r"^/v1/apps/protection$|protection[-_]baseline|app[-_]protection|^production-protection$", "Production protection by default"),
     (r"synthetic", "Synthetic checks"),
     (r"app-cost|cost-trend|costs-overview", "Per-app costs"),
     (r"async-route|execution-mode", "Async routes at the edge"),
@@ -77,8 +85,8 @@ RULES = [
     (r"retained-service-spans|spans-", "Tracing:"),
     (r"response-status-hooks", "Throttle suggestions"),
     (r"^warmup$", "Warm pool"),
-    (r"^(apps-root|artifact-sync-.*|compute-mem-mb|control-plane-api-target|cp-state-backup-.*|curl|drill-.*|edge-discovery-url|git-sha|h2-?c-.*|ha-.*|host-(age-pub|age-recipient-path|bridge-cidr|hmac-key-path|key-path|name)|internal-target|json|masquerade-cidr|origin-ip|output|private-(control-|peer-)?ingress-cidrs|public-(control-addr|edge-control-plane-target|edge-mode|entry-addrs|health-path|host|iface|ingress-cidrs|listen-addr|private-listen-addr)|quiet-pause(-observe)?|rclone-bin|repo-root|require-shared-artifacts|sample-interval|sign-pub|token|trusted-ingress-cidrs)$", "INFRA"),
-    (r"^(control|dns-handoff|edge-health-outcome|handler|inflight|pgbackend|rule-label-set|stale-target|workload-retirement)$", "INFRA"),
+    (r"^(apps-root|artifact-sync-.*|compute-mem-mb|control-plane-api-target|cp-state-backup-.*|curl|drill-.*|edge-discovery-url|git-sha|h2-?c-.*|ha-.*|host-(age-pub|age-recipient-path|bridge-cidr|hmac-key-path|key-path|name)|internal-target|json|masquerade-cidr|origin-ip|output|peer-entry-addrs|private-(control-|peer-)?ingress-cidrs|public-(control-addr|edge-control-plane-target|edge-mode|entry-addrs|health-path|host|iface|ingress-cidrs|listen-addr|private-listen-addr)|quiet-pause(-observe)?|rclone-bin|reload-(bin-dir|dry-run|poll-seconds|proc|wait-seconds)|repo-root|require-shared-artifacts|sample-interval|sign-pub|systemctl|token|trusted-ingress-cidrs)$", "INFRA"),
+    (r"^(canonical-headers|control|dns-handoff|edge-health-outcome|handler|inflight|pgbackend|rule-label-set|stale-target|workload-retirement)$", "INFRA"),
     (r"^/v1/apps/\\$|^/v1\?api.key", "TEST"),
     (r"^app-layer-max", "Builds in builder"),
     (r"^rate-limit-(rps|burst)$", "Edge rules (incl"),
@@ -90,6 +98,8 @@ RULES = [
     (r"/v1/status|status-incident", "Public status page"),
     (r"/v1/synthesize|synth", "INFRA"),
     (r"/v1/internal/(apps|services)/", "INFRA"),
+    # agentproxyd's registration API, reached by vmmd over wg-agent (ADR-20261117185346 §4).
+    (r"^/v1/registrations/", "INFRA"),
     (r"/v1/apps/\{slug\}/diff|^diff$", "Affected-workload preview"),
     (r"apps/\{slug\}/env/|app-envs?$", "Env vars:"),
     (r"health/history|^apps/status status$|^conditions$", "App health assessment"),
@@ -126,7 +136,7 @@ RULES = [
     (r"^rammb$|^ram-mb$|default-max-retries", "Resource sizing"),
     (r"app-changes", "Change timeline"),
     (r"faas-implementation-spec|faas-ux-spec|ga-capability-inventory|^status$|^capabilities$", "TOOLING"),
-    (r"^quickstart$", "Docs site and trust pages"),
+    (r"^(quickstart|troubleshooting)$", "Docs site and trust pages"),
     (r"^security$|^supply-chain$|httpsec|hsts", "Docs site and trust pages"),
     (r"^internal$|^observability$", "INFRA"),
     (r"^runs$", "Disposable isolated runs"),
@@ -143,8 +153,13 @@ RULES = [
     # Keyed credential hashes (ADR 20261029202403): storage plumbing under
     # every credential, no capability of its own.
     (r"^credhash$", "INFRA"),
+    # ADR-20261115180000: shared-store object deletion on the control plane.
+    (r"^objectgc$", "INFRA"),
+    (r"^storagegrant$", "INFRA"),
     # ADR-20261109170000: signd's record of the layers it signed.
     (r"^artifact-signatures$", "INFRA"),
+    # ADR-20261109170000: the layer verifiers' v2-only switch.
+    (r"^artifact-signature-require-v2$", "INFRA"),
     # ADR-20261109170000: signd's listener and imaged's signd target.
     (r"^signd-", "INFRA"),
     # ADR-20261110210000 §4: which logins may set an app's owner node, its
@@ -175,7 +190,7 @@ RULES = [
     # app_memory_pressure is app health's memory-pressure rollup (ADR-20261102124306).
     (r"apphealth|^app-memory-pressure$", "App health assessment"),
     (r"appstandards", "Org application standards"),
-    (r"authsettings", "Application Auth"),
+    (r"authsettings|^authdev$", "Application Auth"),
     (r"^authz$", "Orgs:"),
     (r"oauthmetadata|oauthpkce", "Gregale management MCP server"),
     (r"^browser$|whycopy", "`gregale` CLI"),
@@ -190,13 +205,13 @@ RULES = [
     (r"serviceproxy", "Service bindings"),
     (r"publicstatus", "Public status page"),
     (r"securitytxt", "Docs site and trust pages"),
-    (r"reservedip", "Static egress IP"),
+    (r"staticegress", "Static egress IP"),
     # --- operator / internal systems
     (r"internal-?ci|ci-runner|ciruntime|^ci-|/ci/|faas-ci-|^ci$|ci-required|ci-general|github-checks", "Internal CI"),
     (r"internal/hosting|hosting-|internal-frontend|^sites$|^hosting|frontend-hosting|site-", "Internal frontend hosting"),
     (r"internal-?mail|maild|mailctl|mail-feedback|mail-metrics|mail-report|productemail|product-email", "Internal mail service"),
     (r"product-control|productcontrol|product_control|/product/|^product$|product-customers", "Product control"),
-    (r"agent-run|agent-execution|agent-callback|agent-tool|sandbox|^agent|agents", "Gregale Agents"),
+    (r"agent-run|agent-execution|agent-callback|agent-tool|sandbox|^agent|agents|^volbackup$", "Gregale Agents"),
     (r"oci/registry|^/v2/?$|registry-storage|ociregistry", "Platform OCI registry"),
     (r"^/v1/admin|^admin|gregalectl|compute-nodes|operator|break-glass|abuse|^/admin|deployctl|nodes?-|fleet|cluster-signing", "Operator admin"),
     (r"data-repair|datarepair|repair", "Selective data repair"),
@@ -204,7 +219,7 @@ RULES = [
     (r"commit-relay|commit-source|^commit|gregale-commit|/commit", "Gregale Commit"),
     (r"exclusive-operation|exclusive_operation|managed-exclusive|^exclusive", "Managed exclusive operations"),
     # --- account, billing, identity
-    (r"api-monetization|consumer-billing|consumer-plan|consumer-signup|rate-card|billing-run|consumer-overdue|consumer-credit|consumer-meter|consumer-route-usage|api-consumer-(billing|credit|meter|plan|rate|route|signup|overdue)|lagoinvoice|automatic-tax|billing-connection", "API monetization"),
+    (r"api-monetization|monetization-funnel|consumer-billing|consumer-plan|consumer-signup|rate-card|billing-run|consumer-overdue|consumer-credit|consumer-meter|consumer-route-usage|api-consumer-(billing|credit|meter|plan|rate|route|signup|overdue)|lagoinvoice|automatic-tax|billing-connection", "API monetization"),
     (r"consumers?|consumer-keys|api-consumer|end-user", "API consumers"),
     (r"platform-tenant", "Platform tenants"),
     (r"tenant-surface|tenant-hostname|wildcard", "Tenant surfaces"),
@@ -216,10 +231,10 @@ RULES = [
     (r"orgs?$|^/v1/orgs|org-|organization|members|invitation|seat|transfer-ownership|iam-|roles?$|ownership", "Orgs:"),
     (r"keys?$|api-key|^/v1/keys|scopes|service-caller-key|key-pool", "API keys"),
     (r"^mail$|mail|email|notification-email|magic-link|postmark|resend", "Customer notification emails"),
-    (r"signup|login|logout|mfa|password|session|cli-auth|email-verif|verify|whoami|account|oauth-links|link$|unlink", "Signup, login"),
-    (r"feature-flag|customer-flags|^flags|flags-|/flags|platformflags|capflags|platform-flags|feature-flags|^flag-(kills|request-attributes)$", "Customer feature flags"),
+    (r"signup|login|logout|mfa|password|session|cli-auth|email-verif|verify|whoami|account|oauth-links|link$|unlink|^claim$", "Signup, login"),
+    (r"feature-flag|customer-flags|^flags|flags-|/flags|platformflags|capflags|platform-flags|feature-flags|^flag[-_](kills|request[-_]attributes|cohorts)$|^analytics-(events|property-keys)$|^insights$|/insights|^analytics-cohort|/cohorts|insight-cohort|saved-insights|savedinsightnotify|^edge[-_]flags$|^flag[-_]notifications?$|flag-notifications|flagnotify|^flag[-_]notification[-_]settings$|^flag-(experiments|experiment-units|experiment-latency|conversion-daily|event-usage|event-names)$", "Customer feature flags"),
     # --- developer tools
-    (r"mcp-management|mcpmanagement|mcp[-_]?openapi|agent-connections|agentconnections|agent-policy|mcp-serve|oauth-authorization|oauth-protected|/oauth/(authorize|consent|register|revoke|token)|well-known/oauth|jwks", "Gregale management MCP server"),
+    (r"mcp-management|mcpmanagement|docsindex|mcp[-_]?openapi|agent-connections|agentconnections|agent-policy|mcp-serve|oauth-authorization|oauth-protected|/oauth/(authorize|consent|register|revoke|token)|well-known/oauth|jwks", "Gregale management MCP server"),
     (r"security\.txt|security/|pgp|docs-links|customer-pages|docs-content|^/docs|subprocessor-md|^docs$|security-advisories|^/(terms|privacy|acceptable-use)$|^legal$|legal[-_]pages|^legal-acceptances$", "Docs site and trust pages"),
     (r"openapi\.(json|yaml)|^/v1/openapi|capabilities|productcap|sdk-coverage|^meta$", "Public OpenAPI spec"),
     (r"^sdk|sdk$|webhook-receiver|idempotency|transport|^client|options$|dto$|codes$|errors$|scopes$|^doc$|streaming$|release-context|^context", "SDKs:"),
@@ -257,8 +272,9 @@ RULES = [
     (r"live-?quer|livequery|/live$|\{database\}/live", "Live queries"),
     (r"realtime", "Realtime channels"),
     (r"entit|durable-entity|__gregale/entities", "Durable entities"),
+    (r"redis|valkey|^resp$", "Managed Redis"),
     (r"data-api|dataapi|postgres-pool|pgpool", "Data API"),
-    (r"postgres|database|^pg-|managedpostgres|managed-postgres|/databases|pgbouncer", "Managed Postgres"),
+    (r"postgres|database|^pg-|^pgarchive$|^pgexport$|managedpostgres|managed-postgres|/databases|pgbouncer", "Managed Postgres"),
     (r"bucket|object|s3|upload-route|storage", "Object storage"),
     # --- async
     (r"inbound-webhook", "Durable inbound webhooks"),
@@ -280,6 +296,7 @@ RULES = [
     (r"route-lifecycle|route-removal|deprecat|sunset", "Route lifecycle review"),
     (r"route-advisor|routeadvisor|advise", "Route advisor"),
     (r"route-health", "Critical route health"),
+    (r"verification-contract|verification_contract", "Verification contracts"),
     (r"route-monitor|route-budget|routemonitor|production-route", "Production route budgets"),
     (r"route-requirement|route-polic|saved-route|requirements", "Route requirements"),
     (r"openapi|api-contract|contract-diff|apihostingcontract|deploydiff-openapi", "OpenAPI:"),
@@ -312,6 +329,8 @@ RULES = [
     (r"domain|certificate|tls|acme|cert", "Custom domains"),
     # --- runtime
     (r"workload-identity|oidc", "Workload identity"),
+    # ADR-20261122191423: gregale.yaml `uses:` grants authorize binding tokens.
+    (r"^capgrant$", "Workload identity"),
     (r"secret|seal", "Secrets:"),
     (r"env-diff|^env|environment-variable|env-var|/env$", "Env vars:"),
     (r"chaos|scenario|rehearse", "Scenario tests"),
@@ -320,7 +339,7 @@ RULES = [
     (r"crash-snapshot|crashsnapshot", "Crash snapshots"),
     (r"fork", "Production forks"),
     (r"mcp", "MCP hosting"),
-    (r"execution|disposable|image-run|interactive-run", "Disposable isolated runs"),
+    (r"execution|disposable|image-run|interactive-run|run-artifact-deliver|run-(tasks|controls|history)|gregale-run-roadmap|^run(env|file|filestore|task)$", "Disposable isolated runs"),
     (r"companion|sidecar|extension", "Application companions"),
     (r"reserved-concurrency|eviction-priority", "Reserved concurrency"),
     (r"warm-pool|warm-snapshot|warmpool", "Warm pool"),
@@ -363,7 +382,7 @@ RULES = [
     (r"deploy-token", "Per-app deploy tokens"),
     (r"source-ref", "Source-ref deploys"),
     (r"manifest|gregalemanifest|config$|deploy-override", "`gregale.yaml` deploy overrides"),
-    (r"framework|profile-catalog", "Framework profiles"),
+    (r"framework|profile-catalog|^stacks$", "Framework profiles"),
     (r"template", "Starter templates"),
     (r"decompos|^kubernetes$", "Repo decomposition"),
     (r"migration-(verif|cutover)|project-migration|service-migration|preflight|migrate-from", "Service migration"),
@@ -386,10 +405,16 @@ PRIORITY_RULES = [
     (r"^ai-(content-policy|request-replay)$", "AI gateway"),
     (r"^security-headers$", "Edge rules (incl"),
     (r"^signed-urls$", "Object storage"),
+    # ADR-20261121230052: these object-storage sub-features stay preview while
+    # the rest of object storage is GA, so they have their own inventory row.
+    (r"^(object-versioning|object-protection|object-lifecycle|bucket-encryption|bucket-cors|bucket-access-grants)$", "Bucket versioning, Object Lock"),
     (r"^test$|^scenario-tests$|^scenario-(test|object|postgres)", "Scenario tests"),
     (r"^(project-)?environment-(workload-)?qualification|^project-environment-qualifications$", "Environments and Environment GitOps"),
     (r"stored-workflow-test", "Stored workflows:"),
     (r"realtime-customer-examples", "Realtime channels"),
+    # ADR-20261123074615: core realtime is beta; retained history and what
+    # builds on it stay preview, so they have their own inventory row.
+    (r"^realtime-(access|channels|occupancy|publishers|push|tickets|workers)$", "Realtime preview:"),
     (r"^durableentity$", "Durable entities"),
     (r"^appmetrics$", "App, service and account metrics"),
     (r"^otlpmetrics$", "Custom metrics and OTLP"),
@@ -410,9 +435,9 @@ INFRA_RULES = [
     r"^(state|statetest|wire|db|migrate|migration-new|schema-dump|goose|sqlc|pgx|api|apid|apidserver|httpkit|durable|receivers|object$)",
     r"sched|schedd|vmmd|fcvm|netns|rootfs|imaged|meterd|gateway$|gatewayd|snapshot|base-|layer-|nft|denylist|hostage|jail|cgroup|kernel|rng|reseed|guest-init|init-helper|vsock|sdunit|guestdisk",
     r"lock|lease-|fence|leader|ledger|journal|outbox-reconcil|receipt|idempotency-key|retention|gc$|janitor|reconcil|watchdog|spool|backpressure|ratelimit|rate-limit|quota|admission|eviction",
-    r"release-artifact|releasebundle|releaseinstall|release-compat|unit-|deploy-order|version-skew|pricing-md|standards-md|capabilities-md|obs-rule|denylist-md|runtime-qualification|api-hosting-(scorecard|contract)",
+    r"release-artifact|releasebundle|releaseinstall|release-compat|unit-|deploy-order|version-skew|pricing-md|errorcodes-md|docsmarkers|standards-md|capabilities-md|obs-rule|denylist-md|runtime-qualification|api-hosting-(scorecard|contract)",
     r"metric|prometheus|promauto|otel|slog|log$|telemetry-internal|healthz|livez|readyz|^/metrics|^loki-",
-    r"^target-(hydration|placement|publication)$|^(pgbackend-)?public-routing-(burst|capacity|view)$|^publicrouting$|^at-capacity-settle$",
+    r"^target-(hydration|placement|publication)$|^(pgbackend-)?public-routing-(burst|capacity|view)$|^publicrouting$|^at-capacity-settle$|^boot-tracker$",
     # ADR-20261030115139: the public edge's status for platform problems.
     r"^platform-error-status$",
     # ADR-20261031105055: the compute edge's host-to-node routing and its switch.
@@ -439,6 +464,9 @@ INFRA_RULES = [
     r"^edge-overload$",
     # ADR-20261103163954 §4: Cloudflare's ranges skip those connection limits.
     r"^edge-proxy-cidrs$",
+    # ADR-20261127170000: vmmd closes port 80 on the entry addresses when the
+    # edge runs no HTTP redirect listener.
+    r"^public-entry-http$",
 ]
 
 

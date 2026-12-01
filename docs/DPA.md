@@ -1,9 +1,5 @@
 # Data Processing Addendum (DPA)
 
-<!--
-  Maintainer notes (not shown to customers): docs/ops/legal-documents-operator-notes.md.
--->
-
 **Parties:** Gregale ("Processor") and the customer that accepted the
 Gregale Terms of Service ("Controller").
 **Effective:** from the date the Controller accepted the Terms of
@@ -155,13 +151,16 @@ DPA is the list enumerated in this section at that time, and the
 notification URL is the channel by which Processor signals
 upcoming changes.
 
-- **OVHcloud** (infrastructure hosting, US): dedicated bare-metal servers
-  that run Gregale's control plane, compute nodes, managed Postgres and
-  storage for the public release. Gregale administers the servers;
-  customer secrets are sealed with host keys before storage.
-- **Google Cloud** (infrastructure hosting, US, us-east1): Compute Engine
-  and Cloud Storage host the current production fleet during the public
-  beta, and a standby and test environments afterwards.
+- **OVHcloud** (infrastructure hosting, Canada: Beauharnois, Quebec):
+  dedicated bare-metal servers and object storage that run Gregale's
+  control plane, compute nodes and object storage, and hold their
+  backups. Gregale administers the servers; customer secrets are sealed
+  with host keys before storage.
+- **Neon** (managed Postgres, US: AWS us-east-2, Ohio): runs the managed
+  Postgres databases Controller creates, including their contents,
+  branches, point-in-time restore history and database credentials. Each
+  database is its own Neon project, administered by Gregale. Neon runs on
+  Amazon Web Services.
 - **Cloudflare** (DNS, reverse proxy, CDN, DDoS and firewall protection):
   every request to Gregale and to customer apps passes through Cloudflare,
   which sees request metadata (IP address, headers, URL) and carries
@@ -229,6 +228,16 @@ required by Art. 32 GDPR, including:
   with secret-read scope and MFA, and every create, access and delete
   is written to the audit log.
 - TLS 1.3 in transit; HSTS + Strict CSP on the dashboard.
+- Support personnel access: Processor's support staff have no standing
+  access to Controller's applications. Controller's owners or admins may
+  grant time-limited support access (at most 7 days, limited to the
+  applications they name) that permits only deploying the connected
+  repository's production branch, retrying, cancelling and rolling back
+  deployments, and restarting applications. It never permits reading
+  secrets or configuration or uploading code. Each use requires an
+  MFA-authenticated staff session, is recorded in Controller's activity log
+  and audit trail, and is notified to Controller's owners and admins.
+  Controller may revoke it at any time.
 
 Full security checklist lives at https://gregale.dev/docs/security.
 

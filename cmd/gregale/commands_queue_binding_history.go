@@ -17,7 +17,11 @@ func cmdQueueBindingList(client queueBindingListClient, args []string) int {
 	fs := newFlagSet("queue bindings list", flag.ContinueOnError)
 	includeRetired := fs.Bool("include-retired", false, "include retained binding UUIDs for reviewed recovery")
 	flags, pos := splitArgsForFlags(args, "include-retired")
-	if err := fs.Parse(flags); err != nil || len(pos) != 1 {
+	if err := fs.Parse(flags); err != nil {
+		PrintUsage(osStderr, "usage: gregale queue bindings list <slug> [--include-retired]", "queue")
+		return 1
+	}
+	if pos = withLinkedApp(pos, 1); len(pos) != 1 {
 		PrintUsage(osStderr, "usage: gregale queue bindings list <slug> [--include-retired]", "queue")
 		return 1
 	}
@@ -33,6 +37,12 @@ func cmdQueueBindingList(client queueBindingListClient, args []string) int {
 	}
 	if jsonOutput {
 		return jsonOut(writeJSON(rows))
+	}
+	if len(rows) == 0 {
+		// An empty list printed nothing, which read as a broken command
+		// (prod hunt r63).
+		_, _ = fmt.Fprintf(osStdout, "No queue bindings for %s. Add one with `gregale queue bindings create %s --name NAME --queue-name QUEUE`.\n", pos[0], pos[0])
+		return 0
 	}
 	for _, row := range rows {
 		retirement := ""

@@ -37,14 +37,35 @@ type fakeStore struct {
 	now      func() time.Time
 	sessions []agentstore.Sandbox
 	admitted agentstore.SandboxAdmission
-	queued   int // queued agent runs, which share the cap
-	err      error
+	// egress is the account's default egress policy.
+	egress agentstore.SandboxEgressPolicy
+	queued int // queued agent runs, which share the cap
+	err    error
 	// snapshots are persisted workspaces, newest first.
 	snapshots []agentstore.SandboxSnapshot
 	// ports are exposed ports by session.
 	ports map[string][]agentstore.SandboxPort
 	// templates are sandbox templates by name.
 	templates map[string]agentstore.SandboxTemplate
+	// taskCalls are browse tasks by call, and taskResults their results.
+	taskCalls   map[agentstore.SandboxTaskCall]string
+	taskResults map[string]agentstore.SandboxTaskResult
+	// openArgs is the first action of the last gregale_browser session.
+	openArgs agentstore.SandboxActionArgs
+	// actionResults are gregale_browser actions by "<session>/<seq>".
+	actionResults map[string]agentstore.SandboxActionResult
+	// domains are sessions' domain logs by session.
+	domains map[string][]agentstore.SandboxDomain
+	// profiles are the account's browser profiles, by name.
+	profiles []agentstore.BrowserProfile
+	// threads are browser sessions' threads by session, and apiActions the
+	// HTTP API actions recorded (ADR-20261128180713 §3); actionErr, when
+	// set, is what recording one returns.
+	threads    map[string]agentstore.SandboxThread
+	apiActions []fakeAPIAction
+	actionErr  error
+	// storage are metered storage hours by account.
+	storage map[string][]agentstore.SandboxStorageHour
 }
 
 func (f *fakeStore) CreateSandbox(_ context.Context, a agentstore.SandboxAdmission) (agentstore.Sandbox, error) {
@@ -65,11 +86,23 @@ func (f *fakeStore) CreateSandbox(_ context.Context, a agentstore.SandboxAdmissi
 	if a.WorkspaceSnapshotID != "" && !f.usable(a.AccountID, a.WorkspaceSnapshotID) {
 		return agentstore.Sandbox{}, agentstore.ErrSnapshotUnavailable
 	}
+	if a.Kind == agentstore.SandboxPersistent {
+		persistent := 0
+		for _, s := range f.sessions {
+			if s.AccountID == a.AccountID && s.Kind == agentstore.SandboxPersistent && !agentstore.SandboxTerminal(s.State) {
+				persistent++
+			}
+		}
+		if persistent >= a.PersistentMax {
+			return agentstore.Sandbox{}, &agentstore.LimitError{Limit: "SandboxPersistentMax", Max: a.PersistentMax, Observed: persistent}
+		}
+	}
 	now := f.now()
 	sb := agentstore.Sandbox{ID: fmt.Sprintf("00000000-0000-0000-0000-%012d", len(f.sessions)+1), AccountID: a.AccountID, TenantID: a.TenantID,
 		Kind: a.Kind, Preset: a.Preset, RAMMB: a.RAMMB, NetworkMode: a.NetworkMode, State: agentstore.SandboxQueued,
 		IdleTimeoutSec: a.IdleTimeoutSec, ExpiresAt: a.ExpiresAt, Labels: a.Labels, CreatedAt: now, UpdatedAt: now, LastActivityAt: now,
-		WorkspaceSnapshotID: a.WorkspaceSnapshotID, ImageRef: a.ImageRef}
+		WorkspaceSnapshotID: a.WorkspaceSnapshotID, ImageRef: a.ImageRef, EgressAllow: a.EgressAllow, EgressDeny: a.EgressDeny,
+		VCPU: a.VCPU, VolumeGB: a.VolumeGB}
 	f.admitted = a
 	f.sessions = append([]agentstore.Sandbox{sb}, f.sessions...)
 	if len(a.Ports) > 0 {
@@ -132,6 +165,113 @@ func (f *fakeStore) UpdateSandboxTimeouts(_ context.Context, accountID, id strin
 	}
 	f.sessions[i].IdleTimeoutSec, f.sessions[i].ExpiresAt = idle, expires
 	return f.sessions[i], nil
+}
+
+// PauseSandbox and ResumeSandbox record the request as the store does
+// (ADR-20261122132055 §1).
+func (f *fakeStore) PauseSandbox(_ context.Context, accountID, id string) (agentstore.Sandbox, error) {
+	return f.pauseOrResume(accountID, id, true)
+}
+
+func (f *fakeStore) GrowPausedSandboxVolume(_ context.Context, accountID, id string, gb int) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	i, err := f.find(accountID, id)
+	if err != nil {
+		return false, err
+	}
+	s := &f.sessions[i]
+	if s.Kind != api.SandboxKindPersistent || s.State != agentstore.SandboxPaused || gb < s.VolumeGB {
+		return false, nil
+	}
+	s.VolumeGB = gb
+	return true, nil
+}
+
+// SandboxStorageHours returns the metered hours in [from, to).
+func (f *fakeStore) SandboxStorageHours(_ context.Context, accountID string, from, to time.Time) ([]agentstore.SandboxStorageHour, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []agentstore.SandboxStorageHour
+	for _, h := range f.storage[accountID] {
+		if !h.Hour.Before(from) && h.Hour.Before(to) {
+			out = append(out, h)
+		}
+	}
+	return out, nil
+}
+
+// ForkSandbox queues a's forks as the Postgres store does: a running or
+// paused source, and the whole request within the queued and persistent
+// caps.
+func (f *fakeStore) ForkSandbox(_ context.Context, a agentstore.SandboxForkAdmission) ([]agentstore.Sandbox, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	i, err := f.find(a.AccountID, a.SourceID)
+	if err != nil {
+		return nil, err
+	}
+	src := f.sessions[i]
+	if src.State != agentstore.SandboxReady && src.State != agentstore.SandboxFrozen && src.State != agentstore.SandboxPaused ||
+		src.CloseRequestedAt != nil {
+		return nil, agentstore.ErrSandboxNotForkable
+	}
+	queued, persistent := f.queued, 0
+	for _, s := range f.sessions {
+		if s.AccountID != a.AccountID {
+			continue
+		}
+		if s.State == agentstore.SandboxQueued {
+			queued++
+		}
+		if s.Kind == agentstore.SandboxPersistent && !agentstore.SandboxTerminal(s.State) {
+			persistent++
+		}
+	}
+	if queued+a.Count > a.QueuedMax {
+		return nil, &agentstore.LimitError{Limit: "AgentRunQueuedPerAccount", Max: a.QueuedMax, Observed: queued + a.Count}
+	}
+	if a.Kind == agentstore.SandboxPersistent && persistent+a.Count > a.PersistentMax {
+		return nil, &agentstore.LimitError{Limit: "SandboxPersistentMax", Max: a.PersistentMax, Observed: persistent + a.Count}
+	}
+	now := f.now()
+	out := make([]agentstore.Sandbox, 0, a.Count)
+	for range a.Count {
+		sb := src
+		sb.ID = fmt.Sprintf("00000000-0000-0000-0000-%012d", len(f.sessions)+1)
+		sb.Kind, sb.State, sb.Labels, sb.ExpiresAt, sb.ForkedFrom = a.Kind, agentstore.SandboxQueued, a.Labels, a.ExpiresAt, src.ID
+		sb.CreatedAt, sb.UpdatedAt, sb.PausedAt, sb.NodeID, sb.InstanceID = now, now, nil, "", ""
+		f.sessions = append([]agentstore.Sandbox{sb}, f.sessions...)
+		out = append(out, sb)
+	}
+	return out, nil
+}
+
+func (f *fakeStore) ResumeSandbox(_ context.Context, accountID, id string) (agentstore.Sandbox, error) {
+	return f.pauseOrResume(accountID, id, false)
+}
+
+func (f *fakeStore) pauseOrResume(accountID, id string, pause bool) (agentstore.Sandbox, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	i, err := f.find(accountID, id)
+	if err != nil {
+		return agentstore.Sandbox{}, err
+	}
+	s := &f.sessions[i]
+	now := f.now()
+	switch {
+	case s.Kind != agentstore.SandboxPersistent || agentstore.SandboxTerminal(s.State):
+		return *s, agentstore.ErrSandboxNotPausable
+	case pause && (s.State == agentstore.SandboxReady || s.State == agentstore.SandboxFrozen):
+		s.PauseRequestedAt, s.ResumeRequestedAt = &now, nil
+	case !pause && s.State == agentstore.SandboxPaused:
+		s.ResumeRequestedAt = &now
+	case pause && s.State == agentstore.SandboxPaused, !pause && s.State == agentstore.SandboxReady:
+	default:
+		return *s, agentstore.ErrSandboxNotPausable
+	}
+	return *s, nil
 }
 
 func (f *fakeStore) CloseSandbox(_ context.Context, accountID, id string) (agentstore.Sandbox, error) {
@@ -272,6 +412,12 @@ func TestCreateRules(t *testing.T) {
 	}
 	if len(f.store.sessions) != 0 {
 		t.Fatalf("a refused request was admitted: %+v", f.store.sessions)
+	}
+	// ADR-20261112121456 §6: the operator's switch admits web egress.
+	f.h.WebNetwork = true
+	if sb, code := f.create(t, pro(), `{"preset":"codex","network":{"mode":"web"}}`); code != http.StatusCreated ||
+		sb.Network.Mode != api.SandboxNetworkWeb || f.store.admitted.NetworkMode != api.SandboxNetworkWeb {
+		t.Fatalf("web with the switch on = %d %+v", code, sb)
 	}
 	var p api.Problem
 	if code := f.call(t, f.h.Create, pro(), http.MethodPost, "/v1/sandboxes", `{"preset":"codex","env":{"A":"1"}}`, "", &p); !strings.HasPrefix(p.Detail, "env:") {

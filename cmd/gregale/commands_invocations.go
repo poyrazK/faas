@@ -66,7 +66,7 @@ func cmdInvocations(args []string) int {
 	case "wait":
 		return cmdInvocationsWait(args[1:])
 	}
-	printCommandValidation(os.Stderr, "unknown invocations subcommand %q\n", args[0])
+	printUnknownCommandValidation(os.Stderr, "invocations", args[0], "unknown invocations subcommand %q\n", args[0])
 	return unknownSubcommandChoices(os.Stderr, "invocations", nestedCliCommand("invocations"), args[0])
 }
 
@@ -83,7 +83,10 @@ func cmdInvocationsWait(args []string) int {
 	if err := fs.Parse(flagArgs); err != nil {
 		return 1
 	}
-	if len(positional) != 1 || fs.NArg() != 0 || validateInvocationWaitDurations(*timeout, *interval) != nil {
+	if rejectArgumentCount(fs.Name(), invocationWaitCmdUsage, invocationCmdDocsTopic, len(positional), 1, 1, "ID") {
+		return 1
+	}
+	if fs.NArg() != 0 || validateInvocationWaitDurations(*timeout, *interval) != nil {
 		PrintUsage(os.Stderr, invocationWaitCmdUsage, invocationCmdDocsTopic)
 		return 1
 	}
@@ -240,6 +243,8 @@ func cmdInvocationsList(args []string) int {
 	all := fs.Bool("all", false, "walk every page using --limit and --cursor")
 	stream := fs.Bool("stream", false, "emit rows as JSON Lines as pages arrive (stdout requires --json --all)")
 	outputPath := fs.String("output", "", "publish a new JSON Lines file after all pages complete (requires --all)")
+	progress := fs.String("progress", "off", "export progress on stderr: off, plain or ndjson (requires --all --output)")
+	timeout := fs.Duration("timeout", 0, "overall list read budget including page requests and retries (positive duration)")
 	limit := fs.Int("limit", 50, "max rows (1..100; server caps at 100)")
 	if err := fs.Parse(args); err != nil {
 		return 1
@@ -252,36 +257,49 @@ func cmdInvocationsList(args []string) int {
 		PrintUsage(os.Stderr, "usage: gregale invocation list [--cursor C] [--limit N] [--all] (1 <= N <= 100)", "invocations")
 		return 1
 	}
-	output, err := prepareListOutput(*outputPath, flagWasSet(fs, "output"), *all)
+	if err := validateListTimeout(*timeout, flagWasSet(fs, "timeout")); err != nil {
+		return printErr("Invalid list timeout", err)
+	}
+	progressMode, err := parseListExportProgress(*progress)
+	if err != nil {
+		return printErr("Invalid list progress", err)
+	}
+	if violation := listFlagRuleViolation(listProgressRequiresExport, listFlagRuleState{Progress: progressMode != listExportProgressOff, Output: flagWasSet(fs, "output"), All: *all}, "invocation list"); violation != nil {
+		return printErr("Invalid list progress", violation)
+	}
+	output, err := prepareListOutput(*outputPath, flagWasSet(fs, "output"), *all, "invocation list")
 	if err != nil {
 		return printErr("Invalid list output", err)
 	}
 	if output != nil {
 		defer output.Close()
-	} else if !validateListStream(*stream, *all) {
+	} else if !validateListStream(*stream, *all, "invocation list") {
 		return 1
 	}
 	client, err := authedClient()
 	if err != nil {
 		return printErr("Not logged in", err)
 	}
+	ctx, cancel := listReadContext(context.Background(), *timeout)
+	defer cancel()
 	// The ledger is account-wide, so a row needs its app: "POST /healthz
 	// failed" named no app (Hunt 12 H12-33).
 	var slugs map[string]string
 	if !jsonOutput && output == nil {
-		slugs = appSlugsByID(client)
+		slugs = appSlugsByIDContext(ctx, client)
 	}
 	fetch := func(ctx context.Context, cursor string) ([]api.Invocation, string, error) {
 		page, err := client.ListInvocations(ctx, cursor, *limit)
 		return page.Invocations, page.NextBefore, err
 	}
 	if output != nil {
-		return runListFileExport("Could not list invocations", *before, output, fetch)
+		return runListFileExport(ctx, "Could not list invocations", *before, output, progressMode, fetch)
 	}
 	if *stream {
-		return runStreamList("Could not list invocations", *before, fetch)
+		return runStreamList(ctx, "Could not list invocations", *before, fetch)
 	}
-	items, next, err := collectListPages(context.Background(), *before, *all, fetch)
+	items, next, err := collectListPages(ctx, *before, *all, fetch)
+	err = listReadError(ctx, err)
 	resp := api.ListInvocationsResponse{Invocations: items, NextBefore: next}
 	if err != nil {
 		return printErr("Could not list invocations", err)
@@ -323,14 +341,20 @@ func cmdInvocationsGet(args []string) int {
 	fs := newFlagSet("invocations get", flag.ContinueOnError)
 	replay := fs.Bool("replay", false, "re-issue a failed invocation (returns the new async invocation)")
 	replayKeyed := fs.Bool("replay-keyed", false, "recover failed keyed work in its captured policy lane")
-	if err := fs.Parse(args); err != nil {
+	// Flags may follow the ID (prod hunt r55: `invocation get ID --replay`
+	// printed usage), in either dash spelling.
+	if err := parseInterspersed(fs, args); err != nil {
 		return 1
 	}
-	if fs.NArg() != 1 || *replay && *replayKeyed {
+	positional := fs.Args()
+	if rejectArgumentCount(fs.Name(), invocationGetCmdUsage, invocationCmdDocsTopic, len(positional), 1, 1, "ID") {
+		return 1
+	}
+	if *replay && *replayKeyed {
 		PrintUsage(os.Stderr, invocationGetCmdUsage, invocationCmdDocsTopic)
 		return 1
 	}
-	id := fs.Arg(0)
+	id := positional[0]
 	client, err := authedClient()
 	if err != nil {
 		return printErr("Not logged in", err)
@@ -339,7 +363,7 @@ func cmdInvocationsGet(args []string) int {
 	inv, err := client.GetInvocation(ctx, id)
 	if err != nil {
 		var ae *APIError
-		if errors.As(err, &ae) {
+		if !jsonOutput && errors.As(err, &ae) {
 			renderAPIError(os.Stderr, ae)
 			return exitCodeForStatus(ae.Problem.Status)
 		}
@@ -354,7 +378,7 @@ func cmdInvocationsGet(args []string) int {
 		}
 		if err != nil {
 			var ae *APIError
-			if errors.As(err, &ae) {
+			if !jsonOutput && errors.As(err, &ae) {
 				renderAPIError(os.Stderr, ae)
 				return exitCodeForStatus(ae.Problem.Status)
 			}
@@ -388,6 +412,9 @@ func cmdInvocationsGet(args []string) int {
 // formats as "<rfc3339> (<ago>)" — the ago delta is what a customer
 // usually wants ("how long ago did this finish?") and the absolute
 // timestamp is the fallback for scripts / cross-references.
+//
+// Method and Path are empty for queue and cron invocations and are then
+// left out; they printed as blank lines (prod hunt r31).
 func renderInvocation(w io.Writer, inv api.Invocation) {
 	_, _ = fmt.Fprintf(w, "Invocation: %s\n", inv.ID)
 	_, _ = fmt.Fprintf(w, "App:        %s\n", inv.AppID)
@@ -396,8 +423,12 @@ func renderInvocation(w io.Writer, inv api.Invocation) {
 	}
 	_, _ = fmt.Fprintf(w, "Source:     %s\n", invocationSourceLabel(inv))
 	_, _ = fmt.Fprintf(w, "State:      %s\n", inv.State)
-	_, _ = fmt.Fprintf(w, "Method:     %s\n", inv.Method)
-	_, _ = fmt.Fprintf(w, "Path:       %s\n", inv.Path)
+	if inv.Method != "" {
+		_, _ = fmt.Fprintf(w, "Method:     %s\n", inv.Method)
+	}
+	if inv.Path != "" {
+		_, _ = fmt.Fprintf(w, "Path:       %s\n", inv.Path)
+	}
 	_, _ = fmt.Fprintf(w, "Attempts:   %d\n", inv.Attempts)
 	_, _ = fmt.Fprintf(w, "Created:    %s\n", inv.CreatedAt.UTC().Format(time.RFC3339))
 	if inv.ScheduledAt != nil {

@@ -80,6 +80,18 @@
   register: faas_secretd_build_identities
   when: faas_secretd_listen | length > 0
 
+# ADR-20261110210000 slice 3k: with the control domain staged here, secretd
+# also mints internal-service tokens for compute schedds
+# (FAAS_SCHEDD_INTERNAL_SVC_MINTER=secretd), so they need no cluster key.
+- name: secretd_service — inspect the control domain identities
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  loop:
+    - /etc/faas/secrets/domains/control.age
+    - /etc/faas/secrets/domains/control.age.previous
+  register: faas_secretd_control_identities
+  when: faas_secretd_listen | length > 0
+
 # The user exists everywhere the role runs so pg_ident's faas-secretd line
 # maps a real user; it has no shell, no home and no password.
 - name: secretd_service — create the faas-secretd user
@@ -157,6 +169,25 @@
     path: /etc/systemd/system/faas-apid.service.d/51-faas-postgres-verifier.conf
     state: absent
   when: faas_secretd_listen | length == 0
+  notify: restart faas-apid postgres verifier
+
+# ADR-20261128195037 §3: `gregale env exec` stays off until the operator sets
+# faas_env_exec_enabled; without this drop-in apid answers env_exec_unavailable.
+- name: secretd_service — configure env exec
+  ansible.builtin.template:
+    src: 52-faas-env-exec.conf.j2
+    dest: /etc/systemd/system/faas-apid.service.d/52-faas-env-exec.conf
+    owner: root
+    group: root
+    mode: "0644"
+  when: faas_secretd_listen | length > 0 and faas_env_exec_enabled | bool
+  notify: restart faas-apid postgres verifier
+
+- name: secretd_service — remove env exec while it is off
+  ansible.builtin.file:
+    path: /etc/systemd/system/faas-apid.service.d/52-faas-env-exec.conf
+    state: absent
+  when: faas_secretd_listen | length == 0 or not (faas_env_exec_enabled | bool)
   notify: restart faas-apid postgres verifier
 
 # Without the drop-in the unit has no listener and no identity; CD's start

@@ -39,6 +39,7 @@ type deploySourceFilesReport struct {
 	SelectedPath        string             `json:"selected_path"`
 	ContextRoot         string             `json:"context_root"`
 	SourceRoot          string             `json:"source_root,omitempty"`
+	ContextReason       string             `json:"context_reason,omitempty"`
 	FileCount           int                `json:"file_count"`
 	IncludedBytes       int64              `json:"included_bytes"`
 	CompressedBytes     int64              `json:"compressed_bytes"`
@@ -148,6 +149,9 @@ func cmdDeploySourceFiles(ctx context.Context, o deploySourceFilesOptions, expli
 	if report.Commit != "" {
 		_, _ = fmt.Fprintf(osStdout, " (%s)", report.Commit)
 	}
+	if report.ContextReason != "" {
+		_, _ = fmt.Fprintf(osStdout, "\nBuild context: %s", report.ContextReason)
+	}
 	_, _ = fmt.Fprintf(osStdout, "\n%d files, %d source bytes, %d compressed bytes\n", report.FileCount, report.IncludedBytes, report.CompressedBytes)
 	for _, row := range report.Files {
 		action := "include"
@@ -178,7 +182,9 @@ func validateDeploySourceFiles(o deploySourceFilesOptions, explicit map[string]b
 		return errors.New("--explain-files requires --dry-run")
 	}
 	allowed := map[string]bool{"dry-run": true, "explain-files": true, "path": true, "source": true, "worktree": true, "json": true,
-		"app": true, "function": true, "runtime": true, "handler": true, "secret-scan": true, "secrets-file": true, "project": true, "project-slug": true, "name": true}
+		"app": true, "function": true, "runtime": true, "handler": true, "secret-scan": true, "secrets-file": true, "project": true, "project-slug": true, "name": true,
+		// Inspection never runs doctor, so --no-doctor is already satisfied.
+		"no-doctor": true}
 	var unsupported []string
 	for flag := range explicit {
 		if !allowed[flag] {
@@ -187,7 +193,7 @@ func validateDeploySourceFiles(o deploySourceFilesOptions, explicit map[string]b
 	}
 	if len(unsupported) > 0 {
 		sort.Strings(unsupported)
-		return fmt.Errorf("local file inspection does not support %s; select a local directory with --path", strings.Join(unsupported, ", "))
+		return fmt.Errorf("--explain-files only lists the files a deploy would send and does not take %s; drop it, or run the deploy without --explain-files", strings.Join(unsupported, ", "))
 	}
 	if o.function && o.app {
 		return errors.New("--function and --app are mutually exclusive")
@@ -219,10 +225,12 @@ func prepareDeploySourceFiles(ctx context.Context, o deploySourceFilesOptions, e
 	workspace := ""
 	if o.path != "" {
 		if gitRoot, rootErr := gitRootFromCwd(root); rootErr == nil {
-			contextRoot, sourceRoot, member, err := resolveWorkspaceContext(gitRoot, root)
+			tree := deployContextTree(gitRoot, root, mode == deploySourceWorktree, mode == deploySourceHEAD)
+			contextRoot, sourceRoot, member, reason, err := resolveWorkspaceContextReason(gitRoot, root, tree)
 			if err != nil {
 				return nil, "", nil, err
 			}
+			report.ContextReason = reason
 			if member {
 				workspace, report.ContextRoot, report.SourceRoot = contextRoot, contextRoot, sourceRoot
 			}

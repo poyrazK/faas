@@ -38,6 +38,9 @@ const (
 	// GregaleFlagKillsHeader lists the flags killed in the request's
 	// environment, stamped by Gregale's gateway.
 	GregaleFlagKillsHeader = "X-Faas-Flag-Kills"
+	// GregaleFlagCohortsHeader lists the verified customer's analytics
+	// cohorts, "-" for none; rules read it as gregale.cohort.
+	GregaleFlagCohortsHeader = "X-Faas-Flag-Cohorts"
 
 	maxFlagEvidence          = 32
 	maxFlagEvidenceBytes     = 16 << 10
@@ -50,8 +53,10 @@ const (
 )
 
 var (
-	flagKeyPattern  = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,63}$`)
-	flagUUIDPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+	flagKeyPattern = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,63}$`)
+	// flagExperimentKey is an experiment key (ADR 20261119173702).
+	flagExperimentKey = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?$`)
+	flagUUIDPattern   = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
 	// ErrFlagRequestMissing means a flag check ran outside this client's middleware.
 	ErrFlagRequestMissing = errors.New("faas: flag checks require GregaleFlags middleware")
@@ -105,6 +110,8 @@ type runtimeFlagsBundle struct {
 	version       int64
 	flags         map[string]runtimeFeatureFlag
 	groups        map[string]map[string]struct{}
+	holdout       *runtimeHoldout
+	layers        map[string]string
 }
 
 type runtimeFeatureFlag struct {
@@ -128,6 +135,7 @@ type runtimeFlagRule struct {
 	conditions  []flagCondition
 	value       any
 	valueSet    bool
+	experiment  *runtimeRuleExperiment
 }
 
 type runtimeFlagVariant struct {
@@ -156,6 +164,7 @@ type flagSubjectContextKey struct{}
 // each request. Call Middleware on Gregale ingress handlers before checking flags.
 type GregaleFlags struct {
 	apiURL      *url.URL
+	eventsURL   *url.URL
 	identityURL *url.URL
 	httpClient  *http.Client
 	interval    time.Duration
@@ -168,6 +177,8 @@ type GregaleFlags struct {
 	stateMu   sync.RWMutex
 	bundle    *runtimeFlagsBundle
 	refreshed time.Time
+
+	events flagEventQueue
 
 	lifecycleMu sync.Mutex
 	started     bool
@@ -182,6 +193,7 @@ func NewGregaleFlags(options GregaleFlagsOptions) (*GregaleFlags, error) {
 	if err != nil || apiURL.Scheme != "https" || apiURL.Hostname() == "" || apiURL.User != nil || apiURL.Fragment != "" {
 		return nil, errors.New("faas: Flags API requires an HTTPS URL")
 	}
+	eventsURL := apiURL.ResolveReference(&url.URL{Path: "/v1/runtime/flags/events"})
 	apiURL = apiURL.ResolveReference(&url.URL{Path: "/v1/runtime/flags"})
 
 	identityEndpoint := options.IdentityEndpoint
@@ -234,7 +246,7 @@ func NewGregaleFlags(options GregaleFlagsOptions) (*GregaleFlags, error) {
 		now = time.Now
 	}
 	return &GregaleFlags{
-		apiURL: apiURL, identityURL: identityURL, httpClient: client,
+		apiURL: apiURL, eventsURL: eventsURL, identityURL: identityURL, httpClient: client,
 		interval: interval, maxStale: maxStale, timeout: timeout, now: now,
 		appID: strings.ToLower(os.Getenv("FAAS_APP_ID")),
 	}, nil
@@ -276,6 +288,10 @@ func (f *GregaleFlags) Close() {
 		}
 		return
 	}
+	f.lifecycleMu.Unlock()
+	// Queued conversion events are sent before the client stops.
+	_ = f.Flush(context.Background())
+	f.lifecycleMu.Lock()
 	f.closed = true
 	cancel, done := f.cancel, f.done
 	f.lifecycleMu.Unlock()
@@ -313,12 +329,16 @@ func (f *GregaleFlags) refreshLoop(ctx context.Context, done chan struct{}) {
 	defer close(done)
 	ticker := time.NewTicker(f.interval)
 	defer ticker.Stop()
+	events := time.NewTicker(flagEventFlushInterval)
+	defer events.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
 			_ = f.Refresh(ctx)
+		case <-events.C:
+			_ = f.Flush(ctx)
 		}
 	}
 }
@@ -354,25 +374,19 @@ func (f *GregaleFlags) isFresh(now time.Time) bool {
 func (f *GregaleFlags) load(parent context.Context) error {
 	ctx, cancel := context.WithTimeout(parent, f.timeout)
 	defer cancel()
-	identity, err := f.getJSON(ctx, f.identityURL.String(), maxFlagIdentityBytes, nil)
+	token, err := f.identityToken(ctx)
 	if err != nil {
-		return fmt.Errorf("faas: read workload identity: %w", err)
-	}
-	var credentials struct {
-		AccessToken string `json:"access_token"`
-	}
-	if err := json.Unmarshal(identity, &credentials); err != nil || credentials.AccessToken == "" || len(credentials.AccessToken) > maxFlagIdentityTokenSize || strings.ContainsAny(credentials.AccessToken, "\r\n \t") {
-		return errors.New("faas: invalid Flags workload identity")
+		return err
 	}
 	apiURL := *f.apiURL
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, apiURL.String(), nil)
 	if err != nil {
 		return fmt.Errorf("faas: create runtime Flags request: %w", err)
 	}
-	request.Header.Set("Authorization", "Bearer "+credentials.AccessToken)
+	request.Header.Set("Authorization", "Bearer "+token)
 	request.Header.Set("Accept", "application/json")
 	request.Header.Set("Cache-Control", "no-store")
-	request.Header.Set("X-Faas-Flags-Capabilities", "subject-targeting-v1, attribute-targeting-v1, kill-v1")
+	request.Header.Set("X-Faas-Flags-Capabilities", flagSDKCapabilities)
 	response, err := f.httpClient.Do(request)
 	if err != nil {
 		return fmt.Errorf("faas: fetch runtime Flags: %w", err)
@@ -439,6 +453,8 @@ type wireFlagsBundle struct {
 	Version       *int64                     `json:"version"`
 	Flags         []wireFlag                 `json:"flags"`
 	Groups        map[string]json.RawMessage `json:"groups"`
+	Holdout       json.RawMessage            `json:"holdout"`
+	Layers        json.RawMessage            `json:"layers"`
 }
 
 type wireFlag struct {
@@ -461,6 +477,7 @@ type wireFlagRule struct {
 	RolloutUnit json.RawMessage `json:"rollout_unit"`
 	Attributes  json.RawMessage `json:"attributes"`
 	Value       json.RawMessage `json:"value"`
+	Experiment  json.RawMessage `json:"experiment"`
 }
 
 type wireVariant struct {
@@ -500,8 +517,15 @@ func validateRuntimeBundle(raw []byte) (*runtimeFlagsBundle, error) {
 		}
 		bundle.groups[name] = set
 	}
+	var err error
+	if bundle.holdout, err = decodeFlagHoldout(wire.Holdout); err != nil {
+		return nil, err
+	}
+	if bundle.layers, err = decodeFlagLayers(wire.Layers); err != nil {
+		return nil, err
+	}
 	for _, wireFlag := range wire.Flags {
-		flag, err := validateWireFlag(wireFlag, bundle.groups)
+		flag, err := validateWireFlag(wireFlag, bundle.groups, bundle.layers)
 		if err != nil {
 			return nil, err
 		}
@@ -513,7 +537,7 @@ func validateRuntimeBundle(raw []byte) (*runtimeFlagsBundle, error) {
 	return bundle, nil
 }
 
-func validateWireFlag(wire wireFlag, groups map[string]map[string]struct{}) (runtimeFeatureFlag, error) {
+func validateWireFlag(wire wireFlag, groups map[string]map[string]struct{}, layers map[string]string) (runtimeFeatureFlag, error) {
 	flag := runtimeFeatureFlag{key: wire.Key, enabled: wire.Enabled != nil && *wire.Enabled, killed: wire.Killed != nil && *wire.Killed, seed: wire.Seed, rules: make([]runtimeFlagRule, 0, len(wire.Rules))}
 	if !validFlagKey(wire.Key) || wire.Enabled == nil || wire.Seed == "" || len(wire.Seed) > 128 || strings.ContainsRune(wire.Seed, 0) || wire.Rules == nil || len(wire.Rules) > 32 {
 		return runtimeFeatureFlag{}, errors.New("invalid Flags definition")
@@ -574,6 +598,9 @@ func validateWireFlag(wire wireFlag, groups map[string]map[string]struct{}) (run
 	for _, wireRule := range wire.Rules {
 		rule, err := validateWireFlagRule(wireRule, flag.typ, variantKeys, groups)
 		if err != nil {
+			return runtimeFeatureFlag{}, err
+		}
+		if rule.experiment, err = decodeRuleExperiment(wireRule.Experiment, flag.typ, rule, variantKeys, layers); err != nil {
 			return runtimeFeatureFlag{}, err
 		}
 		if _, exists := ruleIDs[rule.id]; exists {
@@ -875,6 +902,16 @@ func evaluateRuntimeVariantWithAttributes(bundle *runtimeFlagsBundle, key, custo
 				continue
 			}
 		}
+		if rule.experiment != nil {
+			inSlice, held := bundle.experimentGate(rule.experiment, customer, subject)
+			if !inSlice {
+				continue
+			}
+			if held {
+				decision.Value, decision.RuleID, decision.Reason = rule.experiment.control, rule.id, "holdout"
+				return decision
+			}
+		}
 		var rolloutBucket *int
 		if rule.rollout != nil {
 			bucket := flagBucket(flag.seed, flag.key, customer)
@@ -1030,6 +1067,9 @@ func (f *GregaleFlags) Variant(ctx context.Context, key, fallback string) (FlagD
 		}
 	} else if state.fresh && state.bundle != nil {
 		decision = evaluateRuntimeVariantWithAttributes(state.bundle, key, state.customer, subject, requestFlagAttributes(ctx, state), nil, fallback)
+		if decision.Reason == "rule_match" && subject != "" && state.bundle.subjectExperiment(key, decision.RuleID) {
+			f.recordExposure(decision, state.customer, subject, f.now())
+		}
 	} else {
 		decision = FlagDecision{Flag: key, Value: fallback, Type: "variant", ConfigVersion: bundleVersion(state.bundle), Reason: "configuration_stale", Source: "fallback"}
 	}

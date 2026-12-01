@@ -92,6 +92,10 @@ func (b *Builder) WithSigner(s Signer) *Builder {
 
 // BuildInput is one app-layer build.
 type BuildInput struct {
+	// Phase, when set, is called as each step of Build ends with the step's
+	// name (extract, stage, sbom, mkfs, publish, sign) so the caller can
+	// time them. It must not block.
+	Phase func(name string)
 	// Layers are the above-base OCI layers for main, or all OCI layers for
 	// an independent sidecar, bottom-to-top and gzip-compressed.
 	Layers []io.Reader
@@ -314,6 +318,7 @@ func (b *Builder) Build(ctx context.Context, in BuildInput) (BuildResult, error)
 			return BuildResult{}, err
 		}
 	}
+	in.phase("extract")
 	guestInitDigest, err := injectGuestInitWithDigest(staging, in.GuestInitPath)
 	if err != nil {
 		return BuildResult{}, err
@@ -360,9 +365,11 @@ func (b *Builder) Build(ctx context.Context, in BuildInput) (BuildResult, error)
 	if err != nil {
 		return BuildResult{}, err
 	}
-	if _, err := CheckCapForStaging(limits, stats); err != nil {
-		return BuildResult{}, err // *api.Problem naming cap + observed size
+	if sizeMB, err := CheckCapForStaging(limits, stats); err != nil {
+		// *api.Problem naming cap + observed size, with what fills the layer.
+		return BuildResult{}, withLayerBreakdown(err, limits, staging, sizeMB, stats.ContentBytes, false)
 	}
+	in.phase("stage")
 	// The public ephemeral_disk_max_mb contract is the logical capacity of
 	// drive1, including immutable app content and ext4 metadata. Build the
 	// filesystem at that stable plan capacity so a fresh guest has useful
@@ -370,25 +377,6 @@ func (b *Builder) Build(ctx context.Context, in BuildInput) (BuildResult, error)
 	// avoids resize2fs work on every cold or snapshot wake.
 	sizeMB := limits.EphemeralDiskMaxMB()
 
-	// Issue #299 / ADR-038 Phase 3: SBOM emission runs on the staging
-	// dir BEFORE the drive1 wrapper is added and the cleanup defer fires (the staging dir is the only
-	// artefact that contains the customer's source tree, and the user
-	// wants the SBOM to enumerate the actual files present in the
-	// produced layer). emitSBOM is best-effort: a syft error or
-	// non-JSON output leaves SBOMKey empty and the build still
-	// succeeds. The build_provenance row builderd writes immediately
-	// after carries an empty sbom_storage_key in that case (schema
-	// §4.2 lets the deployment succeed without a provenance row).
-	sbomKey, sbomErr := b.emitSBOM(ctx, in, staging)
-	if sbomErr != nil {
-		// Mirror the storage-write Warn pattern below: best-effort,
-		// never fails the build. We do not surface the error to
-		// callers because the apid endpoint apid/handlers_ext.go's
-		// getBuildSbom will return 503 build_sbom_unavailable
-		// instead — the operator sees the missing SBOM and re-runs
-		// imaged to populate the column for future builds.
-		_ = sbomErr
-	}
 	// drive1 is mounted at /overlay by guest-init and its /upper directory
 	// is used as overlayfs' writable layer. The ext4 artifact therefore must
 	// carry the assembled app tree under /upper; Linux cannot see drive1's
@@ -398,10 +386,38 @@ func (b *Builder) Build(ctx context.Context, in BuildInput) (BuildResult, error)
 		return BuildResult{}, err
 	}
 
+	// Issue #299 / ADR-038 Phase 3: the SBOM enumerates the files of the
+	// produced layer, which stageAppUpper has moved, unchanged, below
+	// staging/upper. syft scans that tree while mkfs and publish read the
+	// same files (both only read them), and the staging cleanup waits for
+	// it; on prod the SBOM was 1–3 s of every deploy ahead of publish
+	// (2026-11-29). emitSBOM is best-effort: a syft error or non-JSON
+	// output leaves SBOMKey empty and the build still succeeds. The
+	// build_provenance row builderd writes immediately after carries an
+	// empty sbom_storage_key in that case (schema §4.2 lets the
+	// deployment succeed without a provenance row), and apid's
+	// getBuildSbom answers 503 build_sbom_unavailable.
+	sbomCtx, cancelSBOM := context.WithCancel(ctx)
+	sbomDone := make(chan struct{})
+	var sbomKey string
+	go func() {
+		defer close(sbomDone)
+		sbomKey, _ = b.emitSBOM(sbomCtx, in, filepath.Join(staging, "upper"))
+	}()
+	// Registered after the staging cleanup, so it runs first: syft never
+	// reads a tree that is being removed.
+	defer func() {
+		cancelSBOM()
+		<-sbomDone
+	}()
+
 	sizeMB, identity, err := b.publishExt4(ctx, in, staging, sizeMB, limits)
 	if err != nil {
 		return BuildResult{}, err
 	}
+	<-sbomDone
+	// sbom_ms is now only the wait left after publish and sign.
+	in.phase("sbom")
 
 	res := BuildResult{
 		SizeMB:          sizeMB,
@@ -548,6 +564,7 @@ func (b *Builder) publishExt4(ctx context.Context, in BuildInput, staging string
 	if err != nil {
 		return 0, ArtifactIdentity{}, err
 	}
+	in.phase("mkfs")
 	// nolint:forbidigo // tmpPath is from os.MkdirTemp at the top of
 	// this function — a daemon-internal scratch file the builder just
 	// wrote via MkfsCommand. Not a customer path.
@@ -561,6 +578,7 @@ func (b *Builder) publishExt4(ctx context.Context, in BuildInput, staging string
 	if err != nil {
 		return 0, ArtifactIdentity{}, fmt.Errorf("rootfs: publish %q: %w", in.StorageKey, err)
 	}
+	in.phase("publish")
 	// ADR-038: sign the published ext4 so schedd's cold-boot verify
 	// (pkg/cosign.LocalVerifier) can detect tampering. Signing
 	// failure is build-fatal — an unsigned layer cannot be cold-
@@ -572,7 +590,15 @@ func (b *Builder) publishExt4(ctx context.Context, in BuildInput, staging string
 	if err := b.signPublished(ctx, in.StorageKey, identity); err != nil {
 		return 0, ArtifactIdentity{}, fmt.Errorf("rootfs: sign %q: %w", in.StorageKey, err)
 	}
+	in.phase("sign")
 	return sizeMB, identity, nil
+}
+
+// phase reports the end of a Build step to the caller's Phase hook.
+func (in BuildInput) phase(name string) {
+	if in.Phase != nil {
+		in.Phase(name)
+	}
 }
 
 // digestSigner is a Signer that can sign a layer whose SHA-256 the caller

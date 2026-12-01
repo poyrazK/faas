@@ -5,6 +5,146 @@ sessions, token refresh, sign-out, MFA and OAuth providers. It is separate from
 your Gregale account login (`gregale login`). The design is
 [ADR-1190](adr/1190-application-auth.md); this page covers what ships today.
 
+## Quickstart
+
+In your project's folder:
+
+```sh
+gregale auth init
+```
+
+`init` works out the framework from the project. It names the Auth app after
+the folder (`shop` becomes `shop-auth`), or takes a name: `gregale auth init
+shop-auth`. Then it:
+
+1. Reuses an Auth app of that name if one is running. Otherwise it reuses the
+   database `--database` names or `NAME-db`, or creates `NAME-db` (a
+   development database that scales to zero). It shows what your plan
+   includes and asks first. Pass `--yes` in scripts and agents.
+2. Creates and deploys the Auth app as `gregale auth create` does. Sign-ins
+   return to the framework's local dev URL unless you pass `--site-url`.
+3. Adds files to the project. It never overwrites one: a file already at the
+   same path, under any script extension (`page.js` for `page.tsx`), or
+   either Next.js edge file (`middleware` or `proxy`) is listed as `exists`.
+   When your project already has middleware, `init` says what to add to it
+   to protect `/dashboard`.
+
+| Framework | Detected by | What it adds |
+| --- | --- | --- |
+| Next.js (App Router) | `next` in package.json | A `/sign-in` page that uses the hosted pages. `lib/gregale-auth*`: the browser client, which copies the access token to a cookie, and `currentUser()` for server components. Middleware (`proxy` on Next.js 16) that sends visitors without a session from `/dashboard` to `/sign-in`, and an example `/dashboard` page. `NEXT_PUBLIC_GREGALE_AUTH_URL` in `.env.local`. |
+| React (Vite) | `vite` and `react` in package.json | `src/auth`, `src/RequireAuth` (sends signed-out people to the hosted sign-in page) and `src/UserBadge`. `VITE_GREGALE_AUTH_URL` in `.env.local`. Wrap the app in `<AuthProvider client={auth}>`. |
+| Plain HTML | `index.html` | `gregale-auth.js`, which loads the SDK from esm.sh. Mark elements with `data-gregale-sign-in`, `data-gregale-sign-out`, `data-gregale-user`, `data-gregale-signed-in` and `data-gregale-signed-out`. |
+| Node backend | package.json without either | `gregale-auth` with `verifyRequest(request)` and Express middleware `requireUser`. `GREGALE_AUTH_URL` in `.env`. |
+| Python backend | pyproject.toml, requirements.txt or setup.py | `gregale_auth.py` with `verify_header()` (and `current_user` for FastAPI). `GREGALE_AUTH_URL` in `.env`. |
+
+It also adds `@gregale/auth` to package.json, or `gregale-sdk[auth]` to
+requirements.txt; install them as `init` says. `--framework` overrides the
+detection. React without Vite (Create React App) is not wired. `--typescript`,
+`--src`, `--next-major N`, `--fastapi` and `--esm` override what `init` reads
+from the project. An existing Auth app keeps its database, so `--database` and
+`--region` are refused with one. `--dry-run` shows what would be created and written and changes
+nothing. `--no-write` sets Auth up and prints the files (with `--json`, their
+contents) instead of writing them.
+
+Agents use the MCP tool `gregale_auth_setup`. It runs the same steps and
+returns the files for the agent to write. Called with `confirm=false`, it
+returns the plan and its cost to show the user first. The CLI may not see the
+project, so the agent passes `typescript`, `src`, `next_major`, `fastapi` and
+`esm`, and skips any returned file the project already has.
+
+If the Auth app's keys cannot be fetched (it is waking), the generated Next.js
+middleware answers 503 instead of sending a signed-in visitor to `/sign-in`. `gregale_auth_status`
+and `gregale_get_auth_config` read an Auth app's status and running settings.
+
+## Local development
+
+`gregale auth dev` runs an Auth app on your machine, with no account,
+database or Docker:
+
+```sh
+gregale auth init --local   # wire the project to http://localhost:9999
+gregale auth dev            # in another terminal
+```
+
+It serves the same hosted pages (`/ui/sign-in`, `/ui/sign-up`, `/ui/account`,
+`/ui/invitation`, ...) and the API that they and `@gregale/auth` use:
+password, email-code and phone-code sign-in, magic and reset links, refresh
+and sign-out, the authenticator-app second step, sessions, organizations,
+members, invitations, the active organization and `authorize`. Tokens look
+like a deployed app's (ES256, the `org_*` claims, ten minutes), and the
+backend verifiers accept them, because they allow `http://localhost`.
+
+Nothing is sent: every email and text, with its code or link, is printed in
+the terminal. Users, sessions, organizations and the signing key are kept in
+`.gregale/auth-dev/state.json`, which has its own `.gitignore`; `--reset`
+starts over. Sign-ins return to the framework's dev URL unless you pass
+`--site-url`, and `--redirect-url` allows more. `--authz FILE` loads the
+roles and policies you give `gregale auth create --authz`, and `--org-claims
+off` leaves the active organization out of tokens.
+
+Anything else (sign-in providers, passkeys, SSO, SCIM, the OAuth server,
+CAPTCHA, hooks, rate limits, the rest of the admin API) answers `501
+not_in_emulator`, so you know to try it on a deployed Auth app.
+
+### Test users
+
+Email addresses ending in `.test` (`ann@shop.test`) and the phone numbers
++1 555 555 0100 to 0199 are test users: they can never belong to a real
+person. Nothing is ever sent to them. Their sign-in code is the test code
+(`424242`, or `--test-code`), so end-to-end tests type it into the real pages.
+In `gregale auth dev` it also completes the authenticator-app step. To skip
+the pages, sign a test user in directly; the user is created if needed:
+
+```sh
+TOKEN=$(gregale auth test-session --local ci@shop.test --access-token)
+curl -H "Authorization: Bearer $TOKEN" http://localhost:3000/api/me
+```
+
+Without `--access-token` it prints the whole session JSON (`access_token`,
+`refresh_token`, `user`, ...). From a Node test, `createTestSession` in
+`@gregale/auth/server` does the same:
+
+```ts
+import { createTestSession } from '@gregale/auth/server'
+const { access_token } = await createTestSession({ url: 'http://localhost:9999', email: 'ci@shop.test' })
+```
+
+#### Test users on a deployed Auth app
+
+A deployed Auth app has test users too, but only outside production. Turn
+them on in a staging or preview scope with the code tests will type:
+
+```sh
+gregale auth config shop-auth --env staging --test-users on --test-code 424242
+```
+
+The CLI refuses this in the `default` and `production` scopes, and the Auth
+app checks again at start, unless the app never serves real users and you mark
+it with `--test-app on`. The code is never shown in `/settings/v1`; `gregale
+auth config` shows `test users: on` (and `(test app)`). Test emails need no
+email provider. A test number cannot be enrolled as a phone second step or
+given to an existing user (`test_number_refused`), and the test code does not
+confirm an email change.
+
+There, a test session needs an admin key with `users:write` (`gregale auth
+admin-key create shop-auth --scopes users:write`):
+
+```sh
+gregale auth test-session --url https://shop-auth-staging.gregale.app ci@shop.test --access-token --admin-key-stdin < admin-key.txt
+```
+
+and `createTestSession({ url, email, adminKey })` takes it as `adminKey`.
+Every test sign-in and test session is a security event of kind
+`test_user_signed_in` (`gregale auth activity shop-auth --security --kind
+test_user_signed_in`). Test numbers need phone sign-in on. Signing one in
+with the test code on the hosted pages counts against its 30 texts an hour,
+though none is sent; a test session for a number does not, and sets the
+user's password to a new random one each time, so don't give test phone
+users passwords your tests rely on. Fixed SMS codes you set by hand
+(`GOTRUE_SMS_TEST_OTP`, say for an app-store reviewer) keep working; test
+users add the test numbers after them, and a test number answers only with
+the test code.
+
 ## Create it
 
 Start with a ready managed database whose backend advertises the `auth`
@@ -40,7 +180,7 @@ Verify the tokens wherever they are used:
 
 - **Data API:** `gregale data-api create NAME --database DB --auth shop-auth`,
   then write row-level security policies (see below).
-- **Edge JWT rules:** `gregale edge-rules create --app APP --kind jwt
+- **Edge JWT rules:** `gregale edge rule create --app APP --kind jwt
   --match-host HOST --jwt-auth shop-auth` requires a valid token on a route.
 - **Your own backend:** the Go, Python and Node SDKs (see below).
 
@@ -182,6 +322,13 @@ treat it like the user's own) and:
   passkeys or linked sign-ins, approve third-party apps, end their other
   sessions or delete the account (`403 impersonation_restricted`); signing
   itself out works;
+- cannot leave access behind in the user's organizations: no
+  service-account secrets or invitations, role changes, or changes to the
+  organization's second-factor rule, identity providers or domains (use the
+  admin key for those, so they are recorded as yours). It may remove
+  members and revoke invitations, including as team actions; those, like
+  every organization change it makes, carry `impersonated_by` with your
+  admin key's ID in the organization's audit log and team action history;
 - appears to the user on their account page as opened by support.
 
 Only users with a confirmed email address can be opened: GoTrue has no
@@ -217,7 +364,7 @@ providers and email delivery, and rotates signing keys.
 
 ```sh
 gregale auth config shop-auth --password-min-length 12 --password-require lower,upper,digit
-gregale auth config shop-auth --signup off --mfa on --leaked-password-check on
+gregale auth config shop-auth --signup off --mfa on
 gregale auth config shop-auth --email-provider resend --email-from 'Shop <auth@shop.example.com>' --email-api-key-stdin
 ```
 
@@ -226,9 +373,9 @@ gregale auth config shop-auth --email-provider resend --email-from 'Shop <auth@s
 | `--site-url`, `--redirect-urls` | Where users return after sign-in; `--redirect-urls none` clears the list. |
 | `--signup on\|off` | Whether anyone may sign up, or only invited and administrator-created users. |
 | `--autoconfirm on\|off` | Skip email confirmation. Development only. |
-| `--password-min-length N` | Minimum password length, 6 to 72. |
+| `--password-min-length N` | Minimum password length, 8 (the default) to 72. |
 | `--password-require CLASSES` | `lower`, `upper`, `digit` and `symbol`, comma-separated, or `none`. |
-| `--leaked-password-check on\|off` | Refuse passwords found in known breaches (Have I Been Pwned). |
+| `--leaked-password-check on\|off` | Refuse passwords found in known breaches (Have I Been Pwned). On by default; only the first five characters of the password's SHA-1 hash leave the app, and a password is accepted if the service cannot be reached. |
 | `--mfa on\|off` | Let users enrol an authenticator app (TOTP). `off` stops new enrolments; enrolled users keep verifying. |
 | `--mfa-phone on\|off`, `--recovery-codes on\|off` | SMS codes as a second factor, and one-time recovery codes (see Two-step verification). |
 | `--email-provider`, `--email-from`, `--email-api-key-stdin` | HTTPS email delivery (see Email); `--email-provider none` removes it. |
@@ -238,6 +385,7 @@ gregale auth config shop-auth --email-provider resend --email-from 'Shop <auth@s
 | `--brand-name`, `--brand-color`, `--brand-logo-url` | The hosted pages' name, accent colour and logo (see Hosted pages); `none` removes one. |
 | `--captcha turnstile\|hcaptcha\|off`, `--captcha-site-key`, `--captcha-secret-stdin` | A CAPTCHA on sign-up, sign-in and password reset (see CAPTCHA). |
 | `--activity-retention DAYS\|forever` | How long sign-in activity is kept (see Manage users). |
+| `--security-log-days N\|default` | How long security events are kept, 30 days by default (see Security events). |
 | `--sms PROVIDER\|off`, `--sms-account`, `--sms-sender`, `--sms-secret-stdin` | Phone sign-in by text message (see Phone sign-in). |
 | `--sms-countries CODES\|all` | The countries phone sign-in may text (see Phone sign-in). |
 | `--sso on\|off` | Organization single sign-on with SAML (see Organization single sign-on). |
@@ -254,7 +402,7 @@ signing key IDs.
 
 ```sh
 gregale auth providers enable shop-auth google --client-id ID --client-secret-stdin
-gregale auth providers shop-auth
+gregale auth providers list shop-auth
 gregale auth providers disable shop-auth google
 ```
 
@@ -475,12 +623,201 @@ next renewal, and an access token already issued keeps working until it
 expires, at most ten minutes later. The user then signs in again. The account
 page's list of sessions leaves out the ones past their limits.
 
+### Wrong passwords and codes
+
+The Auth app counts wrong passwords and wrong second-step codes in its
+database, so every instance shares the count and it survives the app
+parking and waking:
+
+| Budget | Limit in 15 minutes |
+| --- | --- |
+| Wrong passwords for one account from one client address | 10 |
+| Wrong passwords for one account from any address | 50 |
+| Wrong authenticator, SMS or recovery codes for one user | 10 |
+
+A spent budget answers `429` with `error_code` `too_many_attempts`, the
+limit, the count, this page's address and a `Retry-After` header until its
+window ends, before GoTrue checks the
+password; a correct password from the same address is held too. Held
+attempts are not counted, so hammering a held address does not spend the
+account's budget.
+
+Someone who spends an account's budget from many addresses cannot lock its
+owner out on a network they use: past that budget, a password sign-in
+still goes ahead from a network (an IPv4 address or IPv6 /64) the account
+signed in from in the last 30 days, or, when the app uses
+[CAPTCHA](#captcha), from anywhere with a solved CAPTCHA, which GoTrue
+checks on every password sign-in, up to four times the budget (200 in 15
+minutes). Without CAPTCHA, the owner on a network
+they have not used (travelling, a new provider) waits for the window to
+end like everyone else, so turn CAPTCHA on if that matters; magic links,
+codes, providers and passkeys keep working meanwhile. A network counts as
+trusted only once a client used a session there (a sign-in only an email
+link's redirect showed is not enough, since link scanners follow those,
+and refreshing a session trusts only a network the account is already
+trusted on or where that device just got a session by redirect, so a
+stolen refresh token does not make its network trusted),
+and never when more than 20 accounts signed in from it in those 30 days,
+such as your own server signing users in. Sign-ins your server completes
+for a user (a code exchange or sign-in from Node, Python, Go, curl and
+similar HTTP libraries, or with no user agent; Android's okhttp counts as a
+device) are not recorded at all: they
+neither trust a network nor alert. Signing in clears the address's count
+but leaves the account's failures, so it does not hand the guesser a fresh
+budget; a correct password is never counted as a failure. Failed
+service-account secrets are counted the same way, per client address.
+Counts are kept as digests, never as addresses or numbers, and are deleted
+a day after their window.
+
+### Messages sent
+
+Sign-in codes, magic links, password resets, confirmation emails and texts,
+email and phone changes, re-authentication codes and SMS second-factor
+challenges cost you money and may reach a stranger. The Auth app counts
+each request that may send one, in its database:
+
+| Budget | Default an hour | Change it with |
+| --- | --- | --- |
+| Messages to one email address, phone number or (for re-authentication and SMS challenges) user | 5 | `--messages-per-recipient` (1-50, or `default`) |
+| Messages one network asks for | off | `--messages-per-network` (1-1000, or `off`) |
+
+```sh
+gregale auth config shop-auth --messages-per-recipient 3 --messages-per-network 100
+```
+
+A spent budget answers `429` with `code` and `error_code`
+`too_many_messages` (supabase-js reads the latter), `scope`
+(`recipient` or `network`), the limit, the count, `Retry-After` and this
+page's address, before GoTrue sends anything. A request GoTrue refuses is
+not counted, nor is one GoTrue never answered. An email or phone change
+also counts against the signed-in user, since GoTrue writes to the current
+address too; a forged token's count is given back when GoTrue refuses it,
+and a profile save that leaves the email and phone unchanged is not counted.
+An email address's budget is its inbox's: `ann+1@example.com` shares
+`ann@example.com`'s, and Gmail addresses ignore dots. So that a stranger asking
+for someone's links cannot keep them from signing in, a request from a
+network that account trusts (see above) passes a spent recipient budget,
+up to four times the budget. The network budget is off by default
+because an app that sends sign-in emails from its own server asks from one
+network for all its users; turn it on only if your users call the Auth app
+from their own browsers or apps.
+
+### New-device alerts
+
+When the app has an [email provider](#email), a sign-in from both a network
+and a device the account has not used in 90 days emails the person, naming
+the browser and system, the network and the time, so they can reset their
+password if it was not them. A first sign-in, or the first after 90 days
+away, sends nothing, and so does a sign-in only an email link's redirect
+showed (link scanners follow those); a refreshed session from a new network
+and device alerts, since a stolen refresh token looks like that. At most
+one alert goes out per device in 90 days; if sending fails, the sign-in is
+still recorded and the next sign-in from that device tries again. Sessions support staff open as a
+user are never recorded. The device is what
+the client says it is, so someone who copies the person's browser and
+system from a new network gets no alert; the alert is a signal, not a
+guarantee. Without an email provider, `gregale auth config` shows alerts as
+on but none are sent. Change the wording
+with the `new_device` email; turn alerts off with:
+
+```sh
+gregale auth config shop-auth --new-device-alerts off
+```
+
+The Auth app remembers networks and devices as digests per user (a device
+is its browser's user agent without version numbers), never as addresses,
+and forgets them after 90 days.
+
+### Security events
+
+GoTrue's activity log shows sign-ins, but not what the protections above
+did. The Auth app records that itself, so you can tell someone guessing
+passwords from a user who forgot theirs:
+
+| Event | When |
+| --- | --- |
+| `password_failed` | A wrong password |
+| `code_failed` | A wrong second-step code (authenticator, SMS or recovery code) |
+| `held` | An attempt refused because a budget is spent (`429 too_many_attempts`) |
+| `captcha_pass` | A sign-in past a spent account budget because the app checks a CAPTCHA |
+| `trusted_pass` | A sign-in, or a message, past a spent budget from a network the account trusts |
+| `message_limited` | A message refused because a budget is spent (`429 too_many_messages`) |
+| `new_device_alert` | A sign-in from a network and a device the account had not used in 90 days (`emailed` says whether the new-device email went out) |
+| `released` | An administrator released the user's holds (`budgets` cleared, `admin_key`) |
+| `test_user_signed_in` | A test address signed in with the test code, or an admin key minted a test session (`method`: `email_code`, `phone_code` or `test_session`, with `admin_key`) |
+
+Alike events share one entry with a count: wrong passwords for one account
+from one network in one minute, or every attempt one spent budget refused
+for one account from one network until it reopened. `captcha_pass` is
+recorded only when GoTrue accepted the CAPTCHA and went on to check the
+password. An entry names the network (an IPv4 /24 or IPv6 /48),
+never the address, and keeps a digest of the first address it saw (the
+same address always gives the same digest); it does not count how many
+addresses in the network took part. A wrong password for an address no account has
+is recorded without a user.
+
+On the dashboard's **Security** tab, search for a kind such as `held` or a
+network such as `203.0.113.0/24` (an address, an IPv4 /24 or an IPv6 /48). A user's panel shows their recent events
+and, while a budget still holds them, what holds them and until when. From
+a terminal:
+
+```sh
+printf '%s' "$ADMIN_KEY" | gregale auth activity shop-auth --security --kind held --admin-key-stdin
+```
+
+`--user ID` and `--network NET` narrow it, and `--json` prints the entries.
+The admin API serves them at `GET /admin/v1/security-events` (scope
+`users:read`; `user`, `kind`, `network`, `page`, `per_page`), and
+`GET /admin/v1/users/ID` lists `holds`.
+
+To let a held user sign in again at once, release their holds: the user
+panel's **Release holds**, or
+
+```sh
+gregale auth users release shop-auth ada@example.com
+```
+
+(`POST /admin/v1/users/ID/release-holds`, scope `users:write`). It clears
+every budget that may hold them: wrong passwords for their email address
+and phone number, from every network their security events name, wrong
+second-step codes, and messages to them, but never a limit a whole network
+shares. The release is recorded as a `released` event with the admin key's
+ID. If someone is still guessing,
+the next wrong passwords hold the account again.
+
+Entries are kept 30 days after their last event, and go with their user.
+Keep them longer or shorter:
+
+```sh
+gregale auth config shop-auth --security-log-days 90   # 1-365, or default
+```
+
+Recording never slows or fails a sign-in: if the database cannot take an
+entry, the Auth app logs `security_event_failed` and carries on. Entries
+are written one at a time from a queue in which alike events merge into
+one count; if more than 1,000 different entries are waiting, new ones are
+dropped and the app logs `security_events_dropped` with how many, at most
+once a minute. Address
+digests are keyed from the app's JWT secret, so rotating that secret
+starts new digests.
+
+### Rate limits
+
+GoTrue's own limits per client address apply too. Tune them with
+`GOTRUE_RATE_LIMIT_*` app secrets (for example `GOTRUE_RATE_LIMIT_EMAIL_SENT`,
+`GOTRUE_RATE_LIMIT_TOKEN_REFRESH`, `GOTRUE_RATE_LIMIT_VERIFY`,
+`GOTRUE_RATE_LIMIT_OTP`), each a number of events per hour (`30`) or events
+over a duration (`10/5m`). `GOTRUE_RATE_LIMIT_SMS_SENT` stays at GoTrue's 30
+texts an hour, against SMS pumping, and `GOTRUE_RATE_LIMIT_HEADER` is set by
+Gregale. These limits are kept in each instance's memory, so they start again
+when the app wakes; the budgets above do not.
+
 ### Other GoTrue settings
 
 Other `GOTRUE_EXTERNAL_*`, `GOTRUE_MFA_*`, `GOTRUE_PASSWORD_*`,
-`GOTRUE_PASSKEY_*` and `GOTRUE_SECURITY_CAPTCHA_*` settings can still be set as
-app secrets. Any other `GOTRUE_*` secret stops startup, because Gregale owns
-that setting.
+`GOTRUE_PASSKEY_*`, `GOTRUE_SECURITY_CAPTCHA_*` and `GOTRUE_RATE_LIMIT_*`
+settings can still be set as app secrets. Any other `GOTRUE_*` secret stops
+startup, because Gregale owns that setting.
 
 ## Rotate signing keys
 
@@ -941,6 +1278,7 @@ email, so templates cannot add markup. Separate paragraphs with a blank line.
 | `code` | a one-time code is needed, such as before a sensitive change | `{{app}}` `{{email}}` `{{code}}` |
 | `security_notice` | a password, address, phone, sign-in method or second factor changes | `{{app}}` `{{email}}` `{{event}}` |
 | `organization_invitation` | a member invites someone to an organization | `{{app}}` `{{email}}` `{{org}}` `{{link}}` |
+| `new_device` | the account signs in from a new network and device ([alerts](#new-device-alerts)) | `{{app}}` `{{email}}` `{{device}}` `{{network}}` `{{time}}` |
 
 When an email carries a link or code and your body does not place
 `{{link}}` or `{{code}}`, it is added at the end. Subjects take at most 150
@@ -1129,7 +1467,12 @@ gregale add bucket uploads --app shop-auth --permission read_write
 
 `POST /authz/v1/storage/sign` with `{"bucket": "uploads", "key": "org/<org id>/reports/q3.pdf", "operation": "read"}`
 returns a URL valid for 60 seconds (`GET`, or `PUT` for `write`). Keys must start
-with `org/<org id>/`; the bucket name is the policy resource.
+with `org/<org id>/`; the bucket name is the policy resource. A `write` names
+the object's `size` in bytes, and may name its `content_type`; the URL is
+signed for exactly those, the response lists them under `headers`, and the
+upload must send them. Uploads are at most 100 MiB unless the app sets
+`AUTH_STORAGE_MAX_UPLOAD_BYTES` (up to 5 GiB); a larger `size` answers
+`413 object_too_large`.
 
 **Realtime.** Create the endpoint through the Auth app; clients connect with
 their Auth access token:
@@ -1201,6 +1544,8 @@ The Auth app then publishes these events from its source (`app.<auth app id>`):
 | `auth.user.banned` | A ban starts | `until` |
 | `auth.user.unbanned` | A ban is lifted | |
 | `auth.user.deleted` | A user is deleted | |
+| `auth.user.locked` | Wrong passwords for the account, or wrong second-step codes, from anywhere spend its budget, so sign-ins are held (once per hold; one address's holds raise none) | `budget` (`password_account` or `second_step`), `until` |
+| `auth.user.new_device` | A sign-in from a network and a device the account had not used in 90 days (whether or not the new-device email is on; once per device kind in 90 days, and once more if you turn the email on) | `device`, such as `Firefox on macOS` |
 
 Events carry the user ID and these facts only, never an address, a phone number or metadata,
 because Gregale stores published events. Look the user up in your own
@@ -1222,7 +1567,27 @@ dashboard page and paste it:
 gregale auth admin-key create shop-auth
 ```
 
-The key is shown once; the Auth app stores only its SHA-256. The dashboard page
+The key is shown once; the Auth app stores only its SHA-256. A key expires after
+365 days unless you pass `--expires-in DAYS` (1 to 3650) or `--no-expiry`, and
+can do everything unless you narrow it with `--scopes`:
+
+| Scope | Allows |
+| --- | --- |
+| `users:read` | Listing and reading users, organizations, sign-up requests and activity |
+| `users:write` | Changing them too: import, claims, sign-out, bans, deletion, sign-up approval, organization changes |
+| `impersonate` | Opening a session as a user, and listing or ending those sessions |
+| `sso` | Identity providers and SCIM tokens |
+| `oauth-clients` | OAuth server clients |
+| `service-accounts` | Organizations' service accounts |
+| `emails` | Email templates |
+
+```sh
+gregale auth admin-key create shop-auth --scopes users:read --expires-in 30
+```
+
+A key used past its expiry answers `401 admin_key_expired`; one used outside its
+scopes answers `403 admin_key_scope`. Keys made before scopes existed keep every
+scope and never expire; replace them with `create` and `revoke`. The dashboard page
 sends the key only to your Auth app and keeps it in the browser tab until you
 close it or choose **Forget key**. User records go from your Auth app to your
 browser and never through Gregale. From the page you can search users, see their
@@ -1243,6 +1608,7 @@ terminal:
 gregale auth users list shop-auth --search example.com
 gregale auth users get shop-auth ada@example.com
 gregale auth users sign-out shop-auth ada@example.com
+gregale auth users release shop-auth ada@example.com   # lift sign-in holds
 gregale auth users ban shop-auth ada@example.com --for 7d
 gregale auth users unban shop-auth ada@example.com
 gregale auth users claims shop-auth ada@example.com --set plan=pro
@@ -1276,7 +1642,7 @@ gregale auth config shop-auth --activity-retention 90
 The Auth app deletes older entries in batches after requests, at most every six
 hours, so pruning never wakes it or your database.
 
-`gregale auth admin-key list shop-auth` shows key IDs and
+`gregale auth admin-key list shop-auth` shows key IDs with their scopes and expiry, and
 `gregale auth admin-key revoke shop-auth ID` removes one. Both restart the Auth
 app so running instances load the change.
 
@@ -1304,6 +1670,28 @@ reported as `email_exists`.
 - The Auth app counts as an ordinary deployed app for plan quotas and RAM
   billing.
 - An Auth app holds at most 4 signing keys.
+- An Auth app holds at most 1,000 OAuth clients (`403 oauth_client_limit`).
+  With self-registration on, one client address (an IPv4 address or IPv6
+  /64) may register 10 clients an hour (`429 too_many_registrations`), and
+  registration pauses while 500 self-registered clients nobody has used
+  exist (`429 too_many_unused_clients`), so clients your users use and those
+  you register with an admin key always keep 500 places. A self-registered
+  client with no consent, session or approved authorization, and no
+  authorization in the last 24 hours, is deleted 24 hours after it
+  registered; it registers again. Refusals carry the limit, the count and
+  this page's address. If a flood keeps registration paused, register
+  clients yourself with `gregale auth oauth-clients` or turn
+  self-registration off.
+- Failed sign-in and second-step budgets count an IPv6 client by its /64.
+- An account trusts the networks it signed in from in the last 30 days
+  (see [Wrong passwords and codes](#wrong-passwords-and-codes)).
+- One recipient gets at most 5 sign-in messages an hour unless you change
+  it (at most 50); a network limit (at most 1,000) is off unless you set
+  one (`429 too_many_messages`).
+- A network more than 20 accounts signed in from in 30 days is trusted for
+  none of them.
+- `/settings/v1/admin-keys/<ID>` answers 60 lookups an hour per client
+  address.
 - The dashboard page reaches the Auth app at its canonical address. If you
   serve the dashboard from another origin than the Gregale API URL that
   `gregale auth create` used, the Auth app refuses the page's requests.

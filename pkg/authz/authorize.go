@@ -50,6 +50,7 @@ var allowRoleMatrix = map[OrgAction]map[state.OrgRole]bool{
 		state.OrgRoleOwner: true, state.OrgRoleAdmin: true, state.OrgRoleDeveloper: true,
 	},
 	OrgActionManageAppSecurity:         {state.OrgRoleOwner: true, state.OrgRoleAdmin: true},
+	OrgActionReadAppSecretValues:       {state.OrgRoleOwner: true, state.OrgRoleAdmin: true},
 	OrgActionDeleteApp:                 {state.OrgRoleOwner: true, state.OrgRoleAdmin: true},
 	OrgActionApproveAppRelease:         {state.OrgRoleOwner: true, state.OrgRoleAdmin: true, state.OrgRoleDeveloper: true},
 	OrgActionReadProject:               {state.OrgRoleOwner: true, state.OrgRoleAdmin: true, state.OrgRoleDeveloper: true, state.OrgRoleViewer: true},
@@ -61,6 +62,7 @@ var allowRoleMatrix = map[OrgAction]map[state.OrgRole]bool{
 	OrgActionDeleteProject:             {state.OrgRoleOwner: true, state.OrgRoleAdmin: true},
 	OrgActionManagePreviews:            {state.OrgRoleOwner: true, state.OrgRoleAdmin: true},
 	OrgActionManageSecurity:            {state.OrgRoleOwner: true},
+	OrgActionManageSupportAccess:       {state.OrgRoleOwner: true, state.OrgRoleAdmin: true},
 	OrgActionSetApplicationStandardLocalIntent: {
 		state.OrgRoleOwner:     true,
 		state.OrgRoleAdmin:     true,

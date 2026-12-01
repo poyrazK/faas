@@ -21,6 +21,18 @@ export type UploadDeployOptions = {
    */
   source_root?: string;
   /**
+   * What the uploaded bytes are. Omitted means a source tarball. oci_image_archive is a single-image linux/amd64 OCI image layout tar that deploys without a build; it is capped at the plan's app layer size and refused for function apps and apps that require signed images.
+   */
+  source_format?: 'oci_image_archive';
+  /**
+   * Informational name of the uploaded image, such as its local tag. Only valid with source_format oci_image_archive.
+   */
+  image_name?: string;
+  /**
+   * The upload leaves out layers the app's image base holds (GET /v1/apps/{slug}/image-base); commit rebuilds the full archive from them, or answers 409 image_base_changed when the base no longer has one. Only valid with source_format oci_image_archive.
+   */
+  reuse_image_base?: boolean;
+  /**
    * Named environment scope applied when the upload is committed; omitted uses default.
    */
   scope?: string;

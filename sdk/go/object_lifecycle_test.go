@@ -29,6 +29,13 @@ func TestPublicLifecycleClient(t *testing.T) {
 		if r.Method == http.MethodPost {
 			w.WriteHeader(http.StatusAccepted)
 		}
+		if r.Method == http.MethodGet && r.URL.EscapedPath() == "/v1/apps/demo%2Fx/buckets/bucket%2Fx/lifecycle/scans" {
+			if r.URL.Query().Get("limit") != "1" || r.URL.Query().Get("cursor") != "older" {
+				t.Errorf("unexpected history query: %s", r.URL.RawQuery)
+			}
+			_, _ = fmt.Fprint(w, `{"items":[{"scan":{"id":"scan","state":"completed"},"pending_multipart_aborts":1,"verified_multipart_aborts":2,"released_part_bytes":"9007199254740993","object_outcomes":{"permanent_deletions":3,"unclassified_version_removals":2,"exact_version_absences_verified":1,"deferred_by_object_lock":2}},{"scan":{"id":"older"},"pending_multipart_aborts":0,"verified_multipart_aborts":0}],"next_cursor":"next"}`)
+			return
+		}
 		_, _ = fmt.Fprint(w, `{"id":"scan","bucket_id":"bucket","revision":2,"rules":[],"phase":"multipart","state":"completed","scanned_uploads":3}`)
 	}))
 	defer srv.Close()
@@ -54,7 +61,16 @@ func TestPublicLifecycleClient(t *testing.T) {
 	if j, e := c.GetObjectLifecycleScan(ctx, "demo/x", "bucket/x", "scan/x"); e != nil || j.Phase != "multipart" {
 		t.Fatal(j, e)
 	}
-	want := []string{"PUT /v1/apps/demo%2Fx/buckets/bucket%2Fx/lifecycle", "GET /v1/apps/demo%2Fx/buckets/bucket%2Fx/lifecycle", "DELETE /v1/apps/demo%2Fx/buckets/bucket%2Fx/lifecycle", "POST /v1/apps/demo%2Fx/buckets/bucket%2Fx/lifecycle/scans", "GET /v1/apps/demo%2Fx/buckets/bucket%2Fx/lifecycle/scans/scan%2Fx"}
+	var page preview.ObjectLifecycleScanList
+	page, err = preview.Wrap(c).ListObjectLifecycleScans(ctx, "demo/x", "bucket/x", 1, "older")
+	if err != nil || page.NextCursor != "next" || len(page.Items) != 2 || page.Items[0].ReleasedPartBytes != "9007199254740993" {
+		t.Fatal(page, err)
+	}
+	wantOutcomes := preview.ObjectLifecycleObjectOutcomes{PermanentDeletions: 3, UnclassifiedVersionRemovals: 2, ExactVersionAbsencesVerified: 1, DeferredByObjectLock: 2}
+	if page.Items[0].ObjectOutcomes == nil || *page.Items[0].ObjectOutcomes != wantOutcomes || page.Items[1].ObjectOutcomes != nil {
+		t.Fatalf("unexpected object outcomes: %+v", page.Items)
+	}
+	want := []string{"PUT /v1/apps/demo%2Fx/buckets/bucket%2Fx/lifecycle", "GET /v1/apps/demo%2Fx/buckets/bucket%2Fx/lifecycle", "DELETE /v1/apps/demo%2Fx/buckets/bucket%2Fx/lifecycle", "POST /v1/apps/demo%2Fx/buckets/bucket%2Fx/lifecycle/scans", "GET /v1/apps/demo%2Fx/buckets/bucket%2Fx/lifecycle/scans/scan%2Fx", "GET /v1/apps/demo%2Fx/buckets/bucket%2Fx/lifecycle/scans"}
 	if len(calls) != len(want) {
 		t.Fatal(calls)
 	}

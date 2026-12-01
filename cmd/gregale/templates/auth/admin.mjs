@@ -1,7 +1,9 @@
 import { createHash, createPrivateKey, randomBytes, sign, timingSafeEqual } from 'node:crypto'
 import http from 'node:http'
 import { gotrue, limits } from './config.mjs'
+import { createTestSession } from './testusers.mjs'
 import { auditColumns, auditPage, auditReply, HTTPError, readJSON, sqlError } from './authz.mjs'
+import { activeHolds, releaseHolds, securityEvents } from './securitylog.mjs'
 import { ssoRoute } from './sso.mjs'
 import { oauthRoute } from './oauth.mjs'
 import { emailRoute } from './emails.mjs'
@@ -18,12 +20,52 @@ import { adminRoute as serviceAccountsRoute } from './serviceaccounts.mjs'
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
-// adminKeyHashes lists each admin key's ID (the secret name's suffix) and
-// SHA-256, so actions such as impersonation record which key acted.
+// Admin key scopes. A key holds 'all' or a list of these; each /admin/v1
+// route needs one (requiredScope), and a route no scope names needs 'all',
+// so a route added later is closed to narrower keys until it is mapped.
+export const adminScopes = Object.freeze(['users:read', 'users:write', 'impersonate', 'sso', 'oauth-clients', 'service-accounts', 'emails'])
+
+// adminKeyHashes lists each admin key's ID (the secret name's suffix),
+// SHA-256, scopes and expiry, so actions such as impersonation record which
+// key acted. AUTH_ADMIN_KEY_<ID> holds the hex digest, optionally followed
+// by ;scopes=<a,b> and ;expires=<Unix seconds>; a bare digest, as keys made
+// before scopes existed are, holds every scope and never expires.
 export function adminKeyHashes(env) {
-  return Object.entries(env)
-    .filter(([k, v]) => /^AUTH_ADMIN_KEY_[0-9A-F]{8}$/.test(k) && typeof v === 'string' && /^[0-9a-f]{64}$/.test(v))
-    .map(([k, v]) => ({ id: k.slice(-8), hash: Buffer.from(v, 'hex') }))
+  const keys = []
+  for (const [name, value] of Object.entries(env)) {
+    if (!/^AUTH_ADMIN_KEY_[0-9A-F]{8}$/.test(name) || typeof value !== 'string') continue
+    const match = /^([0-9a-f]{64})(?:;scopes=([a-z:,-]{1,200}))?(?:;expires=([1-9][0-9]{9}))?$/.exec(value)
+    if (!match) continue
+    const scopes = match[2] ? [...new Set(match[2].split(','))] : ['all']
+    if (!scopes.every(scope => scope === 'all' || adminScopes.includes(scope))) continue
+    keys.push({ id: name.slice(-8), hash: Buffer.from(match[1], 'hex'), scopes: scopes.includes('all') ? ['all'] : scopes.sort(), expiresAt: match[3] ? Number(match[3]) * 1000 : null })
+  }
+  return keys
+}
+
+// adminKeySummary is what /settings/v1/admin-keys/<ID> reports of each
+// admin key, so the CLI can list them: ID, scopes and expiry, never a
+// digest. It is looked up by ID, never listed publicly.
+export function adminKeySummary(keys) {
+  return keys.map(key => ({ id: key.id, scopes: key.scopes, expires_at: key.expiresAt === null ? null : new Date(key.expiresAt).toISOString() }))
+}
+
+// requiredScope names the scope an /admin/v1 request needs.
+export function requiredScope(method, parts) {
+  const reads = method === 'GET'
+  if (parts[0] === 'impersonations' || (parts[0] === 'users' && parts[2] === 'impersonate')) return 'impersonate'
+  if (parts[0] === 'sso') return 'sso'
+  if (parts[0] === 'oauth') return 'oauth-clients'
+  if (parts[0] === 'service-accounts') return 'service-accounts'
+  if (parts[0] === 'emails') return 'emails'
+  if (['users', 'signups', 'activity', 'security-events', 'orgs'].includes(parts[0])) return reads ? 'users:read' : 'users:write'
+  // A test session makes a test user if needed and signs it in.
+  if (parts[0] === 'test-sessions') return 'users:write'
+  return 'all'
+}
+
+export function keyAllows(key, scope) {
+  return key.scopes.includes('all') || (scope !== 'all' && (key.scopes.includes(scope) || (scope === 'users:read' && key.scopes.includes('users:write'))))
 }
 
 export function newAdminKey() {
@@ -31,13 +73,13 @@ export function newAdminKey() {
   return { key, hash: createHash('sha256').update(key).digest('hex') }
 }
 
-// keyMatches returns the ID of the admin key presented, or null.
+// keyMatches returns the admin key presented, or null.
 function keyMatches(keys, header) {
   const key = /^Bearer (gaak_[A-Za-z0-9_-]{43})$/.exec(header ?? '')?.[1]
   if (!key) return null
   const presented = createHash('sha256').update(key).digest()
   // Compare against every hash so timing does not reveal which key matched.
-  return keys.reduce((found, { id, hash }) => timingSafeEqual(hash, presented) ? id : found, null)
+  return keys.reduce((found, candidate) => timingSafeEqual(candidate.hash, presented) ? candidate : found, null)
 }
 
 // signingKey picks the one ES256 key in GOTRUE_JWT_KEYS that signs. GoTrue
@@ -266,9 +308,15 @@ async function activity(query, params) {
 }
 
 // adminRoute returns [status, body] for one authorized request.
-export async function adminRoute({ pool, admin, external, emails = {}, impersonation = null, serviceAccounts = false, keyId = null }, method, url, body) {
+export async function adminRoute({ pool, admin, external, emails = {}, impersonation = null, serviceAccounts = false, keyId = null, testUsers = null, securityLog = null }, method, url, body) {
   const path = url.pathname.replace(/^\/admin\/v1/, '')
   const parts = path.split('/').filter(Boolean)
+  if (parts[0] === 'test-sessions' && parts.length === 1 && method === 'POST') {
+    const phoneUserId = async phone => (await pool.query('SELECT id FROM auth.users WHERE phone = $1 LIMIT 1', [phone])).rows[0]?.id ?? null
+    const session = await createTestSession({ testUsers, admin, phoneUserId }, body)
+    securityLog?.record('test_user_signed_in', { userId: session.user?.id ?? null, detail: { method: 'test_session', admin_key: keyId } })
+    return [200, session]
+  }
   const query = async (sql, args) => (await pool.query(sql, args)).rows
   if (parts[0] === 'sso') return ssoRoute({ query, admin, goTrueError, external }, method, parts, body)
   if (parts[0] === 'oauth') return oauthRoute({ admin, goTrueError }, method, parts, body)
@@ -299,11 +347,13 @@ export async function adminRoute({ pool, admin, external, emails = {}, impersona
   if (user && parts.length === 2 && method === 'GET') {
     const response = await admin('GET', `/admin/users/${user}`)
     if (response.status !== 200) throw goTrueError(response)
-    const [organizations, [{ sessions }]] = await Promise.all([
+    // holds are the sign-in protection's holds on the user that still refuse.
+    const [organizations, [{ sessions }], holds] = await Promise.all([
       query('SELECT o.id, o.slug, o.name, m.role FROM gregale_auth.memberships m JOIN gregale_auth.organizations o ON o.id = m.org_id WHERE m.user_id = $1 ORDER BY o.slug LIMIT 500', [user]),
       query('SELECT count(*)::int AS sessions FROM auth.sessions WHERE user_id = $1 AND (not_after IS NULL OR not_after > now())', [user]),
+      activeHolds(query, user),
     ])
-    return [200, { user: userView(response.data), organizations, active_sessions: sessions }]
+    return [200, { user: userView(response.data), organizations, active_sessions: sessions, holds }]
   }
   if (user && parts[2] === 'claims' && parts.length === 3 && method === 'PATCH') {
     const current = await admin('GET', `/admin/users/${user}`)
@@ -323,6 +373,10 @@ export async function adminRoute({ pool, admin, external, emails = {}, impersona
     const { rowCount } = await pool.query('DELETE FROM auth.sessions WHERE user_id = $1', [user])
     return [200, { sessions_ended: rowCount }]
   }
+  // release-holds clears every budget holding the user (securitylog.mjs).
+  if (user && parts[2] === 'release-holds' && parts.length === 3 && method === 'POST') {
+    return [200, await releaseHolds(query, user.toLowerCase(), keyId)]
+  }
   if (user && parts[2] === 'ban' && parts.length === 3 && method === 'POST') {
     const duration = body?.duration
     if (typeof duration !== 'string' || !/^([1-9]\d{0,5}h|none)$/.test(duration)) throw new HTTPError(400, 'invalid_duration')
@@ -334,6 +388,7 @@ export async function adminRoute({ pool, admin, external, emails = {}, impersona
   }
   if (user && parts.length === 2 && method === 'DELETE') return deleteUser({ pool, admin }, user)
   if (path === '/activity' && method === 'GET') return [200, await activity(query, url.searchParams)]
+  if (path === '/security-events' && method === 'GET') return [200, await securityEvents(query, url.searchParams)]
   if (path === '/orgs' && method === 'GET') {
     const { page, perPage, search } = pageParams(url.searchParams)
     const rows = await query(`SELECT o.id, o.slug, o.name, o.created_at, o.mfa_required, (SELECT count(*)::int FROM gregale_auth.memberships m WHERE m.org_id = o.id) AS members, count(*) OVER ()::int AS total
@@ -373,7 +428,7 @@ export async function adminRoute({ pool, admin, external, emails = {}, impersona
 }
 
 // createAdminHandler serves /admin/v1. Without a key it does not exist.
-export function createAdminHandler({ pool, admin, keys, origins = [], external, emails = {}, impersonation = null, serviceAccounts = false }) {
+export function createAdminHandler({ pool, admin, keys, origins = [], external, emails = {}, impersonation = null, serviceAccounts = false, testUsers = null, securityLog = null, now = Date.now }) {
   const allowed = new Set(origins)
   return async (req, res) => {
     const headers = { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }
@@ -387,11 +442,14 @@ export function createAdminHandler({ pool, admin, keys, origins = [], external, 
       return res.end()
     }
     try {
-      const keyId = keyMatches(keys, req.headers.authorization)
-      if (!keyId) { req.resume(); throw new HTTPError(401, 'invalid_admin_key') }
+      const key = keyMatches(keys, req.headers.authorization)
+      if (!key) { req.resume(); throw new HTTPError(401, 'invalid_admin_key') }
+      if (key.expiresAt !== null && key.expiresAt <= now()) { req.resume(); throw new HTTPError(401, 'admin_key_expired') }
       const url = new URL(req.url, 'http://admin.invalid')
+      if (!keyAllows(key, requiredScope(req.method, url.pathname.replace(/^\/admin\/v1/, '').split('/').filter(Boolean)))) { req.resume(); throw new HTTPError(403, 'admin_key_scope') }
+      const keyId = key.id
       const body = await readJSON(req, limits.adminBodyBytes)
-      const [status, payload] = await adminRoute({ pool, admin, external, emails, impersonation, serviceAccounts, keyId }, req.method, url, body)
+      const [status, payload] = await adminRoute({ pool, admin, external, emails, impersonation, serviceAccounts, keyId, testUsers, securityLog }, req.method, url, body)
       reply(status, payload)
     } catch (err) {
       const failure = err instanceof HTTPError ? err : new HTTPError(500, 'internal_error')

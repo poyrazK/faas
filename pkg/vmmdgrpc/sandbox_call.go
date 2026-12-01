@@ -50,7 +50,7 @@ func (s *Server) SandboxCall(stream vmmdpb.Vmmd_SandboxCallServer) error {
 	if err := req.Validate(); err != nil {
 		return status.Error(codes.InvalidArgument, err.Error())
 	}
-	if sandboxproto.IsHostOnly(req.Op) {
+	if sandboxproto.IsHostOnly(req.Op) || req.HostOnlyFields() {
 		return status.Error(codes.PermissionDenied, "this sandbox operation is vmmd's own")
 	}
 	sessions, ok := s.vmm.(sandboxSessions)
@@ -65,7 +65,9 @@ func (s *Server) SandboxCall(stream vmmdpb.Vmmd_SandboxCallServer) error {
 	// an instance it does not keep is not a session VM, which the dial
 	// refuses below.
 	if act := s.sandboxActivityFor(instance); act != nil {
-		act.begin()
+		if !act.tryBegin() {
+			return status.Error(codes.Unavailable, "the sandbox is pausing; resume it and retry")
+		}
 		defer func() { act.end(time.Now()) }()
 		if err := s.thawSandbox(ctx, instance, act); err != nil {
 			s.log.Warn("sandbox: thaw failed", "instance", instance, "err", err)

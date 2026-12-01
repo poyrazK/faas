@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -226,20 +227,8 @@ func pgRouteMonitorReportScope(ctx context.Context, db sqlc.DBTX, owner RoutePol
 				}
 			}
 			if unavailable == "" {
-				health := api.RouteHealthReport{AppID: r.AppID, DeploymentID: d.ID, StableDeploymentID: d.ID, CheckedAt: now, Routes: []api.RouteHealthFinding{}}
-				gate := api.RouteHealthGate{Routes: []api.RouteHealthRoute{}}
-				for _, f := range r.Routes {
-					gate.Routes = append(gate.Routes, api.RouteHealthRoute{Method: f.Route.Method, Path: f.Route.Path, MaxP95MS: f.Route.MaxP95MS})
-					health.Routes = append(health.Routes, api.RouteHealthFinding{Method: f.Route.Method, Path: f.Route.Path, Windows: routehealth.Windows(now)})
-				}
-				// Passing the same ID reads one population. Only the candidate counts are used.
-				if err := pgRouteHealthObservations(ctx, db, owner.Account.ID, gate, &health, false); err != nil {
+				if err := pgReadRouteMonitorObservations(ctx, db, owner.Account.ID, &r); err != nil {
 					return r, recovery, nil, err
-				}
-				for i := range r.Routes {
-					for j, w := range health.Routes[i].Windows {
-						r.Routes[i].Windows[j].Observed = w.Candidate
-					}
 				}
 				if c.CustomerGroupBy != "" {
 					if err := pgRouteMonitorCustomers(ctx, db, owner.Account.ID, d.ID, r, recovery, active); err != nil {
@@ -262,6 +251,27 @@ func pgRouteMonitorReportScope(ctx context.Context, db sqlc.DBTX, owner RoutePol
 		recovery, r = mergeRouteMonitorRecoveryState(recovery, r)
 	}
 	return r, recovery, candidateBaseline, nil
+}
+
+// A monitor reads a single population of requests to the observed deployment.
+func pgReadRouteMonitorObservations(ctx context.Context, db sqlc.DBTX, account string, r *api.RouteMonitorReport) error {
+	health := api.RouteHealthReport{
+		AppID: r.AppID, DeploymentID: r.DeploymentID, StableDeploymentID: r.DeploymentID, CheckedAt: r.CheckedAt,
+	}
+	gate := api.RouteHealthGate{Routes: []api.RouteHealthRoute{}}
+	for _, f := range r.Routes {
+		gate.Routes = append(gate.Routes, api.RouteHealthRoute{Method: f.Route.Method, Path: f.Route.Path, MaxP95MS: f.Route.MaxP95MS})
+		health.Routes = append(health.Routes, api.RouteHealthFinding{Method: f.Route.Method, Path: f.Route.Path, Windows: routehealth.Windows(r.CheckedAt)})
+	}
+	if err := pgRouteHealthObservations(ctx, db, account, gate, &health, false); err != nil {
+		return err
+	}
+	for i := range r.Routes {
+		for j, w := range health.Routes[i].Windows {
+			r.Routes[i].Windows[j].Observed = w.Candidate
+		}
+	}
+	return nil
 }
 
 func routeMonitorDeploymentBaseline(d sqlc.RouteMonitorServingDeploymentsRow) *api.RouteMonitorDeploymentBaseline {
@@ -347,6 +357,7 @@ func (s *PgStore) GetRouteMonitorReportWithCustomerDetails(ctx context.Context, 
 	if err := tx.Commit(ctx); err != nil {
 		return r, err
 	}
+	r.RegressionShadow = s.readRouteMonitorRegression(ctx, accountID, r)
 	return routemonitor.ProjectReport(r, details), nil
 }
 func (s *PgStore) ListDueRouteMonitors(ctx context.Context) ([]RouteMonitorTarget, error) {
@@ -361,6 +372,10 @@ func (s *PgStore) ListDueRouteMonitors(ctx context.Context) ([]RouteMonitorTarge
 	return out, nil
 }
 func (s *PgStore) EvaluateRouteMonitor(ctx context.Context, accountID, appID string) (bool, error) {
+	return s.evaluateRouteMonitor(ctx, accountID, appID, time.Time{})
+}
+
+func (s *PgStore) evaluateRouteMonitor(ctx context.Context, accountID, appID string, now time.Time) (bool, error) {
 	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead})
 	if err != nil {
 		return false, fmt.Errorf("begin monitor evaluation: %w", err)
@@ -381,11 +396,13 @@ func (s *PgStore) EvaluateRouteMonitor(ctx context.Context, accountID, appID str
 	if err != nil {
 		return false, err
 	}
-	clock, err := sqlc.New().RouteHealthClock(ctx, tx)
-	if err != nil {
-		return false, err
+	if now.IsZero() {
+		clock, err := sqlc.New().RouteHealthClock(ctx, tx)
+		if err != nil {
+			return false, err
+		}
+		now = clock.Time
 	}
-	now := clock.Time
 	if !c.Enabled || row.NextCheckAt.Time.After(now) {
 		return false, nil
 	}
@@ -499,7 +516,13 @@ func (s *PgStore) EvaluateRouteMonitor(ctx context.Context, accountID, appID str
 	if err := pgPruneRouteMonitor(ctx, tx, appID); err != nil {
 		return false, err
 	}
-	return true, tx.Commit(ctx)
+	if err := tx.Commit(ctx); err != nil {
+		return false, err
+	}
+	if err := s.updateRouteMonitorRegression(ctx, accountID, r); err != nil {
+		slog.WarnContext(ctx, "evaluate route regression shadow", "app_id", appID, "err", err)
+	}
+	return true, nil
 }
 
 func (s *PgStore) DeferRouteMonitor(ctx context.Context, t RouteMonitorTarget) error {

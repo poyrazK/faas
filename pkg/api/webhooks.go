@@ -19,9 +19,25 @@ package api
 
 import (
 	"encoding/json"
+	"net/url"
 	"slices"
+	"strings"
 	"time"
 )
+
+// RedactURLUserinfo replaces the credentials in a URL's userinfo
+// (https://user:pass@host) with "redacted" so a stored webhook target is never
+// shown or audited with them. Webhook targets with userinfo are refused since
+// prod hunt r81 (2026-11-28); rows created before then still carry it. A value
+// that does not parse, or has no userinfo, is returned unchanged.
+func RedactURLUserinfo(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.User == nil {
+		return raw
+	}
+	u.User = url.User("redacted")
+	return u.String()
+}
 
 // AppWebhookSecretMaxBytes bounds the plaintext webhook_secret the
 // customer may submit on create / update. 256 mirrors the alert-rule
@@ -119,6 +135,7 @@ var AllowedAppWebhookEvents = []string{
 	"consumer.signed_up",
 	"consumer.plan_changed",
 	"consumer.closed",
+	"mcp.contract.changed",
 	"outbound.ai_budget.threshold",
 	"outbound.ai_quality.drift",
 	"debug.regression.detected", "debug.regression.resolved",
@@ -180,22 +197,37 @@ type AgentApprovalWebhookPayload struct {
 // launch.
 const AgentRunFinishedWebhookEvent = "agent_run.finished"
 
+// AgentRunApprovalRequestedWebhookEvent reaches account receivers when a
+// run's tool call waits for the seller's decision (ADR-20261027090016
+// amendment 2). Like agent_run.finished, it stays out of the CLI and the
+// public spec until launch.
+const AgentRunApprovalRequestedWebhookEvent = "agent_run.approval_requested"
+
 // AllowedAccountAgentWebhookEvents are the account events agent runs add.
-var AllowedAccountAgentWebhookEvents = []string{AgentRunFinishedWebhookEvent}
+var AllowedAccountAgentWebhookEvents = []string{AgentRunFinishedWebhookEvent, AgentRunApprovalRequestedWebhookEvent}
 
 // ReservedAppWebhookEvent reports whether typ names an event Gregale itself
 // delivers to webhooks. An app's explicit outbox delivery cannot use one: it
 // is signed with the same secret and sent with the same envelope and
 // headers, so a receiver could not tell it from Gregale's own event
-// (event-driven hunt #16).
+// (event-driven hunt #16). Account run events and every platform-tenant
+// event (the platform_tenant. prefix, whose names live in pkg/state) are
+// reserved too, since a receiver URL can sit behind more than one scope.
 func ReservedAppWebhookEvent(typ string) bool {
-	for _, set := range [][]string{AllowedAppWebhookEvents, AllowedAccountReleaseWebhookEvents, AllowedAccountAgentWebhookEvents, DatadogWebhookEvents} {
+	if strings.HasPrefix(typ, ReservedPlatformTenantWebhookEventPrefix) {
+		return true
+	}
+	for _, set := range [][]string{AllowedAppWebhookEvents, AllowedAccountReleaseWebhookEvents, AllowedAccountAgentWebhookEvents, AllowedAccountRunWebhookEvents, DatadogWebhookEvents} {
 		if slices.Contains(set, typ) {
 			return true
 		}
 	}
 	return false
 }
+
+// ReservedPlatformTenantWebhookEventPrefix names Gregale's platform-tenant
+// webhook events (platform_tenant.statement.finalized, ...).
+const ReservedPlatformTenantWebhookEventPrefix = "platform_tenant."
 
 // DeploymentLiveWebhookPayload is the payload stored for a deployment.live
 // delivery. The delivery id in the webhook envelope is stable across retries.
@@ -583,7 +615,7 @@ func AppWebhookResponseFromRow(r AppWebhookRow) AppWebhookResponse {
 		ID:                        r.ID,
 		AppID:                     r.AppID,
 		AccountID:                 r.AccountID,
-		TargetURL:                 r.TargetURL,
+		TargetURL:                 RedactURLUserinfo(r.TargetURL),
 		WebhookSecretSealedMasked: AppWebhookSecretMasked,
 		EventFilter:               r.EventFilter,
 		RetryPolicy:               r.RetryPolicy,

@@ -24,6 +24,8 @@ type Command = { cmd: string[]; env?: Record<string, string>; run_as?: string };
 /** An in-memory Gregale API: one session, a workspace of files, and commands. */
 class FakeGregale {
   state = 'queued';
+  kind = 'ephemeral';
+  controls: string[] = [];
   reads = 0;
   tokens = 0;
   staleTokens = new Set<string>();
@@ -34,6 +36,13 @@ class FakeGregale {
   ports: Record<string, unknown>[] = [];
   deleted = 0;
   background = new Map<string, { out: string; polls: number; finishAfter: number }>();
+  inputs: { handle: string; data: string }[] = [];
+  browserUp = false;
+  actions: Record<string, unknown>[] = [];
+  actionReads = 0;
+  lives: Record<string, unknown>[] = [];
+  profileSaves = 0;
+  profilesDeleted: string[] = [];
 
   fetch = async (input: string | URL | Request, init: RequestInit = {}): Promise<Response> => {
     const url = new URL(String(input));
@@ -49,12 +58,19 @@ class FakeGregale {
 
     if (control && method === 'POST' && path === '/v1/sandboxes') {
       this.created = JSON.parse(text);
+      if (this.created?.kind) this.kind = String(this.created.kind);
       return json(201, this.view());
+    }
+    if (control && method === 'POST' && (path === `${base}/pause` || path === `${base}/resume`)) {
+      this.controls.push(path.slice(base.length));
+      this.state = path.endsWith('/pause') ? 'pausing' : 'resuming';
+      return json(202, this.view());
     }
     if (control && method === 'GET' && path === base) {
       this.reads++;
       if (this.state === 'queued') this.state = 'starting';
-      else if (this.state === 'starting') this.state = 'ready';
+      else if (this.state === 'starting' || this.state === 'resuming') this.state = 'ready';
+      else if (this.state === 'pausing') this.state = 'paused';
       return json(200, this.view());
     }
     if (control && method === 'DELETE' && path === base) {
@@ -73,6 +89,30 @@ class FakeGregale {
         ...(req.visibility === 'private' ? { preview_token: 'sbxp1.secret', preview_token_expires_at: '2026-11-05T01:00:00Z' } : {}),
       });
     }
+    if (control && method === 'POST' && path === `${base}/actions`) {
+      this.actions.push(JSON.parse(text));
+      return json(202, { sandbox_id: ID, seq: this.actions.length, kind: 'click', state: 'pending', result_url: `${base}/actions/1` });
+    }
+    if (control && method === 'GET' && path === `${base}/actions/1`) {
+      // The first read's wait runs out with the action still running.
+      this.actionReads++;
+      return this.actionReads === 1
+        ? json(200, { sandbox_id: ID, seq: 1, kind: 'click', state: 'running' })
+        : json(200, { sandbox_id: ID, seq: 1, kind: 'click', state: 'done', exit_code: 0, result: { url: 'https://example.test/' } });
+    }
+    if (control && method === 'POST' && path === `${base}/live`) {
+      this.lives.push(JSON.parse(text));
+      return json(201, { url: `https://9223-${ID}.preview.test/?t=sbxp1.live`, mode: JSON.parse(text).control ? 'control' : 'view', expires_at: '2026-11-05T01:00:00Z' });
+    }
+    if (control && method === 'GET' && path === '/v1/browser-profiles') {
+      return json(200, {
+        items: [{ name: 'shop', bytes: 2048, generation: 3, created_at: 'c', updated_at: 'u', last_used_at: 'l', in_use_by: ID }],
+      });
+    }
+    if (control && method === 'DELETE' && path.startsWith('/v1/browser-profiles/')) {
+      this.profilesDeleted.push(decodeURIComponent(path.slice('/v1/browser-profiles/'.length)));
+      return new Response(null, { status: 204 });
+    }
     if (!path.startsWith(base)) return new Response('404 page not found', { status: 404 });
     if (!data) return new Response('404 page not found', { status: 404 });
     const sub = path.slice(base.length);
@@ -87,6 +127,9 @@ class FakeGregale {
           const long = script.includes('server');
           this.background.set(handle, { out: long ? 'listening\n' : `ran ${script}\n`, polls: 0, finishAfter: long ? 4 : 0 });
           return json(202, { handle, exit_code: 0, wall_time_ms: 0 });
+        }
+        if (script === 'gregale-browser --wait 1') {
+          return json(200, { stdout: '', stderr: '', exit_code: this.browserUp ? 0 : 1, wall_time_s: 1 });
         }
         if (script.startsWith('tar ')) {
           const name = /-cf \/workspace\/(\S+)/.exec(script)![1]!;
@@ -118,9 +161,17 @@ class FakeGregale {
       case 'POST /files:remove':
         this.files.delete(JSON.parse(text).path);
         return json(200, {});
+      case 'POST /browser-profile:save':
+        this.profileSaves++;
+        return json(200, { bytes: 2048, sha256: 'cd' });
       case 'POST /workspace:hydrate':
         this.hydrated.push(new Uint8Array(body as Uint8Array));
         return json(200, { bytes: 1, entries: 1 });
+    }
+    const typed = /^\/exec\/(c\d+)\/input$/.exec(sub);
+    if (method === 'POST' && typed) {
+      this.inputs.push({ handle: typed[1]!, data: Buffer.from(JSON.parse(text).data, 'base64').toString() });
+      return json(200, { handle: typed[1], argv: [], running: true });
     }
     const out = /^\/exec\/(c\d+)$/.exec(sub);
     if (method === 'GET' && out) {
@@ -148,13 +199,13 @@ class FakeGregale {
     return {
       id: ID,
       state: this.state,
-      kind: 'ephemeral',
+      kind: this.kind,
       preset: 'codex',
       ram_mb: 1024,
       network: { mode: 'registries' },
       expires_at: '2026-11-05T04:00:00Z',
       labels: {},
-      ...(this.state !== 'closed' ? { token, token_expires_at: new Date(Date.now() + (placed ? 900_000 : 900_000)).toISOString() } : {}),
+      ...(this.state !== 'closed' && this.state !== 'paused' && this.state !== 'pausing' && this.state !== 'resuming' ? { token, token_expires_at: new Date(Date.now() + (placed ? 900_000 : 900_000)).toISOString() } : {}),
     };
   }
 }
@@ -204,11 +255,12 @@ test('commands run to completion or yield a session ID that write_stdin polls', 
   const quick = await session.execCommand({ cmd: 'ls', yieldTimeMs: 2_000 });
   assert.match(quick, /Process exited with code 3/);
   assert.match(quick, /ran ls/);
-  const server = await session.execCommand({ cmd: 'npm run server', yieldTimeMs: 0 });
+  const server = await session.execCommand({ cmd: 'npm run server', yieldTimeMs: 0, tty: true });
   assert.match(server, /Process running with session ID 1/);
   assert.match(server, /listening/);
-  await assert.rejects(session.writeStdin({ sessionId: 1, chars: 'q' }), SandboxUnsupportedFeatureError);
-  const done = await session.writeStdin({ sessionId: 1, yieldTimeMs: 5_000 });
+  assert.equal((fake.commands.at(-1) as { tty?: boolean }).tty, true);
+  const done = await session.writeStdin({ sessionId: 1, chars: 'q', yieldTimeMs: 5_000 });
+  assert.deepEqual(fake.inputs, [{ handle: 'c2', data: 'q' }]);
   assert.match(done, /Process exited with code 3/);
   await assert.rejects(session.writeStdin({ sessionId: 1 }), /no running command/);
   assert.equal(session.supportsPty(), true);
@@ -268,6 +320,51 @@ test('ports carry their token outside the session state', async () => {
   assert.ok(!serialized.includes('secret') && !serialized.includes('sbx-'));
 });
 
+test('the browser starts once and is reached over a private CDP port', async () => {
+  const { fake, client } = setup();
+  const session = await client.create();
+  const browser = await session.startBrowser();
+  const scripts = fake.commands.map((c) => `${c.cmd[2]}${(c as { background?: boolean }).background ? ' &' : ''}`);
+  assert.deepEqual(scripts, ['gregale-browser --wait 1', 'gregale-browser &', 'gregale-browser --wait 30']);
+  assert.deepEqual(fake.ports, [{ port: 9222, visibility: 'private' }]);
+  assert.equal(browser.cdpUrl, `https://9222-${ID}.preview.test`);
+  assert.deepEqual(browser.headers, { Authorization: 'Bearer sbxp1.secret' });
+  assert.equal(JSON.stringify(session.state).includes('secret'), false);
+
+  const browserSession = await client.create({ options: { browser: true, ramMb: 1024 } });
+  assert.equal(fake.created?.browser, true);
+  assert.equal(fake.created?.ram_mb, 1024);
+  await browserSession.close();
+
+  fake.browserUp = true;
+  fake.commands.length = 0;
+  await session.startBrowser();
+  assert.deepEqual(fake.commands.map((c) => c.cmd[2]), ['gregale-browser --wait 1'], 'a running browser is not started again');
+});
+
+test('browser actions, the live view and profiles', async () => {
+  const { fake, client } = setup();
+  const session = await client.create({ options: { browser: true, ramMb: 1024, browserProfile: { name: 'shop' } } });
+  assert.deepEqual(fake.created?.browser_profile, { name: 'shop' });
+
+  const res = await session.browserAction({ kind: 'click', ref: 4, waitFor: 'load' });
+  assert.deepEqual(fake.actions, [{ kind: 'click', ref: 4, wait_for: 'load' }]);
+  assert.equal(fake.actionReads, 2, 'the action is read again until it ends');
+  assert.deepEqual(res, { seq: 1, kind: 'click', exitCode: 0, result: { url: 'https://example.test/' } });
+
+  const live = await session.openLiveView({ control: true });
+  assert.deepEqual(fake.lives, [{ control: true }]);
+  assert.equal(live.mode, 'control');
+  assert.equal(JSON.stringify(session.state).includes('sbxp1.live'), false, 'the live link is not session state');
+
+  assert.deepEqual(await session.saveBrowserProfile(), { bytes: 2048, sha256: 'cd' });
+  assert.equal(fake.profileSaves, 1);
+  const profiles = await client.listBrowserProfiles();
+  assert.deepEqual(profiles, [{ name: 'shop', bytes: 2048, generation: 3, createdAt: 'c', updatedAt: 'u', lastUsedAt: 'l', inUseBy: ID }]);
+  await client.deleteBrowserProfile('shop/x');
+  assert.deepEqual(fake.profilesDeleted, ['shop/x']);
+});
+
 test('state serializes to its identity and resumes only on this API', async () => {
   const { fake, client } = setup();
   const session = await client.create();
@@ -283,6 +380,32 @@ test('state serializes to its identity and resumes only on this API', async () =
   assert.equal(fake.deleted, 1);
   assert.equal(await resumed.running(), false);
   await assert.rejects(client.resume(state), /is closed/);
+});
+
+test('a persistent session pauses on stop and resume resumes it', async () => {
+  const { fake, client } = setup();
+  const session = await client.create({ options: { kind: 'persistent', volumeGb: 10, vcpu: 2 } });
+  assert.deepEqual([fake.created?.kind, fake.created?.volume_gb, fake.created?.vcpu], ['persistent', 10, 2]);
+  await session.stop();
+  assert.equal(fake.state, 'paused');
+  assert.equal(fake.deleted, 0, 'stop keeps a persistent session');
+  assert.equal(await session.running(), false);
+  assert.equal(await session.pause(), false, 'already paused');
+  const state = await client.deserializeSessionState({ ...(await client.serializeSessionState(session.state)), manifest: { root: '/workspace' } });
+  const resumed = await client.resume(state);
+  assert.deepEqual(fake.controls, ['/pause', '/resume']);
+  assert.equal(fake.state, 'ready');
+  assert.equal(await resumed.running(), true);
+  await resumed.close();
+  assert.equal(fake.deleted, 1);
+});
+
+test('an ephemeral session does not pause; stop closes it', async () => {
+  const { fake, client } = setup();
+  const session = await client.create();
+  await assert.rejects(session.pause(), /freezes on its own/);
+  await session.stop();
+  assert.equal(fake.deleted, 1);
 });
 
 test('the workspace round-trips as an archive', async () => {

@@ -38,6 +38,11 @@ from faas_sdk.models.build_response import BuildResponse
 assert pathlib.Path(faas_sdk.__file__).is_relative_to(pathlib.Path(sys.argv[1]))
 assert PreviewOptions is RequestOptions
 import faas_sdk.preview as preview
+from faas_sdk.preview.event_contract import EventContract
+assert preview.EventContract is EventContract
+assert EventContract({"version":1,"type":"example.event","data":{"type":"string"}}).input("hello") == "hello"
+for name in ("EventContract", "EventPipeline", "EventPipelineDelivery", "EventPipelineReceipt", "PostgresEventPipelineStore", "EventPublisher", "EventOutbox", "EventOutboxTransaction", "PsycopgEventOutboxPool", "EVENT_OUTBOX_SCHEMA", "with_event_outbox_transaction", "QueryTool", "QueryResource", "QueryToolMCP", "QueryActor", "QueryPage", "OutboundAction", "OutboundActionMCP", "StripeRefundActionProvider", "OUTBOUND_ACTION_SCHEMA", "PipelineCompensation", "CompensationMCP", "CompensationPlan", "CompensationCommand", "PIPELINE_COMPENSATION_SCHEMA", "PipelineTool", "PipelineToolMCP", "PipelineToolActor", "PostgresPipelineToolStore", "PIPELINE_TOOL_SCHEMA", "StripeWebhookAdapter", "StripeWebhookDelivery", "StripeWebhookStage", "StripeWebhookIgnore", "STRIPE_WEBHOOK_SCHEMA", "stripe_delivery_context_from_headers", "PipelineSchedule", "PipelineScheduleClient", "PipelineSchedulePreview", "ScheduledPipelineRun"):
+    assert hasattr(preview,name) and not hasattr(faas_sdk,name)
 for name in ("BuildWaitOptions", "DeploymentWaitOptions", "WaiterError", "WaiterFailureCode", "WaiterOptions", "WaiterProgress", "WaiterTimeoutError", "SourceUploadCheckpoint", "SourceUploadOptions", "SourceUploadError", "save_source_upload_checkpoint", "load_source_upload_checkpoint"):
     assert getattr(preview, name) is getattr(faas_sdk, name)
 def handler(request):
@@ -170,7 +175,101 @@ asyncio.run(main())
     run([sys.executable, "-I", str(program), str(target)], cwd=tmp_path)
     positive = tmp_path / "typed.py"
     positive.write_text("""
+from __future__ import annotations
 from typing import assert_type
+from faas_sdk import JobContract,JobInput,JobSubmitOptions,JobRunOptions,JobProgress,JobItemOutcome,TypedJobRun
+from faas_sdk.preview import LiveJob,LiveJobSnapshot,LiveJobFailure,LiveJobSource,realtime_live_job_source
+from faas_sdk.preview import PipelineChild,PipelineChildOptions,PipelineBatchResult,PipelineChildView,PipelineGateOptions,PipelineGateOutcome,PipelineGateService,JobPipeline,JobPipelineClient,PipelineCheckpoint,PipelineInspection,TypedPipelineRun,JobPipelineContext,PipelineJob,PipelineJobResult
+from faas_sdk.preview import EventContract,EventPipeline,EventPipelineDelivery,EventPipelineOutcome
+from faas_sdk.preview import EventPublisher,EventOutbox,EventOutboxStatus,EventOutboxOutcome,EventPublicationOptions,EventPublicationOutcome,EventOutboxRecoveryOptions,EventOutboxPool,EventOutboxTransaction,with_event_outbox_transaction
+async def typed_outbox(publisher:EventPublisher[str],worker:EventOutbox,pool:EventOutboxPool)->None:
+    async def stage(tx:EventOutboxTransaction)->EventOutboxStatus:
+        return await publisher.stage(tx,"hello",EventPublicationOptions(key="one"))
+    assert_type(await with_event_outbox_transaction(pool,stage,timeout=1),EventOutboxStatus)
+    assert_type(await publisher.publish("hello",EventPublicationOptions(key="two"),timeout=1),EventPublicationOutcome)
+    assert_type(await worker.recover_next(EventOutboxRecoveryOptions(timeout=1)),EventOutboxOutcome)
+    assert_type(await worker.status("one",timeout=1),EventOutboxStatus | None)
+from faas_sdk.preview import PipelineSchedule,PipelineScheduleClient,PipelineScheduleHistory,PipelineSchedulePreview,ScheduledPipelineRun
+async def typed_schedules(schedule:PipelineSchedule[str,int],client:PipelineScheduleClient[str,int,str])->None:
+    assert_type(schedule.identity,str)
+    assert_type(await client.history("alice",timeout=1),PipelineScheduleHistory)
+    assert_type(await client.preview("alice",timeout=1),PipelineSchedulePreview)
+    run=await client.attach("occurrence","alice",timeout=1)
+    assert_type(run,ScheduledPipelineRun[int,str])
+    assert_type(await run.result(timeout=1),int)
+from faas_sdk.preview import StripeWebhookAdapter,StripeWebhookDelivery,StripeWebhookOutcome,StripeWebhookReceipt,StripeWebhookDecision,StripeWebhookStage
+async def typed_stripe(client:StripeWebhookAdapter[str,str],delivery:StripeWebhookDelivery)->None:
+    assert_type(await client.handle(delivery,"alice",timeout=1),StripeWebhookOutcome)
+    assert_type(await client.inspect(delivery,"alice",timeout=1),StripeWebhookReceipt | None)
+    decision:StripeWebhookDecision[str]=StripeWebhookStage(input="hello")
+    if decision.state=="stage":
+        assert_type(decision.input,str)
+from faas_sdk.preview import PipelineTool,PipelineToolRequest,PipelineToolStatus,PipelineToolStart,PipelineToolMCP
+async def typed_pipeline_tool(tool:PipelineTool[str,int,str],request:PipelineToolRequest[str])->None:
+    assert_type(await tool.start("hello","request","alice",timeout=1),PipelineToolStart)
+    assert_type(await tool.inspect("request","alice",timeout=1),PipelineToolStatus | None)
+    assert_type(await tool.result("request","alice",timeout=1),int)
+    assert_type(await tool.cancel("request","alice",timeout=1),PipelineToolStatus)
+    if request.input is not None:
+        assert_type(request.input,str)
+    await PipelineToolMCP(tool).call("tool",{},"alice",timeout=1)
+from faas_sdk import JobContext
+from faas_sdk.preview import PipelineCompensation,CompensationPlan,CompensationResult,CompensationOutcome,CompensationCommand,CompensationMCP,CompensationTask,CompensationContext
+from faas_sdk.preview import OutboundAction, OutboundActionView, OutboundActionMCP
+from faas_sdk.preview import QueryTool,QueryResource,QueryToolMCP,QueryPage
+async def typed_query(tool:QueryTool[str,int,str],resource:QueryResource[str])->None:
+    page=await tool.page("input","alice",timeout=1)
+    assert_type(page,QueryPage[int])
+    assert_type(page["items"][0],int)
+    async for value in tool.items("input","alice",timeout=1):
+        assert_type(value,int)
+    await QueryToolMCP(tool).call("query",{},"alice",timeout=1)
+    await resource.link("id","alice",timeout=1)
+async def typed_outbound(action:OutboundAction[str,int,str])->None:
+    result=await action.prepare("input","request","alice",timeout=1)
+    assert_type(result,OutboundActionView[int])
+    if "result" in result["outcome"]:
+        assert_type(result["outcome"]["result"],int)
+    await OutboundActionMCP(action).call("tool",{},"alice",timeout=1)
+async def typed_compensation(service:PipelineCompensation[str,int,str],task:CompensationTask,context:JobContext,pool:EventOutboxPool)->None:
+    plan=await service.plan("source","alice",timeout=1)
+    assert_type(plan,CompensationPlan[str])
+    assert_type(plan.commands[0].input,str)
+    assert_type(await service.tool.result("attempt","alice",timeout=1),CompensationResult[int])
+    async def authorize(tx:EventOutboxTransaction,plan:CompensationPlan[str],command:CompensationCommand[str])->bool:
+        return True
+    async def apply(tx:EventOutboxTransaction,value:str,ctx:CompensationContext)->CompensationOutcome[int]:
+        return {"state":"compensated","result":1}
+    handler=service.handler(pool=pool,authorize=authorize,apply=apply)
+    assert_type(await handler(task,context),CompensationOutcome[int])
+    await CompensationMCP(service).call("tool",{},"alice",timeout=1)
+async def typed_event_pipeline(client:EventPipeline[str,str,int,str],delivery:EventPipelineDelivery)->None:
+    assert_type(await client.handle(delivery,"alice",timeout=1),EventPipelineOutcome)
+    assert_type(await client.inspect(delivery,"alice",timeout=1),EventPipelineOutcome | None)
+    assert_type(EventContract[str]({"version":1,"type":"example.created","data":{"type":"string"}}).input("hello"),str)
+async def typed_job_pipeline(client:JobPipelineClient[str,int],context:JobPipelineContext,job:PipelineJob[str,int])->None:
+    run=await client.start("one",timeout=1,idempotency_key="one")
+    assert_type(run,TypedPipelineRun[int])
+    assert_type(run.checkpoint,PipelineCheckpoint)
+    assert_type(await run.result(timeout=1),int)
+    assert_type(await run.inspect(timeout=1),PipelineInspection)
+    child:PipelineChild[str,int]=PipelineChild(contract=job.contract)
+    assert_type(await context.child("child",child,"input",options=PipelineChildOptions(timeout=60)),PipelineChildView[int])
+    assert_type(await context.children("children",child,[JobInput("one","input")],options=PipelineChildOptions(timeout=60,concurrency=2)),PipelineBatchResult[int])
+    assert_type(await context.approval("review",job.contract,"input",options=PipelineGateOptions(timeout=60,required_roles=("reviewer",))),PipelineGateOutcome[int])
+    assert_type(await context.wait_for_input("reply",job.contract,"input",options=PipelineGateOptions(timeout=60,required_roles=("reviewer",))),PipelineGateOutcome[int])
+    assert_type(await context.job("work",[JobInput("one","input")],definition=job),PipelineJobResult[int])
+async def typed_live_jobs(live: LiveJob) -> None:
+    async for snapshot in live.updates():
+        assert_type(snapshot,LiveJobSnapshot)
+        assert_type(snapshot.failures,tuple[LiveJobFailure,...])
+        assert_type(snapshot.complete,bool)
+async def typed_jobs(client: FaaSClient) -> None:
+    contract:JobContract[str,int]=JobContract({"version":1,"name":"typed-job","input":{"type":"string"},"output":{"type":"integer"}})
+    run=await client.define_job(contract).submit([JobInput("one","input")],options=JobSubmitOptions(timeout=1,idempotency_key="one"))
+    assert_type(run,TypedJobRun[str,int])
+    assert_type(await run.wait(options=JobRunOptions(timeout=1)),JobProgress)
+    assert_type(await run.results(options=JobRunOptions(timeout=1)),tuple[JobItemOutcome[int],...])
 from faas_sdk import FaaSClient, RequestOptions, RetryPolicy, ResponseInfo, AsyncPagination, PaginationOptions, PaginationPage, BuildWaitOptions, DeploymentWaitOptions, WaiterOptions, WaiterError, WaiterFailureCode, WaiterProgress, WaiterTimeoutError
 from faas_sdk.api.deployments import get_build
 from faas_sdk.models.build_response import BuildResponse
@@ -189,7 +288,7 @@ async def check_preparation() -> None:
     assert_type(await inspect_source("project"),SourcePlan)
     assert_type(await prepare_source("project","archive.tgz",options=SourcePreparationOptions(source_root="apps/api")),PreparedSource)
 from faas_sdk import SourceDeploymentOptions,SourceDeploymentResult,SourceDeploymentError,SourceDeploymentState,SourceDeploymentPhase,SourceDeploymentProgress,ProjectPlan,ProjectInspectionOptions,inspect_project,validate_project_plan
-from faas_sdk import ProjectPreviewOptions,ProjectApplyOptions,ReviewedProjectPlan,ProjectApplicationResult,ProjectWorkloadOutcome,ProjectWorkflowError
+from faas_sdk import ProjectPreviewOptions,ProjectApplyOptions,ReviewedProjectPlan,ProjectApplicationResult,ProjectWorkloadOutcome,ProjectWorkflowError,ProjectVerificationOptions,ProjectVerificationTarget,ProjectVerificationReport,VerificationWorkloadReport,project_verification_target
 from faas_sdk.models.plan_response import PlanResponse
 from faas_sdk.api.projects import apply_cached_project_plan
 from faas_sdk.models.apply_cached_project_plan_request import ApplyCachedProjectPlanRequest
@@ -201,6 +300,12 @@ async def check_project_application(client: FaaSClient, preview: PreviewClient) 
     result=await client.apply_project_plan(plan,options=options)
     assert_type(result,ProjectApplicationResult)
     assert_type(result.workloads,tuple[ProjectWorkloadOutcome,...])
+    target=project_verification_target(result)
+    assert_type(target,ProjectVerificationTarget)
+    verification=await client.verify_project_application(target,options=ProjectVerificationOptions(timeout=1))
+    assert_type(verification,ProjectVerificationReport)
+    assert_type(verification.workloads,tuple[VerificationWorkloadReport,...])
+    assert_type(await preview.verify_project_application(target,options=ProjectVerificationOptions(timeout=1)),ProjectVerificationReport)
     assert_type(await preview.resume_project_application(plan,options=options),ProjectApplicationResult)
     await apply_cached_project_plan.asyncio(client=client.inner,body=ApplyCachedProjectPlanRequest(plan_token="reviewed"),deployment_attempt_id="a"*32)
 async def check_project(client: FaaSClient, preview: PreviewClient) -> None:
@@ -277,6 +382,7 @@ def observe(info: ResponseInfo) -> None:
         "-m",
         "mypy",
         "--strict",
+        "--show-traceback",
         "--python-version",
         "3.11",
         "--follow-imports=silent",
@@ -286,6 +392,36 @@ def observe(info: ResponseInfo) -> None:
     negative = tmp_path / "invalid.py"
     negative.write_text("""
 from faas_sdk import RequestOptions, ResponseInfo, RetryPolicy, FaaSClient, PaginationOptions, PaginationPage, BuildWaitOptions, DeploymentWaitOptions, WaiterProgress, SourceUploadCheckpoint, SourceUploadOptions
+from faas_sdk.preview import EventPublisher,EventPublicationOptions
+async def invalid_event(publisher:EventPublisher[str])->None:
+    await publisher.publish(7,EventPublicationOptions(key="one"),timeout=1)
+from faas_sdk import JobContract
+from faas_sdk.preview import PipelineSchedule,PipelineScope
+def invalid_schedule(contract:JobContract[str,int],scope:PipelineScope)->None:
+    PipelineSchedule(contract,7,scope=scope,owner_id="alice",cron="0 2 * * *")
+from faas_sdk.preview import StripeWebhookAdapter,StripeWebhookDelivery,StripeWebhookStage
+def invalid_stripe() -> None:
+    decision:StripeWebhookStage[str]=StripeWebhookStage(input=7)
+async def invalid_stripe_access(client:StripeWebhookAdapter[str,str],delivery:StripeWebhookDelivery)->None:
+    await client.handle(delivery,7,timeout=1)
+from faas_sdk.preview import PipelineTool
+async def invalid_pipeline_tool(tool:PipelineTool[str,int,str])->None:
+    await tool.start(7,"request","alice",timeout=1)
+    await tool.cancel("request",7,timeout=1)
+from faas_sdk.preview import PipelineCompensation,CompensationCommand,CompensationOutcome
+from faas_sdk.preview import OutboundAction
+from faas_sdk.preview import QueryTool,QueryResource
+async def invalid_query(tool:QueryTool[str,int,str],resource:QueryResource[str])->None:
+    await tool.page(7,"alice",timeout=1)
+    await tool.page("input",7,timeout=1)
+    await resource.read("uri",7,timeout=1)
+async def invalid_outbound(action:OutboundAction[str,int,str])->None:
+    await action.prepare(7,"request","alice",timeout=1)
+    await action.inspect("action",7,timeout=1)
+async def invalid_compensation(service:PipelineCompensation[str,int,str])->None:
+    await service.plan("source",7,timeout=1)
+    command:CompensationCommand[str]=CompensationCommand(id="one",effect_id="one",description="undo",input=7)
+    outcome:CompensationOutcome[int]={"state":"compensated","result":"bad"}
 def check(options: RequestOptions, info: ResponseInfo) -> None:
     options.timeout = 2
     info.status = 200
@@ -305,6 +441,8 @@ def invalid_sources(checkpoint: SourceUploadCheckpoint) -> None:
 """)
     result = subprocess.run([*args, str(negative)], cwd=tmp_path, env=env, text=True, capture_output=True, timeout=120)
     assert result.returncode == 1
+    assert 'to "page" of "QueryTool"' in result.stdout
+    assert 'to "read" of "QueryResource"' in result.stdout
     assert result.stdout.count("read-only") == 5
     assert '"max_attempts"' in result.stdout
     assert '"max_items"' in result.stdout

@@ -32,6 +32,98 @@ import { gzipped, tar, type TarEntry } from './tar.js';
 /** The workspace every Gregale session has. */
 export const WORKSPACE_ROOT = '/workspace';
 
+/**
+ * One browser action (ADR-20261128180713 §3): `kind` and the fields it
+ * takes. `text` is typed and never shown back.
+ */
+export type GregaleBrowserAction = {
+  kind:
+    | 'navigate'
+    | 'click'
+    | 'type'
+    | 'press'
+    | 'scroll'
+    | 'back'
+    | 'snapshot'
+    | 'select'
+    | 'hover'
+    | 'wait'
+    | 'upload'
+    | 'tab_open'
+    | 'tab_switch'
+    | 'tab_close';
+  url?: string;
+  ref?: number;
+  text?: string;
+  submit?: boolean;
+  key?: string;
+  direction?: 'up' | 'down';
+  values?: string[];
+  waitFor?: 'text' | 'ref_gone' | 'url_contains' | 'load' | 'ms';
+  waitMs?: number;
+  paths?: string[];
+  tab?: number;
+  maxChars?: number;
+  screenshot?: boolean;
+};
+
+/** A browser action's end: the page snapshot as `result`, or why it failed. */
+export type GregaleBrowserActionResult = {
+  seq: number;
+  kind: string;
+  exitCode?: number;
+  result?: unknown;
+  output?: string;
+  screenshotUrl?: string;
+};
+
+/** A live view link for a person, valid until `expiresAt`. */
+export type GregaleLiveView = { url: string; mode: 'view' | 'control'; expiresAt: string };
+
+type ActionResultView = {
+  seq: number;
+  kind: string;
+  state: string;
+  exit_code?: number;
+  result?: unknown;
+  output?: string;
+  screenshot_url?: string;
+};
+
+function browserActionBody(a: GregaleBrowserAction): Record<string, unknown> {
+  return {
+    kind: a.kind,
+    url: a.url,
+    ref: a.ref,
+    text: a.text,
+    submit: a.submit,
+    key: a.key,
+    direction: a.direction,
+    values: a.values,
+    wait_for: a.waitFor,
+    wait_ms: a.waitMs,
+    paths: a.paths,
+    tab: a.tab,
+    max_chars: a.maxChars,
+    screenshot: a.screenshot,
+  };
+}
+
+/** The guest port the sandbox browser serves its DevTools protocol on. */
+export const BROWSER_CDP_PORT = 9222;
+
+/**
+ * A running sandbox browser (ADR-20261112121456 phase 2). Connect with
+ * Playwright's `chromium.connectOverCDP(cdpUrl, { headers })` or Puppeteer's
+ * `connect({ browserURL: cdpUrl, headers })`. The headers carry the private
+ * preview token; it is not kept in the session's state.
+ */
+export type GregaleBrowser = {
+  cdpUrl: string;
+  headers: Record<string, string>;
+  tokenExpiresAt?: string;
+};
+
 /** What a Gregale session's state holds besides the SDK's own fields. */
 export interface GregaleSandboxSessionState extends SandboxSessionState {
   backendId: 'gregale';
@@ -80,7 +172,9 @@ type FileInfo = { path: string; type: 'file' | 'dir' | 'symlink' | 'other'; size
 /** A background command the shell tool can poll by its session ID. */
 type Process = { handle: string; stdoutOffset: number; stderrOffset: number; started: number };
 
-const LIVE_STATES = new Set(['queued', 'starting', 'ready', 'frozen']);
+// A paused persistent session is live: it resumes (ADR-20261122132055).
+const PAUSED_STATES = new Set(['pausing', 'paused', 'resuming']);
+const LIVE_STATES = new Set(['queued', 'starting', 'ready', 'frozen', ...PAUSED_STATES]);
 const PLACED_STATES = new Set(['ready', 'frozen']);
 const DEFAULT_YIELD_MS = 10_000;
 const POLL_MS = 200;
@@ -217,7 +311,49 @@ export class GregaleSandboxSession implements SandboxSession<GregaleSandboxSessi
   async running(): Promise<boolean> {
     if (this.#closed) return false;
     const view = await this.refresh();
-    return LIVE_STATES.has(view.state) && !view.close_requested_at;
+    return LIVE_STATES.has(view.state) && !PAUSED_STATES.has(view.state) && !view.close_requested_at;
+  }
+
+  /**
+   * Gregale only: pauses a persistent session. Its memory and /workspace
+   * are kept; client.resume() resumes it. Resolves once it is paused; false
+   * when it already was.
+   */
+  async pause(): Promise<boolean> {
+    const view = await this.refresh();
+    if (view.kind !== 'persistent') {
+      throw new SandboxUnsupportedFeatureError('only a session created with options.kind "persistent" pauses; an ephemeral one freezes on its own when idle', {
+        sandboxId: this.sandboxId,
+      });
+    }
+    if (view.state === 'paused') return false;
+    await this.#api.control('POST', `/v1/sandboxes/${this.sandboxId}/pause`);
+    this.#processes.clear();
+    const timeout = this.#options.readyTimeoutMs ?? 120_000;
+    const deadline = Date.now() + timeout;
+    for (let delay = 250; ; delay = Math.min(delay * 2, 2_000)) {
+      const now = await this.refresh();
+      if (now.state === 'paused') return true;
+      if (!LIVE_STATES.has(now.state)) {
+        throw new SandboxLifecycleError(`Gregale sandbox ${this.sandboxId} is ${now.state}${now.outcome ? `: ${now.outcome.code}` : ''}`, {
+          sandboxId: this.sandboxId,
+          state: now.state,
+        });
+      }
+      if (Date.now() >= deadline) {
+        throw new SandboxLifecycleError(`Gregale sandbox ${this.sandboxId} did not pause within ${timeout} ms`, { sandboxId: this.sandboxId, state: now.state });
+      }
+      await sleep(delay);
+    }
+  }
+
+  /** Asks for a paused persistent session's resume; waitReady then waits for it. */
+  async resumeIfPaused(): Promise<void> {
+    if (this.#closed) return;
+    const view = await this.refresh();
+    if (view.state === 'paused' || view.state === 'pausing') {
+      await this.#api.control('POST', `/v1/sandboxes/${this.sandboxId}/resume`);
+    }
   }
 
   /** Closes the session; its VM and workspace go with it. */
@@ -232,7 +368,12 @@ export class GregaleSandboxSession implements SandboxSession<GregaleSandboxSessi
     }
   }
 
+  /** Pauses a persistent session (client.resume() resumes it); closes an ephemeral one. */
   async stop(): Promise<void> {
+    if (!this.#closed && (await this.refresh()).kind === 'persistent') {
+      await this.pause();
+      return;
+    }
     await this.delete();
   }
 
@@ -278,20 +419,23 @@ export class GregaleSandboxSession implements SandboxSession<GregaleSandboxSessi
 
   // ---- commands --------------------------------------------------------
 
-  #argv(args: ExecCommandArgs): string[] {
-    if (args.tty) {
-      throw new SandboxUnsupportedFeatureError('Gregale sandboxes do not attach a terminal to commands yet; run it without tty', {});
+  #argv(args: ExecCommandArgs, background: boolean): string[] {
+    if (args.tty && !background) {
+      throw new SandboxUnsupportedFeatureError('a terminal command must run with execCommand, where write_stdin reaches it; run exec without tty', {});
     }
     return [args.shell ?? '/bin/sh', args.login ? '-lc' : '-c', args.cmd];
   }
 
   #execBody(args: ExecCommandArgs, background: boolean) {
     return {
-      cmd: this.#argv(args),
+      cmd: this.#argv(args, background),
       workdir: args.workdir,
       env: this.state.environment && Object.keys(this.state.environment).length > 0 ? this.state.environment : undefined,
       run_as: runAsArg(args.runAs),
       background: background || undefined,
+      // A terminal command runs in the background, where write_stdin
+      // reaches it (ADR-20261027090013 step 12).
+      tty: (background && args.tty) || undefined,
     };
   }
 
@@ -327,17 +471,14 @@ export class GregaleSandboxSession implements SandboxSession<GregaleSandboxSessi
     return formatExec({ output, wallSeconds, sessionId, maxTokens: args.maxOutputTokens });
   }
 
-  /** Polls a background command; Gregale commands take no stdin yet. */
+  /** Writes chars to a background command's stdin, if any, then polls its output. */
   async writeStdin(args: WriteStdinArgs): Promise<string> {
     const proc = this.#processes.get(args.sessionId);
     if (!proc) {
       throw new SandboxError(`no running command has session ID ${args.sessionId}`, 'pty_session_not_found', { sessionId: args.sessionId });
     }
     if (args.chars) {
-      throw new SandboxUnsupportedFeatureError(
-        'Gregale sandbox commands do not take input yet: call write_stdin with empty chars to read output, or run the command non-interactively',
-        { sessionId: args.sessionId },
-      );
+      await this.#json('POST', `/exec/${proc.handle}/input`, { json: { data: Buffer.from(args.chars).toString('base64') } });
     }
     const started = Date.now();
     const { output, exitCode } = await this.#poll(proc, args.yieldTimeMs ?? 250);
@@ -376,7 +517,7 @@ export class GregaleSandboxSession implements SandboxSession<GregaleSandboxSessi
 
   supportsPty(): boolean {
     // The shell capability offers write_stdin only to sessions with a PTY;
-    // Gregale's answers polls of background commands and refuses input.
+    // Gregale's writes to a background command's stdin and polls its output.
     return true;
   }
 
@@ -580,7 +721,89 @@ export class GregaleSandboxSession implements SandboxSession<GregaleSandboxSessi
     return { snapshotId: res.snapshot_id, bytes: res.bytes, sha256: res.sha256, entries: res.entries, expiresAt: res.expires_at };
   }
 
+  // ---- browser ---------------------------------------------------------
+
+  /**
+   * Runs one action on a browser session's page (ADR-20261128180713 §3) and
+   * waits for its end. The result carries the page snapshot, or why the
+   * action failed in `output`. Refused while a person holds control in the
+   * live view, and on a session whose browser an agent's gregale_browser
+   * drives.
+   */
+  async browserAction(action: GregaleBrowserAction, options: { timeoutMs?: number } = {}): Promise<GregaleBrowserActionResult> {
+    const base = `/v1/sandboxes/${this.sandboxId}/actions`;
+    const accepted = await this.#api.control<{ seq: number }>('POST', base, { json: browserActionBody(action) });
+    const deadline = Date.now() + (options.timeoutMs ?? 120_000);
+    for (;;) {
+      const wait = Math.max(0, Math.min(30, Math.ceil((deadline - Date.now()) / 1000)));
+      const res = await this.#api.control<ActionResultView>('GET', `${base}/${accepted.seq}`, { query: { wait } });
+      if (res.state === 'done') {
+        return {
+          seq: res.seq,
+          kind: res.kind,
+          ...(res.exit_code !== undefined ? { exitCode: res.exit_code } : {}),
+          ...(res.result !== undefined ? { result: res.result } : {}),
+          ...(res.output ? { output: res.output } : {}),
+          ...(res.screenshot_url ? { screenshotUrl: res.screenshot_url } : {}),
+        };
+      }
+      if (Date.now() >= deadline) {
+        throw new SandboxError(`browser action ${accepted.seq} did not end within ${options.timeoutMs ?? 120_000} ms`, 'runtime_error', {
+          seq: accepted.seq,
+        });
+      }
+    }
+  }
+
+  /**
+   * Opens a live view of the session's browser for a person (ADR-20261128180713
+   * §1). With `control` they can take over; agent actions are refused
+   * (`browser_human_control`) while they hold it. The URL carries a short-lived token: hand it to the person, not
+   * to a model.
+   */
+  async openLiveView(options: { control?: boolean } = {}): Promise<GregaleLiveView> {
+    const view = await this.#api.control<{ url: string; mode: 'view' | 'control'; expires_at: string }>(
+      'POST',
+      `/v1/sandboxes/${this.sandboxId}/live`,
+      { json: options.control ? { control: true } : {} },
+    );
+    return { url: view.url, mode: view.mode, expiresAt: view.expires_at };
+  }
+
+  /**
+   * Saves the browser profile this session holds read_write now, rather
+   * than at close or hand-back. The save becomes the profile's current one.
+   */
+  async saveBrowserProfile(): Promise<{ bytes: number; sha256: string }> {
+    return await this.#json<{ bytes: number; sha256: string }>('POST', '/browser-profile:save');
+  }
+
   // ---- ports -----------------------------------------------------------
+
+  /**
+   * Starts the sandbox's headless Chromium, if it is not running, and
+   * exposes its DevTools protocol privately at a preview URL. Pages reach the
+   * web only in a session created with `network: { mode: 'web' }`.
+   */
+  async startBrowser(options: { timeoutSeconds?: number } = {}): Promise<GregaleBrowser> {
+    const wait = Math.max(1, Math.min(options.timeoutSeconds ?? 30, 120));
+    const running = await this.exec({ cmd: 'gregale-browser --wait 1' });
+    if (running.exitCode !== 0) {
+      await this.#json('POST', '/exec', { json: this.#execBody({ cmd: 'gregale-browser' }, true) });
+      const ready = await this.exec({ cmd: `gregale-browser --wait ${wait}` });
+      if (ready.exitCode !== 0) {
+        throw new SandboxError(`the sandbox browser did not start within ${wait} s`, 'exposed_port_unavailable', { output: ready.output });
+      }
+    }
+    const view = await this.#api.control<SandboxPortView>('POST', `/v1/sandboxes/${this.sandboxId}/ports`, {
+      json: { port: BROWSER_CDP_PORT, visibility: 'private' },
+    });
+    return {
+      cdpUrl: view.url,
+      headers: view.preview_token ? { Authorization: `Bearer ${view.preview_token}` } : {},
+      ...(view.preview_token_expires_at ? { tokenExpiresAt: view.preview_token_expires_at } : {}),
+    };
+  }
 
   /**
    * Exposes a guest port at its preview URL. A private port's endpoint

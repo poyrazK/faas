@@ -23,6 +23,7 @@ from ..models.route_health_history_entry_version import (
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
+    from ..models.route_health_canary_impact_evidence import RouteHealthCanaryImpactEvidence
     from ..models.route_health_decision import RouteHealthDecision
     from ..models.route_health_evaluation_policy import RouteHealthEvaluationPolicy
     from ..models.route_health_report import RouteHealthReport
@@ -57,6 +58,8 @@ class RouteHealthHistoryEntry:
     purpose: RouteHealthHistoryEntryPurpose | Unset = UNSET
     """Abort identifies a committed automatic rollback with worker source and requested traffic 0. Omitted for
     advance evaluations."""
+    canary_impact: RouteHealthCanaryImpactEvidence | Unset = UNSET
+    """Advisory route budget evidence sampled when a rollout decision was saved."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -82,6 +85,10 @@ class RouteHealthHistoryEntry:
         if not isinstance(self.purpose, Unset):
             purpose = self.purpose
 
+        canary_impact: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.canary_impact, Unset):
+            canary_impact = self.canary_impact.to_dict()
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -99,11 +106,14 @@ class RouteHealthHistoryEntry:
         )
         if purpose is not UNSET:
             field_dict["purpose"] = purpose
+        if canary_impact is not UNSET:
+            field_dict["canary_impact"] = canary_impact
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.route_health_canary_impact_evidence import RouteHealthCanaryImpactEvidence
         from ..models.route_health_decision import RouteHealthDecision
         from ..models.route_health_evaluation_policy import RouteHealthEvaluationPolicy
         from ..models.route_health_report import RouteHealthReport
@@ -134,6 +144,13 @@ class RouteHealthHistoryEntry:
         else:
             purpose = check_route_health_history_entry_purpose(_purpose)
 
+        _canary_impact = d.pop("canary_impact", UNSET)
+        canary_impact: RouteHealthCanaryImpactEvidence | Unset
+        if isinstance(_canary_impact, Unset):
+            canary_impact = UNSET
+        else:
+            canary_impact = RouteHealthCanaryImpactEvidence.from_dict(_canary_impact)
+
         route_health_history_entry = cls(
             version=version,
             id=id,
@@ -145,6 +162,7 @@ class RouteHealthHistoryEntry:
             decision=decision,
             report=report,
             purpose=purpose,
+            canary_impact=canary_impact,
         )
 
         route_health_history_entry.additional_properties = d

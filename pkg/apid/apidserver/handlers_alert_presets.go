@@ -179,7 +179,7 @@ func (s *server) enableAlertPresetFromForm(ctx context.Context, acct state.Accou
 		return state.AlertRule{}, prob
 	}
 	if req.Action != nil && !api.AlertRuleActionAllowedForMetric(preset.Metric, *req.Action) {
-		return state.AlertRule{}, api.ErrAlertPresetInvalid("login target alerts support webhook action only")
+		return state.AlertRule{}, api.ErrAlertPresetInvalid(api.AlertMetricActionRestriction(preset.Metric))
 	}
 	if !channelOnly {
 		if prob := resolveAndCheckEgress(ctx, req.WebhookURL); prob != nil {
@@ -304,6 +304,9 @@ func (s *server) persistInstantiatedAlertRule(ctx context.Context, acct state.Ac
 		// Same IDOR-safe 404 as the createAlertRule path —
 		// never reveal whether the app exists on another account.
 		return state.AlertRule{}, api.NewProblem(http.StatusNotFound, api.CodeValidation, "No such app", "no app with that slug is visible to this account")
+	}
+	if prob := s.managedCacheAlertProblem(ctx, app.ID, app.Slug, preset.Metric); prob != nil {
+		return state.AlertRule{}, prob
 	}
 	// Display name: <preset display_name> (<app slug>) so a customer
 	// with multiple apps can tell which rule covers which surface.

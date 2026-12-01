@@ -7,11 +7,17 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const exec = promisify(execFile);
+const run = promisify(execFile);
 const sdk = fileURLToPath(new URL('..', import.meta.url));
 
-// Packing and installing thousands of generated modules can exceed a minute on a busy filesystem.
-test('packed SDK exposes isolated clients, pagination, waiters and the legacy migration API', { timeout: 120_000 }, async t => {
+// Packing/installing the generated modules can take several minutes on a busy filesystem.
+// Bound the whole journey and stop its subprocesses before temporary-directory cleanup.
+test('packed SDK exposes isolated clients, pagination, waiters and the legacy migration API', { timeout: 600_000 }, async t => {
+  const exec = async (command, args, options) => {
+    const started = Date.now();
+    try { return await run(command, args, { ...options, signal: t.signal }); }
+    finally { t.diagnostic(`${command} phase: ${Date.now() - started}ms`); }
+  };
   const root = await mkdtemp(join(tmpdir(), 'gregale-client-isolation-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   // npm's JSON output lists thousands of generated files and can exceed the
@@ -45,6 +51,31 @@ test('packed SDK exposes isolated clients, pagination, waiters and the legacy mi
     assert.equal(prepared.plan.fileCount,1); assert.ok(prepared.size>0); assert.match(prepared.sha256,/^[a-f0-9]{64}$/);
     assert.equal((await sourceSdk.inspectSource('source-project')).fileCount,1);
     const previewSdk = await import('@gregale/sdk-node/preview'); assert.equal(previewSdk.prepareSource,sourceSdk.prepareSource);
+    const fileBrowser = await import('@gregale/sdk-node/preview/browser');
+    const publicBrowser = await import('@gregale/sdk-node/browser');
+    assert.equal(typeof fileBrowser.createFileBucket,'function'); assert.equal(publicBrowser.createFileBucket,undefined);
+    assert.equal(sourceSdk.FileError,undefined); assert.equal(typeof previewSdk.pathFileSource,'function');
+    assert.equal(sourceSdk.createFilePipeline,undefined);assert.equal(typeof previewSdk.createFilePipeline,'function');assert.equal(fileBrowser.createFilePipeline,undefined);
+    assert.equal(sourceSdk.createLiveJob,undefined);assert.equal(publicBrowser.createLiveJob,undefined);
+    assert.equal(typeof previewSdk.createLiveJobBridge,'function');assert.equal(fileBrowser.createLiveJobBridge,undefined);
+    assert.equal(fileBrowser.createLiveJob,previewSdk.createLiveJob);assert.equal(typeof fileBrowser.realtimeLiveJobSource,'function');
+    assert.equal(typeof previewSdk.defineJobPipeline,'function');assert.equal(typeof previewSdk.createJobPipelineClient,'function');assert.equal(typeof previewSdk.jobPipelineLiveSnapshot,'function');
+    assert.equal(sourceSdk.defineJobPipeline,undefined);assert.equal(fileBrowser.defineJobPipeline,undefined);
+    assert.equal(sourceSdk.createEventPipeline,undefined);assert.equal(publicBrowser.createEventPipeline,undefined);assert.equal(fileBrowser.createEventPipeline,undefined);
+    assert.equal(typeof previewSdk.createEventPipeline,'function');assert.equal(typeof previewSdk.postgresEventPipelineStore,'function');
+    assert.equal(typeof previewSdk.createEventPublisher,'function');assert.equal(typeof previewSdk.createEventOutbox,'function');assert.equal(typeof previewSdk.withEventOutboxTransaction,'function');
+    assert.equal(sourceSdk.createEventOutbox,undefined);assert.equal(publicBrowser.createEventPublisher,undefined);
+    assert.ok(previewSdk.eventOutboxSchema.includes('gregale_event_outbox'));
+    assert.equal(typeof previewSdk.createStripeWebhookAdapter,'function');assert.equal(typeof previewSdk.stripeDeliveryContextFromHeaders,'function');
+    assert.equal(typeof previewSdk.defineQueryTool,'function');assert.equal(typeof previewSdk.defineQueryResource,'function');assert.equal(typeof previewSdk.createQueryToolMCP,'function');assert.equal(sourceSdk.defineQueryTool,undefined);assert.equal(fileBrowser.defineQueryTool,undefined);
+    assert.equal(typeof previewSdk.defineOutboundAction,'function');assert.equal(typeof previewSdk.createOutboundActionMCP,'function');assert.ok(previewSdk.outboundActionSchema.includes('gregale_outbound_actions'));assert.equal(sourceSdk.defineOutboundAction,undefined);assert.equal(fileBrowser.createOutboundActionMCP,undefined);
+    assert.equal(typeof previewSdk.definePipelineCompensation,'function');assert.equal(typeof previewSdk.createCompensationMCP,'function');assert.ok(previewSdk.pipelineCompensationSchema.includes('gregale_compensation_effects'));assert.equal(sourceSdk.definePipelineCompensation,undefined);assert.equal(fileBrowser.createCompensationMCP,undefined);
+    assert.equal(typeof previewSdk.definePipelineTool,'function');assert.equal(typeof previewSdk.createPipelineToolMCP,'function');assert.ok(previewSdk.pipelineToolSchema.includes('gregale_pipeline_tool_starts'));assert.equal(sourceSdk.definePipelineTool,undefined);assert.equal(fileBrowser.createPipelineToolMCP,undefined);
+    assert.ok(previewSdk.stripeWebhookSchema.includes('gregale_stripe_webhook_receipts'));assert.equal(sourceSdk.createStripeWebhookAdapter,undefined);assert.equal(fileBrowser.createStripeWebhookAdapter,undefined);
+    assert.equal(typeof previewSdk.definePipelineSchedule,'function');assert.equal(typeof previewSdk.createPipelineScheduleClient,'function');assert.equal(sourceSdk.definePipelineSchedule,undefined);assert.equal(publicBrowser.createPipelineScheduleClient,undefined);
+    const {EventContract}=await import('@gregale/sdk-node/preview/events/runtime');
+    assert.equal(EventContract,previewSdk.EventContract);
+    assert.deepEqual(new EventContract({version:1,type:'example.event',data:{type:'string'}}).input('hello'),'hello');
     const sourceOptions = {timeoutMs:10000,onCheckpoint:value => sourceSdk.saveSourceUploadCheckpoint('source-state.json',value)};
     const staged = await sourceClient.uploads.uploadSource({path:'source.tar.gz',appSlug:'api'},sourceOptions);
     assert.equal(staged.stage,'ready');
@@ -94,6 +125,9 @@ test('packed SDK exposes isolated clients, pagination, waiters and the legacy mi
     assert.deepEqual(seen, [['https://a.test/v1/apps/a', 'Bearer a'], ['https://b.test/v1/apps/b', 'Bearer b']]);
     assert.equal(globalThis.fetch, original);
     assert.equal('flags' in a, false);
+    // Object storage is GA, application files stay preview (ADR-20261121230052).
+    assert.equal(typeof a.storage, 'object'); assert.equal('files' in a.storage, false);
+    assert.equal(typeof createPreviewClient('https://preview.test').storage.files, 'function');
     assert.equal(typeof createPreviewClient('https://preview.test').flags, 'object');
     const diagnostics = [];
     const observed = createClient('https://options.test', { onResponse: info => diagnostics.push(info), fetch: async () =>
@@ -167,11 +201,126 @@ test('packed SDK exposes isolated clients, pagination, waiters and the legacy mi
     } finally { legacy.uninstall(); globalThis.fetch = original; Object.assign(OpenAPI, config); }
   `);
   await exec(process.execPath, ['app.mjs'], { cwd: app });
+  const schema={version:1,name:'typed-job',input:{type:'string',minLength:1},output:{type:'integer',minimum:0}};
+  await writeFile(join(app,'job-contract.json'),JSON.stringify(schema));
+  await exec(process.execPath,[join(app,'node_modules/.bin/gregale-job-types'),join(app,'job-contract.json'),'typescript',join(app,'typed-job.ts')],{cwd:app});
+  await writeFile(join(app,'event-contract.json'),JSON.stringify({version:1,type:'example.created',data:{type:'string'}}));
+  await exec(process.execPath,[join(app,'node_modules/.bin/gregale-event-types'),join(app,'event-contract.json'),'typescript',join(app,'typed-event.ts')],{cwd:app});
   await writeFile(join(app, 'app.ts'), `
     import { createClient, type GregaleClient, type AppResponse, type CancelablePromise, type RequestOptions, type ResponseInfo, type ResponseObserver, type PaginationOptions, type DeploymentPagination, type DeploymentResponse, type DeploymentListResponse, type BuildResponse, type BuildListResponse, PaginationError, FaaSClient, AppsService, DeploymentsService } from '@gregale/sdk-node';
+    import {contract as eventContract} from './typed-event.js';
+    import {createEventPipeline,type EventPipelineDefinition,type EventPipelineDelivery,type EventPipelineOutcome} from '@gregale/sdk-node/preview';
+    import {createEventPublisher,createEventOutbox,withEventOutboxTransaction,type EventOutboxPool,type EventOutboxStatus,type EventPublicationOutcome} from '@gregale/sdk-node/preview';
+    declare const outboxPool:EventOutboxPool;
+    declare const eventScope:import('@gregale/sdk-node/preview').PipelineScope;
+    const publisher=createEventPublisher(eventContract,{scope:eventScope});
+    async function useOutbox():Promise<void>{
+      const result:EventOutboxStatus=await withEventOutboxTransaction(outboxPool,tx=>publisher.stage(tx,'typed',{key:'one'}),{timeoutMs:1000});
+      const direct:EventPublicationOutcome=await publisher.publish('typed',{key:'two',timeoutMs:1000});
+      void result;void direct;
+      // @ts-expect-error generated event payload is a string
+      await publisher.publish(7,{key:'three',timeoutMs:1000});
+      await createEventOutbox(outboxPool,{scope:eventScope,token:'secret'}).recover({maxEvents:10,timeoutMs:1000});
+    }
+    declare const eventDefinition:EventPipelineDefinition<string,string,number,{id:string}>;
+    declare const eventDelivery:EventPipelineDelivery;
+    const triggeredPipelines=createEventPipeline(eventContract,eventDefinition);
+    async function useEvent():Promise<void>{
+      const result:EventPipelineOutcome=await triggeredPipelines.handle(eventDelivery,{id:'alice'},{timeoutMs:1000});
+      if(result.state==='started'){const id:string=result.receipt.checkpoint.run_id;void id;}
+      // @ts-expect-error principal must match application authorization context
+      await triggeredPipelines.handle(eventDelivery,1,{timeoutMs:1000});
+      // @ts-expect-error mapper must produce the pipeline's generated input
+      const wrong:EventPipelineDefinition<string,string,number,{id:string}>={...eventDefinition,map:async()=>42};
+      void wrong;
+    }
     import { createClient as createPreviewClient, type GregaleClient as PreviewClient, type ExecutionResponse, type ExecutionEvent, type ExecutionHelpers, type RequestOptions as PreviewOptions } from '@gregale/sdk-node/preview';
     import { type BuildWaitOptions, type DeploymentWaitOptions, type DeploymentWaiters, type ReleaseTimeline, type WaiterSnapshot, type WaiterProgress, WaiterError } from '@gregale/sdk-node';
+    import {contract as jobContract} from './typed-job.js';
+    import {definePipelineSchedule,createPipelineScheduleClient,type TypedPipelineRun} from '@gregale/sdk-node/preview';
+    const schedule=definePipelineSchedule(jobContract,'input',{scope:eventScope,ownerId:'alice',cron:'0 2 * * *'});
+    const scheduleInput:string=schedule.trigger.input.input;
+    // @ts-expect-error schedule input must match the generated contract
+    definePipelineSchedule(jobContract,7,{scope:eventScope,ownerId:'alice',cron:'0 2 * * *'});
+    const schedules=createPipelineScheduleClient(schedule,{deploymentId:'id',token:'server',authorize:async(access:{id:string})=>access.id==='alice'});
+    async function useSchedule():Promise<void>{const run:TypedPipelineRun<number>=await schedules.attach('occurrence',{id:'alice'},{timeoutMs:1000});const output:number=await run.result({timeoutMs:1000});void output;}
+    import {createStripeWebhookAdapter,type StripeWebhookDefinition,type StripeWebhookDelivery,type StripeWebhookOutcome} from '@gregale/sdk-node/preview';
+    declare const stripeDefinition:StripeWebhookDefinition<string,{id:string}>;
+    declare const stripeDelivery:StripeWebhookDelivery;
+    const stripe=createStripeWebhookAdapter(eventContract,stripeDefinition);
+    async function useStripe():Promise<void>{
+      const outcome:StripeWebhookOutcome=await stripe.handle(stripeDelivery,{id:'alice'},{timeoutMs:1000});void outcome;
+      // @ts-expect-error principal must match application context
+      stripe.inspect(stripeDelivery,1,{timeoutMs:1000});
+      // @ts-expect-error projection must return the generated event payload
+      const bad:StripeWebhookDefinition<string,{id:string}>={...stripeDefinition,apply:async()=>({state:'stage',input:7})};void bad;
+    }
+    import {definePipelineTool,createPipelineToolMCP,type PipelineToolDefinition,type PipelineToolStatus} from '@gregale/sdk-node/preview';
+    declare const toolDefinition:PipelineToolDefinition<string,{id:string}>;
+    const pipelineTool=definePipelineTool(jobContract,toolDefinition);
+    async function usePipelineTool():Promise<void>{
+      const output:number=await pipelineTool.result('request',{id:'alice'},{timeoutMs:1000});void output;
+      const status:PipelineToolStatus|null=await pipelineTool.inspect('request',{id:'alice'},{timeoutMs:1000});void status;
+      await pipelineTool.start('hello','request',{id:'alice'},{timeoutMs:1000});
+      // @ts-expect-error payload must match generated pipeline input
+      pipelineTool.start(7,'request',{id:'alice'},{timeoutMs:1000});
+      // @ts-expect-error application access context is preserved
+      pipelineTool.cancel('request',7,{timeoutMs:1000});
+      const adapter=createPipelineToolMCP(pipelineTool);await adapter.call('tool',{}, {id:'alice'},{timeoutMs:1000});
+    }
+    import {definePipelineCompensation,createCompensationMCP,type PipelineCompensationDefinition,type CompensationResult,type CompensationPlan} from '@gregale/sdk-node/preview';
+    import {defineOutboundAction,createOutboundActionMCP,type OutboundActionDefinition,type OutboundActionView} from '@gregale/sdk-node/preview';
+    import {defineQueryTool,defineQueryResource,createQueryToolMCP,type QueryToolDefinition,type QueryPage,type QueryResourceDefinition} from '@gregale/sdk-node/preview';
+    declare const queryDefinition:QueryToolDefinition<string,number,{id:string}>;
+    declare const resourceDefinition:QueryResourceDefinition<{id:string}>;
+    const queryTool=defineQueryTool(jobContract,queryDefinition);
+    async function typedQuery(){
+      const page:QueryPage<number>=await queryTool.page('input',{id:'alice'},{timeoutMs:1});
+      const item:number|undefined=page.items[0];
+      await createQueryToolMCP(queryTool).call('query',{}, {id:'alice'},{timeoutMs:1});
+      await defineQueryResource(resourceDefinition).link('id',{id:'alice'},{timeoutMs:1});
+      // @ts-expect-error query input is preserved
+      await queryTool.page(7,{id:'alice'},{timeoutMs:1});
+      // @ts-expect-error query principal is preserved
+      await queryTool.page('input','alice',{timeoutMs:1});
+      // @ts-expect-error result rows keep their generated type
+      const wrong:string=page.items[0];
+      void [item,wrong];
+    }
+    declare const outboundDefinition:OutboundActionDefinition<string,number,{id:string}>;
+    const outbound=defineOutboundAction(jobContract,outboundDefinition);
+    async function typedOutbound(){
+      const view:OutboundActionView<number>=await outbound.prepare('input','request',{id:'alice'},{timeoutMs:1});
+      const result:number|undefined=view.outcome.result;
+      await createOutboundActionMCP(outbound).call('tool',{}, {id:'alice'},{timeoutMs:1});
+      // @ts-expect-error outbound action input is preserved
+      await outbound.prepare(7,'request',{id:'alice'},{timeoutMs:1});
+      // @ts-expect-error outbound action access is preserved
+      await outbound.inspect('action','alice',{timeoutMs:1});
+      // @ts-expect-error typed provider results cannot become strings
+      const wrong:string=view.outcome.result;
+      void [result,wrong];
+    }
+    declare const recoveryDefinition:PipelineCompensationDefinition<string,number,{id:string}>;
+    const recovery=definePipelineCompensation(jobContract,recoveryDefinition);
+    async function useRecovery():Promise<void>{
+      const plan:CompensationPlan<string>=await recovery.plan('source',{id:'alice'},{timeoutMs:1000});
+      const input:string=plan.commands[0]!.input;void input;
+      const output:CompensationResult<number>=await recovery.tool.result('attempt',{id:'alice'},{timeoutMs:1000});const result:number=output.results[0]!.outcome.result;void result;
+      const adapter=createCompensationMCP(recovery);await adapter.call('tool',{}, {id:'alice'},{timeoutMs:1000});
+      // @ts-expect-error recovery principals retain application types
+      recovery.plan('source',7,{timeoutMs:1000});
+      // @ts-expect-error declared compensation commands retain their business input type
+      const wrong:import('@gregale/sdk-node/preview').CompensationCommand<string>={id:'one',effect_id:'one',description:'undo',input:7};void wrong;
+    }
     const client: GregaleClient = createClient('https://api.test');
+    const typedJob=client.jobs.defineJob(jobContract);
+    const typedSubmission:Promise<import('@gregale/sdk-node').TypedJobRun<number>>=typedJob.submit([{id:'one',value:'input'}],{timeoutMs:1000,idempotencyKey:'one'});
+    for(const item of await(await typedSubmission).results({timeoutMs:1000})){if(item.outcome==='succeeded'){const value:number=item.result;void value;}}
+    // @ts-expect-error generated input types reject wrong payloads
+    typedJob.submit([{id:'one',value:123}],{timeoutMs:1000,idempotencyKey:'one'});
+    // @ts-expect-error durable submissions require an explicit idempotency key
+    typedJob.submit([{id:'one',value:'input'}],{timeoutMs:1000});
     const request: CancelablePromise<AppResponse> = client.apps.getApp({ slug: 'typed' });
     request.cancel();
     const observer: ResponseObserver = (info: ResponseInfo) => { const id: string | null = info.requestId; void id; };
@@ -237,6 +386,16 @@ test('packed SDK exposes isolated clients, pagination, waiters and the legacy mi
     // @ts-expect-error durable application requires a journal
     client.projects.applyPlan(review,{timeoutMs:1000});
     void application;void applicationResume;
+    const verificationSDK=await import('@gregale/sdk-node');
+    const verificationTarget:import('@gregale/sdk-node').ProjectVerificationTarget=await verificationSDK.projectVerificationTarget(await application);
+    const verification:Promise<import('@gregale/sdk-node').ProjectVerificationReport>=client.projects.verifyApplication(verificationTarget,{timeoutMs:1000,checks:[{name:'http',workload:'shop-api',run:context=>({outcome:'verified',deployment_id:context.deployment_id!})}]});
+    const verificationPreview:Promise<import('@gregale/sdk-node/preview').ProjectVerificationReport>=preview.projects.verifyApplication(verificationTarget,{timeoutMs:1000});
+    // @ts-expect-error verification always needs a total budget
+    client.projects.verifyApplication(verificationTarget,{});
+    // @ts-expect-error reports are immutable
+    (await verification).workloads[0]!.outcome='verified';
+    void verificationPreview;
+
 
     // @ts-expect-error a durable state path is required
     client.deployments.deploySource({directory:'project',appSlug:'api'},{timeoutMs:1000});
@@ -270,6 +429,70 @@ test('packed SDK exposes isolated clients, pagination, waiters and the legacy mi
     waiters.waitForBuild({ id: 'build' }, {});
     // @ts-expect-error legacy static services keep their original surface
     DeploymentsService.waitForBuild({ id: 'build' }, buildOptions);
+    const fileBucket: import('@gregale/sdk-node/preview').ManagedFileBucket = preview.storage.files({appSlug:'app',bucket:'bucket'});
+    const fileSource: import('@gregale/sdk-node/preview/browser').FileSource = {size:1,async read(){return new Uint8Array([1]);}};
+    const fileUpload:Promise<import('@gregale/sdk-node/preview').FileUploadResult> = fileBucket.upload('key',fileSource,{timeoutMs:1000,onCheckpoint:c=>{
+      // @ts-expect-error checkpoint part digests are readonly
+      c.part_digests.push('changed');
+    }});
+    void fileUpload;
+    declare const filePipeline: import('@gregale/sdk-node/preview').FilePipeline<unknown,unknown>;
+    const triggered:Promise<import('@gregale/sdk-node/preview').FilePipelineOutcome> = filePipeline.handle({body:new Uint8Array(),invocationId:'id'},{timeoutMs:1000});
+    const reconciled:Promise<import('@gregale/sdk-node/preview').FilePipelineOutcome> = filePipeline.reconcile('identity','run',{timeoutMs:1000});
+    void triggered;void reconciled;
+    declare const live: import('@gregale/sdk-node/preview/browser').LiveJob;
+    const updates: AsyncIterableIterator<import('@gregale/sdk-node/preview').LiveJobSnapshot> = live.updates();
+    type Hook = typeof import('@gregale/sdk-node/preview/react').useLiveJob;
+    const view: import('@gregale/sdk-node/preview').LiveJobView = live.getView();
+    void updates;void view;
+    declare const pipelineStore: import('@gregale/sdk-node/preview').PipelineJobStore;
+    declare const pipelineScope: import('@gregale/sdk-node/preview').PipelineScope;
+    declare const childStore: import('@gregale/sdk-node/preview').PipelineChildrenStore;
+    const {PipelineChildren}=await import('@gregale/sdk-node/preview');
+    const childDefinition={contract:jobContract};
+    const coordinator=new PipelineChildren({scope:pipelineScope,parentContract:jobContract,children:[childDefinition],store:childStore,token:'backend'});
+    type BatchView=import('@gregale/sdk-node/preview/browser').PipelineBatchResult<number>;
+    const {defineJobPipeline,createJobPipelineClient}=await import('@gregale/sdk-node/preview');
+    declare const gateStore: import('@gregale/sdk-node/preview').PipelineGateStore;
+    type GateView = import('@gregale/sdk-node/preview/browser').PipelineGateView<string,number>;
+    const jobPipeline=defineJobPipeline(jobContract,{scope:pipelineScope,store:pipelineStore,gateStore,children:coordinator,jobs:{work:{contract:jobContract,job:client.jobs.defineJob(jobContract)}}},async(input,wf)=>{
+      const single = await wf.child('child',childDefinition,input,{timeoutMs:60000});
+      const childOutput:number|undefined=single.output;void childOutput;
+      const batch:import('@gregale/sdk-node/preview').PipelineBatchResult<number>=await wf.children('children',childDefinition,[{id:'one',value:input}],{timeoutMs:60000,concurrency:2});void batch;
+      // @ts-expect-error child input retains the generated string type
+      await wf.child('bad-child',childDefinition,42,{timeoutMs:60000});
+      const approval = await wf.approval('review',jobContract,input,{timeoutMs:60000,requiredRoles:['reviewer']});
+      if(approval.state==='approved'){ const typed:number=approval.payload;void typed; }
+      // @ts-expect-error review must match its generated contract
+      await wf.approval('bad',jobContract,42,{timeoutMs:60000,requiredRoles:['reviewer']});
+      const reply:Promise<import('@gregale/sdk-node/preview').PipelineGateOutcome<number>>=wf.waitForInput('input',jobContract,input,{timeoutMs:60000,requiredRoles:['reviewer']});void reply;
+      const result=await wf.job('work',[{id:'one',value:input}]);
+      const number:number=result.results[0]!.result;
+      // @ts-expect-error registered stages remain checked
+      await wf.job('unknown',[{id:'one',value:input}]);
+      // @ts-expect-error step input is generated as string
+      await wf.job('work',[{id:'one',value:42}]);
+      return number;
+    });
+    const pipelineClient=createJobPipelineClient({baseURL:'https://api.test',token:'backend',scope:pipelineScope,ownerId:'alice',contract:jobContract});
+    const pipelineRun=await pipelineClient.start('input',{timeoutMs:1000,idempotencyKey:'one'});
+    const pipelineOutput:Promise<number>=pipelineRun.result({timeoutMs:1000});void pipelineOutput;void jobPipeline;
+    // @ts-expect-error composition remains preview-only
+    type PublicChildren=import('@gregale/sdk-node').PipelineChildren;
+    // @ts-expect-error approval services remain preview-only
+    type PublicGate=import('@gregale/sdk-node').PipelineGateStore;
+    // @ts-expect-error job pipelines remain preview-only
+    type PublicJobPipeline=import('@gregale/sdk-node').JobPipeline;
+    // @ts-expect-error live jobs remain preview-only
+    type PublicLiveJob = import('@gregale/sdk-node').LiveJob;
+    // @ts-expect-error pipeline execution requires a total budget
+    filePipeline.handle({body:new Uint8Array(),invocationId:'id'},{});
+    // @ts-expect-error file pipelines remain preview-only
+    type PublicPipeline = import('@gregale/sdk-node').FilePipeline;
+    // @ts-expect-error files remain preview only
+    client.storage.files({appSlug:'app',bucket:'bucket'});
+    // @ts-expect-error a total transfer budget is required
+    fileBucket.upload('key',fileSource,{});
     const helpers: ExecutionHelpers = preview;
     const execution: Promise<ExecutionResponse> = helpers.runExecution({ runtime: 'node22', source: 'console.log(1)' });
     const events: AsyncGenerator<ExecutionEvent, void, void> = helpers.watchExecution('run', { after: 1 });

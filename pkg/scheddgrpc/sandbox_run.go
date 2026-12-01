@@ -7,6 +7,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/google/uuid"
+
 	scheddpb "github.com/onebox-faas/faas/api/proto/onebox/faas/schedd/v1"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/sched"
@@ -17,6 +19,9 @@ import (
 // SandboxRunner is the sched.AgentRunner surface RunSandbox uses.
 type SandboxRunner interface {
 	RunSandbox(ctx context.Context, a sched.SandboxAdmission, placed func(sched.AgentRunPlacement) error, hooks sched.SandboxHooks, control <-chan sched.SandboxControl) error
+	// DeleteSandboxVolume removes a session's volume from one node
+	// (ADR-20261122132055 §4).
+	DeleteSandboxVolume(ctx context.Context, nodeID, accountID, sandboxID string) (bool, error)
 }
 
 // WithSandboxRunner serves RunSandbox (ADR-20261027090013 §4). Without it,
@@ -51,7 +56,22 @@ func (s *Server) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) error {
 	admission := sched.SandboxAdmission{SandboxID: start.GetSandboxId(), AccountID: start.GetAccountId(), Plan: api.Plan(start.GetPlan()),
 		RAMMB: int(start.GetRamMb()), VCPU: int(start.GetVcpu()), CPUMillicores: int(start.GetCpuMillicores()),
 		Network: start.GetNetworkMode(), WorkspaceKey: start.GetWorkspaceKey(), ImageKey: start.GetImageKey(),
-		StartCmd: start.GetStartCmd(), ReadyCmd: start.GetReadyCmd(), ReadyTimeout: time.Duration(start.GetReadyTimeoutMs()) * time.Millisecond}
+		StartCmd: start.GetStartCmd(), ReadyCmd: start.GetReadyCmd(), ReadyTimeout: time.Duration(start.GetReadyTimeoutMs()) * time.Millisecond,
+		Browser: start.GetBrowser(), BrowserProfile: browserProfileFromProto(start.GetBrowserProfile()), Task: sandboxTaskFromProto(start.GetTask()),
+		EgressAllow: start.GetEgressAllow(), EgressDeny: start.GetEgressDeny(), WebDomainLog: start.GetWebDomainLog(),
+		Persistent: start.GetPersistent(), Base: start.GetBase(),
+		Volume: sched.SandboxVolume{GB: int(start.GetVolumeGb()), BackupID: start.GetVolumeBackupId(),
+			BackupEvery: time.Duration(start.GetVolumeBackupIntervalMs()) * time.Millisecond,
+			NodeID:      start.GetVolumeNodeId(), StoredBackupID: start.GetVolumeStoredBackupId(),
+			SourceSandboxID: start.GetVolumeSourceSandboxId()}}
+	if r := start.GetReattach(); r != nil {
+		admission.Reattach = &sched.SandboxReattach{NodeID: r.GetNodeId(), Instance: r.GetInstance()}
+	}
+	if r := start.GetResume(); r != nil {
+		admission.Resume = &sched.SandboxResume{NodeID: r.GetNodeId(), RequireNode: r.GetRequireNode(), Fork: r.GetFork(),
+			ForkedFrom: r.GetForkedFrom(), Snapshot: sched.AgentRunSnapshot{StorageKey: r.GetStorageKey(),
+				VMStateStorageKey: r.GetVmstateStorageKey(), FCVersion: r.GetFcVersion(), MemBytes: r.GetMemBytes()}}
+	}
 	ctx := stream.Context()
 	var sendMu sync.Mutex
 	send := func(ev *scheddpb.SandboxRunEvent) error {
@@ -75,8 +95,9 @@ func (s *Server) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) error {
 		}
 	}
 	hooks := sched.SandboxHooks{
-		Booted: func(_ context.Context, method string, bootMs int64) error {
-			return send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_Booted{Booted: &scheddpb.AgentRunBooted{Method: method, BootMs: bootMs}}})
+		Booted: func(_ context.Context, b sched.SandboxBooted) error {
+			return send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_Booted{Booted: &scheddpb.AgentRunBooted{Method: b.Method,
+				BootMs: b.BootMs, Actions: b.Actions, EgressPolicy: b.EgressPolicy, Reattached: b.Reattached, Base: b.Base}}})
 		},
 		Activity: func(_ context.Context, a sched.SandboxActivity) error {
 			ev := &scheddpb.SandboxRunActivity{CallsInFlight: int32(a.CallsInFlight)}
@@ -94,16 +115,58 @@ func (s *Server) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) error {
 		Thawed: func(context.Context) error {
 			return send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_Thawed{Thawed: &scheddpb.SandboxRunThawed{}}})
 		},
-		PersistRequested: func(_ context.Context, requestID string) error {
+		PersistRequested: func(_ context.Context, requestID, kind string) error {
 			return send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_PersistRequested{
-				PersistRequested: &scheddpb.SandboxRunPersistRequested{RequestId: requestID}}})
+				PersistRequested: &scheddpb.SandboxRunPersistRequested{RequestId: requestID, Kind: kind}}})
 		},
 		PersistDone: func(_ context.Context, d sched.SandboxPersistDone) error {
 			return send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_PersistDone{PersistDone: &scheddpb.SandboxRunPersistDone{
-				RequestId: d.RequestID, SnapshotId: d.SnapshotID, Bytes: d.Bytes, Sha256: d.SHA256, Failed: d.Failed}}})
+				RequestId: d.RequestID, SnapshotId: d.SnapshotID, Bytes: d.Bytes, Sha256: d.SHA256, Failed: d.Failed, SealedKey: d.SealedKey}}})
 		},
 		Usage: func(_ context.Context, u sched.AgentRunUsage) error {
 			return send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_Usage{Usage: agentRunUsageToProto(u)}})
+		},
+		ActionDone: func(_ context.Context, d sched.SandboxActionDone) error {
+			return send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_ActionDone{ActionDone: &scheddpb.SandboxRunActionDone{
+				ActionId: d.ActionID, ExitCode: int32(d.ExitCode), Output: d.Output, TimedOut: d.TimedOut, Truncated: d.Truncated,
+				Error: d.Error, ScreenshotBytes: d.ScreenshotBytes}}})
+		},
+		TaskDone: func(_ context.Context, d sched.SandboxTaskDone) error {
+			return send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_TaskDone{TaskDone: &scheddpb.SandboxRunTaskDone{
+				ExitCode: int32(d.ExitCode), Output: d.Output, TimedOut: d.TimedOut, Truncated: d.Truncated, Error: d.Error}}})
+		},
+		Paused: func(_ context.Context, p sched.SandboxPaused) error {
+			return send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_Paused{Paused: &scheddpb.SandboxRunPaused{
+				StorageKey: p.Snapshot.StorageKey, VmstateStorageKey: p.Snapshot.VMStateStorageKey, FcVersion: p.Snapshot.FCVersion,
+				MemBytes: p.Snapshot.MemBytes, VmstateBytes: p.VMStateBytes, PauseMs: p.PauseMs, HasBacking: p.HasBacking,
+				VolumeBackupId: p.VolumeBackupID}}})
+		},
+		VolumeBackup: func(_ context.Context, b sched.SandboxVolumeBackup) error {
+			return send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_VolumeBackup{VolumeBackup: &scheddpb.SandboxRunVolumeBackup{
+				BackupId: b.ID, SizeBytes: b.SizeBytes, DataChunks: int32(b.DataChunks), UploadedBytes: b.UploadedBytes, //nolint:gosec // G115: a volume's chunk count.
+				BackupMs: b.BackupMs, Incremental: b.Incremental}}})
+		},
+		PauseRefused: func(_ context.Context, reason string) error {
+			return send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_PauseRefused{PauseRefused: &scheddpb.SandboxRunPauseRefused{Reason: reason}}})
+		},
+		Forked: func(_ context.Context, f sched.SandboxForked) error {
+			return send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_Forked{Forked: &scheddpb.SandboxRunForked{
+				StorageKey: f.Snapshot.StorageKey, VmstateStorageKey: f.Snapshot.VMStateStorageKey, FcVersion: f.Snapshot.FCVersion,
+				MemBytes: f.Snapshot.MemBytes, VmstateBytes: f.VMStateBytes, ForkMs: f.ForkMs, HasBacking: f.HasBacking,
+				VolumeBackupId: f.VolumeBackupID}}})
+		},
+		ForkRefused: func(_ context.Context, reason string) error {
+			return send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_ForkRefused{ForkRefused: &scheddpb.SandboxRunForkRefused{Reason: reason}}})
+		},
+		Evacuate: func(_ context.Context, reason string) error {
+			return send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_Evacuate{Evacuate: &scheddpb.SandboxRunEvacuate{Reason: reason}}})
+		},
+		WebDomains: func(_ context.Context, d []sched.SandboxWebDomain) error {
+			frame := &scheddpb.SandboxRunWebDomains{Domains: make([]*scheddpb.SandboxRunWebDomain, 0, len(d))}
+			for _, x := range d {
+				frame.Domains = append(frame.Domains, &scheddpb.SandboxRunWebDomain{Domain: x.Domain, Refused: x.Refused, AtUnixMs: x.At.UnixMilli()})
+			}
+			return send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_WebDomains{WebDomains: frame}})
 		},
 	}
 	opErr = s.sandboxRuns.RunSandbox(ctx, admission, placed, hooks, frames.control)
@@ -158,6 +221,12 @@ func watchSandboxFrames(ctx context.Context, stream scheddpb.Schedd_RunSandboxSe
 				r := frame.GetPersistRecorded()
 				req = sched.SandboxControl{Op: sched.SandboxOpPersistRecorded, PersistRecorded: &sched.SandboxPersistRecorded{
 					RequestID: r.GetRequestId(), Recorded: r.GetRecorded()}}
+			case frame.GetAction() != nil:
+				req = sched.SandboxControl{Op: sched.SandboxOpAction, Action: sandboxActionFromProto(frame.GetAction())}
+			case frame.GetPause() != nil:
+				req = sched.SandboxControl{Op: sched.SandboxOpPause, CaptureID: frame.GetPause().GetCaptureId()}
+			case frame.GetFork() != nil:
+				req = sched.SandboxControl{Op: sched.SandboxOpFork, CaptureID: frame.GetFork().GetCaptureId()}
 			default:
 				continue
 			}
@@ -169,4 +238,47 @@ func watchSandboxFrames(ctx context.Context, stream scheddpb.Schedd_RunSandboxSe
 		}
 	}()
 	return sandboxFrames{proceed: proceed, ended: ended, control: control}
+}
+
+// sandboxTaskFromProto is agentd's task as schedd passes it to vmmd
+// (ADR-20261116182615 §3); vmmd validates it.
+func sandboxTaskFromProto(t *scheddpb.SandboxRunTask) *sched.SandboxTask {
+	if t == nil {
+		return nil
+	}
+	return &sched.SandboxTask{Kind: t.GetKind(), URL: t.GetUrl(), MaxChars: int(t.GetMaxChars()),
+		Timeout: time.Duration(t.GetTimeoutMs()) * time.Millisecond, MaxOutputBytes: t.GetMaxOutputBytes()}
+}
+
+// sandboxActionFromProto is agentd's browser action as schedd relays it to
+// vmmd (ADR-20261117065818 §2); vmmd validates it.
+func sandboxActionFromProto(a *scheddpb.SandboxRunAction) *sched.SandboxAction {
+	return &sched.SandboxAction{ID: a.GetActionId(), Kind: a.GetKind(), URL: a.GetUrl(), Ref: int(a.GetRef()), Text: a.GetText(),
+		Submit: a.GetSubmit(), Key: a.GetKey(), Direction: a.GetDirection(), MaxChars: int(a.GetMaxChars()),
+		Timeout: time.Duration(a.GetTimeoutMs()) * time.Millisecond, MaxOutputBytes: a.GetMaxOutputBytes(), Screenshot: a.GetScreenshot(),
+		Values: a.GetValues(), WaitFor: a.GetWaitFor(), WaitMS: a.GetWaitMs(), Paths: a.GetPaths(), Tab: int(a.GetTab())}
+}
+
+// DeleteSandboxVolume removes a persistent session's workspace volume from
+// one node for agentd (ADR-20261122132055 §4).
+func (s *Server) DeleteSandboxVolume(ctx context.Context, req *scheddpb.DeleteSandboxVolumeRequest) (*scheddpb.DeleteSandboxVolumeResponse, error) {
+	if s.sandboxRuns == nil {
+		return nil, status.Error(codes.Unimplemented, "schedd sandbox sessions are not enabled")
+	}
+	if req.GetNodeId() == "" || uuid.Validate(req.GetAccountId()) != nil || uuid.Validate(req.GetSandboxId()) != nil {
+		return nil, status.Error(codes.InvalidArgument, "node_id, and account_id and sandbox_id as UUIDs, are required")
+	}
+	deleted, err := s.sandboxRuns.DeleteSandboxVolume(ctx, req.GetNodeId(), req.GetAccountId(), req.GetSandboxId())
+	if err != nil {
+		return nil, agentRunStatus(err)
+	}
+	return &scheddpb.DeleteSandboxVolumeResponse{Deleted: deleted}, nil
+}
+
+func browserProfileFromProto(p *scheddpb.SandboxBrowserProfile) *sched.SandboxBrowserProfile {
+	if p == nil {
+		return nil
+	}
+	return &sched.SandboxBrowserProfile{ProfileID: p.GetProfileId(), Mode: p.GetMode(), StorageKey: p.GetStorageKey(),
+		SealedKey: p.GetSealedKey(), MaxBytes: p.GetMaxBytes()}
 }

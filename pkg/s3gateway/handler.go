@@ -32,6 +32,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/objectstorage"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/prometheus/client_golang/prometheus"
 	"golang.org/x/sys/unix"
 )
 
@@ -95,10 +96,12 @@ type Config struct {
 	// Transfers paces request and object response bodies to the gateway's
 	// share of its node's port; nil leaves them unpaced
 	// (ADR-20261031122757 §3).
-	Transfers *objectstorage.TransferLimiter
+	Transfers         *objectstorage.TransferLimiter
+	MetricsRegisterer prometheus.Registerer
 }
 
 type Handler struct {
+	metrics         *gatewayAdmissionMetrics
 	registry        *objectstorage.Registry
 	store           Store
 	multipartStore  state.ObjectMultipartUploadStore
@@ -215,6 +218,7 @@ func New(c Config) (*Handler, error) {
 		c.Log = slog.Default()
 	}
 	return &Handler{
+		metrics:  newGatewayAdmissionMetrics(c.MetricsRegisterer),
 		registry: c.Registry, store: c.Store, requestMetrics: c.RequestMetrics, readAdmitter: c.ReadAdmitter, orgAccess: c.OrgAccess, credentials: c.Credentials, accountLimiter: c.AccountLimiter, transfers: c.Transfers, openSecret: c.OpenSecret, client: c.HTTPClient,
 		multipartStore: multipartStore(c.Store),
 		enabled:        c.Enabled, fenced: c.Fenced, host: strings.ToLower(c.Host), relayHosts: relayHostSet(c.RelayHosts), region: c.Region, spoolDir: c.SpoolDir,
@@ -375,6 +379,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if h.accountLimiter != nil && !h.accountLimiter.Allow(bucket) {
+		h.metrics.slowDown("request_rate")
 		writeS3Error(w, http.StatusServiceUnavailable, "SlowDown", "Please reduce your request rate.", r.URL.Path, requestID)
 		return
 	}
@@ -1035,6 +1040,7 @@ func (h *Handler) download(w http.ResponseWriter, r *http.Request, req requestCo
 		return
 	}
 	response, err := h.client.Do(upstream)
+	objectstorage.NormalizeProviderResponse(req.provider, response)
 	if err != nil {
 		h.providerError(w, r, req, objectstorage.ErrUnavailable, key)
 		return
@@ -1255,12 +1261,14 @@ func (h *Handler) providerError(w http.ResponseWriter, r *http.Request, req requ
 	// outage: SDKs retry SlowDown with backoff, and 409 tells them waiting
 	// will not help yet.
 	if errors.Is(err, state.ErrObjectBucketTransition) {
+		h.metrics.slowDown("bucket_transition")
 		// A bucket-wide inventory finishes on its own; SDKs retry SlowDown.
 		w.Header().Set("Retry-After", strconv.Itoa(api.ObjectBucketTransitionRetryAfterSeconds))
 		writeS3Error(w, http.StatusServiceUnavailable, "SlowDown", objectBusyMessage, resource, req.requestID)
 		return
 	}
 	if errors.Is(err, state.ErrObjectBucketBusy) {
+		h.metrics.slowDown("bucket_busy")
 		w.Header().Set("Retry-After", "1")
 		writeS3Error(w, http.StatusServiceUnavailable, "SlowDown", objectBusyMessage, resource, req.requestID)
 		return
@@ -1377,6 +1385,9 @@ func (h *Handler) writeGatewayRead(w http.ResponseWriter, r *http.Request, req r
 		h.providerHTTPError(w, r, req, response.StatusCode, key)
 		return
 	}
+	if !h.verifySignedReadResponse(w, r, req, response) {
+		return
+	}
 	encryption, err := objectstorage.ProviderReadEncryption(req.provider, req.encryptionConfig, req.bucket.AccountID, response.Header)
 	if err != nil {
 		h.providerError(w, r, req, err, key)
@@ -1398,6 +1409,9 @@ func (h *Handler) writeGatewayRead(w http.ResponseWriter, r *http.Request, req r
 	setURLDownloadHeaders(w.Header(), r, req)
 	sandboxObjectResponse(w.Header())
 	keepEdgeFromRewritingHTML(w.Header(), h.registry.Transfer.Profile)
+	if req.credential.URL != nil && req.credential.URL.Request.ChecksumMode != "" {
+		w.Header().Set("Cache-Control", "private, no-store, no-transform")
+	}
 	writeEncryptionHeaders(w.Header(), encryption)
 	w.WriteHeader(response.StatusCode)
 	if r.Method == http.MethodGet {

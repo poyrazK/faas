@@ -57,6 +57,21 @@ arrive with the slices that use them.
 - `--from` defaults to `production`.
 - `--at` defaults to now. It is the **branch point** T: every data layer reads the parent
   as of T.
+  - *Amendment 2026-11-28 (owner decision).* A branch's point is 2 s before it is created
+    (`managedpostgres.LatestRestoreLag`), not the moment of creation. The provider cannot
+    restore to a moment it has not archived yet, so a point at creation made every branch
+    with a database copy wait 2 s before its copy could start. Database copies and `as_of`
+    bucket views show the parent 2 s before the create, one point for every data layer;
+    configuration and secrets are still copied in the creating transaction. The store
+    takes the 2 s off its own clock, the one the branch's and the databases' creation
+    times come from. A database made between the branch point and the branch's creation
+    is copied as of its own creation, the earliest point it can be restored to; one
+    bound to the parent after the branch was made is not copied (a restore before its
+    creation would fail the branch's data for good). A branch made earlier has its point
+    at its creation and copies as before. While an older apid runs beside a newer one,
+    the older reconciler copies a database made in those 2 s at the branch point and
+    fails that branch's data; reset the branch. A copy branched from the database's head
+    would have needed a new restore lineage proof (ADR-1259).
 - `--ttl` defaults to 7 days, with a range of 1 hour to 30 days. Previews use the same
   range.
 - `--egress` defaults to `live` (section 7).
@@ -118,6 +133,23 @@ bounded by existing per-project caps.
 - From then on the branch captures its own init and warm snapshots, so later wakes take
   the normal snapshot path.
 - Cost: one cold boot per app, on first use, and none for apps never called.
+- *Amendment 2026-11-29 (owner decision): warm start.* When a branch's request or
+  service deployment goes live (at once, or when the branch's data is ready), its
+  owning schedd boots one instance of it (wake trigger `environment_branch.warm_start`),
+  so the branch's first request does not wait for the cold boot (862 ms on prod,
+  2026-11-28). The instance is billed like any other, plan RAM + 8 MB per running
+  second, and parks after the plan's idle timeout, leaving the branch's first snapshot;
+  the owner chose this over an unbilled warm-up or an opt-in. So the cost is now one
+  cold boot and at most one idle timeout per app per branch, called or not. It is done
+  once: a deployment with a snapshot or a running instance is left alone. Like a
+  wake-ahead it never parks another app for room; a refused boot is logged and the
+  first request cold-boots as before. Workers already boot at prime; jobs never do.
+- *Amendment 2026-11-19.* A branch deployment carries no release command. The parent's
+  release already ran against the data the branch copies at T, and schedd primes a
+  deployment with a release command only after a release task for that deployment
+  succeeds, which nothing starts for a branch: a parent with a release command (a
+  migration) left every branch URL answering 404. A deploy into the branch runs its own
+  release as usual.
 
 **Opt-in path: restore with a new identity.** An app that declares:
 
@@ -327,10 +359,32 @@ it finds nothing.
   parent version that was current at T. The gateway serves no other consistency, so a
   row it does not know reads as an empty branch.
 
-**Known limits.** A parent common prefix whose keys the branch deleted still lists, and
-under `as_of` so does one that holds only keys written after T. apid's object API
-(console and CLI object commands) shows the branch bucket's own objects only. Overlay
-data with the parent's objects is served by the gateway alone.
+**Amendment 2026-11-17: crons, event subscriptions and the object API.**
+- A branch copies its parent's crons and event subscriptions paused, as a full clone does
+  (ADR-20261104120000 amendments 2026-11-12 and 2026-11-14): disabled, `clone_paused` when
+  the parent ran them. `gregale env resume-automation <branch>` turns those on for the
+  branch alone. Copied crons count against the plan's cron limits when copied, as every
+  cron does, so a branch whose copies would pass a limit is refused with the cron limit
+  error. Deleting or resetting the branch deletes its crons and subscriptions with the
+  environment.
+- apid's object listing (`GET /v1/apps/{slug}/buckets/{bucket}/objects`, console and CLI
+  object commands) lists a branch bucket as the gateway serves it: the merge (tombstones,
+  `as_of`, emptied prefixes) moved to `pkg/objectoverlay`, which both use. Each object read
+  from the parent carries `from_parent: true`. Every provider request counts against the
+  branch bucket, as a gateway read-through does. Reading or downloading a parent object
+  still goes through the gateway: apid presigns only the branch bucket's own objects.
+
+**Amendment 2026-11-17: emptied prefixes.** A delimited listing showed a parent common
+prefix whose keys the branch had all deleted and, under `as_of`, one holding only keys
+written after T. The gateway now checks each parent prefix the branch does not list
+itself before listing it: under `live_parent` a prefix with no tombstone under it lists
+at once (the parent listed it, so it holds a current object); otherwise one parent
+listing of the prefix (at T for `as_of`) must hold a key the branch has not deleted. A
+prefix that listing cannot decide (more than one provider listing of tombstoned or
+later keys) still lists. One page checks at most 16 prefixes and then ends with a
+continuation token, as a page cut at a provider horizon does. Tombstone lookups are
+batched, so a source listing longer than one lookup (an `as_of` listing reads whole
+provider pages) no longer answers 503.
 
 **Amendment 2026-11-14: `as_of` and copy-through.**
 - *Which consistency.* apid picks it when it records the overlay: `as_of` when the

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"fmt"
 	"os"
 	"os/exec"
@@ -51,16 +52,32 @@ case "$1" in
     # Like the real CLI, deployment wait prints the bare deployment: no app_url.
     printf '{"id":"redeployed","status":"live","rollout_state":"complete","hosting_receipt":{"smoke":{"status":"verified","status_code":200,"path":"/healthz"}}}\n'
     exit 0 ;;
+  init)
+    path=""
+    while (($#)); do
+      case "$1" in
+        --path) path="$2"; shift 2 ;;
+        *) shift ;;
+      esac
+    done
+    mkdir -p "$path"
+    printf 'export default () => "ok";\n' >"$path/handler.js"
+    exit 0 ;;
   deploy)
-    slug=""; no_wait=false
+    slug=""; no_wait=false; source=""
     while (($#)); do
       case "$1" in
         --name) slug="$2"; shift 2 ;;
         --no-wait) no_wait=true; shift ;;
+        --template) source="template"; shift 2 ;;
+        --path)
+          # A fresh source carries a file no other deployment has.
+          source="path:$(cat "$2/release-canary.txt" 2>/dev/null | tr -d '\n')"; shift 2 ;;
         *) shift ;;
       esac
     done
     printf '%s\n' "$slug" >>"$TEST_DEPLOY_LOG"
+    printf '%s %s\n' "$slug" "$source" >>"$TEST_DEPLOY_LOG.sources"
     if [[ -n "${TEST_INFRA_FAIL_ONCE_SUFFIX:-}" && "$slug" == *"$TEST_INFRA_FAIL_ONCE_SUFFIX" && ! -e "$TEST_DEPLOY_LOG.infra" ]]; then
       : >"$TEST_DEPLOY_LOG.infra"
       printf '{"id":"deployment-%s","status":"failed","rollout_state":"aborted","error":"builderd: vm exit 1","failure_class":"infra"}\n' "$slug"
@@ -462,10 +479,12 @@ fi
 	// The per-node canary (ACCEPTANCE_NODE) deploys until verify-node proves
 	// the node, skips the fleet gate, stays bounded, and fails on any failed
 	// deployment, revoking its token every time. Each round deploys both
-	// shapes at once, so another node's single build slot cannot take every
-	// build: one round, one verify-node, proves a healthy node.
+	// shapes at once and the next round doubles, so other nodes' builder
+	// slots (two each since ADR-20261118154632) cannot take every build: one
+	// round, one verify-node, proves a healthy node.
 	for _, tt := range []struct {
 		name, extraEnv, wantOutput, wantDeployed, notDeployed string
+		maxDeployments                                        string
 		wantErr                                               bool
 		wantVerifies                                          int
 	}{
@@ -476,6 +495,10 @@ fi
 			wantVerifies: 2},
 		{name: "deployment failed", extraEnv: "TEST_FAIL_SLUG_SUFFIX=-fsn-2-1", wantErr: true,
 			wantOutput: "node canary deployment for fsn-2 failed", wantDeployed: "-fsn-2-2\n", notDeployed: "-fsn-2-3\n"},
+		// rc.368: bhs-3's two builder slots took both builds of every pair.
+		// Rounds of 2, 4 and 8 outgrow any peer's slots.
+		{name: "rounds double", extraEnv: "TEST_NODE_NEVER_READY=1", maxDeployments: "14", wantErr: true,
+			wantOutput: "within 14 deployments", wantDeployed: "-fsn-2-14\n", notDeployed: "-fsn-2-15\n", wantVerifies: 3},
 	} {
 		t.Run("node canary "+tt.name, func(t *testing.T) {
 			log := filepath.Join(t.TempDir(), "deploys")
@@ -487,7 +510,7 @@ fi
 				"RELEASE_SHA="+strings.Repeat("a", 40), "RUN_ID=12345678", "ACTIVE_NODE_COUNT=1",
 				"GREGALE_BIN="+gregale, "GREGALECTL_BIN="+gregalectl,
 				"TEST_DEPLOY_LOG="+log, "TEST_CURL_LOG="+filepath.Join(t.TempDir(), "curls"),
-				"TEST_REVOKE_LOG="+revokes, "ACCEPTANCE_NODE=fsn-2", "NODE_CANARY_MAX_DEPLOYMENTS=3",
+				"TEST_REVOKE_LOG="+revokes, "ACCEPTANCE_NODE=fsn-2", "NODE_CANARY_MAX_DEPLOYMENTS="+cmp.Or(tt.maxDeployments, "3"),
 				"TEST_VERIFY_NODE_LOG="+verifies,
 				tt.extraEnv,
 			)
@@ -505,6 +528,20 @@ fi
 			calls, _ := os.ReadFile(verifies)
 			if got := strings.Count(string(calls), "verify-node"); got != tt.wantVerifies {
 				t.Fatalf("verify-node ran %d times, want %d: %s", got, tt.wantVerifies, calls)
+			}
+			// A cached build needs no builder slot, so the other node could
+			// take the whole pair: every canary deployment builds a source
+			// unique to it (rc.345's fsn-3 canary).
+			sources, _ := os.ReadFile(log + ".sources")
+			lines := strings.Split(strings.TrimSpace(string(sources)), "\n")
+			if len(lines) == 0 || lines[0] == "" {
+				t.Fatal("no canary deployment recorded its source")
+			}
+			for _, line := range lines {
+				slug, source, _ := strings.Cut(line, " ")
+				if want := "path:release " + strings.Repeat("a", 40) + " canary " + slug; source != want {
+					t.Fatalf("canary deployment source = %q, want %q", line, want)
+				}
 			}
 		})
 	}

@@ -26,11 +26,13 @@ The package exposes:
 ## Install
 
 ```sh
-go get github.com/gregale-dev/gregale-go@<commit>
+go get github.com/gregale-dev/gregale-go@v0.1.0
 ```
 
-Replace `<commit>` with a full commit SHA from the public SDK repository.
-Commit `go.mod` and `go.sum` so subsequent builds resolve the same revision.
+Versions are tags on the public SDK repository, listed on
+[pkg.go.dev](https://pkg.go.dev/github.com/gregale-dev/gregale-go?tab=versions);
+`@latest` resolves the newest. Commit `go.mod` and `go.sum` so subsequent
+builds resolve the same version.
 
 The SDK targets `go 1.23` (the floor of the daemon's own toolchain
 at the moment of extraction). The daemon's `go.mod` is `go 1.26.11`,
@@ -75,7 +77,7 @@ capabilities import `preview` and use a `preview.Client`.
 
 ## Quick start
 
-Set `FAAS_TOKEN` to your existing credential. This request only reads your
+Set `GREGALE_TOKEN` to your existing credential. This request only reads your
 account; no application needs to exist yet.
 
 <!-- sdk-install-quickstart:start -->
@@ -92,11 +94,11 @@ import (
 )
 
 func main() {
-    baseURL := os.Getenv("FAAS_API")
+    baseURL := os.Getenv("GREGALE_API_URL")
     if baseURL == "" {
         baseURL = "https://api.gregale.dev"
     }
-    c, err := faas.NewClient(baseURL, os.Getenv("FAAS_TOKEN"))
+    c, err := faas.NewClient(baseURL, os.Getenv("GREGALE_TOKEN"))
     if err != nil {
         log.Fatal(err)
     }
@@ -1712,3 +1714,17 @@ remain unchanged. Install `EventAcknowledgmentIntentBudgetAdoptionSchema` beside
 the budget-upgraded table and durably save each command before execution. Exact
 retries resolve uncertain commits through historical receipts without another
 COMMIT. See the [budget-adoption contract](../../docs/event-acknowledgment-budget-adoption.md).
+
+Node/Python typed outbox producers and workers share the Go preview PostgreSQL
+protocol. Upgrade every Go worker before staging environment-specific events:
+current recovery forwards `Environment` and rejects unknown retained fields.
+Existing outbox installations must explicitly apply `EventOutboxPayloadSchema`
+in an application migration transaction to permit payload erasure on confirmed
+publication. See [cross-language outbox usage](../../docs/sdk-event-outbox.md).
+
+## Starters, Deploy button & Community
+
+- [Gregale Templates & Starters](https://gregale.dev/templates) — browse all 11 official starters, including the Go remote MCP server ([mcp-server-go](https://github.com/gregale-dev/mcp-server-go)).
+- [One-click Deploy on Gregale](https://gregale.dev/deploy) — launch any public GitHub repository (`https://gregale.dev/deploy?repo=https://github.com/OWNER/REPO`) or grab a README badge.
+- [Gregale SDK docs](https://gregale.dev/docs/sdks#go) — installation, authentication, and typed API client guides.
+- [Community Discussions](https://github.com/gregale-dev/community/discussions) — ask questions, share workflows, and troubleshoot with other developers.

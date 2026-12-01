@@ -19,39 +19,9 @@ func isNoRunningInstanceLogs(data string) bool {
 }
 
 // parkedLogsSelection picks the archive that holds a parked app's most recent
-// output: its newest instance and the UTC day that instance started. A
-// scale-to-zero app is parked most of the time, so `gregale logs <slug>` (the
-// documented `--since 1h --level error` example included) used to answer only
-// "No running instance … read a parked instance's retained logs with --archive
-// --instance <id> --date <day>" (H10-72). ok is false when no instance is
-// known or the newest one had no activity since `since`.
+// output (H10-72); see api.ParkedLogsSelection.
 func parkedLogsSelection(instances []api.InstanceResponse, since time.Time) (api.InstanceResponse, api.ArchiveLogSelector, bool) {
-	var newest api.InstanceResponse
-	var newestStart time.Time
-	for _, ins := range instances {
-		started, err := time.Parse(time.RFC3339, ins.StartedAt)
-		if err != nil {
-			continue
-		}
-		if newestStart.IsZero() || started.After(newestStart) {
-			newest, newestStart = ins, started
-		}
-	}
-	if newestStart.IsZero() {
-		return api.InstanceResponse{}, api.ArchiveLogSelector{}, false
-	}
-	if !since.IsZero() {
-		lastActive := newestStart
-		for _, raw := range []string{newest.LastRequestAt, newest.ParkedAt} {
-			if at, err := time.Parse(time.RFC3339, raw); err == nil && at.After(lastActive) {
-				lastActive = at
-			}
-		}
-		if lastActive.Before(since) {
-			return api.InstanceResponse{}, api.ArchiveLogSelector{}, false
-		}
-	}
-	return newest, api.ArchiveLogSelector{InstanceID: newest.ID, Date: newestStart.UTC().Format("2006-01-02")}, true
+	return api.ParkedLogsSelection(instances, since)
 }
 
 // runParkedAppLogs prints the newest instance's retained logs for a parked
@@ -76,7 +46,7 @@ func runParkedAppLogs(ctx context.Context, client *Client, slug, deployment stri
 		}
 		return parkedLogsUnavailable(fmt.Sprintf("%s has no running instance and no instance with activity in the requested window; wake it with `gregale app wake %s`.", slug, slug))
 	}
-	header := fmt.Sprintf("%s is parked; showing the retained logs of its most recent instance %s (started %s, UTC day %s).", slug, instance.ID, instance.StartedAt, selector.Date)
+	header := fmt.Sprintf("%s is parked; showing the retained logs of its most recent instance %s (ready %s, UTC day %s).", slug, instance.ID, instance.StartedAt, selector.Date)
 	header += parkedArchivePendingNote(instance, time.Now())
 	_, _ = fmt.Fprintln(osStderr, header)
 	return runLogsExplainingMissingArchive(ctx, slug, deployment, api.LogFilter{Grep: filter.Grep, Level: filter.Level}, &selector, false, explain,
@@ -104,7 +74,7 @@ func noLiveDeploymentLogs(ctx context.Context, client *Client, slug string) (cod
 		dep := page.Items[0]
 		switch {
 		case dep.Status == statusLive:
-			message = fmt.Sprintf("%s has no deployment receiving traffic, so it has no runtime logs. Deployment %s is live at 0%%: check it with `gregale inspect %s`.", slug, dep.ID, slug)
+			message = fmt.Sprintf("%s has no deployment receiving traffic, so it has no runtime logs. Deployment %s is live at 0%%: check it with `gregale app health %s --explain`.", slug, dep.ID, slug)
 		case isTerminalDeploymentStatus(dep.Status):
 			message = fmt.Sprintf("%s has no live deployment, so it has no runtime logs; waking it cannot help. Its latest deployment %s is %s: read why with `gregale logs %s --deployment %s`.", slug, dep.ID, dep.Status, slug, dep.ID)
 		default:
@@ -143,9 +113,19 @@ func parkedNoOutputMessage(ins api.InstanceResponse) string {
 }
 
 // retainedLineMatches applies --grep to an archived line the way the live
-// stream does: a case-insensitive literal substring.
-func retainedLineMatches(line, grep string) bool {
-	return grep == "" || strings.Contains(strings.ToLower(line), strings.ToLower(grep))
+// stream does: a case-insensitive literal substring of the log line. It
+// matched the whole JSON frame, so `instance`, `stream` or `":"` matched
+// every line (prod hunt r81); a frame that is not a log event keeps the raw
+// match.
+func retainedLineMatches(data, grep string) bool {
+	if grep == "" {
+		return true
+	}
+	var event api.LogEvent
+	if json.Unmarshal([]byte(data), &event) == nil {
+		data = event.Line
+	}
+	return strings.Contains(strings.ToLower(data), strings.ToLower(grep))
 }
 
 // retainedLineLevelMatches applies --level to an archived log frame the way

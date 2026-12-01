@@ -49,7 +49,9 @@ type GitHubEvents struct {
 	// a repeated delivery too, since a failure makes githubd retry it; nil
 	// publishes to none.
 	Subscriptions func(ctx context.Context, accountID, deliveryID string, event api.GitHubPullRequestEvent) error
-	Now           func() time.Time
+	// Observe receives verified installation deliveries independently of agent capabilities.
+	Observe func(context.Context, state.Account, api.GitHubPullRequestEvent) error
+	Now     func() time.Time
 }
 
 // GitHubEventResult says what one delivery published.
@@ -80,6 +82,11 @@ func (g *GitHubEvents) Publish(ctx context.Context, deliveryID string, installat
 	}
 	if err != nil {
 		return GitHubEventResult{}, fmt.Errorf("read installation account: %w", err)
+	}
+	if acct.Active() && g.Observe != nil {
+		if err := g.Observe(ctx, acct, event); err != nil {
+			return GitHubEventResult{}, fmt.Errorf("observe github event: %w", err)
+		}
 	}
 	if !acct.Active() || g.Allowed == nil || !g.Allowed(acct) {
 		return GitHubEventResult{AccountID: acct.ID, Skipped: GitHubEventSkippedNotEnabled}, nil

@@ -109,6 +109,11 @@ func TestEnvironmentBranchCopiesParentDatabases(t *testing.T) {
 	if response.Branch == nil || response.Branch.Data != state.EnvironmentBranchDataPending || len(response.Branch.Workloads) != 1 {
 		t.Fatalf("branch response = %s", rec.Body.String())
 	}
+	// The branch point is a latest restore's age at creation (2026-11-28).
+	if point, err := time.Parse(time.RFC3339Nano, response.Branch.BranchPoint); err != nil ||
+		time.Since(point) < managedpostgres.LatestRestoreLag || time.Since(point) > managedpostgres.LatestRestoreLag+time.Minute {
+		t.Fatalf("branch point = %q (%v); want %s before the branch's creation", response.Branch.BranchPoint, err, managedpostgres.LatestRestoreLag)
+	}
 	branchDeployment := response.Branch.Workloads[0].DeploymentID
 	if primedDeployment(notifier, branchDeployment) {
 		t.Fatal("a branch with pending data primed its workload")
@@ -120,15 +125,36 @@ func TestEnvironmentBranchCopiesParentDatabases(t *testing.T) {
 		t.Fatalf("the parent's credential was copied into the branch: %+v", secret)
 	}
 
-	if err := srv.reconcileEnvironmentBranchData(ctx, store, time.Now().UTC()); err != nil {
+	// The copy's point is the branch point, or the source's creation when the
+	// source was made inside the 2 s before the branch (on a fast run it is).
+	// A pass before that point is archived waits instead of asking for a point
+	// the provider refuses (prod 2026-11-24).
+	created, err := store.ProjectEnvironmentBranchBySlug(ctx, acct.ID, project.ID, "pr-9")
+	if err != nil {
+		t.Fatal(err)
+	}
+	copyPoint, inBranch := environmentBranchCopyPoint(created, source)
+	if !inBranch {
+		t.Fatalf("source made at %v is not copied into a branch made at %v", source.CreatedAt, created.CreatedAt)
+	}
+	if early := time.Now().UTC(); copyPoint.Add(managedpostgres.LatestRestoreLag).After(early) {
+		if err := srv.reconcileEnvironmentBranchData(ctx, store, early); err != nil {
+			t.Fatal(err)
+		}
+		if waiting, err := store.ProjectEnvironmentBranchBySlug(ctx, acct.ID, project.ID, "pr-9"); err != nil ||
+			waiting.DataState != state.EnvironmentBranchDataPending || waiting.DataAttempts != 0 || waiting.DataError != "" || len(provider.restores) != 0 {
+			t.Fatalf("branch inside the restore lag = %+v, restores=%d, %v", waiting, len(provider.restores), err)
+		}
+	}
+	if err := srv.reconcileEnvironmentBranchData(ctx, store, pastRestoreLag()); err != nil {
 		t.Fatal(err)
 	}
 	branch, err := store.ProjectEnvironmentBranchBySlug(ctx, acct.ID, project.ID, "pr-9")
 	if err != nil || branch.DataState != state.EnvironmentBranchDataReady {
 		t.Fatalf("branch after reconcile = %+v, %v", branch, err)
 	}
-	if len(provider.restores) != 1 || provider.restores[0].SourceResourceID != source.DataResourceID || !provider.restores[0].PointInTime.Equal(branch.BranchPoint) {
-		t.Fatalf("restores = %+v; want one copy of %s at %s", provider.restores, source.DataResourceID, branch.BranchPoint)
+	if len(provider.restores) != 1 || provider.restores[0].SourceResourceID != source.DataResourceID || !provider.restores[0].PointInTime.Equal(copyPoint) {
+		t.Fatalf("restores = %+v; want one copy of %s at %s", provider.restores, source.DataResourceID, copyPoint)
 	}
 	secret, err := store.GetAppSecretInScope(ctx, acct.ID, app.ID, "pr-9", "DATABASE_URL")
 	if err != nil {
@@ -178,11 +204,35 @@ func TestEnvironmentBranchCopiesParentDatabases(t *testing.T) {
 	if !primedDeployment(notifier, branchDeployment) {
 		t.Fatalf("ready data did not prime the branch's workload: %+v", notifier.notif)
 	}
-	if err := srv.reconcileEnvironmentBranchData(ctx, store, time.Now().UTC()); err != nil || len(provider.restores) != 1 {
+	if err := srv.reconcileEnvironmentBranchData(ctx, store, pastRestoreLag()); err != nil || len(provider.restores) != 1 {
 		t.Fatalf("a ready branch was copied again: restores=%d err=%v", len(provider.restores), err)
 	}
 	if original, err := service.Get(ctx, acct.ID, source.ID); err != nil || original.State != managedpostgres.StateReady {
 		t.Fatalf("source database = %+v, %v", original, err)
+	}
+
+	// Resetting the branch makes it again from production under the same
+	// slug: the old copy's credential leaves the scope at once (a scope still
+	// holding it refused the new branch), and the new branch gets a fresh copy.
+	req, rec = projectRequest(http.MethodPost, "/v1/projects/shop/environments/pr-9/branch/reset", "shop", nil)
+	req.SetPathValue("environment", "pr-9")
+	srv.resetProjectEnvironmentBranch(rec, req, acct)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("reset: status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if b, err := bindings.Get(ctx, acct.ID, binding.ID); err == nil && b.State == managedpostgres.BindingStateReady {
+		t.Fatalf("the old branch's binding survived the reset: %+v", b)
+	}
+	if err := srv.reconcileEnvironmentBranchData(ctx, store, pastRestoreLag()); err != nil {
+		t.Fatal(err)
+	}
+	reset, err := store.ProjectEnvironmentBranchBySlug(ctx, acct.ID, project.ID, "pr-9")
+	if err != nil || reset.EnvironmentID == branch.EnvironmentID || reset.DataState != state.EnvironmentBranchDataReady {
+		t.Fatalf("branch after reset = %+v, %v; want a new branch with its data ready", reset, err)
+	}
+	resetSecret, err := store.GetAppSecretInScope(ctx, acct.ID, app.ID, "pr-9", "DATABASE_URL")
+	if err != nil || resetSecret.ManagedPostgresBindingID == "" || resetSecret.ManagedPostgresBindingID == binding.ID {
+		t.Fatalf("branch credential after reset = %+v, %v; want the new copy's", resetSecret, err)
 	}
 
 	// Deleting the branch leaves its copy to the reconciler, which deletes it.
@@ -192,7 +242,7 @@ func TestEnvironmentBranchCopiesParentDatabases(t *testing.T) {
 	if rec.Code != http.StatusNoContent {
 		t.Fatalf("delete: status=%d body=%s", rec.Code, rec.Body.String())
 	}
-	if err := srv.reconcileEnvironmentBranchData(ctx, store, time.Now().UTC()); err != nil {
+	if err := srv.reconcileEnvironmentBranchData(ctx, store, pastRestoreLag()); err != nil {
 		t.Fatal(err)
 	}
 	copied, err := service.Get(ctx, acct.ID, binding.DatabaseID)
@@ -208,4 +258,10 @@ func TestEnvironmentBranchCopiesParentDatabases(t *testing.T) {
 	if original, err := service.Get(ctx, acct.ID, source.ID); err != nil || original.State != managedpostgres.StateReady {
 		t.Fatalf("source database after branch delete = %+v, %v", original, err)
 	}
+}
+
+// pastRestoreLag is a reconcile time by which a branch created just now has
+// a branch point the provider can restore.
+func pastRestoreLag() time.Time {
+	return time.Now().UTC().Add(managedpostgres.LatestRestoreLag + time.Second)
 }

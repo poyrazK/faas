@@ -22,7 +22,8 @@ export function smsCountries(env) {
 // phone MFA enrolment. A phone MFA challenge texts the enrolled number, which
 // was checked at enrolment.
 export function smsSendPath(method, url) {
-  const path = url.split('?')[0]
+  // GoTrue's router serves /otp/ as /otp, so trailing slashes go first.
+  const path = url.split('?')[0].replace(/\/+$/, '')
   if (method === 'POST') return ['/auth/v1/otp', '/auth/v1/signup', '/auth/v1/resend', '/auth/v1/factors'].includes(path)
   return method === 'PUT' && path === '/auth/v1/user'
 }
@@ -30,9 +31,13 @@ export function smsSendPath(method, url) {
 // phoneAllowed normalises a number exactly as GoTrue v2.197.0 does
 // (formatPhoneNumber, then ^[1-9][0-9]{1,14}$). A number GoTrue would refuse
 // is left for GoTrue to refuse; it is never texted.
+export function normalizePhone(phone) {
+  return (phone.startsWith('+') ? phone.slice(1) : phone).replaceAll(' ', '')
+}
+
 export function phoneAllowed(phone, countries) {
   if (typeof phone !== 'string') return true
-  const digits = (phone.startsWith('+') ? phone.slice(1) : phone).replaceAll(' ', '')
+  const digits = normalizePhone(phone)
   if (!/^[1-9][0-9]{1,14}$/.test(digits)) return true
   return countries.some(code => digits.startsWith(code))
 }

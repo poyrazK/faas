@@ -7,6 +7,29 @@
 # Verify:    make sqlc-check
 version: "2"
 sql:
+  - engine: postgresql
+    queries: pkg/state/cache_publication_queries.sql
+    schema: schema.sql
+    gen:
+      go:
+        package: responsecachepublicationdb
+        out: pkg/state/responsecachepublicationdb
+        sql_package: pgx/v5
+        emit_methods_with_db_argument: true
+        emit_empty_slices: true
+        omit_unused_structs: true
+
+  # Trusted read-only hosted Task credential qualification.
+  - engine: "postgresql"
+    queries: "pkg/tasktoolbinding/probedb/queries.sql"
+    schema: "pkg/tasktoolbinding/probedb/schema.sql"
+    gen:
+      go:
+        package: "probedb"
+        out: "pkg/tasktoolbinding/probedb"
+        sql_package: "pgx/v5"
+        emit_methods_with_db_argument: true
+        emit_empty_slices: true
   # Private tool publication evidence, written only by apid.
   - engine: "postgresql"
     queries: "pkg/state/toolpublicationdb/queries.sql"
@@ -288,10 +311,12 @@ sql:
       - "pkg/state/github_connection_queries.sql"
       - "pkg/state/audit_anchor_queries.sql"
       - "pkg/state/audit_outbox_delivery_queries.sql"
+      - "pkg/state/storage_object_deletion_queries.sql"
       - "pkg/state/stored_workflow_live_queries.sql"
       - "pkg/state/billing_run_product_queries.sql"
       - "pkg/state/binding_verification_run_queries.sql"
       - "pkg/state/build_coalescing_queries.sql"
+      - "pkg/state/build_preemption_queries.sql"
       - "pkg/state/build_dependency_queries.sql"
       - "pkg/state/config_revision_queries.sql"
       - "pkg/state/env_batch_queries.sql"
@@ -372,15 +397,21 @@ sql:
       - "pkg/state/agent_undo_queries.sql"
       - "pkg/state/key_project_limit_queries.sql"
       - "pkg/state/keyed_replay_queries.sql"
+      - "pkg/state/managed_postgres_backup_schedule_queries.sql"
+      - "pkg/state/managed_postgres_binding_timeout_queries.sql"
       - "pkg/state/managed_postgres_cutover_activation_queries.sql"
       - "pkg/state/managed_postgres_drain_plan_queries.sql"
       - "pkg/state/managed_postgres_drain_queries.sql"
       - "pkg/state/managed_postgres_cap_event_queries.sql"
       - "pkg/state/managed_postgres_egress_queries.sql"
+      - "pkg/state/managed_postgres_error_history_queries.sql"
       - "pkg/state/managed_postgres_overage_queries.sql"
       - "pkg/state/managed_postgres_overage_delivery_queries.sql"
       - "pkg/state/managed_postgres_preflight_queries.sql"
       - "pkg/state/managed_postgres_source_fence_queries.sql"
+      - "pkg/state/managed_postgres_suspend_timeout_queries.sql"
+      - "pkg/state/managed_postgres_wake_with_app_queries.sql"
+      - "pkg/state/managed_postgres_activity_queries.sql"
       - "pkg/state/mcp_access_policy_queries.sql"
       - "pkg/state/mfa_credential_queries.sql"
       - "pkg/state/migration_admission_queries.sql"
@@ -446,6 +477,12 @@ sql:
       - "pkg/state/promotion_worker_queries.sql"
       - "pkg/state/public_build_url_queries.sql"
       - "pkg/state/queries.sql"
+      - "pkg/state/execution_admission_queries.sql"
+      - "pkg/state/execution_files_queries.sql"
+      - "pkg/state/execution_environments_queries.sql"
+      - "pkg/state/execution_tasks_queries.sql"
+      - "pkg/state/run_controls_queries.sql"
+      - "pkg/state/execution_pipelines_queries.sql"
       - "pkg/state/queue_binding_canary_queries.sql"
       - "pkg/state/queue_lease_queries.sql"
       - "pkg/state/quiet_pause_queries.sql"
@@ -456,6 +493,9 @@ sql:
       - "pkg/state/release_gate_queries.sql"
       - "pkg/state/release_review_queries.sql"
       - "pkg/state/request_analytics_rollup_queries.sql"
+      - "pkg/state/canary_impact_queries.sql"
+      - "pkg/state/release_efficiency_queries.sql"
+      - "pkg/state/route_monitor_regression_queries.sql"
       - "pkg/state/rollback_traffic_queries.sql"
       - "pkg/state/route_advice_queries.sql"
       - "pkg/state/route_alert_queries.sql"
@@ -483,8 +523,35 @@ sql:
       - "pkg/state/work_admission_queries.sql"
       - "pkg/state/worker_recovery_queries.sql"
       - "pkg/state/workload_oom_queries.sql"
+      - "pkg/state/failure_alert_queries.sql"
       - "pkg/state/basic_auth_verifier_queries.sql"
+      - "pkg/state/app_task_network_queries.sql"
       - "pkg/state/node_cache_retention_queries.sql"
+      - "pkg/state/flag_experiment_queries.sql"
+      - "pkg/state/analytics_queries.sql"
+      - "pkg/state/analytics_cohort_queries.sql"
+      - "pkg/state/route_resource_queries.sql"
+      - "pkg/state/unclaimed_account_queries.sql"
+      - "pkg/state/saved_insight_queries.sql"
+      - "pkg/state/flag_notification_queries.sql"
+      - "pkg/state/api_consumer_credit_pack_queries.sql"
+      - "pkg/state/database_upgrade_rehearsal_queries.sql"
+      - "pkg/state/route_split_queries.sql"
+      - "pkg/state/mcp_listing_queries.sql"
+      - "pkg/state/mcp_contract_queries.sql"
+      - "pkg/state/api_sandbox_provisioning_queries.sql"
+      - "pkg/state/api_sandbox_scenario_library_queries.sql"
+      - "pkg/state/api_sandbox_partner_queries.sql"
+      - "pkg/state/api_sandbox_run_queries.sql"
+      - "pkg/state/api_sandbox_webhook_partner_queries.sql"
+      - "pkg/state/api_sandbox_comparison_queries.sql"
+      - "pkg/state/api_sandbox_approval_queries.sql"
+      - "pkg/state/api_sandbox_suite_queries.sql"
+      - "pkg/state/org_purge_queries.sql"
+      - "pkg/state/snapshot_origin_missing_queries.sql"
+      - "pkg/state/egress_blocked_queries.sql"
+      - "pkg/state/postgres_migration_rehearsal_queries.sql"
+      - "pkg/state/postgres_rehearsal_pull_request_queries.sql"
     # Generated by `make schema-dump` after migrations.
     # This canonical snapshot keeps sqlc aligned with the complete state schema.
     schema: "schema.sql"
@@ -678,6 +745,16 @@ sql:
       go:
         package: sqlc
         out: pkg/state/abusestrikes/sqlc
+        sql_package: pgx/v5
+        emit_methods_with_db_argument: true
+        omit_unused_structs: true
+  - engine: postgresql
+    queries: pkg/state/supportgrants/queries.sql
+    schema: pkg/state/supportgrants/schema.sql
+    gen:
+      go:
+        package: sqlc
+        out: pkg/state/supportgrants/sqlc
         sql_package: pgx/v5
         emit_methods_with_db_argument: true
         omit_unused_structs: true

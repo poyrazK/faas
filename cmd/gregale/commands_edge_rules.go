@@ -233,7 +233,7 @@ func cmdEdgeRulesCreate(args []string) int {
 	slug := fs.String("app", "", "app slug (required)")
 	kind := fs.String("kind", "", "rule kind: route|rewrite|redirect|headers|cors|jwt|ip|validate|limit|geo|throttle|budget|cache|respond|retry|circuit_breaker|async|waf|challenge (required)")
 	matchHost := fs.String("match-host", "", "host to match (required; @app covers every host the app serves)")
-	matchPath := fs.String("match-path", "/", "path glob to match (default / covers only the root; /** covers every path)")
+	matchPath := fs.String("match-path", "/", "path glob to match (default / covers only the root, except /** for waf and challenge; /** covers every path)")
 	var matchMethods multiFlag
 	fs.Var(&matchMethods, "match-method", "HTTP method (repeat for multiple)")
 	var matchHeaders multiFlag
@@ -357,6 +357,7 @@ func cmdEdgeRulesCreate(args []string) int {
 	var cacheVaryOn, cacheMethods multiFlag
 	cacheMaxAge := fs.Int("cache-max-age-seconds", 0, "kind=cache: fresh window in seconds (default 60; max 3600)")
 	cacheStaleWhileRevalidate := fs.Int("cache-stale-while-revalidate-seconds", 0, "kind=cache: serve stale while a background refresh runs (default 0; max 300)")
+	cacheRefreshOnlyWhenAwake := fs.Bool("cache-refresh-only-when-awake", false, "kind=cache: refresh only on a running instance; requires stale-while-revalidate and stale-if-error 0")
 	cacheStaleIfError := fs.Int("cache-stale-if-error-seconds", api.ResponseCacheDefaultStaleIfErrorSeconds, "kind=cache: stale-on-error window in seconds (default 300; 0 disables; max 300)")
 	fs.Var(&cacheVaryOn, "cache-vary-on", "kind=cache: header to vary on (Accept-Language|Accept-Encoding; repeat)")
 	fs.Var(&cacheMethods, "cache-methods", "kind=cache: cacheable method (GET|HEAD; repeat; default GET,HEAD)")
@@ -517,6 +518,7 @@ func cmdEdgeRulesCreate(args []string) int {
 		ThrottleCountStatuses:             []string(throttleCountStatuses),
 		CacheMaxAgeSeconds:                *cacheMaxAge,
 		CacheStaleWhileRevalidateSeconds:  *cacheStaleWhileRevalidate,
+		CacheRefreshOnlyWhenAwake:         *cacheRefreshOnlyWhenAwake,
 		CacheStaleIfErrorSeconds:          *cacheStaleIfError,
 		CacheVaryOn:                       cacheVaryOn,
 		CacheMethods:                      cacheMethods,
@@ -538,6 +540,7 @@ func cmdEdgeRulesCreate(args []string) int {
 		WAFParanoiaLevel:                  *wafFlags.paranoiaLevel,
 		WAFAnomalyThreshold:               *wafFlags.anomalyThreshold,
 		WAFExcludeRules:                   *wafFlags.excludeRules,
+		WAFGraphQLPaths:                   *wafFlags.graphqlPaths,
 		WAFInspectBodyBytes:               *wafFlags.inspectBodyBytes,
 		ChallengeDifficulty:               *challengeFlags.difficulty,
 		ChallengePassTTLSeconds:           *challengeFlags.passTTLSeconds,
@@ -564,9 +567,10 @@ func cmdEdgeRulesCreate(args []string) int {
 	if err != nil {
 		return printErr("Invalid flags for --kind="+*kind, err)
 	}
+	rulePath := defaultEdgeRuleMatchPath(*kind, *matchPath, visited["match-path"])
 	req := api.CreateEdgeRuleRequest{
 		MatchHost:    *matchHost,
-		MatchPath:    *matchPath,
+		MatchPath:    rulePath,
 		MatchMethods: matchMethods,
 		MatchHeaders: matchHeaderMap,
 		Priority:     priority,
@@ -673,11 +677,27 @@ func warnSingleHostProtectiveRule(kind, matchHost, slug string) {
 	PrintWarn(osStderr, "This %s rule covers only %s. App %s is also served at %s; pass --match-host @app to cover every host it serves.", kind, host, slug, others)
 }
 
+// defaultEdgeRuleMatchPath picks the path for a rule created without
+// --match-path. A waf or challenge rule protects the whole app, the way attack
+// mode does, so it defaults to every path: a WAF created from the obvious
+// command used to inspect only / and leave every other path open. Other kinds
+// keep the / default and the root-only warning below.
+func defaultEdgeRuleMatchPath(kind, matchPath string, pathGiven bool) string {
+	if pathGiven {
+		return matchPath
+	}
+	switch kind {
+	case "waf", "challenge":
+		return "/**"
+	}
+	return matchPath
+}
+
 // warnRootOnlyProtectiveRule flags a gate created without --match-path. The
 // default "/" is an exact glob that covers only the root path, so a jwt, ip,
 // or maintenance rule written without a path leaves every other path open.
 func warnRootOnlyProtectiveRule(kind string, pathGiven bool) {
-	if pathGiven || !api.EdgeRuleKindUsesProtectivePathMatch(kind) {
+	if pathGiven || !api.EdgeRuleKindUsesProtectivePathMatch(kind) || defaultEdgeRuleMatchPath(kind, "/", false) != "/" {
 		return
 	}
 	PrintWarn(osStderr, "This %s rule covers only the root path /. Pass --match-path '/**' to cover every path.", kind)
@@ -748,7 +768,7 @@ func cmdEdgeRulesGet(args []string) int {
 // passed with empty value" (send zero value). The triple-state
 // enabled flag is tracked via an enabledSet boolean.
 func cmdEdgeRulesUpdate(args []string) int {
-	flags, positional := splitArgsForFlags(args, "enable", "disable", "clear-match-headers", "cors-allow-credentials", "validate-apply-while-streaming", "validate-reject-unknown-fields", "retry-allow-non-idempotent", "jwt-require-exp", "clear-expiry", "clear-match", "clear-penalty", "template")
+	flags, positional := splitArgsForFlags(args, "enable", "disable", "clear-match-headers", "cors-allow-credentials", "validate-apply-while-streaming", "validate-reject-unknown-fields", "retry-allow-non-idempotent", "cache-refresh-only-when-awake", "jwt-require-exp", "clear-expiry", "clear-match", "clear-penalty", "template")
 	args = append(flags, positional...)
 	fs := newFlagSet("edge-rules update", flag.ContinueOnError)
 	// --app is accepted like on create; the rule id alone selects the rule,
@@ -855,6 +875,7 @@ func cmdEdgeRulesUpdate(args []string) int {
 	var cacheVaryOn, cacheMethods multiFlag
 	cacheMaxAge := fs.Int("cache-max-age-seconds", 0, "kind=cache: new fresh window in seconds (max 3600)")
 	cacheStaleWhileRevalidate := fs.Int("cache-stale-while-revalidate-seconds", 0, "kind=cache: new stale-while-revalidate window in seconds (max 300)")
+	cacheRefreshOnlyWhenAwake := fs.Bool("cache-refresh-only-when-awake", false, "kind=cache: refresh only on a running instance; requires stale-while-revalidate and stale-if-error 0")
 	cacheStaleIfError := fs.Int("cache-stale-if-error-seconds", api.ResponseCacheDefaultStaleIfErrorSeconds, "kind=cache: new stale-on-error window in seconds (default 300; 0 disables; max 300)")
 	fs.Var(&cacheVaryOn, "cache-vary-on", "kind=cache: header to vary on (Accept-Language|Accept-Encoding; repeat)")
 	fs.Var(&cacheMethods, "cache-methods", "kind=cache: cacheable method (GET|HEAD; repeat)")
@@ -1078,6 +1099,7 @@ func cmdEdgeRulesUpdate(args []string) int {
 			ThrottleCountStatuses:             []string(throttleCountStatuses),
 			CacheMaxAgeSeconds:                *cacheMaxAge,
 			CacheStaleWhileRevalidateSeconds:  *cacheStaleWhileRevalidate,
+			CacheRefreshOnlyWhenAwake:         *cacheRefreshOnlyWhenAwake,
 			CacheStaleIfErrorSeconds:          *cacheStaleIfError,
 			CacheVaryOn:                       cacheVaryOn,
 			CacheMethods:                      cacheMethods,
@@ -1099,6 +1121,7 @@ func cmdEdgeRulesUpdate(args []string) int {
 			WAFParanoiaLevel:                  *wafFlags.paranoiaLevel,
 			WAFAnomalyThreshold:               *wafFlags.anomalyThreshold,
 			WAFExcludeRules:                   *wafFlags.excludeRules,
+			WAFGraphQLPaths:                   *wafFlags.graphqlPaths,
 			WAFInspectBodyBytes:               *wafFlags.inspectBodyBytes,
 			ChallengeDifficulty:               *challengeFlags.difficulty,
 			ChallengePassTTLSeconds:           *challengeFlags.passTTLSeconds,
@@ -1132,20 +1155,90 @@ func cmdEdgeRulesUpdate(args []string) int {
 	if err != nil {
 		return printErr("Not logged in", err)
 	}
+	var rule *api.EdgeRuleResponse
 	if *ruleApp != "" {
-		if err := checkEdgeRuleApp(context.Background(), client, id, *ruleApp); err != nil {
+		r, err := checkEdgeRuleApp(context.Background(), client, id, *ruleApp)
+		if err != nil {
 			return printErr("Could not update edge rule", err)
 		}
+		rule = &r
 	}
-	out, err := client.UpdateEdgeRule(context.Background(), id, req)
-	if err != nil {
-		return printErr("Could not update edge rule", err)
+	var out api.EdgeRuleResponse
+	if req.Action != nil && *kind == "waf" {
+		// The other WAF settings are kept: merge the flags given into the
+		// stored action rather than rebuild it from defaults.
+		wafInputs := edgeRuleActionInputs{
+			WAFMode:             *wafFlags.mode,
+			WAFParanoiaLevel:    *wafFlags.paranoiaLevel,
+			WAFAnomalyThreshold: *wafFlags.anomalyThreshold,
+			WAFExcludeRules:     *wafFlags.excludeRules,
+			WAFGraphQLPaths:     *wafFlags.graphqlPaths,
+			WAFInspectBodyBytes: *wafFlags.inspectBodyBytes,
+		}
+		var code int
+		out, code = updateEdgeRuleWAFMerged(client, id, req, rule, wafInputs, visited)
+		if code != 0 {
+			return code
+		}
+	} else {
+		var err error
+		out, err = client.UpdateEdgeRule(context.Background(), id, req)
+		if err != nil {
+			return printErr("Could not update edge rule", err)
+		}
 	}
 	if jsonOutput {
 		return jsonOut(writeJSON(out))
 	}
 	PrintOK(osStdout, "Edge rule %s updated.", out.ID)
 	return 0
+}
+
+// edgeRuleWAFMergeAttempts bounds the re-reads when another change lands
+// between reading a WAF rule and writing the merged action.
+const edgeRuleWAFMergeAttempts = 3
+
+// updateEdgeRuleWAFMerged merges the WAF flags into the stored action and
+// PATCHes it with If-Match (ADR-961) on the rule-set version it read. A
+// change made in between (a dashboard Exclude, another update of the app's
+// rules) refuses the write; the rule is then re-read and merged again, so
+// that change is kept rather than overwritten. rule is the rule already
+// read for --app, or nil. It returns the updated rule, or a non-zero exit
+// code after printing the error.
+func updateEdgeRuleWAFMerged(client *Client, id string, req api.UpdateEdgeRuleRequest, rule *api.EdgeRuleResponse, in edgeRuleActionInputs, visited map[string]bool) (api.EdgeRuleResponse, int) {
+	ctx := context.Background()
+	for attempt := 1; ; attempt++ {
+		if rule == nil {
+			r, err := client.GetEdgeRule(ctx, id)
+			if err != nil {
+				return r, printErr("Could not update edge rule", err)
+			}
+			rule = &r
+		}
+		if rule.Kind != "waf" {
+			return *rule, printErr("Invalid --kind", fmt.Errorf("edge rule %s is kind=%s; --kind waf cannot change a rule's kind", id, rule.Kind))
+		}
+		merged, err := mergeEdgeRuleWAFAction(rule.Action, in, visited)
+		if err != nil {
+			return *rule, printErr("Invalid flags for --kind=waf", err)
+		}
+		req.Action = &merged
+		out, err := client.UpdateEdgeRuleIfMatch(ctx, id, req, rule.SetETag)
+		if err == nil {
+			return out, 0
+		}
+		if !edgeRulesChanged(err) || attempt == edgeRuleWAFMergeAttempts {
+			return out, printErr("Could not update edge rule", err)
+		}
+		rule = nil
+	}
+}
+
+// edgeRulesChanged reports an If-Match refusal: the app's edge rules
+// changed after they were read.
+func edgeRulesChanged(err error) bool {
+	var apiErr *api.APIError
+	return errors.As(err, &apiErr) && apiErr.Problem.Code == api.CodeEdgeRulesVersionMismatch
 }
 
 // cmdEdgeRulesRm deletes an edge rule by ID. Requires interactive
@@ -1233,6 +1326,7 @@ type edgeRuleActionInputs struct {
 	WAFParanoiaLevel    int
 	WAFAnomalyThreshold int
 	WAFExcludeRules     string
+	WAFGraphQLPaths     string
 	WAFInspectBodyBytes int
 	// challenge (ADR-831 amendments 7 and 8). All optional; zero applies
 	// the default (a fixed difficulty for ChallengeMaxDifficulty).
@@ -1299,6 +1393,7 @@ type edgeRuleActionInputs struct {
 	// structural checks (positive, ≤ ResponseCacheMaxAgeMaxSeconds)
 	// so the local error mirrors the server's.
 	CacheMaxAgeSeconds               int
+	CacheRefreshOnlyWhenAwake        bool
 	CacheStaleWhileRevalidateSeconds int
 	CacheStaleIfErrorSeconds         int
 	CacheVaryOn                      []string
@@ -1569,18 +1664,13 @@ func buildEdgeRuleAction(kind string, in edgeRuleActionInputs) (json.RawMessage,
 		a := api.EdgeRuleCacheAction{
 			MaxAgeSeconds:               in.CacheMaxAgeSeconds,
 			StaleWhileRevalidateSeconds: in.CacheStaleWhileRevalidateSeconds,
+			RefreshOnlyWhenAwake:        in.CacheRefreshOnlyWhenAwake,
 			StaleIfErrorSeconds:         in.CacheStaleIfErrorSeconds,
 			VaryOn:                      in.CacheVaryOn,
 			Methods:                     in.CacheMethods,
 		}
-		// CLI-side default for max_age_seconds (flag == 0). The
-		// server's EdgeRuleCacheAction.Validate does NOT default
-		// stale_if_error_seconds — 0 means "disable stale-on-error"
-		// per the spec. Its 300-s default lives in the flag
-		// definitions instead, so omitting the flag still gives 300
-		// while an explicit 0 reaches the server and disables it.
-		if a.MaxAgeSeconds == 0 {
-			a.MaxAgeSeconds = api.ResponseCacheDefaultMaxAgeSeconds
+		if problem := a.Validate(); problem != nil {
+			return nil, errToError(problem)
 		}
 		return marshalAction(a)
 	case "budget":
@@ -1970,7 +2060,7 @@ func anyKindFlagVisited(visited map[string]bool) bool {
 		"on-success-webhook", "on-failure-webhook",
 		"async-max-attempts", "async-retry-base-seconds", "async-retry-max-seconds",
 		"async-retry-jitter-seconds", "async-max-age-seconds",
-		"waf-mode", "waf-paranoia-level", "waf-anomaly-threshold", "waf-exclude-rules", "waf-inspect-body-bytes",
+		"waf-mode", "waf-paranoia-level", "waf-anomaly-threshold", "waf-exclude-rules", "waf-inspect-body-bytes", "waf-graphql-paths",
 		"challenge-difficulty", "challenge-pass-ttl", "challenge-max-difficulty",
 		"rewrite-from", "rewrite-to",
 		"redirect-status", "redirect-to", "redirect-header", "template",
@@ -1989,7 +2079,7 @@ func anyKindFlagVisited(visited map[string]bool) bool {
 		// silently skipped the action rebuild and sent a metadata-only
 		// PATCH. Kept alongside the budget/maintenance entries below.
 		"geo-allow", "geo-deny",
-		"cache-max-age-seconds", "cache-stale-while-revalidate-seconds", "cache-stale-if-error-seconds",
+		"cache-max-age-seconds", "cache-stale-while-revalidate-seconds", "cache-stale-if-error-seconds", "cache-refresh-only-when-awake",
 		"cache-vary-on", "cache-methods",
 		"budget-ms", "total-deadline-ms", "budget-allow-override-header",
 		"retry-max-attempts", "retry-allow-non-idempotent", "retry-min-remaining-ms", "retry-backoff-ms",
@@ -2055,17 +2145,17 @@ func edgeRulePenaltyFromFlags(forDur time.Duration, after int, within time.Durat
 
 // checkEdgeRuleApp refuses an update whose --app is not the app that owns
 // rule id.
-func checkEdgeRuleApp(ctx context.Context, client *Client, id, slug string) error {
+func checkEdgeRuleApp(ctx context.Context, client *Client, id, slug string) (api.EdgeRuleResponse, error) {
 	rule, err := client.GetEdgeRule(ctx, id)
 	if err != nil {
-		return err
+		return rule, err
 	}
 	app, err := client.GetApp(ctx, slug)
 	if err != nil {
-		return err
+		return rule, err
 	}
 	if rule.AppID != app.ID {
-		return fmt.Errorf("edge rule %s does not belong to app %s", id, slug)
+		return rule, fmt.Errorf("edge rule %s does not belong to app %s", id, slug)
 	}
-	return nil
+	return rule, nil
 }

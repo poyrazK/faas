@@ -24,6 +24,7 @@ package apidserver
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"log/slog"
@@ -43,9 +44,9 @@ import (
 )
 
 const (
-	// cliAuthCodeTTL is how long a minted code stays claimable. UX
+	// cliAuthCodeTTL is how long a terminal pairing code stays claimable. UX
 	// §2.2 promises 5 minutes; spec §11 limits the lifetime of any
-	// session-init artifact.
+	// session-init artifact. MCP approval uses MCPBrowserAuthorizationTTL.
 	cliAuthCodeTTL = 5 * time.Minute
 	// cliAuthPath is the dashboard-side route that mirrors the
 	// existing magic-link /login surface.
@@ -54,6 +55,9 @@ const (
 	// successful claim. The user lands on their account page so the
 	// browser is logged in alongside the CLI.
 	cliAuthDashboard = "/dashboard/account"
+	// cliAuthHome is where an expired MCP approval page sends a browser
+	// that has nothing left to approve.
+	cliAuthHome = "/dashboard"
 	// Browser-authorized CLI sessions are replaceable credentials. A finite
 	// lifetime bounds exposure for a lost device even when the user never
 	// returns to run `gregale logout`.
@@ -79,9 +83,10 @@ type cliAuthHandlers struct {
 // (cliAuthChain, server.go).
 func (h *cliAuthHandlers) mintCliAuthCode(w http.ResponseWriter, r *http.Request) {
 	_, deviceCodes := h.srv.store.(state.CliAuthDeviceCodeStore)
-	code, hash, device, loopbackPort, err := mintBrowserAuthCode(r, deviceCodes)
+	code, hash, device, loopbackPort, challenge, err := mintBrowserAuthCode(r, deviceCodes)
 	if errors.Is(err, errBrowserAuthInput) {
-		api.WriteProblem(w, api.NewProblem(400, api.CodeValidation, "Invalid authorization", "purpose must be empty, mcp-read, or mcp-write"))
+		api.WriteProblem(w, api.NewProblem(400, api.CodeValidation, "Invalid authorization",
+			"purpose must be empty, mcp-read, or mcp-write; code_challenge needs device and 64 hex characters"))
 		return
 	}
 	if err != nil {
@@ -89,13 +94,18 @@ func (h *cliAuthHandlers) mintCliAuthCode(w http.ResponseWriter, r *http.Request
 		api.WriteProblem(w, api.ErrCapacity("could not mint code"))
 		return
 	}
-	expiresAt := time.Now().Add(cliAuthCodeTTL)
-	deviceCode, err := h.issueCliAuthCode(r, hash, device, expiresAt)
+	ttl := cliAuthCodeTTL
+	if isMCPAuthCode(code) {
+		ttl = api.MCPBrowserAuthorizationTTL
+	}
+	expiresAt := time.Now().Add(ttl)
+	deviceCode, err := h.issueCliAuthCode(r, hash, device, challenge, expiresAt)
 	if err != nil {
 		h.log.Error("cli_auth.issue", "err", err)
 		api.WriteProblem(w, api.ErrCapacity("could not persist code"))
 		return
 	}
+	h.recordCliAuthRequester(r, hash)
 	url := strings.TrimRight(h.urlBase, "/") + cliAuthPath + "?code=" + code
 	if loopbackPort != 0 {
 		url += "&port=" + strconv.Itoa(loopbackPort)
@@ -113,8 +123,9 @@ func (h *cliAuthHandlers) mintCliAuthCode(w http.ResponseWriter, r *http.Request
 // 32-byte device code, stores only its hash, and returns it: the row can
 // then be exchanged only with that device code, never with the short code
 // the user types (bug hunt 2026-10-28 H67). Without device, the code was
-// minted long enough to exchange by itself (mintBrowserAuthCode).
-func (h *cliAuthHandlers) issueCliAuthCode(r *http.Request, hash []byte, device bool, expiresAt time.Time) (string, error) {
+// minted long enough to exchange by itself (mintBrowserAuthCode). A
+// challenge binds the row to the minting CLI's verifier as well (F10-3).
+func (h *cliAuthHandlers) issueCliAuthCode(r *http.Request, hash []byte, device bool, challenge []byte, expiresAt time.Time) (string, error) {
 	if !device {
 		return "", h.srv.store.IssueCliAuthCode(r.Context(), hash, expiresAt)
 	}
@@ -126,7 +137,7 @@ func (h *cliAuthHandlers) issueCliAuthCode(r *http.Request, hash []byte, device 
 	if _, err := rand.Read(raw); err != nil {
 		return "", err
 	}
-	if err := devices.IssueCliAuthDeviceCode(r.Context(), hash, api.HashToken(raw), expiresAt); err != nil {
+	if err := devices.IssueCliAuthDeviceCode(r.Context(), hash, api.HashToken(raw), challenge, expiresAt); err != nil {
 		return "", err
 	}
 	return hex.EncodeToString(raw), nil
@@ -142,7 +153,17 @@ func (h *cliAuthHandlers) consumeCliAuthExchange(r *http.Request, req api.CliAut
 		if raw == nil || !ok {
 			return "", "", false, nil
 		}
-		status, accountID, err = devices.ConsumeCliAuthDeviceCode(r.Context(), api.HashToken(raw))
+		// The verifier's hash is what the CLI sent as its challenge.
+		var verifierHash []byte
+		if req.CodeVerifier != "" {
+			verifier := decodeCliAuthSecret(req.CodeVerifier)
+			if verifier == nil {
+				return "", "", false, nil
+			}
+			sum := sha256.Sum256(verifier)
+			verifierHash = sum[:]
+		}
+		status, accountID, err = devices.ConsumeCliAuthDeviceCode(r.Context(), api.HashToken(raw), verifierHash)
 		return status, accountID, true, err
 	}
 	hash, ok := normalizeCliAuthCode(req.Code)
@@ -161,7 +182,13 @@ func (h *cliAuthHandlers) consumeCliAuthExchange(r *http.Request, req api.CliAut
 // decodeCliDeviceCode decodes a hex device code, or returns nil for a
 // malformed one.
 func decodeCliDeviceCode(deviceCode string) []byte {
-	raw, err := hex.DecodeString(strings.TrimSpace(deviceCode))
+	return decodeCliAuthSecret(deviceCode)
+}
+
+// decodeCliAuthSecret decodes a 32-byte value sent as 64 hex characters (a
+// device code, a code verifier or its SHA-256 challenge), or returns nil.
+func decodeCliAuthSecret(value string) []byte {
+	raw, err := hex.DecodeString(strings.TrimSpace(value))
 	if err != nil || len(raw) != 32 {
 		return nil
 	}
@@ -188,7 +215,7 @@ func (h *cliAuthHandlers) exchangeCliAuthCode(w http.ResponseWriter, r *http.Req
 	status, accountID, ok, err := h.consumeCliAuthExchange(r, req)
 	if !ok {
 		api.WriteProblem(w, api.NewProblem(http.StatusBadRequest, api.CodeValidation,
-			"Invalid code", "code must be 16 hex characters (XXXX-XXXX-XXXX-XXXX), or device_code 64 hex characters"))
+			"Invalid code", "code must be 16 hex characters (XXXX-XXXX-XXXX-XXXX), or device_code (and any code_verifier) 64 hex characters"))
 		return
 	}
 	if err != nil {
@@ -215,11 +242,15 @@ func (h *cliAuthHandlers) exchangeCliAuthCode(w http.ResponseWriter, r *http.Req
 		return
 	}
 	label, scopes, ttl := browserAuthCredential(req.Code)
+	scopes, connect := withoutConnectApproval(scopes)
 	expiresAt := time.Now().UTC().Add(ttl)
 	k, scopes, p := h.mintBrowserAuthKey(r, req, accountID, keyHash, label, scopes, expiresAt)
 	if p != nil {
 		api.WriteProblem(w, p)
 		return
+	}
+	if connect {
+		h.recordConnectGrant(r, k.ID, accountID)
 	}
 	h.srv.recordKeyDisplayPrefix(r.Context(), k.ID, plaintext)
 	_ = h.srv.notif.Notify(r.Context(), db.NotifyKeyChanged,
@@ -320,6 +351,30 @@ func (h *cliAuthHandlers) browserAuthOrg(r *http.Request, req api.CliAuthExchang
 	return orgID, err
 }
 
+// pendingCliAuthCode returns the hash of the page's code while it can still
+// be approved. Otherwise it renders why not and reports false.
+func (h *cliAuthHandlers) pendingCliAuthCode(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
+	raw := r.URL.Query().Get("code")
+	hash, ok := normalizeCliAuthCode(raw)
+	if !ok {
+		h.renderCliAuthError(w, r, "Code looks malformed", "Run gregale login again and open the new link from your terminal.")
+		return nil, false
+	}
+	status, _, err := h.srv.store.PeekCliAuthCode(r.Context(), hash)
+	switch {
+	case err != nil && !errors.Is(err, state.ErrNotFound):
+		h.log.Error("cli_auth.lookup", "err", err)
+		h.renderCliAuthError(w, r, "Sign-in temporarily unavailable", "Reload this page to try again. If the code has expired, run gregale login again.")
+	case err != nil && isMCPAuthCode(raw):
+		h.renderMCPCodeExpired(w, r)
+	case err != nil || status != api.CliAuthStatusPending:
+		h.renderCliAuthRetry(w, r, "Code unavailable")
+	default:
+		return hash, true
+	}
+	return nil, false
+}
+
 // renderCliAuthPage handles GET /cli-auth?code=…. The route is mounted
 // behind sessionAuth, so only a signed-in dashboard session reaches this
 // function. It renders the authorization page without accepting an email
@@ -347,14 +402,8 @@ func (h *cliAuthHandlers) renderCliAuthPage(w http.ResponseWriter, r *http.Reque
 		h.renderSecretEntryPage(w, r)
 		return
 	}
-	hash, ok := normalizeCliAuthCode(r.URL.Query().Get("code"))
+	hash, ok := h.pendingCliAuthCode(w, r)
 	if !ok {
-		h.renderCliAuthError(w, r, "Code looks malformed", "Use the code your terminal shows, like ABCD-1234.")
-		return
-	}
-	status, _, err := h.srv.store.PeekCliAuthCode(r.Context(), hash)
-	if err != nil || status != api.CliAuthStatusPending {
-		h.renderCliAuthError(w, r, "Code unavailable", "This code is expired or already used.")
 		return
 	}
 	acct, ok := AccountFrom(r.Context())
@@ -372,7 +421,11 @@ func (h *cliAuthHandlers) renderCliAuthPage(w http.ResponseWriter, r *http.Reque
 	}
 
 	// Mint the CSRF token + authenticated cookie bound to this account.
-	token, err := middleware.IssueForAuthenticated(h.srv.sessions, "cli-auth", acct.ID)
+	csrfTTL := middleware.DefaultCSRFTTL
+	if isMCPAuthCode(raw) {
+		csrfTTL = api.MCPBrowserAuthorizationTTL
+	}
+	token, err := middleware.IssueForAuthenticatedNamedWithTTL(h.srv.sessions, "cli-auth", acct.ID, middleware.CookieNameAuthenticated, csrfTTL)
 	if err != nil {
 		h.log.Error("cli_auth.csrf_issue", "err", err)
 		renderProblem(w, h.log, err)
@@ -385,7 +438,7 @@ func (h *cliAuthHandlers) renderCliAuthPage(w http.ResponseWriter, r *http.Reque
 		HttpOnly: true,
 		Secure:   h.domain != "",
 		SameSite: http.SameSiteLaxMode,
-		MaxAge:   int(middleware.DefaultCSRFTTL.Seconds()),
+		MaxAge:   int(csrfTTL.Seconds()),
 	})
 
 	title := "Authorize CLI session"
@@ -412,8 +465,10 @@ func (h *cliAuthHandlers) renderCliAuthPage(w http.ResponseWriter, r *http.Reque
 			"Code":            shownCode,
 			"CSRFToken":       token,
 			"AccountEmail":    acct.Email,
+			"SignInURL":       cliAuthSwitchAccountURL(r, raw),
 			"MCP":             isMCPAuthCode(raw),
 			"LoopbackPort":    loopbackPort,
+			"Request":         h.cliAuthRequest(r, hash),
 			"MCPCapabilities": mcpCapabilities(raw),
 			"MCPOrgs":         orgs,
 			"MCPProjects":     h.mcpProjectChoices(r, acct.ID, raw, orgs),
@@ -464,12 +519,12 @@ func (h *cliAuthHandlers) postCliAuthPage(w http.ResponseWriter, r *http.Request
 	// Resolve the code first so we can pass it as the CSRF subject.
 	rawCode := strings.ToUpper(strings.ReplaceAll(strings.TrimSpace(r.FormValue("code")), "-", ""))
 	if rawCode == "" {
-		h.renderCliAuthError(w, r, "Missing code", "The CLI authorization code is required.")
+		h.renderCliAuthError(w, r, "Missing code", "Return to the link opened by gregale login and enter the code shown in your terminal.")
 		return
 	}
 	hash, ok := normalizeCliAuthCode(rawCode)
 	if !ok {
-		h.renderCliAuthError(w, r, "Invalid code", "The CLI authorization code is not valid.")
+		h.renderCliAuthError(w, r, "Invalid code", "Return to the link opened by gregale login and enter the code exactly as shown in your terminal.")
 		return
 	}
 	// CSRF guard (review finding A1). Cookie + form value must be a
@@ -477,7 +532,7 @@ func (h *cliAuthHandlers) postCliAuthPage(w http.ResponseWriter, r *http.Request
 	// cross-site POST lacks the cookie and is rejected here before
 	// the code claim.
 	if err := middleware.VerifyAuthenticated(h.srv.sessions, r, "cli-auth", acct.ID); err != nil {
-		h.renderCliAuthError(w, r, "Invalid form", "Please reload the page and try again.")
+		h.renderCliAuthError(w, r, "Invalid form", "Reopen the link from your terminal and approve again. If the code has expired, run gregale login again.")
 		return
 	}
 	if h.cliApprovalRefused(w, r, acct, rawCode) {
@@ -495,11 +550,16 @@ func (h *cliAuthHandlers) postCliAuthPage(w http.ResponseWriter, r *http.Request
 	// transitions pending → consumed + account_id in one SQL.
 	if err := h.srv.store.ClaimCliAuthCode(r.Context(), hash, acct.ID); err != nil {
 		if errors.Is(err, state.ErrConflict) {
-			h.renderCliAuthError(w, r, "Code already used", "Restart 'gregale login' to get a new code.")
+			h.renderCliAuthRetry(w, r, "Code already used")
+			return
+		}
+		if errors.Is(err, state.ErrNotFound) && isMCPAuthCode(rawCode) {
+			// Claim reports a used code as ErrConflict, so this one expired.
+			h.renderMCPCodeExpired(w, r)
 			return
 		}
 		if errors.Is(err, state.ErrNotFound) {
-			h.renderCliAuthError(w, r, "Code expired", "Restart 'gregale login' to get a new code.")
+			h.renderCliAuthRetry(w, r, "Code expired")
 			return
 		}
 		h.log.Error("cli_auth.claim", "err", err)
@@ -514,10 +574,30 @@ func (h *cliAuthHandlers) postCliAuthPage(w http.ResponseWriter, r *http.Request
 	// server, in this tab (ADR-20261028205920). The target never comes from
 	// the request, so the form field cannot redirect anywhere else.
 	if continueURL := h.srv.hostedMCPContinueURL(); continueURL != "" && isMCPAuthCode(rawCode) && r.PostForm.Get("return") == "mcp" {
-		http.Redirect(w, r, continueURL, http.StatusSeeOther)
+		h.continueMCPApproval(w, r, continueURL)
 		return
 	}
 	http.Redirect(w, r, cliAuthDashboard, http.StatusFound)
+}
+
+// Finish the native form before navigating from the console to the API origin
+// (ADR-20261116170000). A cross-origin 303 is blocked by form-action 'self' in
+// Chromium. The caller supplies only the configured hosted continuation URL.
+func (h *cliAuthHandlers) continueMCPApproval(w http.ResponseWriter, r *http.Request, target string) {
+	w.Header().Add("Vary", "Accept")
+	if !api.AcceptsHTML(r) {
+		http.Redirect(w, r, target, http.StatusSeeOther)
+		return
+	}
+	page := dashboard.Page{
+		Title: "Continue to agent review",
+		Body:  "cli_auth",
+		Data:  map[string]any{"MCP": true, "MCPContinueURL": target},
+	}
+	if err := dashboard.Render(w, h.log, httpsec.NonceFromContext(r.Context()), page); err != nil {
+		h.log.Error("cli_auth.render_mcp_continue", "err", err)
+		renderProblem(w, h.log, err)
+	}
 }
 
 // hostedMCPContinueURL is where the hosted MCP server continues a connection
@@ -530,15 +610,75 @@ func (s *server) hostedMCPContinueURL() string {
 	return "https://api." + domain + "/mcp/oauth/continue"
 }
 
-// renderCliAuthError renders the cli_auth template with the error
-// flag set, so the form is replaced with a banner.
+func (h *cliAuthHandlers) renderCliAuthRetry(w http.ResponseWriter, r *http.Request, title string) {
+	if isMCPAuthCode(r.FormValue("code")) {
+		h.renderCliAuthError(w, r, title, "")
+		return
+	}
+	acct, _ := AccountFrom(r.Context())
+	page := dashboard.Page{
+		Title: title,
+		Body:  "cli_auth",
+		Data:  map[string]any{"CLIRetry": true, "AccountEmail": acct.Email},
+	}
+	h.renderCliAuthFailure(w, r, page)
+}
+
+// renderMCPCodeExpired answers an approval link whose MCP code has expired.
+// The link outlives its code when the person signs up or signs in first, so
+// the page says why it stopped and gives the signed-in browser somewhere to
+// go. A missing row means expired: only a well-formed MCP code reaches the
+// lookup, and each carries 256 random bits. Like renderCliAuthError, it never
+// says whether the code was approved before it expired.
+func (h *cliAuthHandlers) renderMCPCodeExpired(w http.ResponseWriter, r *http.Request) {
+	acct, _ := AccountFrom(r.Context())
+	// The console origin, not this listener's: the page may be opened on
+	// the API host, which serves no dashboard.
+	home := strings.TrimRight(h.urlBase, "/") + cliAuthHome
+	h.renderCliAuthFailure(w, r, dashboard.Page{
+		Title: "Approval link expired",
+		Body:  "cli_auth",
+		Data: map[string]any{
+			"Error":        true,
+			"MCP":          true,
+			"Expired":      true,
+			"TTLMinutes":   int(api.MCPBrowserAuthorizationTTL / time.Minute),
+			"AccountEmail": acct.Email,
+			"DashboardURL": home,
+		},
+	})
+}
+
+// renderMCPCodeGone answers an MCP code that a bind step found no longer
+// pending. Those updates match only a pending, unexpired row, so a code an
+// earlier submission approved lands here too: only a code the lookup cannot
+// find any more gets the expired page; the rest get the generic recovery,
+// which never says whether that earlier submission approved it.
+func (h *cliAuthHandlers) renderMCPCodeGone(w http.ResponseWriter, r *http.Request, hash []byte) {
+	if _, _, err := h.srv.store.PeekCliAuthCode(r.Context(), hash); errors.Is(err, state.ErrNotFound) {
+		h.renderMCPCodeExpired(w, r)
+		return
+	}
+	h.renderCliAuthError(w, r, "Code unavailable", "")
+}
+
 func (h *cliAuthHandlers) renderCliAuthError(w http.ResponseWriter, r *http.Request, title, detail string) {
+	isMCP := isMCPAuthCode(r.FormValue("code"))
+	if isMCP {
+		// An earlier POST may have claimed the code even when the browser
+		// could not continue. Do not promise that nothing was authorized.
+		detail = "This connection attempt can no longer continue."
+	}
 	page := dashboard.Page{
 		Title: title,
 		Body:  "cli_auth",
 		Flash: detail,
-		Data:  map[string]any{"Error": true},
+		Data:  map[string]any{"Error": true, "MCP": isMCP},
 	}
+	h.renderCliAuthFailure(w, r, page)
+}
+
+func (h *cliAuthHandlers) renderCliAuthFailure(w http.ResponseWriter, r *http.Request, page dashboard.Page) {
 	if err := dashboard.Render(w, h.log, httpsec.NonceFromContext(r.Context()), page); err != nil {
 		h.log.Error("cli_auth.render_error", "err", err)
 		renderProblem(w, h.log, err)

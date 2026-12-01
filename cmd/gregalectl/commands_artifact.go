@@ -44,6 +44,12 @@ var storageEnvNames = []string{
 	"FAAS_STORAGE_SPARSE_EXTENTS",
 	"FAAS_STORAGE_FALLBACK_BACKEND",
 	"FAAS_GCS_BUCKET",
+	"FAAS_S3_BUCKET",
+	"FAAS_S3_ENDPOINT",
+	"FAAS_S3_REGION",
+	"FAAS_S3_ACCESS_KEY_ID",
+	"FAAS_S3_SECRET_ACCESS_KEY",
+	"FAAS_S3_PATH_STYLE",
 	"FAAS_OCI_REGISTRY",
 	"FAAS_OCI_REPO_PREFIX",
 	"FAAS_OCI_USERNAME",
@@ -52,7 +58,7 @@ var storageEnvNames = []string{
 	"FAAS_REQUIRE_SHARED_ARTIFACTS",
 }
 
-var storageEnvName = regexp.MustCompile(`^FAAS_(?:STORAGE_[A-Z0-9_]+|APPS_[A-Z0-9_]+|OCI_[A-Z0-9_]+|GCS_[A-Z0-9_]+|REQUIRE_SHARED_ARTIFACTS)$`)
+var storageEnvName = regexp.MustCompile(`^FAAS_(?:STORAGE_[A-Z0-9_]+|APPS_[A-Z0-9_]+|OCI_[A-Z0-9_]+|GCS_[A-Z0-9_]+|S3_[A-Z0-9_]+|REQUIRE_SHARED_ARTIFACTS)$`)
 
 type artifactReport struct {
 	Operation      string `json:"operation"`
@@ -270,6 +276,25 @@ type artifactLifecycleReport struct {
 	Bytes        int    `json:"bytes"`
 	ReadVerified bool   `json:"read_verified"`
 	Deleted      bool   `json:"deleted"`
+	// Skipped says why no probe ran: a node on storage grants holds no
+	// lifecycle key; the control plane decides its deletes.
+	Skipped string `json:"skipped,omitempty"`
+}
+
+// grantedLifecycleSkip reports whether lifecycle-check has nothing to probe:
+// imaged-storage.env is empty, which the compute gates allow only on an S3
+// or GCS node with faas_storage_grants (ADR-20261117190000).
+func grantedLifecycleSkip(envFile, lifecycleEnvFile string) (bool, error) {
+	body, err := os.ReadFile(lifecycleEnvFile)
+	if err != nil {
+		return false, fmt.Errorf("read lifecycle env: %w", err)
+	}
+	for _, line := range strings.Split(string(body), "\n") {
+		if line = strings.TrimSpace(line); line != "" && !strings.HasPrefix(line, "#") {
+			return false, nil
+		}
+	}
+	return grantableStorageEnv(envFile, true)
 }
 
 func cmdArtifactLifecycleCheck(args []string) int {
@@ -283,6 +308,17 @@ func cmdArtifactLifecycleCheck(args []string) int {
 	if fs.NArg() != 0 || *envFile == "" || *lifecycleEnvFile == "" {
 		fmt.Fprintln(os.Stderr, "gregalectl artifact lifecycle-check: --env-file and --lifecycle-env-file are required")
 		return 2
+	}
+	if skip, err := grantedLifecycleSkip(*envFile, *lifecycleEnvFile); err != nil {
+		return printErr("gregalectl artifact lifecycle-check", err)
+	} else if skip {
+		report := artifactLifecycleReport{Operation: "lifecycle-check", Skipped: "no lifecycle key: the node reaches the store through secretd grants"}
+		if jsonEnabled() {
+			jsonEmit(osStdout, report)
+		} else {
+			fmt.Println("artifact lifecycle-check: skipped (" + report.Skipped + ")")
+		}
+		return 0
 	}
 	cleanupStorage, err := loadStorageEnv(*envFile)
 	if err != nil {
@@ -326,7 +362,11 @@ func cmdArtifactLifecycleCheck(args []string) int {
 }
 
 func verifyArtifactLifecycle(ctx context.Context, be storage.StorageBackend, key string, payload []byte) (artifactLifecycleReport, error) {
-	report := artifactLifecycleReport{Operation: "lifecycle-check", Key: key, Backend: "oci", Bytes: len(payload)}
+	backend := strings.ToLower(strings.TrimSpace(os.Getenv("FAAS_STORAGE_BACKEND")))
+	if backend == "" {
+		backend = "oci"
+	}
+	report := artifactLifecycleReport{Operation: "lifecycle-check", Key: key, Backend: backend, Bytes: len(payload)}
 	if err := be.Put(ctx, key, bytes.NewReader(payload)); err != nil {
 		return report, fmt.Errorf("write probe: %w", err)
 	}
@@ -540,7 +580,7 @@ func hashArtifactReader(r io.Reader) (string, int64, error) {
 // nodes unable to wake from the shared-artifact path.
 func validateArtifactStorageContract() error {
 	if !storage.IsRemoteBackendKind(os.Getenv("FAAS_STORAGE_BACKEND")) {
-		return fmt.Errorf("shared artifact operations require a remote FAAS_STORAGE_BACKEND (oci or gcs)")
+		return fmt.Errorf("shared artifact operations require a remote FAAS_STORAGE_BACKEND (oci, gcs, or s3)")
 	}
 	shared := strings.TrimSpace(os.Getenv("FAAS_REQUIRE_SHARED_ARTIFACTS"))
 	if !strings.EqualFold(shared, "1") && !strings.EqualFold(shared, "true") {
@@ -626,26 +666,30 @@ func loadStorageEnv(path string) (func(), error) {
 	return restore, nil
 }
 
-// loadImagedStorageEnv overlays only the OCI identity. The shared file stays
-// authoritative for registry location and routing, while imaged gains the
+// imagedLifecycleEnvNames are the only names imaged-storage.env may set: one
+// OCI login or one S3 access key pair (validateImagedStorageEnv).
+var imagedLifecycleEnvNames = []string{"FAAS_OCI_USERNAME", "FAAS_OCI_PASSWORD", "FAAS_S3_ACCESS_KEY_ID", "FAAS_S3_SECRET_ACCESS_KEY"}
+
+// loadImagedStorageEnv overlays only the lifecycle identity. The shared file
+// stays authoritative for store location and routing, while imaged gains the
 // narrower write/delete authority needed for artifact lifecycle work.
 func loadImagedStorageEnv(path string) (func(), error) {
-	if err := validateImagedStorageEnv(path); err != nil {
+	if err := validateImagedStorageEnv(path, false); err != nil {
 		return func() {}, fmt.Errorf("read lifecycle env: %w", err)
 	}
 	body, err := os.ReadFile(path)
 	if err != nil {
 		return func() {}, fmt.Errorf("read lifecycle env: %w", err)
 	}
-	previous := make(map[string]*string, 2)
-	for _, name := range []string{"FAAS_OCI_USERNAME", "FAAS_OCI_PASSWORD"} {
+	previous := make(map[string]*string, len(imagedLifecycleEnvNames))
+	for _, name := range imagedLifecycleEnvNames {
 		if value, ok := os.LookupEnv(name); ok {
 			valueCopy := value
 			previous[name] = &valueCopy
 		}
 	}
 	restore := func() {
-		for _, name := range []string{"FAAS_OCI_USERNAME", "FAAS_OCI_PASSWORD"} {
+		for _, name := range imagedLifecycleEnvNames {
 			if value, ok := previous[name]; ok {
 				_ = os.Setenv(name, *value)
 			} else {

@@ -161,6 +161,7 @@ func sessionOnlyOperatorReads(tenantID string) []string {
 		"/v1/admin/egress-flows",
 		"/v1/admin/accounts/" + id + "/risk",
 		"/v1/admin/held-links",
+		"/v1/admin/app-names/report",
 		"/v1/admin/managed-postgres/usage/" + id,
 		"/v1/admin/managed-postgres/accounting/" + id,
 		"/v1/admin/ops/jobs/runs",
@@ -223,7 +224,7 @@ var supportStaffReads = map[string]bool{
 
 // supportRosterReads are support reads served outside the support handler
 // that check the roster themselves (support.Service.StaffRole), keyed to the
-// handler that does it (ADR-20261115120000).
+// handler that does it (ADR-20261115175927).
 var supportRosterReads = map[string]string{"GET /v1/admin/support/tickets/{ticket}/customer": "s.supportTicketCustomer"}
 
 // Every provider read picks a policy at the route table, so a new GET

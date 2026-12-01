@@ -1,6 +1,6 @@
 // Package attention finds customers who are probably stuck and keeps one
 // signal per account, kind and subject for support (ADR-20261113123000,
-// round 2 ADR-20261113180000).
+// round 2 ADR-20261115175928).
 //
 // An evaluation runs the rules against data the platform already stores
 // (failed deployments, recorded API refusals, custom-domain status, runtime
@@ -38,8 +38,12 @@ var ErrNotFound = errors.New("attention: no open signal with this id")
 // ErrInvalid wraps rejected dismiss input.
 var ErrInvalid = errors.New("attention: invalid input")
 
-// refusedBurstIgnored are problem codes that repeat in healthy use.
-var refusedBurstIgnored = []string{api.CodeNotFound}
+// refusedBurstIgnored are problem codes that repeat in healthy use. The MFA
+// prompts belong to a person signing in: a dashboard fires its reads while the
+// session still waits for the authenticator code, and each comes back
+// mfa_required (or step_up_required before a sensitive action). Repeated
+// mfa_invalid_code still counts; that customer may have lost their device.
+var refusedBurstIgnored = []string{api.CodeNotFound, api.CodeMFARequired, api.CodeStepUpRequired}
 
 // limitCodePredicate selects plan-limit and quota refusals: the
 // plan_limit_* family, *_quota_exceeded and *_limit_exceeded. Rate limits
@@ -289,6 +293,23 @@ func rules(now time.Time) []rule {
 		HAVING count(*) = $2 AND bool_and(x.aggregate_status IN ('failed', 'dead_letter'))
 		LIMIT 1000`,
 			[]any{now.Add(-api.AttentionJobWindow), api.AttentionJobFailures}},
+		// The newest finished runs of each enabled HTTP cron; a success
+		// breaks the streak. Driven from crons through invocations_cron_idx.
+		{api.AttentionKindCronsFailing, `
+		SELECT a.account_id::text, $3::text, a.slug || ' ' || c.path,
+		       'last ' || r.n || ' runs of ' || c.schedule || ' ' || c.path || ' failed (' || r.outcomes || ')', r.n
+		FROM crons c JOIN apps a ON a.id = c.app_id
+		CROSS JOIN LATERAL (
+			SELECT count(*) AS n, max(x.completed_at) AS last_at,
+			       bool_and(x.outcome IN ('failed', 'timeout', 'dead_letter')) AS all_failed,
+			       string_agg(DISTINCT x.outcome, ', ' ORDER BY x.outcome) AS outcomes
+			FROM (SELECT i.outcome, i.completed_at FROM invocations i
+			      WHERE i.cron_id = c.id AND i.source = 'cron' AND i.state IN ('completed', 'failed', 'dead_letter')
+			      ORDER BY i.created_at DESC LIMIT $2) x) r
+		WHERE c.enabled AND cardinality(c.command) = 0 AND a.status <> 'deleted'
+		  AND r.n = $2 AND r.all_failed AND r.last_at >= $1
+		LIMIT 1000`,
+			[]any{now.Add(-api.AttentionCronWindow), api.AttentionCronFailures}},
 		{api.AttentionKindPaymentFailing, `
 		SELECT f.account_id::text, $2::text, 'billing',
 		       'payment failed (' || (array_agg(f.event_type ORDER BY f.processed_at DESC))[1] || ') and has not recovered', count(*)
@@ -463,6 +484,10 @@ type KindSummary struct {
 	Kind                                  string
 	Total, Open, Contacted, FalsePositive int64
 	OtherDismissed, ResolvedOnOwn         int64
+	// NoOutcome counts closed signals with no outcome: those dismissed or
+	// resolved before outcomes were recorded. With it the columns add up
+	// to Total.
+	NoOutcome int64
 	// MedianActSeconds is the median time from first seen to contact or
 	// dismissal; nil when nobody acted.
 	MedianActSeconds *float64
@@ -499,6 +524,7 @@ func (e *Evaluator) Summary(ctx context.Context, since time.Time) ([]KindSummary
 		count(*) FILTER (WHERE outcome = 'false_positive'),
 		count(*) FILTER (WHERE outcome IN ('platform_issue', 'already_in_touch', 'not_needed')),
 		count(*) FILTER (WHERE outcome = 'resolved_on_own'),
+		count(*) FILTER (WHERE state <> 'open' AND outcome IS NULL),
 		percentile_cont(0.5) WITHIN GROUP (ORDER BY extract(epoch FROM dismissed_at - first_seen_at))
 			FILTER (WHERE dismissed_at IS NOT NULL AND outcome IS NOT NULL AND outcome <> 'resolved_on_own')
 		FROM customer_attention_signals WHERE first_seen_at >= $1 GROUP BY kind`, since)
@@ -509,7 +535,7 @@ func (e *Evaluator) Summary(ctx context.Context, since time.Time) ([]KindSummary
 	byKind := map[string]KindSummary{}
 	for rows.Next() {
 		var k KindSummary
-		if err := rows.Scan(&k.Kind, &k.Total, &k.Open, &k.Contacted, &k.FalsePositive, &k.OtherDismissed, &k.ResolvedOnOwn, &k.MedianActSeconds); err != nil {
+		if err := rows.Scan(&k.Kind, &k.Total, &k.Open, &k.Contacted, &k.FalsePositive, &k.OtherDismissed, &k.ResolvedOnOwn, &k.NoOutcome, &k.MedianActSeconds); err != nil {
 			return nil, fmt.Errorf("attention: summary: %w", err)
 		}
 		byKind[k.Kind] = k

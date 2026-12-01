@@ -15,7 +15,18 @@ account during the preview; contact support to have it turned on for yours.
   Gemini, Azure OpenAI, AWS Bedrock and Google Vertex AI.
 - **Hard caps.** Daily token limits, daily and monthly cost limits, per-app
   token limits and per-end-user limits. A call is refused before it reaches the
-  provider when its reservation would pass a cap.
+  provider when its reservation would pass a cap. A call that sets no
+  `max_tokens` (and an app with no output-token ceiling) reserves the
+  longest response its model can return, or 32,768 output tokens for a model
+  Gregale has no price for, so concurrent calls cannot run past a cost cap.
+  When that does not fit the budget left, Gregale sets the largest
+  `max_tokens` (`max_completion_tokens`, `maxOutputTokens`) that does, at
+  least 256, and names it in `X-Gregale-AI-Output-Capped`; an answer that
+  reaches it ends with `finish_reason: "length"`. A `max_tokens` you set is
+  never changed. A capped call counts its ceiling against per-minute token
+  limits and fits under them. Set `max_tokens` to reserve less; per-minute
+  token limits count 4,096 output tokens for a call that sets none and is not
+  capped.
 - **Guardrails.** Per-app requests and tokens per minute, model allow-lists and
   output-token ceilings.
 - **Content guardrails.** Redact or block e-mail addresses, payment card
@@ -376,7 +387,10 @@ end user (`X-Gregale-AI-User`) has their own answers;
 | Response | Meaning |
 | --- | --- |
 | `403 outbound_ai_model_unpriced` | A cost cap applies to the call and its model has no price, so the cap could not count it. Add the model to the integration's price list (`gregale ai prices`), or let such calls through outside the cost caps with `--allow-unmetered on`. |
-| `429` with `X-Gregale-Outbound-Rejection` | A cap or rate limit was reached; `Retry-After` says when it resets. Trace limits (`trace_call_limit`, `trace_cost_limit`, `trace_tool_loop`) never reset: start a new trace. |
+| `429 outbound_budget_exhausted` | A token or cost cap is spent; `Retry-After` says when it resets. When calls in flight hold the rest of the budget, `Retry-After` is a few seconds. Trace limits (`trace_call_limit`, `trace_cost_limit`, `trace_tool_loop`) never reset: start a new trace. `X-Gregale-Outbound-Rejection` names the cap. |
+| `429 outbound_ai_reservation_exceeds_budget` | The budget is not spent, but this call's reservation does not fit what is left. A call reserves its output ceiling for every answer it asks for (`n`, `best_of`, `candidateCount`), or its model's longest response when it names none, and its model's context window when it continues stored context (`previous_response_id`, a conversation, cached content, an uploaded file). A call that names no output ceiling is given one that fits instead (see Hard caps), so this answers one that named its own or whose budget left covers fewer than 256 output tokens. A cap that is already spent, or a budget held by calls in flight, is refused as `outbound_budget_exhausted` instead. Set a smaller `max_tokens` or fewer answers; there is no `Retry-After`, as the same call would be refused until the cap resets. |
+| `429 outbound_rate_limited` | A rate, concurrency, requests-per-minute or tokens-per-minute limit was reached; retry after `Retry-After`. |
+| `429 outbound_provider_cooldown` | The provider is cooling down after failing calls or asked the gateway to wait; retry after `Retry-After`. |
 | `404 outbound_ai_call_not_found` | Feedback named a call that is not in the integration's request log, or that another app made. |
 | `400 outbound_ai_trace_invalid` | `X-Gregale-AI-Trace` is empty, longer than 64 characters or has a character outside `A-Z a-z 0-9 . _ : @ + = / \| -`. |
 | `400 outbound_ai_content_blocked` | The content policy blocked the request. The problem names the detector, never the content. |
@@ -407,7 +421,7 @@ end user (`X-Gregale-AI-User`) has their own answers;
 | `400 outbound_ai_batch_unreadable` | The gateway could not read the batch's requests to size them against your caps. |
 | `413 outbound_ai_batch_too_large` | The batch is larger than the gateway can size. |
 | `403 outbound_ai_realtime_policy_unenforceable` | The integration's content policy checks requests or responses, which a realtime session's audio cannot be checked against. |
-| Realtime `error` event, then close code `1008` | A cap refused the session's next response (`outbound_budget_exhausted`), the session reached its one-hour limit, or the provider sent a message the gateway could not read. |
+| Realtime `error` event, then close code `1008` | A cap or limit refused the session's next response (the codes of the `429` rows above), the session reached its one-hour limit, or the provider sent a message the gateway could not read. |
 
 A model with no price in the integration's list or the built-in catalog
 costs nothing in usage reports; under a cost cap it is refused (above).

@@ -30,6 +30,39 @@ func (q *Queries) AppSecretCiphertext(ctx context.Context, db DBTX, arg AppSecre
 	return ciphertext, err
 }
 
+const appSecretKeysInScope = `-- name: AppSecretKeysInScope :many
+SELECT key FROM app_secrets
+ WHERE app_id = $1::uuid AND scope = $2::text
+ ORDER BY key
+ LIMIT 512
+`
+
+type AppSecretKeysInScopeParams struct {
+	AppID pgtype.UUID
+	Scope string
+}
+
+// Every sealed key of the app in one scope, for env exec.
+func (q *Queries) AppSecretKeysInScope(ctx context.Context, db DBTX, arg AppSecretKeysInScopeParams) ([]string, error) {
+	rows, err := db.Query(ctx, appSecretKeysInScope, arg.AppID, arg.Scope)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var key string
+		if err := rows.Scan(&key); err != nil {
+			return nil, err
+		}
+		items = append(items, key)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const buildRunner = `-- name: BuildRunner :one
 SELECT d.app_id, b.status, coalesce(b.started_at, '-infinity'::timestamptz)::timestamptz AS started_at,
        coalesce(b.builder_node_name, '')::text AS builder_node_name,
@@ -65,6 +98,24 @@ func (q *Queries) BuildRunner(ctx context.Context, db DBTX, id pgtype.UUID) (Bui
 	return i, err
 }
 
+const countDeveloperOpensSince = `-- name: CountDeveloperOpensSince :one
+SELECT count(*)::integer AS opens FROM secret_developer_open_audit
+ WHERE user_id = $1::uuid AND opened_at >= $2::timestamptz
+`
+
+type CountDeveloperOpensSinceParams struct {
+	UserID pgtype.UUID
+	Since  pgtype.Timestamptz
+}
+
+// A person's env exec opens since a time, for the hourly limit.
+func (q *Queries) CountDeveloperOpensSince(ctx context.Context, db DBTX, arg CountDeveloperOpensSinceParams) (int32, error) {
+	row := db.QueryRow(ctx, countDeveloperOpensSince, arg.UserID, arg.Since)
+	var opens int32
+	err := row.Scan(&opens)
+	return opens, err
+}
+
 const crashCaptureSealedKey = `-- name: CrashCaptureSealedKey :one
 SELECT app_id, sealed_key FROM crash_captures
  WHERE id = $1::uuid AND status <> 'expired' AND sealed_key IS NOT NULL
@@ -95,6 +146,40 @@ func (q *Queries) DeleteExpiredSecretGrants(ctx context.Context, db DBTX, before
 	return result.RowsAffected(), nil
 }
 
+const deploymentAppID = `-- name: DeploymentAppID :one
+SELECT app_id FROM deployments WHERE id = $1::uuid
+`
+
+// The app a deployment belongs to (ADR-20261117190000 slice 2).
+func (q *Queries) DeploymentAppID(ctx context.Context, db DBTX, id pgtype.UUID) (pgtype.UUID, error) {
+	row := db.QueryRow(ctx, deploymentAppID, id)
+	var app_id pgtype.UUID
+	err := row.Scan(&app_id)
+	return app_id, err
+}
+
+const developerExecScopeProtected = `-- name: DeveloperExecScopeProtected :one
+SELECT EXISTS (
+    SELECT 1 FROM apps a
+      JOIN project_environments pe ON pe.project_id = a.project_id AND pe.slug = $1::text
+     WHERE a.id = $2::uuid AND pe.protected
+) AS protected
+`
+
+type DeveloperExecScopeProtectedParams struct {
+	Scope string
+	AppID pgtype.UUID
+}
+
+// Whether scope is a protected environment of appID's project
+// (ADR-20261128195037 §3). Apps outside a project have none.
+func (q *Queries) DeveloperExecScopeProtected(ctx context.Context, db DBTX, arg DeveloperExecScopeProtectedParams) (bool, error) {
+	row := db.QueryRow(ctx, developerExecScopeProtected, arg.Scope, arg.AppID)
+	var protected bool
+	err := row.Scan(&protected)
+	return protected, err
+}
+
 const edgeHeaderSecretSealed = `-- name: EdgeHeaderSecretSealed :one
 SELECT s.ciphertext FROM edge_rule_header_secrets s
  WHERE s.id = $1::uuid AND s.app_id = $2::uuid
@@ -117,6 +202,30 @@ func (q *Queries) EdgeHeaderSecretSealed(ctx context.Context, db DBTX, arg EdgeH
 	var ciphertext []byte
 	err := row.Scan(&ciphertext)
 	return ciphertext, err
+}
+
+const insertDeveloperOpenAudit = `-- name: InsertDeveloperOpenAudit :exec
+INSERT INTO secret_developer_open_audit (account_id, app_id, scope, user_id, entries)
+VALUES ($1::uuid, $2::uuid, $3::text, $4::uuid, $5::integer)
+`
+
+type InsertDeveloperOpenAuditParams struct {
+	AccountID pgtype.UUID
+	AppID     pgtype.UUID
+	Scope     string
+	UserID    pgtype.UUID
+	Entries   int32
+}
+
+func (q *Queries) InsertDeveloperOpenAudit(ctx context.Context, db DBTX, arg InsertDeveloperOpenAuditParams) error {
+	_, err := db.Exec(ctx, insertDeveloperOpenAudit,
+		arg.AccountID,
+		arg.AppID,
+		arg.Scope,
+		arg.UserID,
+		arg.Entries,
+	)
+	return err
 }
 
 const insertJobSecretOpenAudit = `-- name: InsertJobSecretOpenAudit :exec
@@ -153,6 +262,33 @@ func (q *Queries) InsertSecretOpenAudit(ctx context.Context, db DBTX, arg Insert
 		arg.AppID,
 		arg.Via,
 		arg.Entries,
+	)
+	return err
+}
+
+const insertStorageGrantAudit = `-- name: InsertStorageGrantAudit :exec
+INSERT INTO storage_grant_audit (node_id, subject_class, subject_id, app_id, access, objects)
+VALUES ($1::uuid, $2::text, $3::uuid,
+        $4::uuid, $5::text, $6::int)
+`
+
+type InsertStorageGrantAuditParams struct {
+	NodeID       pgtype.UUID
+	SubjectClass string
+	SubjectID    pgtype.UUID
+	AppID        pgtype.UUID
+	Access       string
+	Objects      int32
+}
+
+func (q *Queries) InsertStorageGrantAudit(ctx context.Context, db DBTX, arg InsertStorageGrantAuditParams) error {
+	_, err := db.Exec(ctx, insertStorageGrantAudit,
+		arg.NodeID,
+		arg.SubjectClass,
+		arg.SubjectID,
+		arg.AppID,
+		arg.Access,
+		arg.Objects,
 	)
 	return err
 }
@@ -198,6 +334,17 @@ func (q *Queries) JobRegistryCredentialSealed(ctx context.Context, db DBTX, arg 
 	return i, err
 }
 
+const lockDeveloperOpens = `-- name: LockDeveloperOpens :exec
+SELECT pg_advisory_xact_lock(hashtextextended('gregale:secretd:developer-open:'||$1::uuid::text,0))
+`
+
+// Serializes one person's env exec opens, so the hourly count and the audit
+// append are atomic.
+func (q *Queries) LockDeveloperOpens(ctx context.Context, db DBTX, userID pgtype.UUID) error {
+	_, err := db.Exec(ctx, lockDeveloperOpens, userID)
+	return err
+}
+
 const logDrainHeaderSealed = `-- name: LogDrainHeaderSealed :one
 SELECT auth_header_sealed FROM app_log_drains
  WHERE id = $1::uuid AND app_id = $2::uuid
@@ -214,6 +361,28 @@ func (q *Queries) LogDrainHeaderSealed(ctx context.Context, db DBTX, arg LogDrai
 	var auth_header_sealed []byte
 	err := row.Scan(&auth_header_sealed)
 	return auth_header_sealed, err
+}
+
+const nodeBuildsDeployment = `-- name: NodeBuildsDeployment :one
+SELECT EXISTS (
+    SELECT 1 FROM builds
+     WHERE deployment_id = $1::uuid AND builder_node_name = $2::text
+       AND status = 'running' AND started_at > $3::timestamptz
+) AS builds
+`
+
+type NodeBuildsDeploymentParams struct {
+	DeploymentID pgtype.UUID
+	NodeName     string
+	Since        pgtype.Timestamptz
+}
+
+// A running build of the deployment the node claimed, started since since.
+func (q *Queries) NodeBuildsDeployment(ctx context.Context, db DBTX, arg NodeBuildsDeploymentParams) (bool, error) {
+	row := db.QueryRow(ctx, nodeBuildsDeployment, arg.DeploymentID, arg.NodeName, arg.Since)
+	var builds bool
+	err := row.Scan(&builds)
+	return builds, err
 }
 
 const nodePreparesAppImage = `-- name: NodePreparesAppImage :one
@@ -240,6 +409,99 @@ func (q *Queries) NodePreparesAppImage(ctx context.Context, db DBTX, arg NodePre
 	var preparing bool
 	err := row.Scan(&preparing)
 	return preparing, err
+}
+
+const nodeRunsApp = `-- name: NodeRunsApp :one
+SELECT EXISTS (
+    SELECT 1 FROM instances
+     WHERE app_id = $1::uuid AND node_id = $2::uuid
+       AND state NOT IN ('stopped', 'failed', 'evicting_account_deleting')
+) AS runs
+`
+
+type NodeRunsAppParams struct {
+	AppID  pgtype.UUID
+	NodeID pgtype.UUID
+}
+
+// An instance of the app on the node that is not over.
+func (q *Queries) NodeRunsApp(ctx context.Context, db DBTX, arg NodeRunsAppParams) (bool, error) {
+	row := db.QueryRow(ctx, nodeRunsApp, arg.AppID, arg.NodeID)
+	var runs bool
+	err := row.Scan(&runs)
+	return runs, err
+}
+
+const nodeRunsJob = `-- name: NodeRunsJob :one
+SELECT (EXISTS (
+    SELECT 1 FROM instances
+     WHERE job_id = $1::uuid AND node_id = $2::uuid
+       AND state NOT IN ('stopped', 'failed', 'evicting_account_deleting')
+) OR EXISTS (
+    SELECT 1 FROM sandbox_sessions
+     WHERE image_job_id = $1::uuid
+       AND (node_id = $2::text OR placed_node_id = $2::text)
+       AND state IN ('starting', 'ready', 'frozen')
+))::boolean AS runs
+`
+
+type NodeRunsJobParams struct {
+	JobID  pgtype.UUID
+	NodeID pgtype.UUID
+}
+
+// A task instance of the job on the node that is not over, or a live
+// sandbox session on the node that boots the job's image.
+func (q *Queries) NodeRunsJob(ctx context.Context, db DBTX, arg NodeRunsJobParams) (bool, error) {
+	row := db.QueryRow(ctx, nodeRunsJob, arg.JobID, arg.NodeID)
+	var runs bool
+	err := row.Scan(&runs)
+	return runs, err
+}
+
+const nodeRunsSandboxOf = `-- name: NodeRunsSandboxOf :one
+SELECT EXISTS (
+    SELECT 1 FROM sandbox_sessions
+     WHERE account_id = $1::uuid
+       AND (node_id = $2::text OR placed_node_id = $2::text)
+       AND state IN ('starting', 'ready', 'frozen')
+) AS runs
+`
+
+type NodeRunsSandboxOfParams struct {
+	AccountID pgtype.UUID
+	NodeID    string
+}
+
+// A live sandbox session of the account placed on the node.
+func (q *Queries) NodeRunsSandboxOf(ctx context.Context, db DBTX, arg NodeRunsSandboxOfParams) (bool, error) {
+	row := db.QueryRow(ctx, nodeRunsSandboxOf, arg.AccountID, arg.NodeID)
+	var runs bool
+	err := row.Scan(&runs)
+	return runs, err
+}
+
+const nodeRunsSandboxTemplateOf = `-- name: NodeRunsSandboxTemplateOf :one
+SELECT EXISTS (
+    SELECT 1 FROM sandbox_sessions s JOIN sandbox_templates t ON t.id = s.template_id
+     WHERE t.app_id = $1::uuid
+       AND (s.node_id = $2::text OR s.placed_node_id = $2::text)
+       AND s.state IN ('starting', 'ready', 'frozen')
+) AS runs
+`
+
+type NodeRunsSandboxTemplateOfParams struct {
+	AppID  pgtype.UUID
+	NodeID string
+}
+
+// A live sandbox session on the node whose template is built by the app:
+// the session boots that app's layer (reads only).
+func (q *Queries) NodeRunsSandboxTemplateOf(ctx context.Context, db DBTX, arg NodeRunsSandboxTemplateOfParams) (bool, error) {
+	row := db.QueryRow(ctx, nodeRunsSandboxTemplateOf, arg.AppID, arg.NodeID)
+	var runs bool
+	err := row.Scan(&runs)
+	return runs, err
 }
 
 const postgresCutoverVerification = `-- name: PostgresCutoverVerification :one
@@ -366,6 +628,26 @@ func (q *Queries) SecretGrantValid(ctx context.Context, db DBTX, arg SecretGrant
 	return valid, err
 }
 
+const snapshotSealedKey = `-- name: SnapshotSealedKey :one
+SELECT d.app_id, s.sealed_key FROM snapshots s JOIN deployments d ON d.id = s.deployment_id
+ WHERE s.sealed_capture_id = $1::uuid AND s.sealed_key IS NOT NULL AND NOT s.delete_pending
+ ORDER BY s.created_at DESC LIMIT 1
+`
+
+type SnapshotSealedKeyRow struct {
+	AppID     pgtype.UUID
+	SealedKey []byte
+}
+
+// A sealed park or warm snapshot's app and key (ADR-20261110210000 slice
+// 3d-3), through its deployment.
+func (q *Queries) SnapshotSealedKey(ctx context.Context, db DBTX, id pgtype.UUID) (SnapshotSealedKeyRow, error) {
+	row := db.QueryRow(ctx, snapshotSealedKey, id)
+	var i SnapshotSealedKeyRow
+	err := row.Scan(&i.AppID, &i.SealedKey)
+	return i, err
+}
+
 const triggerConfig = `-- name: TriggerConfig :one
 SELECT kind, config FROM triggers
  WHERE id = $1::uuid AND app_id = $2::uuid
@@ -416,4 +698,43 @@ func (q *Queries) UpsertSecretGrant(ctx context.Context, db DBTX, arg UpsertSecr
 	var expires_at pgtype.Timestamptz
 	err := row.Scan(&expires_at)
 	return expires_at, err
+}
+
+const verificationLease = `-- name: VerificationLease :one
+SELECT l.app_id, l.node_name, l.expires_at, d.status, d.scope,
+       c.contract::jsonb AS contract,
+       COALESCE(m.probe_secret, '')::text AS probe_secret
+  FROM deployment_verification_leases l
+  JOIN deployments d ON d.id = l.deployment_id AND d.app_id = l.app_id
+  LEFT JOIN app_verification_contracts c ON c.app_id = l.app_id
+  LEFT JOIN mcp_listings m ON m.app_id = l.app_id AND m.contract IS NOT NULL
+ WHERE l.deployment_id = $1::uuid
+`
+
+type VerificationLeaseRow struct {
+	AppID       pgtype.UUID
+	NodeName    string
+	ExpiresAt   pgtype.Timestamptz
+	Status      string
+	Scope       string
+	Contract    []byte
+	ProbeSecret string
+}
+
+// The node verifying a deployment, the deployment's status and scope, and the
+// app's stored verification contract (ADR-20261122220000 amendment 2), and
+// the probe secret its MCP listing names (ADR-20261127191645).
+func (q *Queries) VerificationLease(ctx context.Context, db DBTX, deploymentID pgtype.UUID) (VerificationLeaseRow, error) {
+	row := db.QueryRow(ctx, verificationLease, deploymentID)
+	var i VerificationLeaseRow
+	err := row.Scan(
+		&i.AppID,
+		&i.NodeName,
+		&i.ExpiresAt,
+		&i.Status,
+		&i.Scope,
+		&i.Contract,
+		&i.ProbeSecret,
+	)
+	return i, err
 }

@@ -87,12 +87,15 @@ const (
 	// OrgActionCreateApp gates provisioning an app in the active org.
 	// Owners, admins, and developers may create; viewer and billing roles
 	// cannot provision infrastructure.
-	OrgActionCreateApp                         OrgAction = "org.create_app"
-	OrgActionReadApp                           OrgAction = "org.read_app"
-	OrgActionConfigureApp                      OrgAction = "org.configure_app"
-	OrgActionDeployApp                         OrgAction = "org.deploy_app"
-	OrgActionReadAppLogs                       OrgAction = "org.read_app_logs"
-	OrgActionManageAppSecrets                  OrgAction = "org.manage_app_secrets"
+	OrgActionCreateApp        OrgAction = "org.create_app"
+	OrgActionReadApp          OrgAction = "org.read_app"
+	OrgActionConfigureApp     OrgAction = "org.configure_app"
+	OrgActionDeployApp        OrgAction = "org.deploy_app"
+	OrgActionReadAppLogs      OrgAction = "org.read_app_logs"
+	OrgActionManageAppSecrets OrgAction = "org.manage_app_secrets"
+	// OrgActionReadAppSecretValues returns a non-production scope's sealed
+	// values in plaintext for `gregale env exec` (ADR-20261128195037 §3).
+	OrgActionReadAppSecretValues               OrgAction = "org.read_app_secret_values"
 	OrgActionManageAppSecurity                 OrgAction = "org.manage_app_security"
 	OrgActionDeleteApp                         OrgAction = "org.delete_app"
 	OrgActionApproveAppRelease                 OrgAction = "org.approve_app_release"
@@ -129,6 +132,11 @@ const (
 	// such as requiring two-factor authentication (ADR 20261114170352).
 	// Owner only: it decides who may keep working in the organization.
 	OrgActionManageSecurity OrgAction = "org.manage_security"
+
+	// OrgActionManageSupportAccess grants, revokes and decides requests for
+	// Gregale support access to the organization's apps
+	// (ADR-20261116163508). Owner and admin.
+	OrgActionManageSupportAccess OrgAction = "org.manage_support_access"
 )
 
 // AllOrgActions is the closed vocabulary in iteration order. Used by
@@ -152,6 +160,7 @@ var AllOrgActions = []OrgAction{
 	OrgActionDeployApp,
 	OrgActionReadAppLogs,
 	OrgActionManageAppSecrets,
+	OrgActionReadAppSecretValues,
 	OrgActionManageAppSecurity,
 	OrgActionDeleteApp,
 	OrgActionApproveAppRelease,
@@ -178,6 +187,7 @@ var AllOrgActions = []OrgAction{
 	OrgActionSetApplicationStandardLocalIntent,
 	OrgActionManagePreviews,
 	OrgActionManageSecurity,
+	OrgActionManageSupportAccess,
 }
 
 // AllOrgRoles is the closed role vocabulary in priority order. The

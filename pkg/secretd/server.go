@@ -55,8 +55,8 @@ type Store interface {
 	GrantValid(ctx context.Context, appID, nodeID string, at time.Time) (bool, error)
 	UpsertGrant(ctx context.Context, appID, nodeID, grantedByNodeID string, expiresAt time.Time) (time.Time, error)
 	RecordOpen(ctx context.Context, nodeID, appID, via string, entries int) error
-	// CaptureKey returns a live sealed crash capture's app id and sealed
-	// key, or ErrUnknownCapture.
+	// CaptureKey returns a live sealed crash capture's (or sealed snapshot's,
+	// slice 3d-3) app id and sealed key, or ErrUnknownCapture.
 	CaptureKey(ctx context.Context, captureID string) (appID string, sealed []byte, err error)
 	// SidecarEnv returns the sealed direct env of sidecarName in
 	// deploymentID, a deployment of appID (SidecarCiphertexts), or
@@ -185,6 +185,12 @@ type Server struct {
 	buildScope    BuildRegistryScopeMode
 	postgresHMAC  []byte
 	postgresProbe func(context.Context, string, managedpostgres.CredentialAccess, int) error
+	// internalSvc mints internal-service tokens (slice 3k); nil refuses
+	// MintInternalServiceToken.
+	internalSvc *internalSvcSigner
+	// storage signs shared-store object grants (ADR-20261117190000); nil
+	// refuses GrantStorageObjects.
+	storage *storageGrants
 }
 
 // WithDeliveryIdentities lets secretd open delivery seal-domain values
@@ -253,10 +259,11 @@ func (s *Server) caller(ctx context.Context, rpc string) (string, string, error)
 		s.metrics.refuse(rpc, ReasonUnauthenticated)
 		return "", "", rpcErr(codes.Unauthenticated, "secretd refused the caller: no node identity")
 	}
-	// This identity is purpose-bound even if its name is registered as a node.
-	if name == pki.ApidPostgresVerifierClient {
+	// These identities are purpose-bound even if their name is registered as
+	// a node.
+	if name == pki.ApidPostgresVerifierClient || name == pki.ApidDeveloperExecClient {
 		s.metrics.refuse(rpc, ReasonNotAuthorized)
-		return "", "", rpcErr(codes.PermissionDenied, "secretd refused: this identity is verify-only")
+		return "", "", rpcErr(codes.PermissionDenied, "secretd refused: this identity is purpose-bound")
 	}
 	id, err := s.store.NodeIDByName(ctx, name)
 	if errors.Is(err, ErrUnknownNode) {

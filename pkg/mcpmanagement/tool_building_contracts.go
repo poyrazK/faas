@@ -9,6 +9,18 @@ func toolBuildingOutputSchema(name string) map[string]any {
 		}
 	}
 	switch name {
+	case "gregale_get_uploaded_task_tool_bindings":
+		return uploadedTaskBindingOutputSchema()
+	case "gregale_inspect_task_tool_recovery", "gregale_plan_task_tool_recovery":
+		return taskRecoveryOutputSchema()
+	case "gregale_prepare_task_tool_deploy", "gregale_check_task_tool_deploy", "gregale_get_task_tool_deploy", "gregale_get_task_tool_operation", "gregale_apply_task_tool_deploy", "gregale_apply_task_tool_restore", "gregale_apply_task_tool_quarantine", "gregale_apply_task_tool_retire":
+		return taskIntentOutputSchema()
+	case "gregale_prepare_uploaded_task_tool_deploy", "gregale_get_uploaded_task_tool_deploy", "gregale_check_uploaded_task_tool_deploy":
+		return uploadedTaskIntentOutputSchema()
+	case "gregale_plan_uploaded_task_tool_deploy":
+		return uploadedTaskReviewOutputSchema()
+	case "gregale_plan_task_tool_deploy":
+		return taskToolReviewOutputSchema()
 	case "gregale_generate_tools_from_openapi":
 		required = append(required, "runtime", "document_sha256", "project_sha256", "server_url", "operation_ids", "fixtures_require_review")
 		add("string", "runtime", "document_sha256", "project_sha256", "server_url", "file", "content", "encoding")

@@ -49,7 +49,7 @@ func TestFeatureFlagsJourney(t *testing.T) {
 		}
 	})
 	base := tg.appURL(web)
-	customers := map[string]flagsCustomer{}
+	customers := map[string]attrCustomer{}
 	s := newStory(t)
 
 	s.step("deploy_project", func(t *testing.T) {
@@ -78,7 +78,7 @@ func TestFeatureFlagsJourney(t *testing.T) {
 
 	s.step("register_customers", func(t *testing.T) {
 		for _, name := range []string{"pilot", "other"} {
-			customers[name] = tg.flagsCustomer(t, web, name)
+			customers[name] = tg.attrCustomer(t, web, name)
 		}
 	})
 
@@ -156,14 +156,14 @@ func TestFeatureFlagsJourney(t *testing.T) {
 	})
 }
 
-// flagsCustomer is one verified customer of the journey's app: a platform
+// attrCustomer is one verified customer of the journey's app: a platform
 // tenant linked to an API consumer whose key the journey calls the app with.
-type flagsCustomer struct {
+type attrCustomer struct {
 	tenantID string
 	key      string
 }
 
-func (tg *target) flagsCustomer(t *testing.T, app, name string) flagsCustomer {
+func (tg *target) attrCustomer(t *testing.T, app, name string) attrCustomer {
 	t.Helper()
 	ref := tg.slug("flags-" + name)
 	tenant := object(t, tg.ok(t, time.Minute, "api", "tenant", "create", "--external-ref", ref, "--name", "Flags journey "+name).stdout)
@@ -178,7 +178,7 @@ func (tg *target) flagsCustomer(t *testing.T, app, name string) flagsCustomer {
 		t.Fatalf("customer %s: consumer key create returned no key", name)
 	}
 	tg.addSensitive(key)
-	return flagsCustomer{tenantID: tenantID, key: key}
+	return attrCustomer{tenantID: tenantID, key: key}
 }
 
 // flagDecision is the SDK decision the fixture app returns.
@@ -198,7 +198,7 @@ func (d flagDecision) String() string {
 	return "status " + strconv.Itoa(d.status) + " " + string(b)
 }
 
-func (tg *target) flagCheck(c flagsCustomer, base, flag, plan string) flagDecision {
+func (tg *target) flagCheck(c attrCustomer, base, flag, plan string) flagDecision {
 	u := base + "/check?flag=" + flag
 	if plan != "" {
 		u += "&plan=" + plan

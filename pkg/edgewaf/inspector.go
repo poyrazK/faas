@@ -53,6 +53,9 @@ type Inspector struct {
 	inlineMu      sync.Mutex
 	inlineBudgets budgets
 	inlineEngine  lazyEngine
+	// baselineInlineEngine is the in-path set for accounts
+	// edge_waf_strict_inspection leaves out.
+	baselineInlineEngine lazyEngine
 
 	engines [api.MaxEdgeWAFParanoiaLevel + 1]lazyEngine
 }
@@ -165,7 +168,7 @@ func (i *Inspector) inspect(s gateway.WAFSample) time.Duration {
 		return 0
 	}
 	start := time.Now()
-	res, err := evaluate(waf, s)
+	res, err := evaluate(waf, graphqlValues(s))
 	took := time.Since(start)
 	elapsed := took.Seconds()
 	if err != nil {
@@ -184,6 +187,9 @@ func (i *Inspector) inspect(s gateway.WAFSample) time.Duration {
 	for _, id := range res.RuleIDs {
 		i.obs.ObserveWAFRuleMatch(s.AppID, id)
 	}
+	// A block rule let this request through; the detection counts toward the
+	// rule's penalty box when the gateway armed it (ADR-831 amendment 24).
+	s.PenalizeDetection(res.CookiesOnly, res.Oversized)
 	if i.events != nil && i.events.SampleEdgeRuleDetection(s.RuleID) {
 		i.events.RecordEdgeRuleEvent(gateway.NewWAFDetectionEvent(s, gateway.EdgeRuleEventDetected,
 			gateway.WAFDetection{RuleIDs: res.RuleIDs, Categories: res.Categories, Score: res.Score}, i.now()))

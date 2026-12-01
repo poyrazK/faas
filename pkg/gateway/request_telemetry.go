@@ -92,8 +92,18 @@ type RequestTelemetryRow struct {
 	// only when this request admitted a new wake; InstanceID identifies the
 	// selected VM when the request reached a target. They are opaque strings
 	// and never contain customer payloads.
-	WakeID     string
-	InstanceID string
+	WakeID          string
+	ExecutionPath   string
+	ExecutionWakeID string
+	WakeWaitMS      int
+	// LatencySumMS and LatencyMaxMS are the exact latency of the requests
+	// the row stands for, kept when collapse quantizes LatencyMS to its
+	// bucket's upper bound; latencyExact says they are set. apid reads them
+	// for analytics request time and max latency.
+	LatencySumMS int64
+	LatencyMaxMS int
+	latencyExact bool
+	InstanceID   string
 	// TraceInferred marks a TraceID that Gregale inferred for a service call
 	// whose caller sent no traceparent (ADR-1138), not propagated context.
 	TraceInferred bool
@@ -430,6 +440,13 @@ func withAppAndAccount(r *http.Request, accountID, appID uuid.UUID) *http.Reques
 // exactRequestTelemetryKey marks a request whose telemetry row should keep
 // its own identity (the app has in-guest tracing).
 type exactRequestTelemetryKey struct{}
+
+// ExactLatency is the exact latency sum and maximum of the requests row
+// stands for; ok is false when collapse did not record them, and LatencyMS
+// is then the only latency the row carries.
+func (row RequestTelemetryRow) ExactLatency() (sumMS int64, maxMS int, ok bool) {
+	return row.LatencySumMS, row.LatencyMaxMS, row.latencyExact
+}
 
 // withExactRequestTelemetry marks r's telemetry row as an exact sample.
 func withExactRequestTelemetry(r *http.Request) *http.Request {

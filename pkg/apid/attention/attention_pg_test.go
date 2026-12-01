@@ -31,12 +31,17 @@ CREATE TABLE job_runs (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), job_id uui
   aggregate_status text NOT NULL, finished_at timestamptz);
 CREATE TABLE billing_payment_failure_receipts (account_id uuid NOT NULL, event_type text NOT NULL, processed_at timestamptz NOT NULL);
 CREATE TABLE billing_payment_recovery_receipts (account_id uuid NOT NULL, processed_at timestamptz NOT NULL);
+CREATE TABLE crons (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), app_id uuid NOT NULL, schedule text NOT NULL,
+  path text NOT NULL DEFAULT '/', enabled boolean NOT NULL DEFAULT true, command text[] NOT NULL DEFAULT '{}');
+CREATE TABLE invocations (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), cron_id uuid, source text NOT NULL,
+  state text NOT NULL, outcome text, created_at timestamptz NOT NULL, completed_at timestamptz);
 `
 
 // attentionMigrations create and widen the signal table.
 var attentionMigrations = []string{
 	"../../../migrations/20261113122715352_customer_attention_signals.sql",
 	"../../../migrations/20261113152905644_customer_attention_outcomes.sql",
+	"../../../migrations/20261115191538100_attention_crons_failing.sql",
 }
 
 func pgEvaluator(t *testing.T) (*Evaluator, *pgxpool.Pool) {
@@ -160,6 +165,8 @@ func TestEvaluateOpensRefreshesDismissesAndResolves(t *testing.T) {
 	f.refusals(stuck, "plan_excess", api.AttentionRefusedBurst, 10*time.Minute)
 	f.refusals(healthy, "plan_excess", api.AttentionRefusedBurst-1, 10*time.Minute)
 	f.refusals(healthy, api.CodeNotFound, 50, 10*time.Minute)
+	f.refusals(healthy, api.CodeMFARequired, 50, 10*time.Minute)
+	f.refusals(healthy, api.CodeStepUpRequired, 50, 10*time.Minute)
 	f.refusals(recovered, "plan_excess", api.AttentionRefusedBurst, 2*time.Hour)
 
 	f.exec("INSERT INTO custom_domains(domain, app_id, cert_status, cert_failed_at, cert_last_error, verified_at, verification_expires_at) VALUES ($1, $2, 'failed', $3, 'CAA forbids', $3, $4)",
@@ -200,7 +207,8 @@ func TestEvaluateOpensRefreshesDismissesAndResolves(t *testing.T) {
 	}
 	for _, missing := range [][3]string{{healthy, api.AttentionKindDeployFailing, "blog"}, {recovered, api.AttentionKindDeployFailing, "api"},
 		{healthy, api.AttentionKindDeployFailing, "old"}, {healthy, api.AttentionKindRefusedBurst, "plan_excess"},
-		{healthy, api.AttentionKindRefusedBurst, api.CodeNotFound}, {recovered, api.AttentionKindRefusedBurst, "plan_excess"},
+		{healthy, api.AttentionKindRefusedBurst, api.CodeNotFound},
+		{healthy, api.AttentionKindRefusedBurst, api.CodeMFARequired}, {healthy, api.AttentionKindRefusedBurst, api.CodeStepUpRequired}, {recovered, api.AttentionKindRefusedBurst, "plan_excess"},
 		{stuck, api.AttentionKindDomainStuck, "fresh.shop.example"}, {healthy, api.AttentionKindDomainStuck, "new.blog.example"}} {
 		if s := find(signals, missing[0], missing[1], missing[2]); s != nil {
 			t.Errorf("unexpected signal %+v", s)

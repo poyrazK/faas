@@ -162,10 +162,12 @@ func renderAppMetrics(w io.Writer, slug string, m api.AppMetricsResponse) {
 	// explanation; each line now names what it counts.
 	_, _ = fmt.Fprintf(w, "Requests:   %d (in window, every response the gateway served)\n", m.RequestCount)
 	_, _ = fmt.Fprintf(w, "Latency:    %s\n", requestLatencyLine(m.LatencyP50MS, m.LatencyP95MS, m.LatencyP99MS))
-	_, _ = fmt.Fprintf(w, "Error rate: %.2f%% (5xx; 4xx are client errors)\n", m.ErrorRatePct)
-	_, _ = fmt.Fprintf(w, "Cold boot:  %.2f%%\n", m.ColdStartPct)
+	_, _ = fmt.Fprintf(w, "Error rate: %.2f%% (5xx and capacity 429s; other 4xx are client errors)\n", m.ErrorRatePct)
+	_, _ = fmt.Fprintf(w, "Cold boot:  %.2f%% of requests\n", m.ColdStartPct)
 	if m.WakeP95MS > 0 {
-		if m.WakeSamples != nil && *m.WakeSamples < api.FleetWakeP95MinSamples {
+		if m.AppWakeSamples != nil && m.AppWakeP95MS != nil && *m.AppWakeSamples >= api.FleetWakeP95MinSamples {
+			_, _ = fmt.Fprintf(w, "Wake p95:   %.0fms (this app, %d wakes)\n", *m.AppWakeP95MS, *m.AppWakeSamples)
+		} else if m.WakeSamples != nil && *m.WakeSamples < api.FleetWakeP95MinSamples {
 			_, _ = fmt.Fprintf(w, "Wake p95:   — (fleet-wide; %d wakes in the window, %d needed)\n", *m.WakeSamples, api.FleetWakeP95MinSamples)
 		} else {
 			_, _ = fmt.Fprintf(w, "Wake p95:   %.0fms (fleet-wide)\n", m.WakeP95MS)
@@ -208,7 +210,7 @@ func renderAppsMetrics(w io.Writer, m api.AppsMetricsResponse) {
 		_, _ = fmt.Fprintf(w, "  Requests:   %d\n", row.RequestCount)
 		_, _ = fmt.Fprintf(w, "  Latency:    %s\n", requestLatencyLine(row.LatencyP50MS, row.LatencyP95MS, row.LatencyP99MS))
 		_, _ = fmt.Fprintf(w, "  Error rate: %.2f%%\n", row.ErrorRatePct)
-		_, _ = fmt.Fprintf(w, "  Cold boot:  %.2f%%\n", row.ColdStartPct)
+		_, _ = fmt.Fprintf(w, "  Cold boot:  %.2f%% of requests\n", row.ColdStartPct)
 	}
 }
 
@@ -265,7 +267,12 @@ func renderServiceMap(w io.Writer, m api.ServiceMapResponse) {
 		// An edge with only private TCP sessions has no HTTP calls to report.
 		if e.Calls > 0 || e.TCPSessions == 0 {
 			_, _ = fmt.Fprintf(w, "  Calls:      %d (errors %d, %.2f%%)\n", e.Calls, e.Errors, e.ErrorRatePct)
-			_, _ = fmt.Fprintf(w, "  Latency:    p50=%.1fms p95=%.1fms\n", e.LatencyP50MS, e.LatencyP95MS)
+			if e.Calls > e.Errors {
+				_, _ = fmt.Fprintf(w, "  Latency:    p50=%.1fms p95=%.1fms\n", e.LatencyP50MS, e.LatencyP95MS)
+			} else {
+				// Latency covers successful calls; every call here failed.
+				_, _ = fmt.Fprintln(w, "  Latency:    none (no successful calls in window)")
+			}
 			_, _ = fmt.Fprintf(w, "  Woke:       %d calls (%.0f%%) found the target parked\n", e.ColdCalls, e.ColdCallPct)
 		}
 		if e.TCPSessions > 0 {
@@ -327,6 +334,9 @@ func cmdThrottleSuggestions(args []string) int {
 		return 1
 	}
 	pos, mergeErr := mergeAppFlag(pos, *app, 1)
+	if mergeErr == nil {
+		pos = withLinkedApp(pos, 1)
+	}
 	if mergeErr != nil || len(pos) != 1 {
 		PrintUsage(os.Stderr, throttleSuggestionsCmdUsage, throttleSuggestionsCmdDocsTopic)
 		return 1

@@ -91,10 +91,85 @@ A PR whose project switches back to `app` mode keeps its branch until it expires
   and the orphan reconcilers remove their data copies. Branches made by hand keep their
   expiry.
 
+### Amendment 2026-11-26: a pull request's data follows the previews setting
+
+Owner decision: a branch preview gets what each production database's `previews` setting
+(ADR-20261102123523) gives an app preview, not always a copy. A copy of production data
+reaches code under review only where someone who may restore the database chose it, the
+rule ADR-20261102123523 set for app previews. Branches made by hand are unchanged: they copy
+every database.
+
+For each production database the PR branch's parent binds:
+
+| `previews` | The `pr-{N}` branch gets |
+|---|---|
+| `copy` | A point-in-time copy as of the branch point, as before: every copy at the same instant. |
+| `empty` | The PR environment's empty preview database (owner: the project and the PR number), set up with `EnsurePreviewDatabase` and bound into `pr-{N}` with the production binding's environment key and access. An app preview of the same PR, after a fallback, binds the same database. It needs the `preview-databases` capability, as app previews do; without it `empty` reads as `off`. |
+| `off` (default) | No database. The workload starts without the binding's environment key, as an app preview does. |
+
+- **Waits and failures.** An empty database or binding still provisioning is in progress (no
+  failed attempt). On a plan that gives no preview databases, `empty` reads as `off`. Past
+  the plan's preview database allowance the branch's data waits and retries with that
+  limit's message: closing a pull request frees a database.
+- **Reset.** `--reset` removes the branch's bindings to its empty databases before it deletes
+  the branch, and only once the branch row is gone purges each one nothing live binds (a
+  binding neither ready nor provisioning is a leftover), so the new branch starts from an
+  empty database again. A reset refused for child branches keeps the database and its data;
+  a purge that conflicts leaves the database to the new branch and the sweep.
+- **Delete and expiry.** The preview database sweep keeps a PR environment's databases while
+  its project has a branch for that pull request (`pull_request_number`), and purges them
+  once neither the branch nor an app preview is left.
+  - *2026-11-29.* That left a deleted branch's bindings in its scope while the pull request
+    stayed open: the scope stayed reserved, so the reopened PR could not get its branch again
+    and fell back to an app preview, whose release task failed with no database (prod,
+    brtrial PR #1). Deleting a branch, by hand or at expiry, now releases its scope's
+    credentials once the row is gone (database copies, buckets, and the bindings to its empty
+    databases) and purges the empty databases nothing binds, as a reset does. A pull
+    request's new branch first clears its scope's bindings to its empty databases, which
+    repairs a branch deleted before this. githubd logs the reason a pull request on branch
+    previews gets an app preview.
+  - *2026-11-29, the reason in the check.* That reason reached only the PR comment, which an
+    installation without issue write permission cannot post, so the check said only "Preview
+    failed". githubd now records it on the PR's preview set with the head
+    (`pr_preview_sets.branch_fallback`, replaced by every new head) and the `gregale-preview`
+    check summary ends with "Not previewed as an environment branch: <reason>".
+- The restore lag (2 s after the branch point) applies only when the branch copies a
+  database.
+
+### Amendment 2026-11-28: production trial fixes
+
+The slice 4 trial (2026-11-28) found three gaps, now closed:
+
+- **PR builds wait for the branch's data.** A PR build into a branch whose data is still pending
+  went live with no database URL. A build in a branch's scope now waits while the branch's data
+  is pending: imaged holds its release command (the release sweep resumes it), schedd does
+  not prime it, and the branch data reconciler primes it once the data is ready (a build with
+  a release command once that command succeeded). Unlike the branch's own deployments, it is
+  not held when the data failed: the PR build serves as it did before.
+- **Bindings made after the copy.** A PR build reopens a ready branch's data when the app has a
+  production binding under a key the branch's scope does not bind, of a database the PR gets:
+  previews copy and made by the branch point, or previews empty with the preview databases
+  capability. The reconciler's pass is idempotent and adds the binding; the build waits for
+  it. App previews set up their databases on every build the same way. A failure to check is
+  logged and the build goes ahead.
+- **In-progress budget.** A copy or binding still being made is checked without spending an
+  attempt for 10 minutes from when it was made, not from the branch's creation. A branch whose
+  copy could not start for two hours (stale usage) spent its last attempts on a database that
+  was only provisioning.
+- **Compose build context on GitHub builds.** A project deploy stages a Compose service's build
+  context (`build: ./web`) as the archive root; a GitHub build staged the whole repository, so
+  the service's Dockerfile built against the repository root (`"/app.py": not found`), on push
+  and on PR builds alike. Project reconcile now records `build_compose_context` on the app (a
+  change of it redeploys the app on the next project apply), and the GitHub bridge streams the
+  staged repository's entries under the app's RootDir into a new archive when its Dockerfile is
+  there; otherwise, or if that fails, the build keeps the repository. gregale.yaml, release
+  commands and the source checks are still read from the repository, as before.
+
 ## Consequences
 
-- A branch preview serves production's configuration and a copy of its data. Data written
-  in the preview stays there across pushes and is gone when the branch is.
+- A branch preview serves production's configuration and, per database, a copy of its data,
+  an empty database or none (amendment 2026-11-26). Data written in the preview stays there
+  across pushes and is gone when the branch is.
 - A branch with database copies lives at most 7 days. A PR open longer gets a new branch on
   its next push once the old one has expired.
 - Forked pull requests stay refused (ADR-095 D3): a branch holds production's secrets.
@@ -107,3 +182,5 @@ A PR whose project switches back to `app` mode keeps its branch until it expires
 |---|---|
 | 1 | Policy field and flag, bridge RPCs, branch-scoped PR builds, close and reopen, PR comment and check with the branch URL, fallback. |
 | 2 | Skip rebuilding workloads whose files did not change (as ADR-20261108150000 does for app previews); retire branches when previews are turned off or the repository is unbound. Built 2026-11-14 (above). |
+| 3 | Data follows each database's previews setting (amendment 2026-11-26). |
+| 4 | Production trial with a test repository (flag on for one account, then the PR journey); then branch mode becomes the default for projects and app previews are retired, each in its own PR. |

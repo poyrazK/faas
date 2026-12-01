@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/imagechain"
 	"github.com/onebox-faas/faas/pkg/oci"
 	"github.com/onebox-faas/faas/pkg/rootfs"
 	"github.com/onebox-faas/faas/pkg/sharedruntime"
@@ -45,7 +46,17 @@ func loadLocalOCIArchive(archivePath string) (oci.Config, []io.ReadCloser, func(
 	return loadLocalOCIArchiveContext(context.Background(), archivePath)
 }
 
+type localOCIProvenance struct {
+	Evidence *imagechain.Evidence
+	Image    imagechain.Image
+	Digest   string
+	Streams  []*imagechain.LayerStream
+}
+
 func loadLocalOCIArchiveContext(ctx context.Context, archivePath string) (oci.Config, []io.ReadCloser, func(), error) {
+	return loadLocalOCIArchiveWithProvenance(ctx, archivePath, nil)
+}
+func loadLocalOCIArchiveWithProvenance(ctx context.Context, archivePath string, proof *localOCIProvenance) (oci.Config, []io.ReadCloser, func(), error) {
 	archive, err := openLocalOCIArchive(archivePath)
 	if err != nil {
 		return oci.Config{}, nil, func() {}, err
@@ -67,29 +78,8 @@ func loadLocalOCIArchiveContext(ctx context.Context, archivePath string) (oci.Co
 		return oci.Config{}, nil, func() {}, err
 	}
 
-	indexBytes, err := readLocalOCIEntryFrom(ctx, archive, "index.json", api.LocalOCIMaxIndexBytes)
+	manifest, err := readVerifiedLocalOCIManifest(ctx, archive)
 	if err != nil {
-		return fail(fmt.Errorf("read OCI index: %w", err))
-	}
-	var index localOCIIndex
-	if err := json.Unmarshal(indexBytes, &index); err != nil {
-		return fail(fmt.Errorf("decode OCI index: %w", err))
-	}
-	if len(index.Manifests) != 1 {
-		return fail(fmt.Errorf("OCI index has %d manifests, want exactly one", len(index.Manifests)))
-	}
-	if index.SchemaVersion != 2 || (index.MediaType != "" && index.MediaType != "application/vnd.oci.image.index.v1+json") {
-		return fail(errors.New("unsupported OCI index format"))
-	}
-	manifestBytes, err := readLocalOCIDescriptor(ctx, archive, index.Manifests[0], api.LocalOCIMaxManifestBytes)
-	if err != nil {
-		return fail(fmt.Errorf("read OCI manifest: %w", err))
-	}
-	var manifest oci.Manifest
-	if err := json.Unmarshal(manifestBytes, &manifest); err != nil {
-		return fail(fmt.Errorf("decode OCI manifest: %w", err))
-	}
-	if err := validateLocalOCIManifest(index.Manifests[0], manifest); err != nil {
 		return fail(err)
 	}
 	for i := range manifest.Layers {
@@ -100,7 +90,7 @@ func loadLocalOCIArchiveContext(ctx context.Context, archivePath string) (oci.Co
 		layerFiles = append(layerFiles, f)
 	}
 
-	configBytes, err := extractVerifiedLocalOCIBlobs(ctx, archive, manifest, layerFiles)
+	configBytes, err := extractVerifiedLocalOCIBlobs(ctx, archive, manifest.Manifest, layerFiles)
 	if err != nil {
 		return fail(err)
 	}
@@ -122,8 +112,161 @@ func loadLocalOCIArchiveContext(ctx context.Context, archivePath string) (oci.Co
 	readers := make([]io.ReadCloser, len(layerFiles))
 	for i, f := range layerFiles {
 		readers[i] = f
+		if proof != nil {
+			d := manifest.Layers[i]
+			stream, err := imagechain.NewLayerStream(ctx, f, imagechain.Descriptor{MediaType: d.MediaType, Digest: d.Digest, Size: d.Size}, config.DiffIDs[i], i)
+			if err != nil {
+				return fail(err)
+			}
+			readers[i] = stream
+			proof.Streams = append(proof.Streams, stream)
+		}
+	}
+	if proof != nil {
+		proof.Digest = manifest.digest
+		proof.Evidence = &imagechain.Evidence{SourceManifest: bytes.Clone(manifest.raw), Config: bytes.Clone(configBytes)}
+		proof.Image, err = imagechain.Validate(proof.Evidence, proof.Digest, proof.Digest)
+		if err != nil {
+			return fail(err)
+		}
 	}
 	return config, readers, cleanup, nil
+}
+
+// localOCIAppLayer produces a source deployment's app layer from its built
+// OCI image. An unsigned build whose layer inputs match an earlier layer of
+// the account republishes that layer (ADR-20261112170911) without reading
+// the image's layers. Otherwise the layers are extracted and verified, split
+// at the shared runner base when runtime names one, and built.
+func (h *Handler) localOCIAppLayer(ctx context.Context, app state.App, dep state.Deployment, acct state.Account, source *sourceBuildRootfsBinding, runtime string, manifest api.AppManifest, in rootfs.BuildInput) (rootfs.BuildResult, error) {
+	var baseDiffIDs []string
+	if runtime != "" {
+		ids, err := h.sharedRuntimeBaseDiffIDs(ctx, runtime, dep)
+		if err != nil {
+			return rootfs.BuildResult{}, fmt.Errorf("imaged: shared runtime app layer: %w", err)
+		}
+		baseDiffIDs = ids
+	}
+	release := sharedRuntimeSplit{
+		keepsToolchain: runtime != "" && sharedruntime.ReleaseNeedsPackageManager(runtime, dep.ReleaseCommand, dep.ReleaseCommandShell),
+		keepsApp:       runtime != "" && len(dep.ReleaseCommand) > 0,
+		plan:           in.Plan,
+	}
+	if info, err := os.Stat(h.guestInitPath); err == nil {
+		release.guestInitBytes = info.Size()
+	} else {
+		// Count a typical guest-init rather than none, so the estimate
+		// does not call a too-large /app one that fits.
+		release.guestInitBytes = sharedruntime.NextInitBytesDefault
+		if h.log != nil {
+			h.log.Warn("imaged: guest-init size for the app layer estimate", "err", err)
+		}
+	}
+	reuseKey := ""
+	if source == nil {
+		reuseKey = h.appLayerReuseKey(app, acct, dep.ImageDigest, runtime, baseDiffIDs, manifest, release)
+	}
+	in.Manifest = manifest
+	var prepareErr error
+	prepare := func(build *rootfs.BuildInput) (func(), error) {
+		config, layers, cleanup, err := loadLocalOCIArchiveContext(ctx, dep.RootfsPath)
+		if err != nil {
+			prepareErr = fmt.Errorf("imaged: load built OCI image: %w", err)
+			return nil, prepareErr
+		}
+		markLayerPhase(ctx, "load")
+		build.Layers = layersAsReaders(layers)
+		if runtime == "" {
+			return cleanup, nil
+		}
+		shared, err := h.sharedRuntimeAppLayersAt(ctx, runtime, baseDiffIDs, dep.RootfsPath, config, layers, &build.Manifest, app, release)
+		if err != nil {
+			cleanup()
+			prepareErr = fmt.Errorf("imaged: shared runtime app layer: %w", err)
+			return nil, prepareErr
+		}
+		if shared.Reason != "" {
+			h.log.Info("imaged: shared runtime layer keeps the toolchain", "app", app.Slug, "runtime", runtime, "reason", shared.Reason, "outside_app", shared.OutsideApp)
+		}
+		markLayerPhase(ctx, "split")
+		build.Layers = shared.layers
+		return func() { shared.cleanup(); cleanup() }, nil
+	}
+	result, err := h.buildOrReuseAppLayer(ctx, reuseKey, app, dep, in, prepare)
+	switch {
+	case err == nil:
+		return result, nil
+	case prepareErr != nil:
+		return rootfs.BuildResult{}, prepareErr
+	default:
+		return rootfs.BuildResult{}, fmt.Errorf("imaged: build local OCI app layer: %w", err)
+	}
+}
+
+type verifiedLocalOCIManifest struct {
+	oci.Manifest
+	digest string
+	raw    []byte
+}
+
+// readVerifiedLocalOCIManifest reads an archive's single image manifest
+// through its index and checks the manifest against its descriptor and the
+// local OCI format limits.
+func readVerifiedLocalOCIManifest(ctx context.Context, archive io.ReadSeeker) (verifiedLocalOCIManifest, error) {
+	indexBytes, err := readLocalOCIEntryFrom(ctx, archive, "index.json", api.LocalOCIMaxIndexBytes)
+	if err != nil {
+		return verifiedLocalOCIManifest{}, fmt.Errorf("read OCI index: %w", err)
+	}
+	var index localOCIIndex
+	if err := json.Unmarshal(indexBytes, &index); err != nil {
+		return verifiedLocalOCIManifest{}, fmt.Errorf("decode OCI index: %w", err)
+	}
+	if len(index.Manifests) != 1 {
+		return verifiedLocalOCIManifest{}, fmt.Errorf("OCI index has %d manifests, want exactly one", len(index.Manifests))
+	}
+	if index.SchemaVersion != 2 || (index.MediaType != "" && index.MediaType != "application/vnd.oci.image.index.v1+json") {
+		return verifiedLocalOCIManifest{}, errors.New("unsupported OCI index format")
+	}
+	manifestBytes, err := readLocalOCIDescriptor(ctx, archive, index.Manifests[0], api.LocalOCIMaxManifestBytes)
+	if err != nil {
+		return verifiedLocalOCIManifest{}, fmt.Errorf("read OCI manifest: %w", err)
+	}
+	var manifest oci.Manifest
+	if err := json.Unmarshal(manifestBytes, &manifest); err != nil {
+		return verifiedLocalOCIManifest{}, fmt.Errorf("decode OCI manifest: %w", err)
+	}
+	if err := validateLocalOCIManifest(index.Manifests[0], manifest); err != nil {
+		return verifiedLocalOCIManifest{}, err
+	}
+	return verifiedLocalOCIManifest{Manifest: manifest, digest: index.Manifests[0].Digest, raw: manifestBytes}, nil
+}
+
+// loadLocalOCIConfigContext reads and verifies only a builderd OCI export's
+// image config: index, manifest and config, each against its descriptor.
+// Its tar passes seek over the layer blobs, so it costs a few small reads
+// where loadLocalOCIArchiveContext copies and decompresses every layer.
+func loadLocalOCIConfigContext(ctx context.Context, archivePath string) (oci.Config, error) {
+	archive, err := openLocalOCIArchive(archivePath)
+	if err != nil {
+		return oci.Config{}, err
+	}
+	defer func() { _ = archive.Close() }()
+	manifest, err := readVerifiedLocalOCIManifest(ctx, archive)
+	if err != nil {
+		return oci.Config{}, err
+	}
+	configBytes, err := readLocalOCIDescriptor(ctx, archive, manifest.Config, api.LocalOCIMaxConfigBytes)
+	if err != nil {
+		return oci.Config{}, fmt.Errorf("read OCI config: %w", err)
+	}
+	config, err := oci.ParseConfig(bytes.NewReader(configBytes))
+	if err != nil {
+		return oci.Config{}, fmt.Errorf("parse OCI config: %w", err)
+	}
+	if len(manifest.Layers) != len(config.DiffIDs) {
+		return oci.Config{}, fmt.Errorf("OCI layer count mismatch: manifest=%d config=%d", len(manifest.Layers), len(config.DiffIDs))
+	}
+	return config, nil
 }
 
 // functionBuildArtifact selects the portion of a builderd OCI export that
@@ -248,6 +391,67 @@ type appLayerReport struct {
 	// Python is what a package manager's `run` in the start command is
 	// checked against (ADR-1500 amendment 3); filled with PythonInterpreter.
 	Python sharedruntime.PythonLayer
+	// KeepBun keeps mise's Bun install beside /app for an app that starts
+	// through Bun (ADR-20261124160000); BunBinDir is where its bun was.
+	KeepBun   bool
+	BunBinDir string
+	// NextStandalone records the builder's marker beside a Next.js
+	// standalone server whose static and public files it copied.
+	NextStandalone bool
+	// YarnPnP records Yarn Plug'n'Play's loader at the root of /app
+	// (ADR-20261125170000): the app runs only through yarn.
+	YarnPnP bool
+	// NitroServer records a Nitro server at /app/.output/server/index.mjs
+	// and NitroJSON the output's nitro.json (ADR-20261129100000).
+	NitroServer bool
+	NitroJSON   []byte
+	// trackSizes fills keptSizes: the size of every file the filtered layers
+	// keep, by name, with later layers, whiteouts and hardlinks applied, as
+	// the staged tree will hold them. Only the Nitro choice reads it.
+	trackSizes bool
+	keptSizes  map[string]keptFile
+	// layer is the index of the layer being filtered.
+	layer int
+}
+
+// keptFile is a kept file's size and the layer that wrote it.
+type keptFile struct {
+	size  int64
+	layer int
+}
+
+// keepName returns the name a kept entry has in the filtered layer: an /app
+// entry, or a Bun install entry when the report keeps Bun.
+func (r *appLayerReport) keepName(name string) (string, bool) {
+	if kept, ok := functionAppEntryName(name); ok {
+		return kept, true
+	}
+	if r == nil || !r.KeepBun || name == "" || pathpkg.IsAbs(name) {
+		return "", false
+	}
+	clean := pathpkg.Clean(name)
+	if !sharedruntime.BunInstallEntry(clean) {
+		return "", false
+	}
+	return clean, true
+}
+
+// noteKept records what a kept entry tells the shared runtime start.
+func (r *appLayerReport) noteKept(hdr *tar.Header) {
+	if r == nil {
+		return
+	}
+	r.noteSize(hdr)
+	switch {
+	case hdr.Name == sharedruntime.NextStandaloneMarker && hdr.Typeflag == tar.TypeReg:
+		r.NextStandalone = true
+	case sharedruntime.YarnPnPLoader(hdr.Name):
+		r.YarnPnP = true
+	case hdr.Name == sharedruntime.NitroServer && hdr.Typeflag == tar.TypeReg:
+		r.NitroServer = true
+	case r.KeepBun && r.BunBinDir == "" && (hdr.Typeflag == tar.TypeReg || hdr.Typeflag == tar.TypeSymlink || hdr.Typeflag == tar.TypeLink):
+		r.BunBinDir = sharedruntime.BunBinDir(hdr.Name)
+	}
 }
 
 const appLayerReportMaxUnexpected = 8
@@ -409,13 +613,17 @@ func filterAppLayers(layers []io.ReadCloser, report *appLayerReport) ([]io.Reade
 				_ = zr.Close()
 				return fail(fmt.Errorf("read function layer %d: %w", i, nextErr))
 			}
-			name, keep := functionAppEntryName(hdr.Name)
+			name, keep := report.keepName(hdr.Name)
 			if !keep {
 				report.dropped(hdr)
 				continue
 			}
 			copyHeader := *hdr
 			copyHeader.Name = name
+			if report != nil {
+				report.layer = i
+			}
+			report.noteKept(&copyHeader)
 			var content io.Reader = tr
 			if report != nil && report.PythonInterpreter != "" {
 				relinked, relinkErr := report.relinkVenv(&copyHeader, tr)
@@ -436,7 +644,7 @@ func filterAppLayers(layers []io.ReadCloser, report *appLayerReport) ([]io.Reade
 				return fail(fmt.Errorf("function layers exceed %d uncompressed bytes", maxFunctionAppUncompressedBytes))
 			}
 			if copyHeader.Typeflag == tar.TypeLink {
-				linkName, linkOK := functionAppEntryName(copyHeader.Linkname)
+				linkName, linkOK := report.keepName(copyHeader.Linkname)
 				if !linkOK {
 					_ = tw.Close()
 					_ = zw.Close()
@@ -454,7 +662,7 @@ func filterAppLayers(layers []io.ReadCloser, report *appLayerReport) ([]io.Reade
 				return fail(fmt.Errorf("write function layer %d header: %w", i, err))
 			}
 			var packageJSON bytes.Buffer
-			capture := report != nil && name == "app/package.json" && copyHeader.Typeflag == tar.TypeReg && copyHeader.Size <= 1<<20
+			capture := report != nil && (name == "app/package.json" || name == sharedruntime.NitroBuildInfo) && copyHeader.Typeflag == tar.TypeReg && copyHeader.Size <= 1<<20
 			if capture {
 				content = io.TeeReader(content, &packageJSON)
 			}
@@ -471,7 +679,9 @@ func filterAppLayers(layers []io.ReadCloser, report *appLayerReport) ([]io.Reade
 				_ = zr.Close()
 				return fail(fmt.Errorf("write function layer %d content: %w", i, err))
 			}
-			if capture {
+			if capture && name == sharedruntime.NitroBuildInfo {
+				report.NitroJSON = packageJSON.Bytes()
+			} else if capture {
 				report.PackageJSON = packageJSON.Bytes()
 			}
 			if inlineScan != nil {
@@ -674,11 +884,12 @@ func (h *Handler) buildLocalOCIAppLayer(ctx context.Context, app state.App, dep 
 		return fmt.Errorf("imaged: pin source build digest: %w", err)
 	}
 	dep.ImageDigest = digest
-	config, layers, cleanup, err := loadLocalOCIArchiveContext(ctx, dep.RootfsPath)
+	// The config alone gives the manifest. The layers are read only when the
+	// app layer is built, not when an earlier one is reused.
+	config, err := loadLocalOCIConfigContext(ctx, dep.RootfsPath)
 	if err != nil {
 		return fmt.Errorf("imaged: load built OCI image: %w", err)
 	}
-	defer cleanup()
 
 	healthcheck, err := sourceComposeHealthcheck(*dep)
 	if err != nil {
@@ -733,19 +944,23 @@ func (h *Handler) buildLocalOCIAppLayer(ctx context.Context, app state.App, dep 
 	if err := h.store.SetDeploymentBeforeCheckpointHook(ctx, dep.ID, manifest.BeforeCheckpoint != nil); err != nil {
 		return fmt.Errorf("imaged: persist local OCI before_checkpoint hook: %w", err)
 	}
+	markLayerPhase(ctx, "manifest")
 
 	be, err := h.storageFor()
 	if err != nil {
 		return fmt.Errorf("imaged: local OCI storageFor: %w", err)
 	}
 	appsKey := storagekey.AppLayer(app.Slug, dep.ID)
-	buildLayers := layersAsReaders(layers)
-	var sharedSplit *sharedRuntimeLayers
 	runtime := sharedRuntimeClaim(app, source)
 	if app.SandboxTemplate {
 		// A template boots as a whole root filesystem over the agent base,
 		// never on a runner base (ADR-20261027090013).
-		return h.publishSandboxTemplateRootfs(ctx, app, *dep, acct, source, be, appsKey, buildLayers, manifest)
+		_, layers, cleanup, err := loadLocalOCIArchiveContext(ctx, dep.RootfsPath)
+		if err != nil {
+			return fmt.Errorf("imaged: load built OCI image: %w", err)
+		}
+		defer cleanup()
+		return h.publishSandboxTemplateRootfs(ctx, app, *dep, acct, source, be, appsKey, layersAsReaders(layers), manifest)
 	}
 	if source == nil {
 		unsigned, provErr := h.sharedRuntimeFromProvenance(ctx, app, *dep)
@@ -754,27 +969,18 @@ func (h *Handler) buildLocalOCIAppLayer(ctx context.Context, app state.App, dep 
 		}
 		runtime = unsigned
 	}
-	if runtime != "" {
-		shared, sharedErr := h.sharedRuntimeAppLayers(ctx, runtime, dep.RootfsPath, config, layers, &manifest, app)
-		if sharedErr != nil {
-			return fmt.Errorf("imaged: shared runtime app layer: %w", sharedErr)
-		}
-		defer shared.cleanup()
-		buildLayers = shared.layers
-		sharedSplit = &shared
-		if shared.Reason != "" {
-			h.log.Info("imaged: shared runtime layer keeps the toolchain", "app", app.Slug, "runtime", runtime, "reason", shared.Reason)
-		}
-	}
-	// ADR-20261112170911: an unsigned source build whose layer inputs match
-	// an earlier layer of the account republishes that layer.
-	reuseKey := ""
-	if source == nil {
-		reuseKey = h.appLayerReuseKey(app, acct, digest, sharedSplit, runtime, manifest)
-	}
-	result, err := h.buildOrReuseAppLayer(ctx, reuseKey, app, *dep, rootfs.BuildInput{
-		Layers:         buildLayers,
-		Manifest:       manifest,
+	// schedd boots the runner base as drive0, so it must be staged before the
+	// deployment is recorded against it. Staging depends only on the runtime,
+	// not on the app layer, so it runs while the layer is built and is
+	// joined before the stamp below (0.5–18 s of each deploy on prod,
+	// 2026-11-29, which used to follow the layer build).
+	waitRuntimeBase := stageRuntimeBaseAsync(ctx, runtime, func(ctx context.Context) error {
+		selected := app
+		selected.Runtime = runtime
+		return h.ensureDeploymentRuntimeBase(ctx, selected)
+	})
+	ctx = withImageProgress(ctx, h.store, dep.ID, "app image")
+	result, err := h.localOCIAppLayer(ctx, app, *dep, acct, source, runtime, manifest, rootfs.BuildInput{
 		GuestInitPath:  h.guestInitPath,
 		Plan:           acct.Plan,
 		Storage:        be,
@@ -783,18 +989,17 @@ func (h *Handler) buildLocalOCIAppLayer(ctx context.Context, app state.App, dep 
 		SBOMStorageKey: h.sbomStorageKeyForDeployment(ctx, dep.ID),
 	})
 	if err != nil {
-		return fmt.Errorf("imaged: build local OCI app layer: %w", err)
+		return err
 	}
 	h.updateBuildProvenanceSBOM(ctx, dep.ID, result.SBOMKey)
 	if runtime != "" {
-		// schedd boots the runner base as drive0, so stage it before the
-		// deployment is recorded against it. The caller's own staging pass
-		// reads the deployment from before this stamp and stages minimal.
-		selected := app
-		selected.Runtime = runtime
-		if err := h.ensureDeploymentRuntimeBase(ctx, selected); err != nil {
+		// The caller's own staging pass reads the deployment from before
+		// this stamp and stages minimal. runtime_base_ms is now only the
+		// wait left after the layer build.
+		if err := waitRuntimeBase(); err != nil {
 			return err
 		}
+		markLayerPhase(ctx, "runtime_base")
 	}
 	if source == nil && runtime != "" {
 		// A signed build stamps the runner base with its source rootfs
@@ -813,6 +1018,7 @@ func (h *Handler) buildLocalOCIAppLayer(ctx context.Context, app state.App, dep 
 	if err := h.replicateLayer(ctx, appsKey); err != nil {
 		return err
 	}
+	markLayerPhase(ctx, "publish_rootfs")
 	h.log.Info("imaged: build local OCI app layer", "app", app.Slug, "bytes", result.ContentBytes)
 	// Source deployments with companions need the same build and secret-scan
 	// gate as registry-image deployments before snapshot prime can consume them.
@@ -820,6 +1026,7 @@ func (h *Handler) buildLocalOCIAppLayer(ctx context.Context, app state.App, dep 
 	if err != nil {
 		return err
 	}
+	markLayerPhase(ctx, "sidecars")
 	if len(scFindings) > 0 {
 		upsertDeploymentSecretFindings(ctx, h.store, dep.ID,
 			scFindings, layerSecretScanStatusCompleteWithRedactions,
@@ -831,4 +1038,28 @@ func (h *Handler) buildLocalOCIAppLayer(ctx context.Context, app state.App, dep 
 		return errImageSecretDetected
 	}
 	return nil
+}
+
+// stageRuntimeBaseAsync starts staging the runner base an app layer boots on
+// (empty runtime: nothing to stage) and returns a wait for its result, which
+// may be called more than once. The staging is detached from ctx's
+// cancellation: the base is node-wide and other deploys boot on it, staging
+// waits on runtimeBaseMu without watching ctx, and stopping it between its
+// pull, publish and digest steps would only leave work for the next deploy.
+// A deploy whose layer build fails returns at once and leaves it to finish.
+func stageRuntimeBaseAsync(ctx context.Context, runtime string, stage func(context.Context) error) (wait func() error) {
+	if runtime == "" {
+		return func() error { return nil }
+	}
+	ctx = context.WithoutCancel(ctx)
+	done := make(chan struct{})
+	var err error
+	go func() {
+		defer close(done)
+		err = stage(ctx)
+	}()
+	return func() error {
+		<-done
+		return err
+	}
 }

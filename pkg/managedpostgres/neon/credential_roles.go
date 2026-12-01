@@ -7,8 +7,10 @@ import (
 	"encoding/hex"
 	"errors"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/onebox-faas/faas/pkg/api"
@@ -26,6 +28,12 @@ type credentialRole struct {
 	// session marks a session login, whose connection limit is enforced on
 	// an existing role too (ADR-20261110120000).
 	session bool
+	// customRoles are the declared custom roles the login receives
+	// (ADR-20261116213000).
+	customRoles []string
+	// defaultCustomRole, one of customRoles, is the role the login starts
+	// every session as; "" for none (amendment 2).
+	defaultCustomRole string
 }
 
 type credentialRoleManager interface {
@@ -65,7 +73,8 @@ func (p *Provider) credentialRole(request managedpostgres.CredentialRequest) cre
 		connectionLimit: connectionLimit, session: request.Access == managedpostgres.CredentialSession,
 		authOwner: "gregale_authowner_" + hex.EncodeToString(owner[:16]), scope: hex.EncodeToString(scope[:20]),
 		marker:   "gregale:credential:v1:" + hex.EncodeToString(scope[:20]) + ":" + string(request.Access),
-		database: p.databaseName, access: request.Access.Privileges(), legacy: p.roleName(request.ProviderResourceID, request.IdentityKey), bindingID: request.BindingID}
+		database: p.databaseName, access: request.Access.Privileges(), legacy: p.roleName(request.ProviderResourceID, request.IdentityKey), bindingID: request.BindingID,
+		customRoles: request.CustomRoles.Names(), defaultCustomRole: request.CustomRoleDefault}
 }
 
 func (m *sqlCredentialRoles) connection(ctx context.Context, material managedpostgres.CredentialMaterial) (*pgx.Conn, error) {
@@ -105,9 +114,26 @@ func credentialSQLError(err error) error {
 // session's own temporary objects are not searched first either.
 const ownerSearchPath = "pg_catalog,pg_temp"
 
+// ownerQueryExecMode is pgx.QueryExecModeExec as a connection string value.
+const ownerQueryExecMode = "exec"
+
+// execStatements runs statements that take no parameters in one round trip
+// (the simple protocol accepts several). Inside the caller's transaction the
+// first failure aborts the rest, as running them one by one did.
+func execStatements(ctx context.Context, tx pgx.Tx, statements ...string) error {
+	if len(statements) == 0 {
+		return nil
+	}
+	_, err := tx.Exec(ctx, strings.Join(statements, ";\n"))
+	return err
+}
+
 // ownerDSN is probeDSN for an owner session, with search_path pinned to
 // ownerSearchPath as a startup parameter (owner material always carries the
-// direct endpoint, which accepts it).
+// direct endpoint, which accepts it). The session runs each statement in one
+// round trip, without a prepare: an owner session is short and runs every
+// statement about once, and on the platform's path to Neon each round trip
+// costs ~19 ms (2026-11-29, bhs-1 to us-east-2).
 func ownerDSN(material managedpostgres.CredentialMaterial) (string, error) {
 	dsn, err := probeDSN(material)
 	if err != nil {
@@ -119,6 +145,7 @@ func ownerDSN(material managedpostgres.CredentialMaterial) (string, error) {
 	}
 	query := u.Query()
 	query.Set("search_path", ownerSearchPath)
+	query.Set("default_query_exec_mode", ownerQueryExecMode)
 	u.RawQuery = query.Encode()
 	return u.String(), nil
 }
@@ -129,7 +156,11 @@ func roleIdentifier(name string) string { return pgx.Identifier{name}.Sanitize()
 
 func (m *sqlCredentialRoles) Ensure(ctx context.Context, material managedpostgres.CredentialMaterial, role credentialRole) (err error) {
 	defer func() { err = credentialSQLError(err) }()
+	// Connecting starts the branch's compute when it is suspended, so it is
+	// timed apart from the SQL.
+	connectStarted := time.Now()
 	conn, err := m.connection(ctx, material)
+	managedpostgres.TimeStage(ctx, "role_connect", connectStarted)
 	if err != nil {
 		return err
 	}
@@ -165,10 +196,9 @@ func (m *sqlCredentialRoles) Ensure(ctx context.Context, material managedpostgre
 		if role.connectionLimit > 0 {
 			limit = role.connectionLimit
 		}
-		if _, err := tx.Exec(ctx, "CREATE ROLE "+roleIdentifier(role.name)+" LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS CONNECTION LIMIT "+strconv.FormatInt(limit, 10)+" PASSWORD '"+password+"'"); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, "COMMENT ON ROLE "+roleIdentifier(role.name)+" IS '"+role.marker+"'"); err != nil {
+		if err := execStatements(ctx, tx,
+			"CREATE ROLE "+roleIdentifier(role.name)+" LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS CONNECTION LIMIT "+strconv.FormatInt(limit, 10)+" PASSWORD '"+password+"'",
+			"COMMENT ON ROLE "+roleIdentifier(role.name)+" IS '"+role.marker+"'"); err != nil {
 			return err
 		}
 		if role.access == managedpostgres.CredentialMigration {
@@ -239,6 +269,11 @@ func (m *sqlCredentialRoles) Ensure(ctx context.Context, material managedpostgre
 			"GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO " + name,
 			"ALTER DEFAULT PRIVILEGES FOR ROLE " + owner + " IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO " + name,
 			"ALTER DEFAULT PRIVILEGES FOR ROLE " + owner + " IN SCHEMA public GRANT USAGE, SELECT ON SEQUENCES TO " + name,
+			// PUBLIC has no EXECUTE on the owner's functions (initializeCredentialSchema),
+			// so the app's own login gets it on those in public: an app calls the
+			// functions its migrations made (ADR-20261123112326).
+			"GRANT EXECUTE ON ALL ROUTINES IN SCHEMA public TO " + name,
+			"ALTER DEFAULT PRIVILEGES FOR ROLE " + owner + " IN SCHEMA public GRANT EXECUTE ON FUNCTIONS TO " + name,
 		}
 		if role.access == managedpostgres.CredentialReadOnly {
 			queries = []string{
@@ -253,10 +288,8 @@ func (m *sqlCredentialRoles) Ensure(ctx context.Context, material managedpostgre
 				return err
 			}
 		}
-		for _, query := range queries {
-			if _, err := tx.Exec(ctx, query); err != nil {
-				return err
-			}
+		if err := execStatements(ctx, tx, queries...); err != nil {
+			return err
 		}
 		if err := revokeCaptureTables(ctx, tx, role.name); err != nil {
 			return err
@@ -300,6 +333,9 @@ func (m *sqlCredentialRoles) Ensure(ctx context.Context, material managedpostgre
 	if err := grantLiveMembership(ctx, tx, role); err != nil {
 		return err
 	}
+	if err := ensureLoginCustomRoles(ctx, tx, role); err != nil {
+		return err
+	}
 	return tx.Commit(ctx)
 }
 
@@ -338,22 +374,39 @@ type sqlRoleInfo struct {
 	inherit, inheritedMembership                                   bool
 	marker                                                         string
 	memberships, configuration                                     []string
+	// customMarkers are the markers of the custom roles (ADR-20261116213000)
+	// the role is a member of; memberships leaves those roles out.
+	customMarkers []string
+	// customNames are those custom roles' names, in the same order.
+	customNames []string
 }
 
 func credentialRoleInfo(ctx context.Context, tx pgx.Tx, name string) (sqlRoleInfo, error) {
 	var info sqlRoleInfo
 	err := tx.QueryRow(ctx, `SELECT rolcanlogin, rolsuper, rolcreatedb, rolcreaterole, rolreplication, rolbypassrls, rolinherit,
  COALESCE(shobj_description(r.oid, 'pg_authid'), ''), COALESCE(rolconfig, ARRAY[]::text[]),
- ARRAY(SELECT parent.rolname::text FROM pg_auth_members m JOIN pg_roles parent ON parent.oid = m.roleid WHERE m.member = r.oid ORDER BY parent.rolname),
- EXISTS (SELECT 1 FROM pg_auth_members m WHERE m.member=r.oid AND COALESCE((to_jsonb(m)->>'inherit_option')::boolean, false))
+ ARRAY(SELECT parent.rolname::text FROM pg_auth_members m JOIN pg_roles parent ON parent.oid = m.roleid WHERE m.member = r.oid
+   AND COALESCE(shobj_description(parent.oid, 'pg_authid'), '') NOT LIKE 'gregale:custom-role:v1:%' ORDER BY parent.rolname),
+ EXISTS (SELECT 1 FROM pg_auth_members m WHERE m.member=r.oid AND COALESCE((to_jsonb(m)->>'inherit_option')::boolean, false)),
+ ARRAY(SELECT COALESCE(shobj_description(parent.oid, 'pg_authid'), '') FROM pg_auth_members m JOIN pg_roles parent ON parent.oid = m.roleid WHERE m.member = r.oid
+   AND COALESCE(shobj_description(parent.oid, 'pg_authid'), '') LIKE 'gregale:custom-role:v1:%' ORDER BY parent.rolname),
+ ARRAY(SELECT parent.rolname::text FROM pg_auth_members m JOIN pg_roles parent ON parent.oid = m.roleid WHERE m.member = r.oid
+   AND COALESCE(shobj_description(parent.oid, 'pg_authid'), '') LIKE 'gregale:custom-role:v1:%' ORDER BY parent.rolname)
  FROM pg_roles r WHERE rolname = $1`, name).Scan(&info.login, &info.superuser, &info.createDB, &info.createRole, &info.replication, &info.bypassRLS,
-		&info.inherit, &info.marker, &info.configuration, &info.memberships, &info.inheritedMembership)
+		&info.inherit, &info.marker, &info.configuration, &info.memberships, &info.inheritedMembership, &info.customMarkers, &info.customNames)
 	return info, err
 }
 
 func (i sqlRoleInfo) matches(role credentialRole) bool {
 	if !i.login || i.superuser || i.createDB || i.createRole || i.replication || i.bypassRLS || i.inherit || i.inheritedMembership || i.marker != role.marker {
 		return false
+	}
+	// Custom roles are SET-only memberships of this database's own roles,
+	// and only for the access modes they can be granted to.
+	for _, marker := range i.customMarkers {
+		if marker != customRoleMarker(role.scope) || (role.access != managedpostgres.CredentialMigration && role.access != managedpostgres.CredentialReadWrite && role.access != managedpostgres.CredentialReadOnly) {
+			return false
+		}
 	}
 	if role.access == managedpostgres.CredentialMigration {
 		return len(i.memberships) == 1 && i.memberships[0] == role.schemaOwner && len(i.configuration) == 1 && i.configuration[0] == "role="+role.schemaOwner
@@ -364,7 +417,23 @@ func (i sqlRoleInfo) matches(role credentialRole) bool {
 	if role.access == managedpostgres.CredentialAuth {
 		return len(i.memberships) == 1 && i.memberships[0] == role.authOwner && sameSettings(i.configuration, authLoginSettings(role))
 	}
-	return len(i.memberships) == 0 && len(i.configuration) == 0
+	// A runtime or read-only login may start as one of its custom roles
+	// (amendment 2); Ensure and the custom-role apply keep that setting.
+	return len(i.memberships) == 0 && (len(i.configuration) == 0 ||
+		len(i.configuration) == 1 && i.defaultCustomRole() != "")
+}
+
+// defaultCustomRole is the custom role a login's only setting starts it as,
+// or "" when that setting is not role=<one of its custom roles>.
+func (i sqlRoleInfo) defaultCustomRole() string {
+	if len(i.configuration) != 1 {
+		return ""
+	}
+	name, ok := strings.CutPrefix(i.configuration[0], "role=")
+	if !ok || !slices.Contains(i.customNames, name) {
+		return ""
+	}
+	return name
 }
 
 // captureTables mirrors commit.CaptureTables: the Postgres change outbox
@@ -395,10 +464,9 @@ func initializeCredentialSchema(ctx context.Context, tx pgx.Tx, role credentialR
 		return err
 	}
 	if !exists {
-		if _, err := tx.Exec(ctx, "CREATE ROLE "+owner+" NOLOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS"); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, "COMMENT ON ROLE "+owner+" IS 'gregale:schema-owner:v1'"); err != nil {
+		if err := execStatements(ctx, tx,
+			"CREATE ROLE "+owner+" NOLOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS",
+			"COMMENT ON ROLE "+owner+" IS 'gregale:schema-owner:v1'"); err != nil {
 			return err
 		}
 	}
@@ -411,17 +479,19 @@ func initializeCredentialSchema(ctx context.Context, tx pgx.Tx, role credentialR
 	}
 	queries := []string{
 		"GRANT " + owner + " TO CURRENT_USER",
-		"GRANT CONNECT, CREATE ON DATABASE " + roleIdentifier(role.database) + " TO " + owner,
+		// TEMPORARY lets migrations use pg_temp helpers (Windmill's
+		// migrations define pg_temp functions). Only the migration login is a
+		// member of the owner; runtime logins stay without it
+		// (ADR-20261116213000, amendment 1).
+		"GRANT CONNECT, CREATE, TEMPORARY ON DATABASE " + roleIdentifier(role.database) + " TO " + owner,
 		"ALTER SCHEMA public OWNER TO " + owner,
 		"REVOKE CREATE ON SCHEMA public FROM PUBLIC",
 		"REVOKE CREATE, TEMPORARY ON DATABASE " + roleIdentifier(role.database) + " FROM PUBLIC",
 		"ALTER DEFAULT PRIVILEGES FOR ROLE " + owner + " REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC",
 		"ALTER DEFAULT PRIVILEGES REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC",
 	}
-	for _, query := range queries {
-		if _, err := tx.Exec(ctx, query); err != nil {
-			return err
-		}
+	if err := execStatements(ctx, tx, queries...); err != nil {
+		return err
 	}
 	// A pre-existing SECURITY DEFINER function exposed to PUBLIC would bypass
 	// the intended runtime boundary. Reject it rather than modify customer code.

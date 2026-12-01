@@ -67,6 +67,12 @@ type sourceRefManifestStaged struct {
 	lifecycleChanged      bool
 	previousLifecycle     state.AppManifest
 	appliedLifecycle      state.AppManifest
+	// postgresChanges is the validated gregale.yaml postgres_changes block,
+	// installed by handleSourceRefDeploy only after its deployment is queued.
+	postgresChanges *api.PutPostgresChangesRequest
+	// accessRestore is the app's access before the deploy applied its
+	// gregale.yaml access key (ADR-20261124090000 amendment 1).
+	accessRestore *sourceAccessRestore
 
 	// ADR-20261031130000: subscriptions this deploy disabled or re-enabled,
 	// restored if the deploy rolls back.
@@ -251,7 +257,9 @@ func functionReleaseCommandProblem() *api.Problem {
 	return api.NewProblem(http.StatusUnprocessableEntity, CodeAppManifestInvalid, "Release commands need an app",
 		"This function app declares a release command (gregale.yaml release.command, a Procfile release: process, or its project's Compose file). "+
 			"Release commands run in an app's container image, which a function deployment does not have. "+
-			"Remove the declaration, or run the command from an app (type: app) in the same project or from a machine you control.")
+			"Remove the declaration and run it from an app (type: app) in the same project: give that app a migration binding "+
+			"(gregale postgres attach <database> <app> --access migration) and declare release.command there, "+
+			"or open psql through it with gregale postgres connect <database> --app <app> --access migration.")
 }
 
 func declaredSourceReleaseCommand(sourcePath string, app state.App, manifest *gregalemanifest.Manifest) (deploymentReleaseCommand, *api.Problem) {
@@ -419,6 +427,9 @@ func (s *server) applySourceRefManifest(ctx context.Context, acct state.Account,
 	if problem := s.applyManifestLabels(ctx, acct, app, m.Labels); problem != nil {
 		return staged, problem
 	}
+	if problem := s.applyManifestProtection(ctx, acct, app, m.Protection); problem != nil {
+		return staged, problem
+	}
 	if !s.operation.OperationDefinitionsAdmission(acct.ID, app.ID, deploymentScope, sourceOperationSpecs(m)) {
 		return staged, api.ErrCapacity("new operation admission is disabled for this preview cohort")
 	}
@@ -436,6 +447,15 @@ func (s *server) applySourceRefManifest(ctx context.Context, acct state.Account,
 	}
 	if problem := s.applySourceRefQueueBindings(ctx, acct, app, m.QueueBindings, deploymentScope, &staged); problem != nil {
 		return staged, problem
+	}
+	// Changes sources feed the app-wide queue binding only, so an
+	// environment deploy leaves them to production's manifest.
+	if state.IsProductionScope(deploymentScope) {
+		req, problem := s.stageSourcePostgresChanges(ctx, acct, m.PostgresChanges)
+		if problem != nil {
+			return staged, problem
+		}
+		staged.postgresChanges = req
 	}
 	if len(m.WorkPolicies) > 0 {
 		policyStore, ok := s.store.(state.AppWorkPolicyStore)
@@ -539,6 +559,9 @@ func (s *server) applySourceRefManifest(ctx context.Context, acct state.Account,
 			}
 			if limits.CronLimitPerApp == 0 {
 				return staged, api.ErrPlanCronsNotAllowed(acct.Plan)
+			}
+			if problem := state.CronFrequencyProblem(acct.Plan, limits, declaration.Schedule); problem != nil {
+				return staged, problem
 			}
 			if problem := api.ValidateCronPath(declaration.Path); problem != nil {
 				return staged, problem
@@ -1246,6 +1269,9 @@ func sourceRefManifestStoreProblem(err error, plan api.Plan, cron bool) *api.Pro
 
 func (s *server) rollbackSourceRefManifest(ctx context.Context, staged sourceRefManifestStaged) error {
 	var errs []error
+	if err := s.restoreManifestAccess(ctx, staged.appID, staged.accessRestore); err != nil {
+		errs = append(errs, err)
+	}
 	if err := s.cancelSourceManifestCrons(ctx, staged); err != nil {
 		errs = append(errs, err)
 	}

@@ -6,19 +6,21 @@ Gregale CLI and API, short-lived signed URLs, or any S3 SDK pointed at
 `https://s3.gregale.dev`. Buckets are separate from your app's instances, which
 stay stateless: a bucket is not a disk mounted into the VM.
 
-> **Preview.** Object storage and every feature on this page are preview
-> capabilities, released per account. Ask support to enable them. Behavior and
-> limits can change before general availability.
-
-Operators running Gregale themselves should read the
-[object storage operator notes](ops/object-storage-operator-notes.md).
+> **Generally available:** buckets (private and public), uploads and
+> downloads, signed URLs and upload routes, S3 credentials and the S3 endpoint,
+> multipart uploads, app bindings (including key-scoped ones), and bucket
+> notifications.
+>
+> **Preview, released per account:** versioning, Object Lock, lifecycle rules,
+> bucket encryption settings, CORS rules and bucket grants for API keys. The
+> sections below mark them. Gregale's storage region does not support
+> versioning or Object Lock yet.
 
 ## Plans and pricing
 
 Object storage is available on every plan. Each plan includes an amount of
 storage, measured as the average bytes you keep over the billing month, and
-has a ceiling on what you can store
-([ADR-20261101214152](adr/20261101214152-object-storage-ceiling-follows-spend-cap.md)):
+has a ceiling on what you can store:
 
 | Plan | Included storage | Storage ceiling |
 |---|---|---|
@@ -42,6 +44,16 @@ spend cap), downloads are refused with `402 account_bytes`; listing, `HEAD` and
 When your account reaches its spend cap, existing buckets keep working within
 your plan's limits. Retained object versions count toward stored bytes until
 they are deleted.
+
+## Region and durability
+
+Buckets live in one region, served at `https://s3.gregale.dev` as region
+`us-east-1`. Gregale stores objects on OVHcloud Object Storage and relies on
+the provider's durability. There is no second region, and Gregale keeps no copy
+of your objects outside the provider.
+
+This region does not support versioning, so an overwrite or a delete cannot be
+undone. Keep your own copy of data you cannot recreate.
 
 ## Create a bucket
 
@@ -99,6 +111,14 @@ redirected (`301`) to the same path without it before anything is counted, so
 query strings never reach your bucket: put an asset's version in its key, such
 as `/assets/app.3f9c2e.js`, not in `?v=`. The mount path cannot change after
 creation. Buckets are private unless created public.
+
+A public bucket serves each object with the type it was stored with, on your
+app's own hostname, so an HTML or SVG object runs as a page of your app. That
+is what hosting a static site needs, but it also means anyone who can write to
+the bucket can publish script on your origin. If your users upload files (for
+example through upload URLs from `gregale bucket sign`), keep those uploads in a
+private bucket and hand out signed download URLs, which always serve HTML and
+SVG as attachments.
 
 When public mount paths overlap, the longest matching path serves the request.
 For example, `/assets/images/logo.png` uses the bucket mounted at
@@ -164,15 +184,131 @@ client, never one that adds your Gregale credentials. For a download, request
 
 - URLs last five minutes by default and at most fifteen.
 - A PUT URL writes once: a retry of the same URL after success returns the
-  saved result instead of writing again.
+  saved result instead of writing again. A second PUT with a different size or
+  content gets `409 OperationAborted`; request a new URL to write again.
 - Each URL reserves storage when it is issued, so do not retry the issuing call
   automatically.
 - Revoking the API key or its bucket grant stops URLs that have not been used.
+
+If the dashboard loses the response to a signed PUT, it checks that upload's
+receipt. For an unconfirmed upload, reopen **Upload files** in the same tab
+and choose **Check status** for the object key. The receipt ID survives a page
+reload, so you can check it without selecting the file again. A completed
+receipt confirms that upload attempt committed.
+
+The upload dialog shows the remaining bytes under the tighter bucket, account
+or organization limit after reservations. Use **Unfinished uploads** in the
+dialog to review or abort open uploads for that bucket. When accounting is
+stale, the dialog says the estimate is unavailable.
+
+API clients can read the same estimate with
+`GET /v1/apps/{app}/buckets/{bucket-id}/upload-capacity`. The estimate is
+read-only. Upload admission checks the current quota when it issues a signed
+PUT URL or opens a multipart session. Quota errors include `limit_kind`
+alongside the existing `limit` and `observed` values.
 
 For files above the single-request limit, create a multipart upload with
 `POST .../buckets/{bucket-id}/multipart-uploads`, sign each part with
 `POST .../multipart-uploads/{upload-id}/parts/{part}/signed-url`, then complete
 it with the parts' ETags in order. Uploads expire after 24 hours.
+
+The dashboard sends up to two parts at a time and shows progress in confirmed
+bytes. If a part response is lost, it checks storage for that part before
+sending it again. If storage asks it to slow down, the dashboard waits before
+sending more requests.
+
+**Pause** lets parts already in flight settle. The session keeps its confirmed
+parts, reserved capacity, and original overwrite condition. Select **Resume**
+to continue. After a reload, select the same file, object key, and upload
+settings in the same tab to continue. **Cancel upload** waits for active parts
+to settle, then requests an abort. The dashboard checks the session when it
+needs to verify cleanup or when completion is already underway.
+
+Buckets advertising `multipart_checksum_sha256` use SHA-256 for new dashboard
+multipart uploads. API clients can opt in with `checksum_algorithm: SHA256` at
+creation. Send each part's base64 `checksum_sha256` when signing and send the
+returned `x-amz-checksum-sha256` header verbatim with the PUT. A listed part's
+checksum applies to its listed ETag. On resume the dashboard compares it with
+the local file, and completion requires every part number, ETag, size and
+checksum to agree with the provider. The dashboard checks the completed
+object's composite checksum against the saved part manifest after completion
+or recovery. The upload keeps its checksum mode when resumed. If a part cannot
+be verified, check or cancel the unfinished session.
+
+Buckets advertising `signed_put_checksum_sha256` also verify dashboard uploads
+that fit in one PUT. To opt in through the API, pass the full file's base64
+`checksum_sha256` when signing. The gateway verifies the request body before
+contacting the provider. A completed write receipt includes the provider-verified
+checksum for that exact upload ID, even after the key is overwritten. When a
+provider acknowledgment is lost, recovery checks the receipt against provider
+evidence before settling it.
+
+For buckets advertising `verified_download_sha256`, the dashboard offers
+**Verify download** for current files with a strong ETag and for immutable
+versions. It checks the selected revision, file size and full-object SHA-256
+before saving the file. Browsers with a file save picker can stage the download
+on disk. Other browsers can verify files up to 64 MiB in memory.
+
+To use it from code, request a signed GET with `checksum_mode: "ENABLED"` and
+either the current object's exact `if_match` ETag or the immutable `version_id`.
+Send the returned signed headers. Confirm the returned ETag or public version
+ID and compare the streamed bytes with `x-amz-checksum-sha256`. A changed ETag
+returns HTTP 412. The transfer requires the original bytes and a complete
+response with no content encoding.
+
+On backends advertising `verified_multipart_download_sha256`, the dashboard
+also verifies objects with composite SHA-256 and a provider part manifest.
+API clients can request the same proof with `verify_multipart: true` alongside
+`checksum_mode: "ENABLED"`. When `multipart_checksum` is returned, require
+the GET's composite SHA-256 to match it, hash the streamed bytes using
+the ordered part sizes, and verify each part and the recomputed composite
+before saving. This uses one data GET. The signing API meters each provider
+metadata page. Inherited branch files can still use the full-object flow.
+
+Backends advertising `resumable_verified_downloads` support same-tab retries
+for verified multipart downloads using the browser file save picker. On a
+disconnected or truncated transfer, the dashboard keeps the verified prefix
+and requests a fresh signed URL. It allows two retries per download. If no part
+verified, it requests a new full GET.
+
+To retry from a completed part boundary, supply
+`resume_range: {"offset": ..., "size_bytes": ...}` with the same exact ETag
+or version ID, `checksum_mode: "ENABLED"`, and `verify_multipart: true`.
+The offset is the start of the next part, and the size is the total object
+size. Send the signed `Range` header and require a matching HTTP 206 and
+`Content-Range`. Compare the returned part manifest with the original one,
+and use it to verify the remaining bytes and final composite SHA-256.
+
+In Files, **Keep progress on this device** saves completed SHA-256 multipart
+parts in browser-private storage on browsers with a file save picker and Web
+Locks support. **Saved downloads** offers **Resume** and **Discard** after
+closing or reloading the tab. The dashboard scopes progress to the signed-in
+account, bucket, and exact ETag or version. Resume rehashes the saved parts,
+requests a fresh signed URL, and saves the destination only after composite
+verification. It clears the saved parts after a successful export. Clearing
+the site's browser data or browser storage eviction can remove saved progress.
+
+Clients can bind an upload to a file by supplying a lowercase 64-character
+`resume_fingerprint` when creating the session. Send the same fingerprint on
+each retry and verify the response before reusing any parts. A mismatch,
+including a fingerprint supplied for an older unbound session, returns
+`409 object_multipart_resume_mismatch`. Use the original file to resume a
+bound session. To replace the file or start over from an unbound session,
+abort the unfinished upload first.
+
+Dashboard uploads use a create-only condition for a new key. Replacing an
+existing object requires confirming its current ETag. If another writer changes
+that ETag before the upload commits, Gregale asks you to review the current
+object before trying again.
+
+For multipart uploads, check the bucket catalog for `conditional_multipart`.
+On an enrolled bucket, set `if_none_match` to `*` at initiation to create a new
+key, or set `if_match` to the current object's quoted ETag to replace it.
+Gregale binds the condition to the session and applies it on every completion
+attempt. It rejects changes to the condition when resuming. A failed condition
+returns `412`, a competing provider write can return `409`, and a deleted
+replacement target can return `404`. Review the current object before starting
+a new guarded upload.
 
 ### Uploads from your users
 
@@ -263,9 +399,23 @@ const s3 = new S3Client({
   endpoint: "https://s3.gregale.dev",
   region: "us-east-1",
   forcePathStyle: true,
+  // Required for presigned URLs that browsers upload to (see below).
+  requestChecksumCalculation: "WHEN_REQUIRED",
+  responseChecksumValidation: "WHEN_REQUIRED",
 });
 await s3.send(new PutObjectCommand({ Bucket: "assets", Key: "hello.txt", Body: "hello" }));
 ```
+
+Two settings matter with AWS SDK v3 (and boto3 1.36 or later):
+
+- `forcePathStyle: true`. Without it the SDK sends requests to
+  `assets.s3.gregale.dev`, which does not exist.
+- `requestChecksumCalculation: "WHEN_REQUIRED"` (boto3:
+  `Config(request_checksum_calculation="when_required")`). Newer SDKs sign a
+  CRC32 checksum into every presigned PUT and upload-part URL. When you
+  presign before you have the file, that is the checksum of an empty body.
+  Gregale validates signed checksums, so the browser's upload of the real
+  file is then refused. Direct SDK uploads work either way.
 
 What the endpoint does not support:
 
@@ -306,8 +456,12 @@ buckets:
     prefix: GREGALE_S3_ASSETS
 ```
 
-`gregale deploy` creates or reuses the binding but never creates the bucket, so
-create it first with `gregale add bucket`. Rotate or revoke a binding's key with:
+`gregale deploy` creates or reuses the binding. It creates the bucket only when
+the entry says `create: true` (or `create: {region: …}`) and no bucket with that
+name exists; otherwise create it first with `gregale add bucket`. A deploy never
+changes or deletes an existing bucket. To run your app when files land in the
+bucket, add `triggers` to the same entry ([run code on upload](#run-code-on-upload)).
+Rotate or revoke a binding's key with:
 
 ```sh
 gregale app binding object-storage list my-api assets
@@ -320,7 +474,7 @@ the old one is retired. Your app must be allowed to reach `s3.gregale.dev` under
 its egress rules. See [object storage from compute workloads](object-storage-compute.md)
 for SDK helpers.
 
-### Limit a binding to part of a bucket (preview)
+### Limit a binding to part of a bucket
 
 A binding can be limited to object keys under one prefix. Give each service
 only the keys it needs, with its own secret-name prefix:
@@ -361,7 +515,9 @@ Or `gregale add bucket segments --app store --permission write --key-prefix v1/L
 
 Bucket management needs an API key with the `storage:manage` scope. Reading and
 writing objects need `storage:read` and `storage:write`, and a key without the
-`admin` scope also needs a grant on each bucket it uses:
+`admin` scope also needs a grant on each bucket it uses. Bucket grants are in
+preview: until they are released to your account, use an `admin` key, S3
+credentials or an app binding.
 
 ```http
 PUT /v1/apps/{app}/buckets/{bucket-id}/access-grants/{key-id}
@@ -372,7 +528,9 @@ PUT /v1/apps/{app}/buckets/{bucket-id}/access-grants/{key-id}
 `permission` is `read`, `write` or `read_write`. `storage:manage` alone does not
 read or write objects.
 
-## Versioning
+## Versioning (preview)
+
+Versioning is in preview, and Gregale's storage region does not support it yet.
 
 With versioning on, overwriting or deleting an object keeps the previous
 version, and you can read or restore it:
@@ -388,11 +546,66 @@ until it is ready. Suspending it keeps the versions you have. Retained versions
 count toward your stored bytes. S3 SDKs can also list versions
 (`ListObjectVersions`) and read or delete a specific version.
 
-## Lifecycle rules
+## Lifecycle rules (preview)
+
+Lifecycle rules are in preview.
 
 Lifecycle rules delete objects for you: current objects after a number of days
 or on a date, older versions, expired delete markers, and abandoned multipart
 uploads. Rules can filter by prefix and tags.
+
+In **Settings → Cleanup rules**, choose **Preview cleanup** while editing rules
+that expire current objects or older versions, clear expired delete markers, or
+abort unfinished multipart uploads. For object and marker rules, Gregale checks
+up to 50 version listing entries and reports current matches and the effect of
+versioning.
+For older versions, it reports the matching rule, version timestamp, size,
+and when the version became noncurrent. Active retention and holds appear
+as **Protected**. Incomplete history or unavailable protection information
+appears as **Couldn’t verify**. For delete markers, the report shows the
+marker timestamp, matching rule, and whether it is eligible, older versions
+remain, or the history could not be verified. A marker is eligible only when
+it is the sole entry for its key.
+For multipart abort rules, Gregale checks up to 32 active uploads in the bucket
+and shows each match's start time, rule, and tracked part reservations. An upload
+with an active session lease, undrained signed part URL, or pending part write
+appears as **Busy**. Cleanup releases tracked
+part reservations once it verifies the abort.
+**Estimated space reclaimed** shows how many stored bytes eligible older
+versions could release, with totals by cleanup rule. It also shows tracked
+part reservations for uploads eligible to abort. Protected or unverified
+versions and busy uploads stay outside the estimate. A retained version still
+takes up space when a delete marker hides it. A partial preview limits the
+results and estimates to the entries checked.
+The control API accepts the same draft rules at
+`POST /v1/apps/{slug}/buckets/{bucket}/lifecycle/preview`.
+Preview leaves the bucket and its saved rules unchanged. Cleanup checks
+eligibility again when it runs.
+
+Open **Cleanup history** in the same settings panel to review recent runs by
+rule revision. A scan can finish while object deletions or multipart aborts are
+still pending. History shows permanent deletions, delete markers created and
+removed, and deletions deferred by Object Lock. **Exact versions verified
+absent** counts completed version or marker removals backed by an explicit
+absence check. Older receipts can record a version removal without its type.
+Capacity reconciliation updates stored object and version usage.
+History also reports verified multipart aborts and tracked part reservation bytes
+released during verification. Runs with missing release records show the total
+as unavailable. The control API lists runs at
+`GET /v1/apps/{slug}/buckets/{bucket}/lifecycle/scans`.
+
+Choose **View affected objects** on a run to inspect its recorded object and
+version deletions. Filter by literal key prefix or outcome to find pending,
+completed, deferred, or unsuccessful attempts. Each receipt shows its key,
+matching rule, and targeted version when available. **Verified** marks an exact
+version absence check. The paginated control API is
+`GET /v1/apps/{slug}/buckets/{bucket}/lifecycle/scans/{scan}/deletions` and
+requires lifecycle management access plus both bucket read and write grants.
+
+New Object Lock deferrals record the protection Gregale observed and when it
+checked the version. Fixed retention includes the retain-until date. Cleanup
+rechecks the version on a later scan. Older receipts show **Deferred by Object
+Lock** when the original protection reason is unavailable.
 
 ```sh
 gregale bucket lifecycle set my-api BUCKET_ID lifecycle.json
@@ -419,7 +632,9 @@ Older-version rules continue to apply after the last live object is deleted.
 Current-object age starts when the upload completes; changing tags does not
 restart its expiration clock.
 
-## Object Lock, retention and legal holds
+## Object Lock, retention and legal holds (preview)
+
+Object Lock is in preview, and Gregale's storage region does not support it yet.
 
 Where your region's storage supports it, Object Lock keeps chosen object versions
 from being deleted or overwritten:
@@ -429,8 +644,7 @@ from being deleted or overwritten:
   `COMPLIANCE` cannot be changed to `GOVERNANCE`.
 - **A legal hold** protects a version until you turn it off.
 
-Object Lock is included on paid plans, and retention is capped by plan
-([ADR-20261111123000](adr/20261111123000-object-storage-over-ceiling-retention.md)):
+Object Lock is included on paid plans, and retention is capped by plan:
 
 | Plan | Longest retention | Legal holds |
 |---|---|---|
@@ -446,8 +660,17 @@ the limit and the days you asked for. Clearing a default and releasing a hold
 always work. Retention set before these caps is kept as it was.
 
 `GET /v1/apps/{app}/buckets/{bucket-id}/object-lock-capabilities` shows what
-your bucket supports. Enabling Object Lock on a bucket is permanent. Each
-change takes an operation ID you choose, which makes retries safe:
+your bucket supports. Enabling Object Lock on a bucket is permanent, and the
+bucket then keeps every object version.
+
+Some storage accepts Object Lock only when a bucket is created.
+Choose it then with `gregale add bucket NAME --app APP --object-lock` (API:
+`"object_lock": true`). Enabling it later on a bucket created without it is
+refused with `409 object_lock_requires_new_bucket` (S3 SDKs:
+`InvalidBucketState`); create a new bucket with Object Lock and move the
+objects there.
+
+Each change takes an operation ID you choose, which makes retries safe:
 
 ```sh
 gregale bucket protection legal-hold my-api BUCKET_ID notes.txt VERSION_ID ON OPERATION_ID
@@ -456,15 +679,16 @@ gregale bucket protection retention my-api BUCKET_ID notes.txt VERSION_ID GOVERN
 
 A bucket or account holding protected versions cannot be deleted until the
 protection ends. Run `gregale bucket object-lock set --help` for the bucket
-defaults. (Object storage is in preview, so the public CLI reference does not
+defaults. (Object Lock is in preview, so the public CLI reference does not
 list its commands.)
 
 ## Encryption
 
-Objects are encrypted at rest by the storage provider. You can also choose a
-bucket default (`gregale bucket encryption set AES256 my-api BUCKET_ID`) or, where
-enabled for your account, your own enrolled keys. Run
-`gregale bucket encryption set --help` for the options.
+Objects are encrypted at rest by the storage provider. Bucket encryption
+settings are in preview. Where they are released to your account, you can also
+choose a bucket default (`gregale bucket encryption set AES256 my-api BUCKET_ID`)
+or your own enrolled keys. Run `gregale bucket encryption set --help` for the
+options.
 
 Public asset GET and HEAD responses also validate provider encryption metadata.
 An unknown or another account's KMS key, customer-supplied encryption, or ambiguous
@@ -495,14 +719,84 @@ is served.
 ## Events and notifications
 
 Every confirmed write emits an `object.created` event, and deletions emit
-`object.removed`, from the `gregale.storage` source. Subscribe an app to them
-with `event_triggers` in its `gregale.yaml` (see
-[events](events.md#internal-event-subscriptions)), or send them to a function
-or queue with the bucket's notification configuration:
+`object.removed`, from the `gregale.storage` source. That includes writes
+through signed URLs, upload routes, multipart uploads and S3 SDKs. There are
+three ways to act on them:
+
+- **Run your app on upload:** `triggers` on a `gregale.yaml` bucket entry
+  (below). Simplest; calls the app that owns the bucket.
+- **Send to a queue, or to another app:** the bucket's notification rules.
+- **Subscribe through the event router (preview):** `event_triggers` in
+  `gregale.yaml` (see [events](events.md#internal-event-subscriptions)).
+
+### Run code on upload
+
+Declare the trigger next to the bucket binding. On each deploy Gregale makes
+the bucket's notification rules match the list:
+
+```yaml
+buckets:
+  - bucket: uploads
+    permission: read_write
+    triggers:
+      - id: new-image          # stable name; renaming it replaces the rule
+        prefix: incoming/      # optional
+        suffix: .png           # optional
+```
+
+Each matching write sends one `POST /` to your app, as an asynchronous
+invocation, with an S3-style body:
+
+```json
+{"Records": [{"eventVersion": "2.1", "eventSource": "aws:s3", "awsRegion": "…",
+  "eventTime": "…", "eventName": "ObjectCreated:Put",
+  "s3": {"configurationId": "…", "bucket": {"name": "uploads", "arn": "…"},
+         "object": {"key": "incoming%2Fcat.png", "size": 18231, "eTag": "…"}}}]}
+```
+
+- The object key is URL-encoded, as in AWS S3 events; decode it before use.
+- `events` defaults to every `ObjectCreated` event. Triggers do not fire on
+  deletes; use a notification rule for those.
+- Delivery is at least once. The `x-gregale-event-id` header stays the same
+  across retries, so record it before applying side effects. Failed deliveries
+  follow the async retry policy and end in the app's dead-letter queue
+  (`gregale dlq list my-api`).
+- The trigger always calls the app that owns the bucket. Leaving out `triggers`
+  keeps the current rules; `triggers: []` removes the ones the manifest created.
+  Rules you set by hand with `gregale bucket notifications` are kept, and a
+  trigger whose `id` or filter clashes with one fails the deploy instead of
+  overwriting it.
+- `gregale dev` accepts the same `triggers` on `dev.buckets`; they call your dev
+  workspace, not production.
+
+**Browser uploads without a "complete" call.** Your backend issues a signed PUT
+URL ([signed URLs](#signed-urls)) and returns it to the browser; the browser
+uploads straight to `s3.gregale.dev`; the trigger then runs your processing
+code. The browser never needs to call back to say the upload finished, and
+your app sleeps while the upload is in flight.
+
+### Notification rules: queues and other apps
+
+To put work on a queue instead of calling the app directly, or to reach an app
+other than the bucket's owner, set the bucket's notification rules:
 
 ```sh
 gregale bucket notifications set my-api BUCKET_ID notifications.json
+gregale bucket notifications get my-api BUCKET_ID
 ```
+
+```json
+{"rules": [{"id": "thumbnails", "events": ["s3:ObjectCreated:*"], "prefix": "incoming/",
+  "destination": "arn:gregale:sqs:REGION:ACCOUNT_ID:APP_ID/thumbnail-jobs"}]}
+```
+
+A function destination is `arn:gregale:lambda:REGION:ACCOUNT_ID:function:APP_ID`.
+`REGION` is the bucket's region (`gregale bucket list`), `ACCOUNT_ID` is the
+`id` from `gregale whoami --json`, and `APP_ID` is the `id` from
+`gregale app get APP --json`. Queue messages carry the same body as above.
+Rules support `ObjectCreated:Put`, `:Copy`, `:CompleteMultipartUpload`,
+`ObjectRemoved:Delete`, `:DeleteMarkerCreated` and the lifecycle expiration
+events. Notification rules are not declared in `gregale.yaml` yet.
 
 Notifications and compute triggers run app code, so they need a paid plan;
 Free answers `402`, like other triggers. Company apps use the organization's
@@ -511,7 +805,9 @@ Queue destinations must have a unique enabled queue name across the app's
 environments. Notifications enter the captured queue's environment and retain
 that destination if the queue is renamed.
 
-## Browser access (CORS)
+## Uploads from your own sites (preview)
+
+Cross-origin bucket rules are in preview.
 
 To let your own sites use signed URLs and upload routes from the browser, set
 CORS rules on the bucket:
@@ -531,7 +827,26 @@ headers applies. An origin is `*` or an `http(s)` origin with at most one `*`,
 such as `https://*.example.com`. CORS decides which pages may read responses; it
 is not authorization, and every request still needs a signature or grant.
 
+The [Node.js S3 uploader starter](../cmd/gregale/templates/s3-uploader/README.md#browser-multipart-uploads)
+shows how to send signed parts directly from the browser, expose `ETag` and
+resume using the provider-confirmed part list.
+
 ## Usage
+
+Open **Capacity breakdown** in a bucket’s **Files** tab to see the stored bytes
+from its last inventory, multipart part reservations, and the total counted
+against the bucket limit. The panel shows the declared size of unfinished
+fixed-size uploads separately. Upload admission accounts for those uploads
+within write reservations, which may share capacity with an existing file
+being replaced. The panel shows how much space remains under both the bucket
+limit and the shared account or organization limit. When accounting is stale,
+remaining capacity is unavailable and the last recorded inventory stays visible.
+
+When the completed inventory can classify every version, the panel splits
+its stored bytes into current files, retained versions and any delete marker
+overhead. All three amounts use the inventory timestamp shown above them.
+Use **Review all versions** to inspect retained files or **Open cleanup rules**
+to preview cleanup from the rule editor.
 
 ```sh
 gregale bucket usage
@@ -580,7 +895,6 @@ current values are in `GET /v1/account/object-storage-usage` under `policy`.
   read or write its buckets. After the grace period, every bucket it owns is
   emptied and deleted. Gregale releases legal and event holds and deletes
   `GOVERNANCE` versions too; versions under `COMPLIANCE` retention, which no
-  one can remove early, are kept until their retention ends and then deleted
-  ([ADR-20261111123000](adr/20261111123000-object-storage-over-ceiling-retention.md)).
+  one can remove early, are kept until their retention ends and then deleted.
 - A bucket created for an organization belongs to the organization, not to the
   member who created it.

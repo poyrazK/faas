@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"sort"
 	"sync"
 	"time"
 )
@@ -18,6 +19,9 @@ type testLoadArrivalEvidence struct {
 }
 
 func (cfg *testLoadConfig) plannedArrivals() int {
+	if cfg.ArrivalOffsets != nil {
+		return len(cfg.ArrivalOffsets)
+	}
 	if cfg.Rate <= 0 || cfg.Duration <= 0 {
 		return 0
 	}
@@ -29,6 +33,7 @@ func (cfg *testLoadConfig) plannedArrivals() int {
 }
 
 type testLoadArrivalSchedule struct {
+	offsets  []time.Duration
 	rate     int
 	duration time.Duration
 	next     int
@@ -47,6 +52,15 @@ func (s *testLoadArrivalSchedule) due(elapsed time.Duration) (arrival, dropped i
 	}
 	if s.next == s.total {
 		return 0, 0, s.duration - elapsed, false
+	}
+	if s.offsets != nil {
+		if deadline := s.offsets[s.next]; elapsed < deadline {
+			return 0, 0, deadline - elapsed, false
+		}
+		latest := sort.Search(len(s.offsets), func(i int) bool { return s.offsets[i] > elapsed }) - 1
+		dropped = latest - s.next
+		s.next = latest + 1
+		return latest + 1, dropped, 0, false
 	}
 	deadline := (time.Duration(s.next)*time.Second + time.Duration(s.rate) - 1) / time.Duration(s.rate)
 	if elapsed < deadline {
@@ -96,7 +110,7 @@ func runTestArrivalLoad(ctx context.Context, collector *testLoadCollector, cfg *
 }
 
 func runTestArrivalLoadWithClock(ctx context.Context, collector *testLoadCollector, cfg *testLoadConfig, elapsed func() time.Duration, wait func(context.Context, time.Duration) bool, runJourney func(int)) {
-	schedule := testLoadArrivalSchedule{rate: cfg.Rate, duration: cfg.Duration, total: cfg.plannedArrivals()}
+	schedule := testLoadArrivalSchedule{rate: cfg.Rate, duration: cfg.Duration, total: cfg.plannedArrivals(), offsets: cfg.ArrivalOffsets}
 	slots := make(chan struct{}, cfg.maxVUs())
 	var workers sync.WaitGroup
 	for ctx.Err() == nil && !collector.arrivalBudgetExceeded() {

@@ -441,6 +441,10 @@ func (s *Server) ForwardHTTPStream(stream grpc.BidiStreamingServer[vmmdpb.Forwar
 				return
 			}
 			if _, err := stdinW.Write(chunk); err != nil {
+				if guestStoppedReadingBody(err) {
+					bodyErrCh <- nil
+					return
+				}
 				bodyErrCh <- err
 				return
 			}
@@ -982,6 +986,22 @@ func rawBridgeCommand(ctx context.Context, id bridgeIdentity, instancePID int, b
 // (nil) and surfaces OK for a truncated response. The
 // combination WaitGroup + stream.Context() makes the disconnect
 // detection deterministic.
+// guestStoppedReadingBody reports a request-body write that failed because the
+// bridge stopped reading: the guest answered without consuming the whole upload
+// (a handler that ignores the body, or a 413 from its own size cap) and the
+// bridge closed its end. That is not a client error, so the body loop ends as
+// if the body were complete and the RPC finishes with the guest's answer; the
+// gateway discards the rest of the client's upload (#7917). Reporting it
+// instead returned InvalidArgument "body stream: io: read/write on closed pipe"
+// after the response was committed, the gateway aborted the stream, and
+// clients saw HTTP/2 INTERNAL_ERROR for uploads of about 512 KiB and up (prod
+// 2026-11-23). The loop never waits for the rest of the upload, so a client
+// that keeps its stream open cannot hold the RPC. A guest that died mid-upload
+// is still reported: the bridge's exit status or the response read fails.
+func guestStoppedReadingBody(err error) bool {
+	return errors.Is(err, io.ErrClosedPipe) || errors.Is(err, syscall.EPIPE) || errors.Is(err, os.ErrClosed)
+}
+
 func rawBridgeBodyLoop(stream grpc.BidiStreamingServer[vmmdpb.ForwardRawRequest, vmmdpb.ForwardRawResponse], stdinW io.WriteCloser, maxRequestBytes int64) (chan error, *sync.WaitGroup) {
 	maxBody := api.RawStreamMaxRequestBytes
 	if maxRequestBytes > 0 && maxRequestBytes < maxBody {
@@ -1811,6 +1831,10 @@ func (s *Server) forwardHTTPStreamV2(stream grpc.BidiStreamingServer[vmmdpb.Forw
 				return
 			}
 			if _, err := bodyPw.Write(chunk); err != nil {
+				if guestStoppedReadingBody(err) {
+					bodyErrCh <- nil
+					return
+				}
 				bodyErrCh <- err
 				return
 			}
@@ -1879,6 +1903,25 @@ func (s *Server) forwardHTTPStreamV2(stream grpc.BidiStreamingServer[vmmdpb.Forw
 			"instance", reqInit.GetInstance(), "limit", api.TrafficBridgeCompletionMaxEntries)
 		return instanceBusy(api.TrafficBridgeCompletionMaxEntries, api.TrafficBridgeCompletionMaxEntries+1)
 	}
+	if persistent {
+		guestErr := slices.Contains(httpResp.Header.Values(bridgecompletion.GuestErrorHeader), exchange)
+		if v := s.streamBridges.noteGuestTransport(bridgeLease, guestErr); guestErr {
+			// The bridge, not the guest, answered this 502: its connection to
+			// the guest failed. Nothing else records it.
+			s.log.Warn("vmmd: stream bridge could not reach the guest",
+				"instance", reqInit.GetInstance(), "guest_port", dialPort,
+				"protocol", requestBridgeProtocol, "streak", v.streak)
+			if v.fenceBridge {
+				s.log.Warn("vmmd: replacing stream bridge after repeated guest connection failures",
+					"instance", reqInit.GetInstance(), "failures", v.streak)
+				// After the 502 is relayed; this exchange then needs no completion wait.
+				defer s.streamBridges.invalidate(context.WithoutCancel(ctx), bridgeLease)
+			}
+			if v.reportInstance {
+				s.reportTrafficUnreachable(ctx, reqInit.GetInstance())
+			}
+		}
+	}
 
 	// 8. Mirror guest response headers into the gRPC init frame.
 	initHeaders := make([]*vmmdpb.Header, 0, len(httpResp.Header))
@@ -1888,7 +1931,8 @@ func (s *Server) forwardHTTPStreamV2(stream grpc.BidiStreamingServer[vmmdpb.Forw
 		// can compute match/mismatch for vmmd_bridge_framing_total.
 		// Stripped from the gRPC init frame — this is a vmmd↔bridge
 		// signal, not a guest response header.
-		if strings.EqualFold(k, "X-Faas-Bridge-Framing") || strings.EqualFold(k, bridgecompletion.RetainedHeader) || strings.EqualFold(k, bridgecompletion.RefusedHeader) {
+		if strings.EqualFold(k, "X-Faas-Bridge-Framing") || strings.EqualFold(k, bridgecompletion.RetainedHeader) || strings.EqualFold(k, bridgecompletion.RefusedHeader) ||
+			strings.EqualFold(k, bridgecompletion.GuestErrorHeader) {
 			continue
 		}
 		if strings.EqualFold(k, "Transfer-Encoding") {

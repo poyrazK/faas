@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/dataapiinspectioncommand"
 	"github.com/onebox-faas/faas/pkg/workpolicy"
 )
 
@@ -59,6 +60,10 @@ const (
 	// by guest-init. It runs a bounded, read-only PostgreSQL connectivity canary
 	// using an environment key injected into the customer's deployment.
 	AppTaskPostgresBindingProbeCommand = "__gregale_postgres_binding_probe_v1__"
+	// AppTaskDataAPIWriteInspectionCommand is handled by guest-init. Until a
+	// dispatcher fences the guest version and binding, its output is not proof
+	// of identity: older images can contain an executable with the same name.
+	AppTaskDataAPIWriteInspectionCommand = dataapiinspectioncommand.Command
 	// AppTaskObjectStorageBindingProbeCommand runs a bounded, read-only S3
 	// canary using the selected binding's six injected environment variables.
 	AppTaskObjectStorageBindingProbeCommand = "__gregale_object_storage_binding_probe_v1__"
@@ -156,9 +161,18 @@ func (r CreateAppTaskRequest) Resolve() (ResolvedCreateAppTaskRequest, *Problem)
 	if len(r.Command) > 0 && r.Command[0] == AppTaskServiceBindingTargetProbeCommand && (r.VerificationDeploymentID == "" || !IsServiceBindingTargetProbeCommand(r.Command, r.CommandShell)) {
 		return ResolvedCreateAppTaskRequest{}, appTaskInvalid("target service probe requires an exact caller deployment and a canonical target UUID")
 	}
+	if len(r.Command) > 0 && r.Command[0] == AppTaskDataAPIWriteInspectionCommand && (!IsDataAPIWriteInspectionCommand(r.Command, r.CommandShell) || r.Interactive) {
+		return ResolvedCreateAppTaskRequest{}, appTaskInvalid("invalid Data API write inspection command")
+	}
 	if r.Interactive && (IsServiceBindingSmokeCommand(r.Command, r.CommandShell) || IsBindingVerificationCommand(r.Command, r.CommandShell) ||
 		IsObjectStorageWriteProbeCommand(r.Command, r.CommandShell)) {
 		return ResolvedCreateAppTaskRequest{}, appTaskInvalid("platform probe commands cannot run interactively")
+	}
+	if IsAppTaskDebugCommand(r.Command) && !ValidAppTaskDebugCommand(r.Command, r.Interactive, r.CommandShell) {
+		return ResolvedCreateAppTaskRequest{}, appTaskInvalid("debug sessions require an interactive request, no command_shell, and a command after the debug marker")
+	}
+	if IsAppTaskRedisCommand(r.Command) && !ValidAppTaskRedisCommand(r.Command, r.CommandShell, r.Interactive) {
+		return ResolvedCreateAppTaskRequest{}, appTaskInvalid("redis commands run without a shell, non-interactively, against <cache>.svc.gregale:6379, with one command that answers once (not SUBSCRIBE or MONITOR)")
 	}
 	if IsAppTaskSessionBuiltin(r.Command) && (!r.Interactive || !ValidAppTaskSessionBuiltin(r.Command, r.CommandShell, r.TTY)) {
 		return ResolvedCreateAppTaskRequest{}, appTaskInvalid("copy and port-forward sessions require an interactive, non-tty request with one argument")
@@ -225,6 +239,12 @@ func (r CreateAppTaskRequest) Resolve() (ResolvedCreateAppTaskRequest, *Problem)
 		Interactive:              r.Interactive,
 		TTY:                      r.TTY,
 	}, nil
+}
+
+// IsDataAPIWriteInspectionCommand validates the fixed table and fresh nonce.
+// It does not establish the origin or trustworthiness of a task result.
+func IsDataAPIWriteInspectionCommand(command []string, shell bool) bool {
+	return dataapiinspectioncommand.Valid(command, shell)
 }
 
 // IsBindingVerificationCommand excludes generic commands and service smoke
@@ -324,6 +344,31 @@ type AppTaskResponse struct {
 	// only in the create response: its token is shown once.
 	Interactive bool               `json:"interactive,omitempty"`
 	Attach      *AppTaskAttachInfo `json:"attach,omitempty"`
+}
+
+// CommandLine renders the task's command for display as a POSIX shell would
+// read it: a shell task shows its one command string; an argv task quotes
+// each argument that is not plainly safe, so ["sh","-c","echo a; rm b"]
+// shows as sh -c 'echo a; rm b', what actually ran.
+func (t AppTaskResponse) CommandLine() string {
+	if t.CommandShell && len(t.Command) == 1 {
+		return t.Command[0]
+	}
+	quoted := make([]string, len(t.Command))
+	for i, arg := range t.Command {
+		quoted[i] = shellQuoteArg(arg)
+	}
+	return strings.Join(quoted, " ")
+}
+
+func shellQuoteArg(arg string) string {
+	if arg != "" && strings.IndexFunc(arg, func(r rune) bool {
+		return (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') &&
+			(r < '0' || r > '9') && !strings.ContainsRune("_@%+=:,./-", r)
+	}) == -1 {
+		return arg
+	}
+	return "'" + strings.ReplaceAll(arg, "'", `'"'"'`) + "'"
 }
 
 // AppTaskAttachInfo is returned once, when an interactive task is created.

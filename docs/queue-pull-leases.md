@@ -8,12 +8,12 @@ for messages when it has capacity, and acks or nacks each one.
 [Organization queues](organization-queues.md) use the same lease contract and
 keep their backlog and receipts through creator departure or erasure.
 
-## Set up
+## Bind the queue to your worker app
 
 Give the app a **pull** binding for the queue:
 
 ```bash
-curl -X POST "$GREGALE_API/v1/apps/my-worker/queue-bindings" \
+curl -X POST "$GREGALE_API_URL/v1/apps/my-worker/queue-bindings" \
   -H "Authorization: Bearer $KEY" \
   -d '{"name":"jobs","queue_name":"jobs","mode":"pull","workload_class":"worker","max_concurrency":4}'
 ```
@@ -22,7 +22,7 @@ curl -X POST "$GREGALE_API/v1/apps/my-worker/queue-bindings" \
 the app's workers. Pair the binding with a `queue_depth` scaling target to
 scale the worker pool on the backlog.
 
-## Consume with the SDK
+## Run a background worker that processes the queue
 
 The SDK consumers lease with `wait_seconds`, run your handler, ack on success
 and nack (retry under the binding's policy) when it throws. While a handler
@@ -53,26 +53,26 @@ Outside Gregale, pass `apiKey` / `api_key` (a key with `queues:consume`).
 `concurrency` is per process; the binding's `max_concurrency` still caps the
 whole app.
 
-## Consume over HTTP
+## Process queue messages over HTTP from any language
 
 ```bash
 # Lease up to 10 messages, hidden from other consumers for 60 seconds.
 # wait_seconds holds the call until a message arrives (at most 20 s).
-curl -X POST "$GREGALE_API/v1/apps/my-worker/queues/jobs/leases" \
+curl -X POST "$GREGALE_API_URL/v1/apps/my-worker/queues/jobs/leases" \
   -H "Authorization: Bearer $TOKEN" \
   -d '{"max_messages":10,"visibility_timeout_seconds":60,"wait_seconds":20}'
 
 # Done: complete them.
-curl -X POST "$GREGALE_API/v1/apps/my-worker/queues/jobs/leases:ack" \
+curl -X POST "$GREGALE_API_URL/v1/apps/my-worker/queues/jobs/leases:ack" \
   -H "Authorization: Bearer $TOKEN" -d '{"receipts":["<receipt>"]}'
 
 # Failed: retry under the binding's retry policy (or dead-letter when the
 # attempt budget is spent). delay_seconds can push the retry later.
-curl -X POST "$GREGALE_API/v1/apps/my-worker/queues/jobs/leases:nack" \
+curl -X POST "$GREGALE_API_URL/v1/apps/my-worker/queues/jobs/leases:nack" \
   -H "Authorization: Bearer $TOKEN" -d '{"receipts":["<receipt>"],"error":"upstream timeout"}'
 
 # Still working: keep the message hidden for another 5 minutes.
-curl -X POST "$GREGALE_API/v1/apps/my-worker/queues/jobs/leases:extend" \
+curl -X POST "$GREGALE_API_URL/v1/apps/my-worker/queues/jobs/leases:extend" \
   -H "Authorization: Bearer $TOKEN" -d '{"receipts":["<receipt>"],"visibility_timeout_seconds":300}'
 ```
 
@@ -122,13 +122,33 @@ a queue by pull yet: an enabled stage pull binding is refused; use push.
 
 - A message's retry budget and back-off come from the send's
   `retry_policy`, else the binding's, else the app's, capped by the plan.
-  The policy is fixed when the message is sent.
+  For pull consumers the policy is fixed when the message is sent. Push
+  delivery uses the binding's current policy and ignores a per-send one.
 - A pending message expires after the plan's retention, counted from its
   send, its last replay, or when a retry or nack delay last made it due,
-  whichever is latest. A suspended account's messages do not expire until it
-  is reactivated.
+  whichever is latest. Messages held for their owner (a suspended or
+  abuse-held account, a spend cap, a compute budget hold, or the queues
+  capability switched off) do not expire while the hold lasts, and have at
+  least half the retention left when it lifts.
 - Renaming a binding's `queue_name` keeps its messages: they lease and
-  settle under the new name.
-- Deleting a binding retires it and holds its messages. Creating a binding
-  with the same `name` and `queue_name` again revives it and its messages;
-  no other binding may take a retired binding's queue name.
+  settle under the new name, and `queues/state` for the new name counts them.
+- Deleting a binding retires it and holds its messages for the plan's
+  retention. Creating a binding with the same `name` again revives it and its
+  messages, under the queue name the create gives. No other binding may take
+  a retired binding's queue name. A dead letter replayed while its binding is
+  retired waits in the queue until the binding is revived.
+- A lease ends when the worker instance that took it stops or fails: the
+  message is redelivered at once, and the attempt counts.
+
+## Long-polls
+
+A lease with `wait_seconds` waits for a message on its queue. An account has
+at most 64 waiting leases per API server; a lease past that cap leases once and,
+finding nothing, waits out `wait_seconds` without being woken, so an idle
+consumer never polls in a tight loop. A worker token may address its app by
+the slug it had before a rename.
+
+The SDK consumers (`consumeQueue` in Node, `QueueConsumer` in Python,
+`Client.ConsumeQueue` in Go) extend a lease every third of its visibility
+timeout while the handler runs, signal the handler when the lease is lost,
+and retry a failed ack or nack.

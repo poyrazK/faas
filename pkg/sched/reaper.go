@@ -47,6 +47,10 @@ type InstanceInfo struct {
 	SidecarMBs  []int
 	LastRequest time.Time
 	Started     time.Time
+	// ProbeWakeDoneAt is when the unbilled baseline health probe that woke
+	// this instance finished (ADR-20261116120000 §3); zero when no recent
+	// probe woke it. See probe_wake_park.go.
+	ProbeWakeDoneAt time.Time
 	// EvictionPriority (issue #475) is the per-app tier, sourced from
 	// apps.eviction_priority at the loop tick. 'best_effort' (default
 	// for every pre-#475 row) keeps the pre-#475 LRU-by-last_request_at
@@ -61,7 +65,10 @@ type InstanceInfo struct {
 	// (the "idle-still-park" guarantee).
 	EvictionPriority string
 	IdleTimeoutS     int // app-configured; 0 => type default (Limits.DefaultIdleTimeoutS)
-	AppType          string
+	// ManagedCache marks a managed Redis cache, whose idle timeout follows
+	// the cache bounds instead of the plan's (idleTimeoutS).
+	ManagedCache bool
+	AppType      string
 	// NodeID is the compute_node the instance lives on
 	// (issue #97 / ADR-025 axis 3). Informational today: the
 	// reaper's selectors (ReapIdle, SelectEvictions) work on the
@@ -205,6 +212,15 @@ func EffectiveIdleTimeoutS(plan api.Plan, appType string, configured int) int {
 	return api.MustLimitsFor(plan).EffectiveIdleTimeoutS(appType, configured)
 }
 
+// idleTimeoutS is the instance's idle timeout in seconds: the cache bounds
+// for a managed cache, EffectiveIdleTimeoutS for everything else.
+func (i InstanceInfo) idleTimeoutS() int {
+	if i.ManagedCache {
+		return api.ManagedValkeyEffectiveIdleTimeoutS(i.IdleTimeoutS)
+	}
+	return EffectiveIdleTimeoutS(i.Plan, i.AppType, i.IdleTimeoutS)
+}
+
 // idleReference returns the safest timestamp for idle decisions. The database
 // leaves last_request_at NULL until the first request reaches the activity
 // batcher, while started_at is present as soon as the instance row is created.
@@ -252,7 +268,7 @@ func ReapEarlyFreeze(now time.Time, instances []InstanceInfo, quiet time.Duratio
 			continue
 		}
 		idle := now.Sub(last)
-		timeout := time.Duration(EffectiveIdleTimeoutS(in.Plan, in.AppType, in.IdleTimeoutS)) * time.Second
+		timeout := time.Duration(in.idleTimeoutS()) * time.Second
 		if idle < quiet || idle >= timeout {
 			continue
 		}
@@ -455,9 +471,14 @@ func ReapIdle(now time.Time, instances []InstanceInfo, metrics *wire.OpsMetrics,
 		if in.InflightRequests > 0 {
 			continue
 		}
+		// An instance only a baseline health probe woke parks once the
+		// probe is done (ADR-20261116120000 §3). Its open flows are the
+		// gateway's keep-alive connections, not customer work: a customer
+		// request would have moved its last request past the probe.
+		probeIdle := in.probeOnlyIdle(now)
 		// G7: an app with open TCP flows is active. Wins over stale
 		// LastRequest so a parked app mid-WebSocket isn't reaped.
-		if in.OpenConns > 0 {
+		if in.OpenConns > 0 && !probeIdle {
 			continue
 		}
 		// Issue #667 / ADR-078: an instance with active waitUntil
@@ -478,7 +499,7 @@ func ReapIdle(now time.Time, instances []InstanceInfo, metrics *wire.OpsMetrics,
 			continue
 		}
 		// ADR-20261107122928: an instance the ladder holds parks at L5.
-		if now.Sub(lastActivity) > in.idleTimeout() {
+		if now.Sub(lastActivity) > in.idleTimeout() || probeIdle {
 			if in.State == state.StateWarm {
 				g.warmCands = append(g.warmCands, in)
 			} else {

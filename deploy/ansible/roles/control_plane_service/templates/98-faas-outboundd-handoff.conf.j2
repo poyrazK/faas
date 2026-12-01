@@ -1,0 +1,4 @@
+[Service]
+# ADR-20261128150000: whether outboundd hands off on reload and keeps its
+# caches across restarts (faas_outboundd_handoff_enabled, default off).
+Environment=FAAS_OUTBOUNDD_HANDOFF_ENABLED={{ (faas_outboundd_handoff_enabled | bool) | ternary('1', '0') }}

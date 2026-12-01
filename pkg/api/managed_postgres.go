@@ -1,9 +1,17 @@
 package api
 
 import (
+	"regexp"
 	"slices"
 	"time"
 )
+
+var managedPostgresDatabaseName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,62}$`)
+
+// ValidManagedPostgresDatabaseName reports whether name can identify a managed PostgreSQL database.
+func ValidManagedPostgresDatabaseName(name string) bool {
+	return managedPostgresDatabaseName.MatchString(name)
+}
 
 // ManagedPostgresPlanLimits is the customer-facing allowance for managed
 // PostgreSQL. Provider adapters may impose a lower ceiling, but never raise
@@ -117,10 +125,14 @@ type ManagedPostgresDatabase struct {
 	ServiceClass            string                 `json:"service_class"`
 	Availability            string                 `json:"availability"`
 	ScaleToZero             bool                   `json:"scale_to_zero"`
+	SuspendTimeoutSeconds   int64                  `json:"suspend_timeout_seconds,omitempty"` // scale-to-zero only: idle seconds before suspend
+	SuspendTimeoutCustom    bool                   `json:"suspend_timeout_custom,omitempty"`  // the database's own value, not the default
+	WakeWithApp             bool                   `json:"wake_with_app,omitempty"`           // starts when a bound app wakes (ADR-20261125105038)
 	StorageLimitBytes       int64                  `json:"storage_limit_bytes"`
 	RestoreWindowSeconds    int64                  `json:"restore_window_seconds"`
 	RestoreSourceDatabaseID string                 `json:"restore_source_database_id,omitempty"`
 	RestorePointInTime      string                 `json:"restore_point_in_time,omitempty"`
+	MaskedBranch            bool                   `json:"masked_branch,omitempty"`
 	State                   string                 `json:"state"`
 	LastErrorCode           string                 `json:"last_error_code,omitempty"`
 	CreatedAt               string                 `json:"created_at"`
@@ -153,15 +165,23 @@ type ManagedPostgresDatabase struct {
 	// from the same rules as the cap sweep, which applies them within a few
 	// minutes.
 	Hold string `json:"hold,omitempty"`
-	// RestoreRange is the span a point-in-time restore from this database
-	// can target now; absent while it cannot be restored from.
+	// RestoreRange contains retention-based restore bounds. When provider
+	// retention is unknown, it can contain the configured bounds.
 	RestoreRange *ManagedPostgresRestoreRange `json:"restore_range,omitempty"`
+	// RestoreReadiness is produced by the single-database metadata read.
+	RestoreReadiness *ManagedPostgresRestoreReadiness `json:"restore_readiness,omitempty"`
+	// LatestRestoreVerification is produced by the single-database metadata read.
+	LatestRestoreVerification *ManagedPostgresRestoreVerification `json:"latest_restore_verification,omitempty"`
+	// LatestRestoreDrill describes the latest successful SQL check for this source.
+	LatestRestoreDrill *ManagedPostgresRestoreDrillRun `json:"latest_restore_drill,omitempty"`
+	// LatestRestoreDrillAttempt includes running or failed checks for the current source.
+	LatestRestoreDrillAttempt *ManagedPostgresRestoreDrillRun `json:"latest_restore_drill_attempt,omitempty"`
 	// Labels are the database's key/value labels (ADR-20261031100025), on its
 	// list and read while the resource-labels capability is on for the
 	// caller. Labels are not secret.
 	Labels map[string]string `json:"labels,omitempty"`
 	// Previews is what this database gives PR preview environments
-	// (ADR-20261102123523): "empty" or "copy"; omitted when off.
+	// (ADR-20261102123523): "empty", "copy" or "masked"; omitted when off.
 	Previews string `json:"previews,omitempty"`
 	// Preview is set on a database a PR preview environment owns: it is
 	// purged with the environment.
@@ -176,9 +196,14 @@ type ManagedPostgresPreviewOwner struct {
 }
 
 // SetManagedPostgresPreviewsRequest sets what a database gives PR preview
-// environments: "off", "empty" or "copy" (ADR-20261102123523).
+// environments (ADR-20261102123523).
 type SetManagedPostgresPreviewsRequest struct {
-	Previews string `json:"previews"`
+	Previews      string                               `json:"previews"`
+	MaskingPolicy *ManagedPostgresPreviewMaskingPolicy `json:"masking_policy,omitempty"`
+}
+
+type ManagedPostgresPreviewMaskingPolicy struct {
+	Tables []ManagedPostgresMaskedTable `json:"tables"`
 }
 
 // ManagedPostgresRestoreRange bounds a restore's point_in_time: from
@@ -186,6 +211,64 @@ type SetManagedPostgresPreviewsRequest struct {
 type ManagedPostgresRestoreRange struct {
 	Earliest string `json:"earliest"`
 	Latest   string `json:"latest"`
+}
+
+// ManagedPostgresRestoreReadiness describes provider retention policy and
+// confirmed history bounds when available. A restore verifies the data itself.
+type ManagedPostgresRestoreReadiness struct {
+	Status                  string                       `json:"status"`
+	Code                    string                       `json:"code"`
+	Detail                  string                       `json:"detail"`
+	ConfiguredWindowSeconds int64                        `json:"configured_window_seconds"`
+	EffectiveWindowSeconds  *int64                       `json:"effective_window_seconds,omitempty"`
+	Range                   *ManagedPostgresRestoreRange `json:"range,omitempty"`
+	ObservedAt              string                       `json:"observed_at,omitempty"`
+}
+
+// RestoreEvidence leaves the effective window unknown when an older API
+// returns only configured restore bounds.
+func (d ManagedPostgresDatabase) RestoreEvidence() ManagedPostgresRestoreReadiness {
+	if d.RestoreReadiness != nil {
+		return *d.RestoreReadiness
+	}
+	return UnknownManagedPostgresRestoreReadiness(d.RestoreWindowSeconds)
+}
+
+// UnknownManagedPostgresRestoreReadiness records the configured window while
+// provider retention is unavailable.
+func UnknownManagedPostgresRestoreReadiness(configuredSeconds int64) ManagedPostgresRestoreReadiness {
+	return ManagedPostgresRestoreReadiness{
+		Status: "unknown", Code: "restore_window_unknown",
+		Detail:                  "Provider restore retention has not been confirmed.",
+		ConfiguredWindowSeconds: configuredSeconds,
+	}
+}
+
+// ManagedPostgresRestoreVerification describes recorded provider lineage for
+// a restored copy. TargetState is its current lifecycle state.
+type ManagedPostgresRestoreVerification struct {
+	Status           string `json:"status"`
+	Code             string `json:"code"`
+	Detail           string `json:"detail"`
+	PointInTime      string `json:"point_in_time,omitempty"`
+	VerifiedAt       string `json:"verified_at,omitempty"`
+	TargetDatabaseID string `json:"target_database_id,omitempty"`
+	TargetState      string `json:"target_state,omitempty"`
+}
+
+// RestoreVerificationEvidence reports unknown when the API omits the evidence.
+func (d ManagedPostgresDatabase) RestoreVerificationEvidence() ManagedPostgresRestoreVerification {
+	if d.LatestRestoreVerification != nil {
+		return *d.LatestRestoreVerification
+	}
+	return UnknownManagedPostgresRestoreVerification()
+}
+
+func UnknownManagedPostgresRestoreVerification() ManagedPostgresRestoreVerification {
+	return ManagedPostgresRestoreVerification{
+		Status: "unknown", Code: "restore_verification_unknown",
+		Detail: "Restore lineage verification history is unavailable.",
+	}
 }
 
 // ManagedPostgresHealth reports cached provider metadata. Healthy does not
@@ -225,7 +308,18 @@ type ManagedPostgresUsageResponse struct {
 	StorageByteSecondsLimit     int64      `json:"storage_byte_seconds_limit"`
 	StorageByteSecondsRemaining int64      `json:"storage_byte_seconds_remaining"`
 	HistoryByteSeconds          int64      `json:"history_byte_seconds"`
-	EgressBytes                 int64      `json:"egress_bytes"`
+	// SnapshotByteSeconds is snapshot storage, apart from restore history,
+	// and IncludedHistoryBytes the history the plan includes for the month
+	// (ADR-20261123062111).
+	SnapshotByteSeconds  int64 `json:"snapshot_byte_seconds"`
+	IncludedHistoryBytes int64 `json:"included_history_bytes"`
+	// HistoryState is limited while restore history and snapshots passed
+	// twice the included history this month with overage off: the
+	// databases keep a 24-hour restore window until the 1st of the next
+	// month, or until overage is turned on (ADR-20261123062111 D2). It is
+	// normal otherwise, and absent while the limit is not enforced.
+	HistoryState string `json:"history_state,omitempty"`
+	EgressBytes  int64  `json:"egress_bytes"`
 	// Compute caps on running databases (ADR-20261025094915). The allowance is
 	// the plan's monthly compute; the ceiling is where running databases are
 	// suspended. ComputeCapState is healthy, warning (at 80% of the allowance),
@@ -257,6 +351,10 @@ type ManagedPostgresUsageResponse struct {
 	// compute_ceiling or inactive, as on each database. Egress holds one
 	// database at a time and is reported on that database only.
 	Hold string `json:"hold,omitempty"`
+	// Databases splits the month's compute by database, most first, with
+	// each one's recorded starts and awake time (ADR-20261125231222);
+	// omitted when it could not be read.
+	Databases []ManagedPostgresDatabaseUsage `json:"databases,omitempty"`
 }
 
 // Why the platform holds a managed database (ManagedPostgresDatabase.Hold).
@@ -334,6 +432,7 @@ type ManagedPostgresUsageOperatorResponse struct {
 	StorageByteSecondsLimit      int64                          `json:"storage_byte_seconds_limit"`
 	StorageByteSecondsRemaining  int64                          `json:"storage_byte_seconds_remaining"`
 	HistoryByteSeconds           int64                          `json:"history_byte_seconds"`
+	SnapshotByteSeconds          int64                          `json:"snapshot_byte_seconds"`
 	EgressBytes                  int64                          `json:"egress_bytes"`
 	CostMillicents               int64                          `json:"cost_millicents"`
 	MaxMonthlyCostMillicents     int64                          `json:"max_monthly_cost_millicents"`
@@ -359,7 +458,9 @@ type CreateManagedPostgresDatabaseRequest struct {
 }
 
 type RestoreManagedPostgresDatabaseRequest struct {
-	Name string `json:"name"`
+	// Region restores from the database's configured recovery region.
+	Region string `json:"region,omitempty"`
+	Name   string `json:"name"`
 	// PointInTime is an RFC3339 time inside the source's restore range.
 	// Empty restores from the latest point (ADR-20261106103654): apid's
 	// clock minus a couple of seconds.
@@ -416,6 +517,44 @@ type CreateManagedPostgresBindingRequest struct {
 	Scope          string `json:"scope"`
 	EnvironmentKey string `json:"environment_key"`
 	Access         string `json:"access"`
+}
+
+// ManagedPostgresCustomRole is a custom group role declared on a managed
+// database (ADR-20261116213000): a NOLOGIN role the platform creates and
+// grants to the database's own logins, which may SET ROLE to it.
+type ManagedPostgresCustomRole struct {
+	DatabaseID string `json:"database_id"`
+	Name       string `json:"name"`
+	BypassRLS  bool   `json:"bypass_rls"`
+	// GrantedTo lists the access modes whose logins may SET ROLE to it:
+	// migration, read_write (session logins too) and read_only.
+	GrantedTo []string `json:"granted_to"`
+	// MemberOf lists other custom roles of the database it is a member of.
+	MemberOf []string `json:"member_of"`
+	// DefaultFor lists the access modes (read_write, read_only) whose
+	// logins start every session as this role (ADR-20261116213000
+	// amendment 2).
+	DefaultFor []string `json:"default_for"`
+	// State is pending until the role is applied to the database, ready
+	// after, and deleting until a deleted role is dropped.
+	State         string `json:"state"`
+	LastErrorCode string `json:"last_error_code,omitempty"`
+	CreatedAt     string `json:"created_at"`
+	UpdatedAt     string `json:"updated_at"`
+}
+
+type ManagedPostgresCustomRoleList struct {
+	Items []ManagedPostgresCustomRole `json:"items"`
+}
+
+// PutManagedPostgresCustomRoleRequest declares or replaces a custom role.
+type PutManagedPostgresCustomRoleRequest struct {
+	BypassRLS bool     `json:"bypass_rls"`
+	GrantedTo []string `json:"granted_to"`
+	MemberOf  []string `json:"member_of"`
+	// DefaultFor, when present, replaces the access modes whose logins
+	// start as this role; absent keeps the current ones still granted.
+	DefaultFor *[]string `json:"default_for,omitempty"`
 }
 
 // ManagedPostgresCutover reports staging and control-plane SQL evidence only.

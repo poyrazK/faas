@@ -3,10 +3,10 @@
   "fingerprint_algorithm": "promql_ast_v1",
   "sets": [
     {
-      "revision": "629f02848c0d91884d12862c6aa5fd3ddfcf0e095dadc0051544dd7da097be69",
+      "revision": "b22eb07babd7d763cfd3407497f0c47b34743381fa83f963507d7aeb44132611",
       "expected": {
         "id": "gregale-core-v1",
-        "revision": "20887e41975409bd4289c5469ebff35157840e971bb9b22163bbf5f6f526600e",
+        "revision": "3cd1c5474fa31ca40da18321d6005a300d20c18dac826f9399bde91b8b84f56a",
         "files": [
           "faas.rules.yml"
         ],
@@ -1325,6 +1325,19 @@
             }
           },
           {
+            "id": "b7a956f938e5969ff613804440dae00060c431af92521a6b7a77ceba5030cd8c",
+            "file_name": "faas.rules.yml",
+            "group_name": "faas_managed_postgres",
+            "rule_name": "faas_managed_postgres_idle_tail_share:ratio24h",
+            "definition": {
+              "expression_hash": "01d919f88aac522f62a6947f1a357857b5c36f82774f2e4e689b2425e1ecfa55",
+              "labels_hash": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+              "for_seconds": 0,
+              "keep_firing_for_seconds": 0,
+              "fingerprint": "ce547314f8fd3af7182869ae7c2b49e7048836bfded898f954904047533528f2"
+            }
+          },
+          {
             "id": "b9638d40c81c7d80c2c08fa484abf494434ae4a4dda6a7a4591dd4d6548923c3",
             "file_name": "faas.rules.yml",
             "group_name": "faas_billing",
@@ -1434,11 +1447,11 @@
             "group_name": "faas_billing",
             "rule_name": "builderd_build_queue_observation_healthy",
             "definition": {
-              "expression_hash": "c103cd56787e134ed1d148df7528c80344667cc1d2091a0446f236240bc52f7b",
+              "expression_hash": "875308efb36d0ab0d3b326e0fedc0014699ea98c5102668ca495a1113c30c095",
               "labels_hash": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
               "for_seconds": 0,
               "keep_firing_for_seconds": 0,
-              "fingerprint": "8c2736307a117333c2863940d88575643810f4dd595efd7637d873b423b08ac2"
+              "fingerprint": "5b1c676b51f86556e6523c5249800914bded71b8f2882be7ecdf776c65c39eca"
             }
           },
           {
@@ -1603,11 +1616,11 @@
             "group_name": "faas_slo_monthly",
             "rule_name": "faas_slo_api_eligible_requests:rate5m",
             "definition": {
-              "expression_hash": "93b4532eff7f14adddf68dd62d34f71b45e503b9cfef927a1400577f0e6d68bc",
+              "expression_hash": "51099e2575857147aa7141c7a332ba4deb21677a7c36f34dc89abc71b816bf1b",
               "labels_hash": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
               "for_seconds": 0,
               "keep_firing_for_seconds": 0,
-              "fingerprint": "0c5b6b231b3ff54e997a5c710304c9517f49581112f741e7cab97725e1ea41db"
+              "fingerprint": "4ba24891465fb207c5e2a4e95e789cf59a222065b98f73d6eb37c721a5f4acbc"
             }
           },
           {
@@ -1924,8 +1937,8 @@
           }
         ]
       },
-      "alert_set_revision": "7b5c2f9a7eabdbaa25855d558e27680738d1205dae85a640bfbe6998dd5631b5",
-      "alert_count": 569,
+      "alert_set_revision": "3914202fd6f417cefad5c9b7a046b7c25b2ab193a31de21b710b0cdb56b12d33",
+      "alert_count": 581,
       "dependents": [
         {
           "rule_id": "0334e9dd652d8034eae35eed898be3ec03fb7548b2af3a4479360eee5f146041",
@@ -3454,6 +3467,10 @@
           ]
         },
         {
+          "rule_id": "b7a956f938e5969ff613804440dae00060c431af92521a6b7a77ceba5030cd8c",
+          "alerts": []
+        },
+        {
           "rule_id": "b9638d40c81c7d80c2c08fa484abf494434ae4a4dda6a7a4591dd4d6548923c3",
           "alerts": [
             {
@@ -4175,6 +4192,12 @@
           "rule_name": "FaasLogArchiveSpoolNearCap"
         },
         {
+          "id": "42535689b36762c84cd9893f997efa0d4a2566ddd42eef2e9ee1c28bf823db67",
+          "file_name": "faas.rules.yml",
+          "group_name": "faas_slo",
+          "rule_name": "FaasDBPermissionDenied"
+        },
+        {
           "id": "42b660896b0cb4e777cc6313f5803f48c973b5154a2ab4a248d183992ab544d1",
           "file_name": "faas.rules.yml",
           "group_name": "faas_slo",
@@ -4279,10 +4302,10 @@
       ]
     },
     {
-      "revision": "86b6f2acd918e92275f457282a6ab419ba4b4a46956f1846f21bc5f16e8e928a",
+      "revision": "2a4590e9434bd57fc0bb7f3e853bd730457ce95e78eed9054c3934cccf91c5ea",
       "expected": {
         "id": "gregale-full-v1",
-        "revision": "b0b64d7df43b746a5c22674c6208d0516fa62e7b04bd54119308a7f7e64618d1",
+        "revision": "f31956cc04fcdd4bf3fd9311b1a086a8b442ecd4f16cb9b4c4879ddfeacc711b",
         "files": [
           "bridge.rules.yml",
           "data_placement.yaml",
@@ -5605,6 +5628,19 @@
             }
           },
           {
+            "id": "b7a956f938e5969ff613804440dae00060c431af92521a6b7a77ceba5030cd8c",
+            "file_name": "faas.rules.yml",
+            "group_name": "faas_managed_postgres",
+            "rule_name": "faas_managed_postgres_idle_tail_share:ratio24h",
+            "definition": {
+              "expression_hash": "01d919f88aac522f62a6947f1a357857b5c36f82774f2e4e689b2425e1ecfa55",
+              "labels_hash": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+              "for_seconds": 0,
+              "keep_firing_for_seconds": 0,
+              "fingerprint": "ce547314f8fd3af7182869ae7c2b49e7048836bfded898f954904047533528f2"
+            }
+          },
+          {
             "id": "b9638d40c81c7d80c2c08fa484abf494434ae4a4dda6a7a4591dd4d6548923c3",
             "file_name": "faas.rules.yml",
             "group_name": "faas_billing",
@@ -5714,11 +5750,11 @@
             "group_name": "faas_billing",
             "rule_name": "builderd_build_queue_observation_healthy",
             "definition": {
-              "expression_hash": "c103cd56787e134ed1d148df7528c80344667cc1d2091a0446f236240bc52f7b",
+              "expression_hash": "875308efb36d0ab0d3b326e0fedc0014699ea98c5102668ca495a1113c30c095",
               "labels_hash": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
               "for_seconds": 0,
               "keep_firing_for_seconds": 0,
-              "fingerprint": "8c2736307a117333c2863940d88575643810f4dd595efd7637d873b423b08ac2"
+              "fingerprint": "5b1c676b51f86556e6523c5249800914bded71b8f2882be7ecdf776c65c39eca"
             }
           },
           {
@@ -5883,11 +5919,11 @@
             "group_name": "faas_slo_monthly",
             "rule_name": "faas_slo_api_eligible_requests:rate5m",
             "definition": {
-              "expression_hash": "93b4532eff7f14adddf68dd62d34f71b45e503b9cfef927a1400577f0e6d68bc",
+              "expression_hash": "51099e2575857147aa7141c7a332ba4deb21677a7c36f34dc89abc71b816bf1b",
               "labels_hash": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
               "for_seconds": 0,
               "keep_firing_for_seconds": 0,
-              "fingerprint": "0c5b6b231b3ff54e997a5c710304c9517f49581112f741e7cab97725e1ea41db"
+              "fingerprint": "4ba24891465fb207c5e2a4e95e789cf59a222065b98f73d6eb37c721a5f4acbc"
             }
           },
           {
@@ -6204,8 +6240,8 @@
           }
         ]
       },
-      "alert_set_revision": "652f3bb1302950df58687e66a1593e65e99791523b49da7d47a32977360ac60a",
-      "alert_count": 593,
+      "alert_set_revision": "d944dc90dd9289ada6eed267c8424896af15f946f29fbb0655a166ce65cce21a",
+      "alert_count": 605,
       "dependents": [
         {
           "rule_id": "0334e9dd652d8034eae35eed898be3ec03fb7548b2af3a4479360eee5f146041",
@@ -7734,6 +7770,10 @@
           ]
         },
         {
+          "rule_id": "b7a956f938e5969ff613804440dae00060c431af92521a6b7a77ceba5030cd8c",
+          "alerts": []
+        },
+        {
           "rule_id": "b9638d40c81c7d80c2c08fa484abf494434ae4a4dda6a7a4591dd4d6548923c3",
           "alerts": [
             {
@@ -8453,6 +8493,12 @@
           "file_name": "faas.rules.yml",
           "group_name": "faas_slo",
           "rule_name": "FaasLogArchiveSpoolNearCap"
+        },
+        {
+          "id": "42535689b36762c84cd9893f997efa0d4a2566ddd42eef2e9ee1c28bf823db67",
+          "file_name": "faas.rules.yml",
+          "group_name": "faas_slo",
+          "rule_name": "FaasDBPermissionDenied"
         },
         {
           "id": "42b660896b0cb4e777cc6313f5803f48c973b5154a2ab4a248d183992ab544d1",

@@ -8,6 +8,7 @@ package sandboxes
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"time"
@@ -52,6 +53,11 @@ func (h *Handler) ExposePort(w http.ResponseWriter, r *http.Request, acct state.
 func portRequestProblem(acct state.Account, body api.ExposeSandboxPortRequest) *api.Problem {
 	if err := sandboxproto.ValidPreviewPort(body.Port); err != nil {
 		return api.ErrValidation("port must be 1-65535 and not one the platform reserves in the guest")
+	}
+	if body.Port == api.SandboxBrowserLivePort {
+		// The live view's mode comes from its token (ADR-20261128180713
+		// §1): only POST …/live exposes it, and never in public.
+		return api.ErrValidation(fmt.Sprintf("port %d is the browser's live view; open it with POST /v1/sandboxes/{id}/live", body.Port))
 	}
 	switch body.Visibility {
 	case api.SandboxPortPrivate:
@@ -166,7 +172,9 @@ func (h *Handler) portView(sandboxID string, p agentstore.SandboxPort) api.Sandb
 }
 
 // writePort writes a port with a preview token for a private port of a live
-// session; the token ends with the session at the latest.
+// session; the token ends with the session at the latest. The browser's
+// live view port gets none: its token carries a view or control mode, and
+// only POST …/live (flag, plan gate, audit) mints one (ADR-20261128180713 §1).
 func (h *Handler) writePort(w http.ResponseWriter, r *http.Request, acct state.Account, status int, p agentstore.SandboxPort) {
 	sb, err := h.Store.Sandbox(r.Context(), acct.ID, r.PathValue("id"))
 	if err != nil {
@@ -174,7 +182,8 @@ func (h *Handler) writePort(w http.ResponseWriter, r *http.Request, acct state.A
 		return
 	}
 	out := h.portView(sb.ID, p)
-	if p.Visibility == api.SandboxPortPrivate && !agentstore.SandboxTerminal(sb.State) && sb.CloseRequestedAt == nil {
+	if p.Visibility == api.SandboxPortPrivate && p.Port != api.SandboxBrowserLivePort &&
+		!agentstore.SandboxTerminal(sb.State) && sb.CloseRequestedAt == nil {
 		now := h.now().UTC()
 		expires := now.Add(api.SandboxPreviewTokenTTLSec * time.Second)
 		if sb.ExpiresAt.Before(expires) {

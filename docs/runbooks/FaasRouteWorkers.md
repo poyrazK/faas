@@ -48,6 +48,125 @@ minute than the replicas evaluate.
 3. Add an apid replica, or raise `RouteMonitorWorkerConcurrency` in
    `pkg/api/limits.go` if Postgres has headroom.
 
+## 15-minute regression pilot
+
+Set `FAAS_ROUTE_MONITOR_REGRESSION_SHADOW=1` on apid after the regression
+shadow migration is applied. Each enabled production monitor with a latency
+budget compares settled 15-minute windows on the same serving deployment.
+Both windows need at least 100 requests. An incident opens when the lower
+bound is at least 10 excess breaches and at least 2 percentage points above
+the baseline breach rate. An open incident retains its opening baseline.
+
+The first full window after a new release takes all traffic can use the last
+healthy window of the previously observed release. The reference must end
+within one hour before the promotion, have complete telemetry, and use the
+same saved route and budget. App Metrics links both release windows. When a
+release comparison is missing, later windows can establish a same-release
+baseline.
+
+App Metrics shows the latest comparison and links to the affected request
+timing. Workspace Analytics lists retained incidents, keeping open regressions,
+pending rollback checks, and still-regressed routes at the top by estimated
+excess requests. App, route, release, and outcome filters apply before
+pagination. Recovered and inconclusive incidents link to their saved evidence. Check `route regression shadow transition` in apid logs for openings
+and recoveries during the silent pilot. Incomplete coverage or a read limit
+preserves prior evidence and prevents a new verdict.
+
+A saved incident link opens the original available comparison from Workspace
+Analytics, App Metrics, and Releases. The app keeps up to 50 incidents, prioritizing
+pending rollback checks, open incidents, and routes still regressed after
+rollback. Each incident keeps the first comparison and the 12 latest material
+updates, including recovery when a settled window confirms it. After the monitor evaluates a new serving release or budget
+revision, earlier open incidents are marked superseded. The saved comparisons
+and any reconciled execution-path counts survive the expiration of individual
+requests.
+
+```sh
+gregale routes monitor regression APP --incident UUID
+```
+
+A completed rollback can attach verification to the original saved
+incident. The monitor begins with the first full settled production window
+after traffic switches to the rollback target. It uses the original route,
+method, budget, and breach thresholds. If the route or a retained customer
+needs more evidence, it extends the comparison from the same start through
+up to four contiguous settled windows, with an hour of measured traffic.
+Telemetry gaps stop the follow-up. Confirmed route and customer verdicts
+keep the comparison that proved them. Each attempt is saved on the incident. A recovered verdict means the
+measured change falls below the regression threshold. Coverage gaps,
+insufficient requests, or uncertainty produce an inconclusive verdict.
+The measurements stay on the saved link after raw requests expire.
+
+To run a staging drill, establish a healthy reference, slow one route,
+keep a control route healthy, then roll back through the normal release
+path. Measure detection time from the affected window's end and recovery
+verification time from the cutover. Confirm that the control stayed quiet
+and that the same incident is discoverable from Workspace Analytics before
+cutover, while verification is pending, and after the verdict is saved.
+
+When a monitor has tenant or consumer grouping enabled, new saved
+investigations compare the original baseline and affected windows for
+each recorded customer using the same minimum requests and breach
+thresholds as the route comparison. Coverage uses eligible observed
+requests with a valid recorded identity. Workspace history and default
+incident reads return counts only. Use the incident's customer breakdown
+or the app-scoped `customer_details=true` option to read saved IDs.
+Details retain up to 25 affected customers ordered by estimated impact.
+Rollback compares that same cohort against the original baseline.
+Missing, uncertain, and unretained customers remain unverified at the end
+of the observation period. Replay a quiet tenant with 42 requests in the
+first window and 118 across two windows, and verify that the route
+comparison remains fixed. In a separate drill, add a coverage gap and
+confirm that the unresolved outcome ends inconclusive.
+
+A saved rollout decision can include an advisory comparison for its
+configured latency budgets. It retains the canary and stable releases,
+the settled window and matched minute offsets, comparable request counts,
+and estimated excess breaches. A bounded read records an explicit
+unavailable outcome when coverage or sampling is insufficient. Retries
+reuse the original decision and its comparison. In Saved release evidence,
+later regressions link to their own incidents and rollback verdicts.
+
+To validate this on staging, hold a slow canary and pass a healthy check.
+Reopen both saved decisions after the stage changes and verify the
+comparison windows, request counts, and release links.
+
+### Release efficiency replay
+
+After the slow-canary hold, promote a healthy release that uses more compute
+under the same request load. Keep background invocations idle and send the
+same mix of routes for 15 minutes before rollout and through the 15-minute
+window after promotion. The post-promotion window starts after the cutover
+minute and one full minute of propagation time.
+
+Open **Compare with previous release** on the currently serving release.
+Verify the window boundaries, the 2xx counts, metered compute per 1,000
+successes, wake rate, p95, and 5xx rate. Compute is attributed to the
+deployment's instances. The comparison requires 100 successes in both windows
+and complete metering and request coverage. A materially different request
+rate or route mix, another serving deployment, or background invocations
+makes the windows incomparable. Missing execution labels suppress the wake
+rate without suppressing validated compute and latency measurements.
+
+### Replay and scorecard
+
+Run the release replay against an isolated migrated test database.
+
+```sh
+FAAS_PGTEST_TEMPLATE_DATABASE=1 go test ./pkg/state -run '^TestRouteMonitorRegressionReplayPostgres$' -count=1 -v
+```
+
+Once the pilot is running, collect apid logs from all replicas and pipe them
+to the scorecard. The script accepts JSON or text logs, including journal JSON.
+It deduplicates repeated log delivery and reports distinct openings for the
+same route and window. Detection time is measured from the settled window's
+end. Add a review CSV after inspecting findings, with columns `incident_id`
+and `outcome` (`confirmed` or `false_positive`).
+
+```sh
+python3 scripts/ops/route_regression_scorecard.py --reviews reviews.csv < pilot.log
+```
+
 ## FaasRouteWorkersFailing
 
 A worker could not read its queue more than twice in 15 minutes

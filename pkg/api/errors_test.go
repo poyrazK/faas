@@ -280,8 +280,8 @@ func TestErrWaitForWarm(t *testing.T) {
 	if p.Observed == nil || *p.Observed != 7 {
 		t.Errorf("Observed = %v, want 7 (live instances)", p.Observed)
 	}
-	if !strings.Contains(p.DocsURL, "scaling-policy#cooldown") {
-		t.Errorf("DocsURL = %q, want /scaling-policy#cooldown", p.DocsURL)
+	if !strings.HasSuffix(p.DocsURL, "/docs/scaling-policy") {
+		t.Errorf("DocsURL = %q, want /scaling-policy", p.DocsURL)
 	}
 	if got := p.HasHeader("Retry-After"); len(got) != 1 || got[0] != "5" {
 		t.Errorf("HasHeader(Retry-After) = %v, want [5]", got)
@@ -345,8 +345,8 @@ func TestErrBillingNotImplemented(t *testing.T) {
 	if p.Code != CodeBillingNotImplemented {
 		t.Errorf("Code = %q, want %q", p.Code, CodeBillingNotImplemented)
 	}
-	if !strings.Contains(p.DocsURL, "/billing#providers") {
-		t.Errorf("DocsURL = %q, want /billing#providers", p.DocsURL)
+	if !strings.HasSuffix(p.DocsURL, "/docs/billing") {
+		t.Errorf("DocsURL = %q, want /billing", p.DocsURL)
 	}
 }
 
@@ -397,6 +397,7 @@ func TestCodeConstants_UniqueAndNonEmpty(t *testing.T) {
 		CodeImageNotFound, CodeImageEgressDenied, CodeImageManifestInvalid,
 		CodeCliAuthPending, CodeCliAuthUnavailable,
 		CodeInvalidCredentials, CodeEmailNotVerified, CodeEmailVerificationRequired, CodePasswordTooWeak,
+		CodeClaimRequired, CodeAnonymousDeploysUnavailable,
 		CodeResetTokenInvalid, CodeResetTokenExpired, CodeAccountExists,
 		// IAM-6 / ADR-061 (issue #190). One cluster per ADR table.
 		CodeOrgNotFound, CodeOrgSlugInvalid, CodeOrgSlugTaken,
@@ -640,15 +641,15 @@ func TestErrLongPollTimeout(t *testing.T) {
 
 func TestErrPlanFeatureGatedUsesCapabilitySpecificGuidance(t *testing.T) {
 	analytics := ErrPlanFeatureGated("analytics", PlanFree)
-	if strings.Contains(analytics.Detail, "event-driven") || !strings.Contains(analytics.Detail, "request analytics") || !strings.Contains(analytics.DocsURL, "#analytics") {
+	if strings.Contains(analytics.Detail, "event-driven") || !strings.Contains(analytics.Detail, "request analytics") || !strings.HasSuffix(analytics.DocsURL, "/docs/plans") {
 		t.Fatalf("analytics problem is not capability-specific: %+v", analytics)
 	}
 	invoke := ErrPlanFeatureGated("sync_invoke", PlanFree)
-	if strings.Contains(invoke.Detail, "event-driven") || !strings.Contains(invoke.Detail, "public HTTPS endpoint") || !strings.Contains(invoke.DocsURL, "#synchronous-invocation") {
+	if strings.Contains(invoke.Detail, "event-driven") || !strings.Contains(invoke.Detail, "public HTTPS endpoint") || !strings.HasSuffix(invoke.DocsURL, "/docs/plans") {
 		t.Fatalf("sync invoke problem is not capability-specific: %+v", invoke)
 	}
 	events := ErrPlanFeatureGated("queues", PlanFree)
-	if !strings.Contains(events.Detail, "event-driven") {
+	if !strings.Contains(events.Detail, "event-driven") || !strings.HasSuffix(events.DocsURL, "/docs/event-driven") {
 		t.Fatalf("event capability lost shared guidance: %+v", events)
 	}
 }
@@ -680,24 +681,26 @@ func TestErrPlanQueueDepth_DistinctFromDelayedCap(t *testing.T) {
 	if q.Code == d.Code {
 		t.Errorf("queue + delayed share code %q — must be distinct", q.Code)
 	}
-	if q.Status != http.StatusForbidden {
-		t.Errorf("queue status = %d, want 403", q.Status)
+	// A full queue drains, so it is retryable (2026-11-29 async review).
+	if q.Status != http.StatusTooManyRequests || StatusForCode(q.Code) != http.StatusTooManyRequests || len(q.HasHeader("Retry-After")) != 1 {
+		t.Errorf("queue status = %d Retry-After %v, want 429 with one Retry-After", q.Status, q.HasHeader("Retry-After"))
 	}
 	if d.Status != http.StatusForbidden {
 		t.Errorf("delayed status = %d, want 403", d.Status)
 	}
 }
 
-// ADR-20261022105723: the account byte cap has its own code, a 403 that
-// carries the limit and the observed bytes.
+// ADR-20261022105723: the account byte cap has its own code, a 429 (it
+// drains; 2026-11-29 async review) that carries the limit and the observed
+// bytes.
 func TestErrPlanQueueBacklogBytes(t *testing.T) {
 	l := MustLimitsFor(PlanHobby)
 	p := ErrPlanQueueBacklogBytes(l.MaxQueueBacklogBytesPerAccount, l.MaxQueueBacklogBytesPerAccount+5)
 	if p.Code != CodePlanQueueBacklogBytes || p.Code == ErrPlanQueueDepth(1, 1).Code {
 		t.Errorf("code = %q, want %q distinct from the depth cap", p.Code, CodePlanQueueBacklogBytes)
 	}
-	if p.Status != http.StatusForbidden || StatusForCode(p.Code) != http.StatusForbidden {
-		t.Errorf("status = %d, want 403", p.Status)
+	if p.Status != http.StatusTooManyRequests || StatusForCode(p.Code) != http.StatusTooManyRequests || len(p.HasHeader("Retry-After")) != 1 {
+		t.Errorf("status = %d Retry-After %v, want 429 with one Retry-After", p.Status, p.HasHeader("Retry-After"))
 	}
 	if p.Limit == nil || *p.Limit != l.MaxQueueBacklogBytesPerAccount || p.Observed == nil || *p.Observed != l.MaxQueueBacklogBytesPerAccount+5 {
 		t.Errorf("limit/observed = %v/%v", p.Limit, p.Observed)

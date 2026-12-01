@@ -334,6 +334,109 @@ Back out a node by setting its switch to false and converging: the role
 stages the identity again; restart vmmd to load it. With the CD variable on,
 unset it first.
 
+## Seal park and warm snapshots at the source (slice 3d-3)
+
+Off by default. With it on, vmmd publishes a park or warm capture only as
+age-encrypted `.age` twins and returns the capture key sealed to the runtime
+recipient; imaged records it on the snapshot row (`snapshots.sealed_key`,
+`sealed_capture_id`); a wake hands it back and vmmd opens it through
+secretd's `OpenCaptureKey` (cached per node for 10 minutes). A node's
+object-store credentials then neither read another app's snapshot memory
+nor rewrite it undetected. A snapshot that cannot be opened cold boots
+(ADR-005).
+
+1. **Before.** Every vmmd runs a release with `SnapshotRef.sealed_cache`
+   (a vmmd without it treats a sealed snapshot as a crash capture and fails
+   the wake instead of cold booting). On a node with the runtime identity
+   retired (slice 3e), vmmd must open keys through secretd
+   (`faas_vmmd_secretd_open`).
+   **Fast sealed wakes (slice 3d-5).** The first metal run (2026-11-16)
+   measured sealed wakes at 6.6–7.4 s against 1.15 s unsealed, because each
+   wake decrypted the whole memory file. Once every vmmd runs a release that
+   reads the chunked format, set on every vmmd:
+   - `FAAS_VMMD_SEALED_FORMAT=v2`: captures are written in 4 MiB chunks
+     with zero chunks left out, and a wake opens them in parallel;
+   - `FAAS_VMMD_SEALED_PLAIN_CACHE_DIR=/var/lib/faas/sealed-plain` (and
+     `FAAS_VMMD_SEALED_PLAIN_CACHE_MB`, default 20480): a node keeps one
+     decrypted copy of each sealed snapshot it restored, so only its first
+     wake per capture decrypts and later wakes link the copy like an
+     unsealed snapshot. Plaintext is only ever on a node that restored the
+     app; unused copies expire after 24 h.
+   Then run `make test-metal` and `make leakcheck` on a native KVM host, and
+   measure the restore p95 on the reference node with sealing on, first
+   wakes and repeat wakes separately: repeat wakes must stay under 350 ms.
+2. **Turn on.** Set `FAAS_SCHEDD_SEAL_SNAPSHOTS=1` for schedd and restart
+   it. Check: schedd logs `schedd: park and warm snapshots sealed at the
+   source`; new rows carry a key
+   (`select count(*) filter (where sealed_key is not null), count(*) from
+   snapshots where not stale and created_at > now() - interval '1 hour'`);
+   `faas_secretd_opens_total{rpc="OpenCaptureKey"}` rises with sealed wakes.
+   Plaintext rows are recaptured sealed at their next park instead of being
+   reused; until then they stay plaintext.
+3. **Not covered.** Captures under Application Standard native admission
+   (measured) and the execution runtime catalog stay plaintext. Encrypted
+   memory does not compress or share pages across snapshots: watch
+   `snapshot_fleet_avg_mb`.
+
+Turn it off by unsetting the variable: new captures are plaintext again and
+sealed rows still restore while the runtime recipient's identity is served.
+## Internal-service tokens from secretd (slice 3k)
+
+Compute schedds normally sign the internal-service tokens they attach for
+internal_only apps (ADR-119) with the cluster key, which every compute node
+can open. With slice 3k they ask secretd instead, for each app they own or
+hold a grant for, and need no cluster key.
+
+1. **Control plane.** The control domain identity must be staged on the
+   control plane (`/etc/faas/secrets/domains/control.age`, which the CP
+   schedd already reads). Converge secretd_service. The unit gains
+   `FAAS_SECRETD_CONTROL_IDENTITY`, and after a restart secretd mints. Check:
+   from a compute node, a dispatch to an internal_only app still succeeds
+   after step 2, and
+   `faas_secretd_opens_total{rpc="MintInternalServiceToken"}` rises.
+2. **One compute node.** Set `FAAS_SCHEDD_INTERNAL_SVC_MINTER=secretd` for
+   its schedd. It needs `FAAS_SCHEDD_SECRETD_TARGET`. Workflow outbound
+   (`FAAS_WORKFLOW_OUTBOUND_ENABLED=1`) refuses to start on such a schedd.
+   Restart schedd. Check:
+   - The journal shows `schedd: internal-service tokens minted by secretd`.
+   - Internal_only cron and trigger dispatches still pass.
+   - `faas_secretd_refusals_total{rpc="MintInternalServiceToken"}` stays
+     flat. A rise means the node dispatches for an app it neither owns nor
+     holds a grant for.
+3. **Gateways.** From this release on, both internal-only gates refuse a
+   token minted for another app, with audit reason `app_mismatch`. A legacy
+   token without an `app_id` passes as before.
+
+Back out a node by unsetting the variable and restarting schedd.
+
+### Take the control identity off compute (slice 3k-2)
+
+After step 2 holds on every compute node, the node no longer needs the
+cluster signing key at all.
+
+1. **Every compute node mints through secretd.** In Ansible, set
+   `faas_schedd_secretd_internal_svc: true` for each compute host and
+   converge. Workflow outbound (if enabled) now mints through secretd too.
+   Check that `faas_secretd_opens_total{rpc="MintWorkflowIdentity"}` rises
+   when outbound steps run and that refusals stay flat.
+2. **schedd's contract step is done.** `faas_seal_domain_control_contracted`
+   and `faas_seal_domain_delivery_contracted` are true, so no fleet identity
+   is loaded. The role refuses the retirement without it.
+3. **Retire.** Set the GitHub environment variable
+   `SEAL_DOMAIN_CONTROL_RETIRED_ON_COMPUTE=true` and run cd-compute. Each
+   node loses `control.age`, its previous twin and its probe result, and
+   schedd starts with `FAAS_SEAL_DOMAIN_CONTROL_RETIRED=true`. Check:
+   - the journal shows `control identity retired on this node`;
+   - compute schedds export no `faas_seal_domain_loaded{domain="control"}`
+     series (a retired domain is left out, so FaasSealDomainIdentityMissing
+     stays quiet) and the control plane's schedd reports 1;
+   - internal_only dispatches and workflow outbound steps still pass.
+
+A schedd that refuses to start names what is left (a minter that is not
+secretd, a control identity, or a fleet identity). Back out by unsetting the
+variable and running cd-compute again: the identity comes back with the next
+converge.
+
 ## Rotation
 
 The runtime domain rotates as before (`docs/runbooks/seal-domain-key-escrow.md`).

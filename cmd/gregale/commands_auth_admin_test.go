@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -56,13 +57,35 @@ func TestAuthAdminKeyCreateStoresOnlyTheHash(t *testing.T) {
 		t.Fatalf("key=%q sealed=%v restarts=%d\n%s", key, sealed, restarts, out.String())
 	}
 	sum := sha256.Sum256([]byte(key))
+	// A new key holds every scope and expires in a year unless told otherwise.
+	yearOn := time.Now().Add(365 * 24 * time.Hour).Unix()
 	for name, value := range sealed {
-		if !(*main.AuthAdminKeyName).MatchString(name) || value != hex.EncodeToString(sum[:]) || strings.Contains(value, key) {
-			t.Fatalf("sealed %s=%s, want the key's SHA-256 only", name, value)
+		digest, expires, found := strings.Cut(value, ";expires=")
+		at, _ := strconv.ParseInt(expires, 10, 64)
+		if !(*main.AuthAdminKeyName).MatchString(name) || !found || digest != hex.EncodeToString(sum[:]) || at < yearOn-60 || at > yearOn+60 || strings.Contains(value, key) {
+			t.Fatalf("sealed %s=%s, want the key's SHA-256 and a one-year expiry", name, value)
 		}
 	}
-	if !strings.Contains(out.String(), "/dashboard/apps/shop-auth/auth") {
-		t.Fatalf("no dashboard link:\n%s", out.String())
+	if !strings.Contains(out.String(), "/dashboard/apps/shop-auth/auth") || !strings.Contains(out.String(), "scopes:    all") {
+		t.Fatalf("no dashboard link or scopes:\n%s", out.String())
+	}
+	clear(sealed)
+	out.Reset()
+	if code := main.CmdAuth([]string{"admin-key", "create", "shop-auth", "--scopes", "users:read,sso,users:read", "--no-expiry"}); code != 0 {
+		t.Fatalf("scoped create = %d", code)
+	}
+	for _, value := range sealed {
+		if !strings.HasSuffix(value, ";scopes=sso,users:read") || strings.Contains(value, "expires") {
+			t.Fatalf("scoped key sealed as %s", value)
+		}
+	}
+	for _, bad := range [][]string{{"--scopes", "root"}, {"--expires-in", "0"}, {"--expires-in", "30", "--no-expiry"}} {
+		if code := main.CmdAuth(append([]string{"admin-key", "create", "shop-auth"}, bad...)); code == 0 {
+			t.Fatalf("create %v accepted", bad)
+		}
+	}
+	if code := main.CmdAuth([]string{"admin-key", "list", "shop-auth", "--scopes", "sso"}); code == 0 {
+		t.Fatal("list accepted --scopes")
 	}
 }
 
@@ -199,6 +222,83 @@ func TestAuthAdminKeyListJSON(t *testing.T) {
 	}
 }
 
+// The running app no longer lists admin keys in its public settings; the
+// CLI asks for each key it found among the app's secrets by ID.
+func TestAuthAdminKeyListReadsScopesByID(t *testing.T) {
+	resetJSONEnv(t)
+	authIssuerServer(t, func(w http.ResponseWriter, r *http.Request) bool {
+		if r.Method != "GET" || r.URL.Path != "/v1/apps/shop-auth/secrets" {
+			return false
+		}
+		main.WriteJSONTest(w, api.AppSecretListResponse{Secrets: []api.AppSecretResponse{{Key: "AUTH_ADMIN_KEY_0A1B2C3D", CreatedAt: "2026-10-14T00:00:00Z"}}})
+		return true
+	})
+	var asked []string
+	old := (*main.AuthAdminHTTPClient)
+	(*main.AuthAdminHTTPClient) = &http.Client{Transport: authRoundTrip(func(r *http.Request) (*http.Response, error) {
+		asked = append(asked, r.URL.Path)
+		recorder := httptest.NewRecorder()
+		switch r.URL.Path {
+		case "/settings/v1":
+			main.WriteJSONTest(recorder, map[string]any{"keys": map[string]any{"signing": "K1", "verifying": []string{"K1"}}})
+		case "/settings/v1/admin-keys/0A1B2C3D":
+			main.WriteJSONTest(recorder, map[string]any{"id": "0A1B2C3D", "scopes": []string{"users:read"}, "expires_at": nil})
+		default:
+			recorder.WriteHeader(http.StatusNotFound)
+		}
+		return recorder.Result(), nil
+	})}
+	t.Cleanup(func() { (*main.AuthAdminHTTPClient) = old })
+	out := captureAuthStdout(t)
+	(*main.JsonOutput) = true
+	t.Cleanup(main.ResetJSONOutput)
+	if code := main.CmdAuth([]string{"admin-key", "list", "shop-auth"}); code != 0 {
+		t.Fatalf("list = %d", code)
+	}
+	var body struct {
+		AdminKeys []struct {
+			ID     string   `json:"id"`
+			Scopes []string `json:"scopes"`
+		} `json:"admin_keys"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &body); err != nil || len(body.AdminKeys) != 1 || strings.Join(body.AdminKeys[0].Scopes, ",") != "users:read" {
+		t.Fatalf("json = %s (%v), asked %v", out.String(), err, asked)
+	}
+}
+
+// A lookup the app limits says so, and the CLI stops asking rather than
+// spending more of the budget or suggesting a restart.
+func TestAuthAdminKeyListSaysWhenLookupsAreLimited(t *testing.T) {
+	resetJSONEnv(t)
+	authIssuerServer(t, func(w http.ResponseWriter, r *http.Request) bool {
+		if r.Method != "GET" || r.URL.Path != "/v1/apps/shop-auth/secrets" {
+			return false
+		}
+		main.WriteJSONTest(w, api.AppSecretListResponse{Secrets: []api.AppSecretResponse{{Key: "AUTH_ADMIN_KEY_0A1B2C3D"}, {Key: "AUTH_ADMIN_KEY_0A1B2C3E"}}})
+		return true
+	})
+	lookups := 0
+	old := (*main.AuthAdminHTTPClient)
+	(*main.AuthAdminHTTPClient) = &http.Client{Transport: authRoundTrip(func(r *http.Request) (*http.Response, error) {
+		recorder := httptest.NewRecorder()
+		if r.URL.Path == "/settings/v1" {
+			main.WriteJSONTest(recorder, map[string]any{"keys": map[string]any{"signing": "K1", "verifying": []string{"K1"}}})
+		} else {
+			lookups++
+			recorder.WriteHeader(http.StatusTooManyRequests)
+		}
+		return recorder.Result(), nil
+	})}
+	t.Cleanup(func() { (*main.AuthAdminHTTPClient) = old })
+	out := captureAuthStdout(t)
+	if code := main.CmdAuth([]string{"admin-key", "list", "shop-auth"}); code != 0 {
+		t.Fatalf("list = %d", code)
+	}
+	if lookups != 1 || strings.Count(out.String(), "limits key lookups") != 2 || strings.Contains(out.String(), "restart") {
+		t.Fatalf("lookups = %d\n%s", lookups, out.String())
+	}
+}
+
 func TestAuthActivityReadsTheAdminAPIWithTheOwnerKey(t *testing.T) {
 	resetJSONEnv(t)
 	authIssuerServer(t, func(http.ResponseWriter, *http.Request) bool { return false })
@@ -241,6 +341,45 @@ func TestAuthActivityReadsTheAdminAPIWithTheOwnerKey(t *testing.T) {
 	}
 	if code := main.CmdAuth([]string{"activity", "shop-auth", "--limit", "500"}); code == 0 {
 		t.Fatal("accepted a limit above 100")
+	}
+}
+
+func TestAuthActivitySecurityListsTheProtectionsEvents(t *testing.T) {
+	resetJSONEnv(t)
+	authIssuerServer(t, func(http.ResponseWriter, *http.Request) bool { return false })
+	key := "gaak_" + strings.Repeat("k", 43)
+	var seen *http.Request
+	old := (*main.AuthAdminHTTPClient)
+	(*main.AuthAdminHTTPClient) = &http.Client{Transport: authRoundTrip(func(r *http.Request) (*http.Response, error) {
+		seen = r
+		recorder := httptest.NewRecorder()
+		main.WriteJSONTest(recorder, map[string]any{"entries": []map[string]any{
+			{"kind": "held", "user_id": "u1", "email": "a@example.test", "network": "203.0.113.0/24", "count": 7, "detail": map[string]any{"budget": "password_account", "limit": 50}, "last_at": "2026-11-28T10:00:00Z"},
+			{"kind": "password_failed", "user_id": nil, "email": nil, "network": "198.51.100.0/24", "count": 1, "detail": map[string]any{}, "last_at": "2026-11-28T09:00:00Z"},
+		}, "more": false})
+		return recorder.Result(), nil
+	})}
+	t.Cleanup(func() { (*main.AuthAdminHTTPClient) = old })
+	oldIn := (*main.OsStdin)
+	(*main.OsStdin) = strings.NewReader(key + "\n")
+	t.Cleanup(func() { (*main.OsStdin) = oldIn })
+	out := captureAuthStdout(t)
+	if code := main.CmdAuth([]string{"activity", "shop-auth", "--security", "--kind", "held", "--network", "203.0.113.0/24", "--admin-key-stdin"}); code != 0 {
+		t.Fatalf("activity --security = %d", code)
+	}
+	if seen.URL.Path != "/admin/v1/security-events" || seen.URL.Query().Get("kind") != "held" || seen.URL.Query().Get("network") != "203.0.113.0/24" {
+		t.Fatalf("request = %s", seen.URL)
+	}
+	text := out.String()
+	for _, want := range []string{"held x7", "203.0.113.0/24", "a@example.test", "budget=password_account", "limit=50", "unknown account"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("output lacks %q:\n%s", want, text)
+		}
+	}
+	for _, args := range [][]string{{"--security", "--search", "login"}, {"--kind", "held"}, {"--security", "--kind", "nope"}, {"--security", "--user", "alice@example.com"}} {
+		if code := main.CmdAuth(append([]string{"activity", "shop-auth"}, args...)); code == 0 {
+			t.Errorf("accepted %v", args)
+		}
 	}
 }
 

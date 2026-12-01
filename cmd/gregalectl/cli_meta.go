@@ -69,6 +69,7 @@ type cliFlag struct {
 //   - artifact        (publish | verify)
 //   - compute-nodes   (add | list | show | drain | drain-status | activate | force-drain | retire)
 //   - release-acceptance (mint-token | revoke-token)
+//   - journey-fixture (mint-token | revoke-token)
 //   - deploy          (join-node | add-node)
 //   - obs             (health | incidents | overview | capacity)
 //   - debug           (otel-smoke; ADR-127 PR-D)
@@ -122,6 +123,42 @@ var cliCommands = []cliCommand{
 			}},
 			{Name: "automation", Short: "Configure explicit branch-push admission through a saved profile", Flags: []cliFlag{
 				{Name: "binding", Short: "verified binding UUID"}, {Name: "profile", Short: "saved profile UUID"}, {Name: "push-branches", Short: "exact trusted push branches"},
+			}},
+		},
+	},
+	{
+		Name:    dispatchSupportAccess,
+		DocSlug: "support-access",
+		Short:   "Ask for, list and use customer-granted support access (deploy, retry, cancel, rollback, restart)",
+		Subcommands: []cliSub{
+			{Name: "request", Short: "Ask an organization's owners and admins for access", Flags: []cliFlag{
+				{Name: "org", Short: "organization slug", Req: true}, {Name: "reason", Short: "why; the customer reads it", Req: true},
+				{Name: "apps", Short: "comma-separated app slugs to ask for"}, {Name: "hours", Short: "how long to ask for (1..168)"},
+				{Name: "extend", Short: "live grant id to extend"},
+			}},
+			{Name: "grants", Short: "List live grants customers gave support"},
+			{Name: "status", Short: "Show an app's latest deployment under a grant", Flags: []cliFlag{
+				{Name: "grant", Short: "support grant id", Req: true}, {Name: "app", Short: "app slug", Req: true},
+			}},
+			{Name: "deploy", Short: "Build and deploy the app's connected repository at its production branch", Flags: []cliFlag{
+				{Name: "grant", Short: "support grant id", Req: true}, {Name: "app", Short: "app slug", Req: true},
+				{Name: "repo", Short: "connected GitHub repository (owner/name)", Req: true}, {Name: "ref", Short: "the app's production branch", Req: true},
+				{Name: "reason", Short: "reason recorded on the deployment"},
+			}},
+			{Name: "retry", Short: "Retry a deployment from a stage", Flags: []cliFlag{
+				{Name: "grant", Short: "support grant id", Req: true}, {Name: "deployment", Short: "deployment id", Req: true},
+				{Name: "from-stage", Short: "stage to retry from (default build)"},
+			}},
+			{Name: "cancel", Short: "Cancel a deployment", Flags: []cliFlag{
+				{Name: "grant", Short: "support grant id", Req: true}, {Name: "app", Short: "app slug", Req: true}, {Name: "deployment", Short: "deployment id", Req: true},
+			}},
+			{Name: "rollback", Short: "Roll an app back", Flags: []cliFlag{
+				{Name: "grant", Short: "support grant id", Req: true}, {Name: "app", Short: "app slug", Req: true},
+				{Name: "to", Short: "target deployment id (default: previous)"}, {Name: "reason", Short: "reason recorded on the rollback"},
+			}},
+			{Name: "restart", Short: "Restart an app", Flags: []cliFlag{
+				{Name: "grant", Short: "support grant id", Req: true}, {Name: "app", Short: "app slug", Req: true},
+				{Name: "fresh", Short: "discard snapshots and cold boot"},
 			}},
 		},
 	},
@@ -180,6 +217,23 @@ var cliCommands = []cliCommand{
 			{Name: "revoke-token", Short: "Revoke one production ingress gate token", Flags: []cliFlag{{Name: "key-id", Short: "acceptance API key id", Req: true}, {Name: "yes", Short: "acknowledge the production database mutation", Req: true}, {Name: "reason", Short: "fixed production_release_acceptance audit reason", Req: true}}},
 			{Name: "verify-placement", Short: "Require every active node plus both app and function shapes", Flags: []cliFlag{{Name: "slugs", Short: "comma-separated acceptance app slugs", Req: true}}},
 			{Name: "verify-node", Short: "Require one node to serve and to have built an acceptance app", Flags: []cliFlag{{Name: "node", Short: "compute node name", Req: true}, {Name: "slugs", Short: "comma-separated acceptance app slugs", Req: true}}},
+		},
+	},
+	{
+		Name:    dispatchJourneyFixture,
+		DocSlug: "journey-fixture",
+		Short:   "Create the Free/Hobby journey fixture accounts and mint their short-lived keys",
+		Subcommands: []cliSub{
+			{Name: "mint-token", Short: "Create the plan's fixture account once and mint a short-lived admin key", Flags: []cliFlag{{Name: "plan", Short: "free or hobby", Req: true}, {Name: "ttl", Short: "key lifetime (15m..6h)"}, {Name: "yes", Short: "acknowledge the production database mutation", Req: true}, {Name: "reason", Short: "fixed journey_fixture audit reason", Req: true}}},
+			{Name: "revoke-token", Short: "Revoke one fixture key", Flags: []cliFlag{{Name: "plan", Short: "free or hobby", Req: true}, {Name: "key-id", Short: "fixture API key id", Req: true}, {Name: "yes", Short: "acknowledge the production database mutation", Req: true}, {Name: "reason", Short: "fixed journey_fixture audit reason", Req: true}}},
+		},
+	},
+	{
+		Name:    dispatchUnitSmoke,
+		DocSlug: "unit-smoke",
+		Short:   "Create the unit lane's smoke account and mint its scoped key",
+		Subcommands: []cliSub{
+			{Name: "mint-key", Short: "Create the internal smoke account once and mint a key with the smoke scopes", Flags: []cliFlag{{Name: "ttl", Short: "key lifetime (1h..8760h)"}, {Name: "yes", Short: "acknowledge the production database mutation", Req: true}, {Name: "reason", Short: "fixed unit_lane_smoke audit reason", Req: true}}},
 		},
 	},
 	{
@@ -334,8 +388,9 @@ var cliCommands = []cliCommand{
 	{
 		Name:    dispatchObjectStorage,
 		DocSlug: "object-storage",
-		Short:   "Reconcile the object bucket catalog with each provider after a database restore (ADR 20261025111015)",
+		Short:   "Inspect bucket placement capacity and reconcile the object bucket catalog after a database restore",
 		Subcommands: []cliSub{
+			{Name: "headroom", Short: "Report configured bucket capacity and remaining placements, read-only", Flags: []cliFlag{{Name: "config", Short: "provider registry JSON"}, {Name: "provider-env", Short: "provider credential env file"}, {Name: "pg-dsn", Short: "PostgreSQL DSN"}, {Name: "db-env", Short: "file containing DATABASE_URL"}, {Name: "json", Short: "emit structured JSON"}}},
 			{Name: "reconcile", Short: "List each backend's Gregale buckets and report catalog disagreements, read-only (exit 4 on findings)", Flags: []cliFlag{{Name: "config", Short: "provider registry JSON"}, {Name: "provider-env", Short: "provider credential env file"}, {Name: "pg-dsn", Short: "PostgreSQL DSN"}, {Name: "db-env", Short: "file containing DATABASE_URL"}, {Name: "json", Short: "emit structured JSON"}}},
 			{Name: "hold", Short: "Turn s3_enabled off directly in the database, without apid, right after a restore", Flags: []cliFlag{{Name: "pg-dsn", Short: "PostgreSQL DSN"}, {Name: "db-env", Short: "file containing DATABASE_URL"}}},
 			{Name: "accept", Short: "Accept the database's PostgreSQL timeline for serving S3 after a restore has been reconciled", Flags: []cliFlag{{Name: "pg-dsn", Short: "PostgreSQL DSN"}, {Name: "db-env", Short: "file containing DATABASE_URL"}, {Name: "by", Short: "who accepts, for the record"}}},
@@ -837,10 +892,11 @@ var cliCommands = []cliCommand{
 			},
 			{
 				Name:  "egress-flows",
-				Short: "Search the egress flow log: which account connected to an address, and when",
+				Short: "Search the egress flow log: which account connected to (or was blocked from) an address, and when",
 				Flags: []cliFlag{
 					{Name: "remote", Short: "remote IP address or CIDR"},
 					{Name: "account-id", Short: "account id (uuid)"},
+					{Name: "verdict", Short: "allowed or blocked (default: both)"},
 					{Name: "from", Short: "window start, RFC 3339"},
 					{Name: "to", Short: "window end, RFC 3339"},
 					{Name: "limit", Short: "maximum rows (1..1000)"},
@@ -860,6 +916,13 @@ var cliCommands = []cliCommand{
 				Flags: []cliFlag{
 					{Name: "since", Short: "window, a duration up to 720h (default 24h)"},
 					{Name: "limit", Short: "maximum rows (1..1000)"},
+				},
+			},
+			{
+				Name:  "app-name-report",
+				Short: "List existing apps the app name blocklist matches, for review",
+				Flags: []cliFlag{
+					{Name: "blocklist", Short: "report against these entries instead of the live app_name_blocklist"},
 				},
 			},
 			{
@@ -891,6 +954,31 @@ var cliCommands = []cliCommand{
 			}},
 			{Name: "set", Short: "Change a hot setting without a rollout", Flags: configMutationCLIFlags(true)},
 			{Name: "rollback", Short: "Restore an older hot-setting revision", Flags: configMutationCLIFlags(false)},
+		},
+	},
+	{
+		Name:    dispatchStaticEgress,
+		DocSlug: "static-egress-ips",
+		Short:   "Static egress address inventory: node routing and account assignment (ADR-20261128090000)",
+		Subcommands: []cliSub{
+			{Name: "list", Short: "List addresses with their node, account and pinning app"},
+			{Name: "set", Short: "Add an address or change its node, account and note", Flags: []cliFlag{
+				{Name: "ip", Short: "the public IPv4 address", Req: true},
+				{Name: "node", Short: "compute node name the provider routes the address to", Req: true},
+				{Name: "account-id", Short: "account UUID it is assigned to; omit to leave it unassigned"},
+				{Name: "note", Short: "free text, e.g. the provider order reference"},
+				{Name: "trace-id", Short: "OTel 32-char-hex trace id (auto-generated when empty)"},
+			}},
+			{Name: "move", Short: "Move an address to another node, keeping its account and note; restarts a pinning app still running elsewhere", Flags: []cliFlag{
+				{Name: "ip", Short: "the public IPv4 address", Req: true},
+				{Name: "node", Short: "compute node name the provider now routes the address to", Req: true},
+				{Name: "trace-id", Short: "OTel 32-char-hex trace id (auto-generated when empty)"},
+			}},
+			{Name: "remove", Short: "Remove an address no live app pins", Flags: []cliFlag{
+				{Name: "ip", Short: "the public IPv4 address", Req: true},
+				{Name: "yes", Short: "acknowledge the removal", Req: true},
+				{Name: "trace-id", Short: "OTel 32-char-hex trace id (auto-generated when empty)"},
+			}},
 		},
 	},
 	{

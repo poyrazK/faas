@@ -23,7 +23,7 @@ pr-42
   expires: 2026-11-13T09:00:00Z
   egress: live
   data: ready
-  web: deployment 3f0c… from 9a1d… (starts on first request)
+  web: deployment 3f0c… from 9a1d… (starts once the branch is ready)
     https://…
 ```
 
@@ -31,8 +31,11 @@ pr-42
   a branch is allowed, two levels deep.
 - `--ttl` is how long the branch lives: from 1 hour to 30 days, 7 days by
   default. Gregale deletes it at its expiry.
-- Each workload's line shows the URL it answers on in the branch. Its first
-  request starts it from the parent's build. The URL is derived from the
+- Each workload's line shows the URL it answers on in the branch. Gregale
+  starts one instance of each request or service workload from the parent's
+  build once the branch's data is ready, so the first request finds it
+  running. That instance is billed like any other and stops when it has been
+  idle for the plan's idle timeout. The URL is derived from the
   project and the branch's name, so it stays the same when the branch is
   reset or deleted and made again under the same name.
 
@@ -64,7 +67,7 @@ gregale environment branch shop pr-42 --reset         # make it again from its p
   `409 environment_branch_lifetime_exceeded`, which names the limit.
 - `--reset` deletes the branch and makes it again from its parent, with the
   same slug, egress, private-network mode and lifetime. Its workloads come
-  from the parent's current builds and its data is copied again as of now.
+  from the parent's current builds and its data is copied again as of 2 s before the reset.
   Everything done in the branch (deploys, configuration changes, data
   written) is discarded. **Its workloads keep their URLs**, so links in
   pull requests and test configuration still work. The API also returns
@@ -78,7 +81,7 @@ gregale environment branch shop pr-42 --reset         # make it again from its p
 | --- | --- |
 | Configuration | The parent's environment variables, secrets and workload settings at the moment of branching. Later changes to the parent do not reach the branch. |
 | Workloads | One deployment per live parent workload, from the parent's build. |
-| Managed PostgreSQL | A copy of each database the parent binds, as of the moment of branching, with new credentials. Writes stay in the copy; the parent is never touched. |
+| Managed PostgreSQL | A copy of each database the parent binds, as of 2 s before the branch was made (the newest moment the provider can restore), with new credentials. Writes stay in the copy; the parent is never touched. |
 | Object storage | An overlay bucket per bucket the parent binds. Reads of objects the branch has not written fall through to the parent; writes and deletes stay in the branch. |
 | Private networks | Off by default. `--private-networks join` puts the branch's workloads on the parent's private networks with addresses of their own. |
 
@@ -99,23 +102,37 @@ parent bucket. How it reads the parent depends on the parent bucket's
 versioning when the branch is made:
 
 - **Versioning on** (`as_of`): the branch sees each object as it was at the
-  branch point, like its database copies. An object written after branching
-  is missing in the branch, and one deleted before branching stays deleted.
+  branch point (2 s before the branch was made), like its database copies.
+  An object written after the branch point is missing in the branch, and one
+  deleted before it stays deleted.
   If the version the branch reads is later removed by a lifecycle rule, the
   object reads as missing; the branch never shows a newer one instead.
 - **Versioning off** (`live_parent`): the branch sees the parent's current
   objects, so a parent write made after branching shows through until the
   branch writes or deletes that key.
 
-`--status` shows which applies to each bucket. Turn versioning on for the
+`--status` shows which applies to each bucket. The object-storage commands
+list the branch's bucket the same way, marking each object read from the
+parent (`from_parent`). Turn versioning on for the
 parent bucket before branching to get point-in-time reads.
 
 A server-side copy (CopyObject or UploadPartCopy) inside the branch bucket
 whose source exists only in the parent copies from the parent, as the
 branch would read it. This works with the credential the branch's binding
 was given; a credential you make yourself on the branch bucket copies only
-the branch's own objects. The object-storage commands list only the
-objects the branch wrote itself.
+the branch's own objects.
+
+### Crons and event subscriptions
+
+A branch copies its parent's crons and event subscriptions paused, so the
+branch runs no schedule and receives no event until you turn them on:
+
+```sh
+gregale env resume-automation pr-42 --project shop
+```
+
+This turns on the ones the parent ran, for the branch alone. Copied crons
+count against your plan's cron limit.
 
 ## Outbound traffic
 

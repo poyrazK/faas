@@ -50,12 +50,19 @@ func (m *MemStore) BeginAppParkTransitionIfDeployment(ctx context.Context, appID
 		return AppParkTransition{}, false, nil
 	}
 
+	retirement, err := m.prepareTaskRetirementParkLocked(ctx, appID, deploymentID)
+	if err != nil {
+		return AppParkTransition{}, false, err
+	}
 	for id, previous := range m.appParkTransitions {
 		if previous.AppID == appID {
 			delete(m.appParkTransitions, id)
 		}
 	}
 	id := uuid.NewString()
+	if retirement != nil {
+		id = retirement.Execution.Recovery.Retirement.ParkTransitionID
+	}
 	now := time.Now().UTC()
 	transition := memAppParkTransition{
 		AppParkTransition: AppParkTransition{ID: id, AppID: appID},
@@ -67,6 +74,10 @@ func (m *MemStore) BeginAppParkTransitionIfDeployment(ctx context.Context, appID
 	changed := app.Status != AppEvictedCold
 	app.Status = AppEvictedCold
 	m.apps[appID] = app
+	if retirement != nil {
+		g := retirementGuardFrom(ctx)
+		m.taskToolReleaseIntents[g.account+":"+g.intent] = cloneTaskToolRelease(*retirement)
+	}
 	return transition.AppParkTransition, changed, nil
 }
 
@@ -170,4 +181,14 @@ func (m *MemStore) clearCurrentAppParkTransitionLocked(appID string) {
 		m.appParkTransitions[id] = transition
 	}
 	delete(m.appParkTransitionByApp, appID)
+}
+
+// CurrentAppParkTransitionID mirrors PgStore.CurrentAppParkTransitionID.
+func (m *MemStore) CurrentAppParkTransitionID(_ context.Context, appID string) (string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.apps[appID]; !ok {
+		return "", ErrNotFound
+	}
+	return m.appParkTransitionByApp[appID], nil
 }

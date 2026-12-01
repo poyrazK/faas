@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/chaos"
+	"github.com/onebox-faas/faas/pkg/cronexpr"
 	"github.com/onebox-faas/faas/pkg/netns"
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
 	"github.com/onebox-faas/faas/pkg/workpolicy"
@@ -398,7 +399,11 @@ type CanaryAdvanceParams struct {
 	// Decision is the validated api.RolloutDecision behind this advance
 	// (ADR-1447). It is written to deployments.rollout_decision in the same
 	// UPDATE as the traffic change; nil clears the column.
-	Decision json.RawMessage
+	// An explicit manual advance may retry a failed final-step preparation.
+	RetryCachePreparation bool
+	CacheRecovery         *api.CanaryCacheRecovery
+	CacheCutover          *api.CanaryCachePreparation
+	Decision              json.RawMessage
 }
 
 // CanaryAdvancer is intentionally separate from Store so existing narrow test
@@ -574,7 +579,10 @@ type QuotaError struct {
 	Plan       api.Plan       // authoritative plan for organization app admission; empty for legacy errors
 	Limit      int            // caps at the time of the call
 	Observed   int            // count(*) observed inside the same critical section
-	NotAllowed bool           // true when the plan tier forbids the entity entirely (e.g. Free cron)
+	NotAllowed bool           // true when the plan tier forbids the entity entirely
+	// TooFrequent marks a crons error for a schedule that fires more often
+	// than Limits.CronMaxRunsPerHour; Limit and Observed are runs per hour.
+	TooFrequent bool
 }
 
 func (e *QuotaError) Error() string {
@@ -588,6 +596,9 @@ func (e *QuotaError) Error() string {
 	case QuotaErrorKindCrons:
 		if e.NotAllowed {
 			return "state: crons not allowed on this plan"
+		}
+		if e.TooFrequent {
+			return fmt.Sprintf("state: cron runs too often for the plan (limit=%d/hour, observed=%d/hour)", e.Limit, e.Observed)
 		}
 		return fmt.Sprintf("state: cron quota exceeded (limit=%d, observed=%d)", e.Limit, e.Observed)
 	case QuotaErrorKindOpenAPIImports:
@@ -626,6 +637,11 @@ var (
 	ErrOrgMemberCapExceeded = errors.New("state: org member cap exceeded")
 	ErrOrgInvitationInvalid = errors.New("state: org invitation invalid")
 	ErrOrgInvitationExpired = errors.New("state: org invitation expired")
+	// ErrOrgInvitationEmailMismatch is ErrOrgInvitationInvalid for a live
+	// invitation made for another email, so apid can tell the invitee
+	// which account to use (ADR-20261128120000). It wraps
+	// ErrOrgInvitationInvalid for callers that do not tell them apart.
+	ErrOrgInvitationEmailMismatch = fmt.Errorf("%w: accepting account email differs", ErrOrgInvitationInvalid)
 )
 
 // ConsumeAccountCreditParams is the FIFO consumption request (issue
@@ -678,7 +694,54 @@ const (
 	CronQuotaScopeApp CronQuotaScope = "app"
 	// CronQuotaScopeAccount is set when limits.CronLimitPerAccount was reached.
 	CronQuotaScopeAccount CronQuotaScope = "account"
+	// CronQuotaScopeFrequency is set when a schedule fires more often than
+	// limits.CronMaxRunsPerHour allows; Limit and Observed are runs per hour.
+	CronQuotaScopeFrequency CronQuotaScope = api.CronQuotaScopeFrequency
 )
+
+// CheckCronFrequency returns a *CronQuotaError (Scope frequency) when
+// schedule may fire more often in an hour than limits allow. An unparseable
+// schedule passes: schedule validation reports it with its own error.
+func CheckCronFrequency(limits api.Limits, schedule string) error {
+	if limits.CronMaxRunsPerHour <= 0 {
+		return nil
+	}
+	if runs, err := cronexpr.RunsPerHour(schedule); err == nil && runs > limits.CronMaxRunsPerHour {
+		return &CronQuotaError{Scope: CronQuotaScopeFrequency, Limit: limits.CronMaxRunsPerHour, Observed: runs}
+	}
+	return nil
+}
+
+// CronFrequencyProblem is CheckCronFrequency as the 402 the API returns, or
+// nil when the schedule is within the plan.
+func CronFrequencyProblem(plan api.Plan, limits api.Limits, schedule string) *api.Problem {
+	var quota *CronQuotaError
+	if errors.As(CheckCronFrequency(limits, schedule), &quota) {
+		return api.ErrPlanCronTooFrequent(plan, quota.Limit, quota.Observed)
+	}
+	return nil
+}
+
+// checkProjectCronFrequency refuses a project cron that fires more often than
+// the plan allows, as a QuotaError so project apply maps it like its counts.
+func checkProjectCronFrequency(limits api.Limits, schedule string) error {
+	var quota *CronQuotaError
+	if errors.As(CheckCronFrequency(limits, schedule), &quota) {
+		return &QuotaError{Kind: QuotaErrorKindCrons, Limit: quota.Limit, Observed: quota.Observed, TooFrequent: true}
+	}
+	return nil
+}
+
+// checkDeploymentCronFrequency applies CheckCronFrequency to every cron a
+// deployment would stage.
+func checkDeploymentCronFrequency(limits api.Limits, crons []api.DeploymentCronConfig) error {
+	for _, c := range crons {
+		if err := CheckCronFrequency(limits, c.Schedule); err != nil {
+			return err
+		}
+	}
+	return nil
+}
 
 // CronQuotaError is returned by CreateCronIfUnderQuota when either
 // cap (per-app or per-account) is reached. Distinct from QuotaError
@@ -2206,6 +2269,10 @@ type Store interface {
 	// ownership-scoped query can otherwise miss a still-running VM on the
 	// node being drained.
 	ListInstancesOnNodeID(ctx context.Context, nodeID string) ([]Instance, error)
+	// ListResidentInstancesOnNodeID is ListInstancesOnNodeID limited to the
+	// instances that hold a VM on the node (ResidentStates), without the
+	// node's parked and terminal history. The operator node detail reads it.
+	ListResidentInstancesOnNodeID(ctx context.Context, nodeID string) ([]Instance, error)
 	// ListInstancesForLifecycleReconciliation returns live instances whose
 	// parent app or account is in a deletion state. It is the durable fallback
 	// for pg_notify: schedd uses it to destroy VMs after a missed notification
@@ -2498,6 +2565,13 @@ type Store interface {
 	// tombstone before the grace sweeper deletes external artifacts. Repeated
 	// claims are idempotent so failed artifact deletion remains retryable.
 	ClaimAppDeletion(ctx context.Context, id string) error
+	// EndAppDeleteGrace closes a deleted app's restore window now, so its
+	// owner can purge it and reuse the slug (gregale app purge). It refuses
+	// with ErrConflict while the app keeps a live object bucket, which would
+	// block the purge, so the window never closes on a purge that cannot run.
+	// A row that is not deleted, or has no deadline, returns ErrNotFound; an
+	// already expired window is left as it is.
+	EndAppDeleteGrace(ctx context.Context, id string) (App, error)
 	// ListAppDeletionArtifacts returns storage keys referenced by this app and
 	// no other app. The grace sweeper deletes these before removing database
 	// state so a failed storage operation remains durably retryable.
@@ -3952,7 +4026,7 @@ type Store interface {
 	// pinned by the createAlertRuleIfUnderQuota path at
 	// handlers_alert_presets.go:255. We match by joining
 	// alert_presets on (name) and selecting the rule whose name LIKE
-	// (display_name || ' (%'); the alert_rules_app_name_uniq index
+	// (display_name || ' (%'); the alert_rules_app_environment_name_uniq index
 	// covers the LIKE prefix scan as a range scan on (app_id, name)
 	// (ADR-20261029203000).
 	//
@@ -4000,12 +4074,14 @@ type Store interface {
 	// observed envelope — the INSERT writes '{}' so the dashboard's
 	// `payload ->> 'metric'` query is safe.
 	//
-	// On won=true the returned deliveryID is the inserted row's UUID;
-	// callers pass that to UpdateAlertDeliveryStatus after the
-	// dispatch. On won=false the deliveryID is empty (the caller
-	// stays silent and lets the cool-down carry on). On a missing
-	// rule row, returns ("", false, ErrNotFound).
-	ClaimAlertFire(ctx context.Context, ruleID, idempotencyKey string, payload []byte, observed float64, at time.Time) (deliveryID string, won bool, err error)
+	// The claim also opens the live episode and persists any destinations
+	// waiting for an earlier terminal notification.
+	// A winning claim returns the delivery ID, the bound channels and any
+	// recipients held until the previous episode settles. Callers pass
+	// the ID to UpdateAlertDeliveryStatus after dispatch. A losing claim
+	// returns an empty ID. A missing rule returns ErrNotFound.
+	// A payload whose environment differs from the current rule gets ErrConflict.
+	ClaimAlertFire(ctx context.Context, ruleID, idempotencyKey string, payload []byte, observed float64, at time.Time) (deliveryID string, won bool, recipients AlertFireRecipients, err error)
 	// SetAlertRuleState transitions a rule's cool-down state. Called by
 	// the evaluator on healthy ticks (firing→ok) and after a successful
 	// delivery (ok→firing). returns (true, nil) on a real transition,

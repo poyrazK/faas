@@ -88,11 +88,14 @@ import (
 // on the box's local unix socket (ADR-015), so the cost is
 // negligible vs. the 1-minute sampler cadence.
 type scheddCPUAdapter struct {
-	parker  parkInstanceParker
-	now     func() time.Time
-	mu      sync.Mutex
-	rows    map[string]scheddgrpc.InstanceStatsRow
-	fetched time.Time
+	parker parkInstanceParker
+	now    func() time.Time
+	mu     sync.Mutex
+	rows   map[string]scheddgrpc.InstanceStatsRow
+	// sourceFinal is the departed source-node row of each instance that
+	// live-migrated (sourceFinalStatsRows).
+	sourceFinal map[string]scheddgrpc.InstanceStatsRow
+	fetched     time.Time
 }
 
 const scheddCPUAdapterTTL = 30 * time.Second
@@ -187,8 +190,10 @@ func (a *scheddCPUAdapter) refreshContext(ctx context.Context) {
 		return
 	}
 	m := preferLiveStatsRows(rows)
+	final := sourceFinalStatsRows(rows, m)
 	a.mu.Lock()
 	a.rows = m
+	a.sourceFinal = final
 	a.fetched = a.now()
 	a.mu.Unlock()
 }
@@ -252,13 +257,28 @@ func (a *scheddEgressAdapter) ReadUsageDeltas(instanceID string) (meter.UsageDel
 	// durable per-instance checkpoint in the same transaction that appends the
 	// derived delta to usage_minutes; keeping a second in-memory baseline here
 	// would lose the interval spanning a meterd restart.
+	out := statsRowUsage(row)
+	if final, ok := a.cpu.sourceFinal[instanceID]; ok && (final.TxValid == 0 || final.RxValid == 0) {
+		source := statsRowUsage(final)
+		out.SourceFinal = &source
+	}
+	return out, true
+}
+
+// statsRowUsage is a stats row's cumulative network reading, tagged with the
+// node that produced it (ADR-20261122090000).
+func statsRowUsage(row scheddgrpc.InstanceStatsRow) meter.UsageDeltas {
 	return meter.UsageDeltas{
 		NetTXBytes:        row.NetTxBytes,
 		NetRXBytes:        row.NetRxBytes,
 		NetworkCumulative: true,
 		NetTXValid:        row.TxValid == 0,
 		NetRXValid:        row.RxValid == 0,
-	}, true
+		InternalTXBytes:   row.InternalTxBytes,
+		InternalTXValid:   row.InternalTxValid,
+		NetworkNode:       row.NodeID,
+		NetworkDeparted:   row.Departed,
+	}
 }
 
 // gatewayEgressAdapter (ADR-046, step 8; PR-2 = stream consumer)
@@ -603,13 +623,10 @@ func (a *egressAggregator) ReadUsageDeltas(instanceID string) (meter.UsageDeltas
 	var out meter.UsageDeltas
 	var okSchedd, okGw bool
 	if a.schedd != nil {
-		var schedd meter.UsageDeltas
-		schedd, okSchedd = a.schedd.ReadUsageDeltas(instanceID)
-		out.NetTXBytes = schedd.NetTXBytes
-		out.NetRXBytes = schedd.NetRXBytes
-		out.NetworkCumulative = schedd.NetworkCumulative
-		out.NetTXValid = schedd.NetTXValid
-		out.NetRXValid = schedd.NetRXValid
+		// The network reading is the schedd adapter's whole, including its
+		// node and a migration's source-node reading (ADR-20261122090000);
+		// the gateway fields below fill the rest.
+		out, okSchedd = a.schedd.ReadUsageDeltas(instanceID)
 	}
 	if a.gw != nil {
 		var gateway meter.UsageDeltas
@@ -1158,7 +1175,11 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		fleetEgress := &fleetGatewayEgressAdapter{
 			nodes: store, store: store, tlsCfg: gwEgressTLS, dialFn: dialGatewayEgressStream,
 			now: deps.now, log: log, metrics: egressMetrics,
-			active: make(map[string]*fleetEgressEntry),
+			gatewayResponseEgress: mc.GatewayResponseEgress,
+			active:                make(map[string]*fleetEgressEntry),
+		}
+		if mc.GatewayResponseEgress {
+			log.Info("meterd: gateway response bytes are billed as app egress (ADR-20261121210517)")
 		}
 		gwEgress = fleetEgress
 		go fleetEgress.Run(ctx)
@@ -1209,10 +1230,15 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	evaluator := buildAlertEvaluatorWithPromQL(deps, store, log, ops, promClient, alertingIdentities...)
 	// ADR-749: deliver alerts to Slack, PagerDuty and email channels.
 	evaluator.SetChannels(newAlertChannelSender(mailer), newAlertChannelCounter(ops.Registry()))
+	dashboardURL := dashboardBaseURL(deps.getenv, appsDomain)
+	evaluator.SetDashboardBaseURL(dashboardURL)
 	// ADR 20261022111812: apid relays the test sends it cannot open here;
 	// meterd holds the alerting key.
 	go runAlertTestSends(ctx, evaluator, log)
 	startAgentApprovalNotifications(ctx, store, mailer, evaluator, ops.Registry(), log)
+	startSavedInsights(ctx, store, evaluator, release, ops.Registry(), log)
+	startFlagNotifications(ctx, store, evaluator, release, ops.Registry(), log)
+	startPlatformAlerts(ctx, store, mailer, promClient, ops.Registry(), log, dashboardURL, release)
 	evaluator.SetRuleRelease(release.ForAccount)
 	evaluator.SetRuleLimits(release.RuleLimits)
 	evaluator.SetRuleOutcome(newAlertRuleSkipCounter(ops.Registry()))
@@ -1357,6 +1383,8 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	// ADR-20261023171905: the quiet pause ledger keeps
 	// api.QuietPauseLedgerRetentionDays.
 	go meter.QuietPauseRetentionLoop(ctx, store, mc.RetentionInterval, log)
+	// ADR-20261116120000: probe wakes are kept api.PlatformProbeWakeRetention.
+	go meter.PlatformProbeWakeRetentionLoop(ctx, store, mc.RetentionInterval, log)
 	// ADR-371: egress flow log rows are kept api.EgressFlowLogRetentionDays.
 	go meter.RetentionLoopEgressFlowLog(ctx, poolAdapter{pool}, time.Hour, log)
 	// ADR-20261113160000: sign-up addresses and user agents are kept
@@ -1936,9 +1964,14 @@ func (a storageStoreAdapter) ListAllApps(ctx context.Context) ([]meter.AppRow, e
 	if err != nil {
 		return nil, err
 	}
-	out := make([]meter.AppRow, len(rows))
-	for i, r := range rows {
-		out[i] = meter.AppRow{AccountID: r.AccountID, AppID: r.ID}
+	out := make([]meter.AppRow, 0, len(rows))
+	for _, r := range rows {
+		// A deleted app's snapshots are being torn down; the storage view
+		// stops counting it (ADR-20261121231500).
+		if r.DeletedAt != nil {
+			continue
+		}
+		out = append(out, meter.AppRow{AccountID: r.AccountID, AppID: r.ID})
 	}
 	return out, nil
 }

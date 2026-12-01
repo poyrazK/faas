@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net"
+	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
@@ -57,7 +58,31 @@ const (
 	AppTaskPortForwardCommand = "__gregale_port_forward_v1__"
 )
 
+// AppTaskDebugCommand marks a debug session (ADR-20261117070620): guest-init
+// runs the command that follows with the runtime base's busybox mounted at
+// AppTaskDebugToolsDir in the session's private mount namespace. It is
+// accepted on interactive requests, with or without a tty, never with
+// command_shell, and needs a command after it.
+const (
+	AppTaskDebugCommand  = "__gregale_debug_v1__"
+	AppTaskDebugToolsDir = "/.gregale/debug"
+	// AppTaskDebugDefaultCommand is what `gregale app exec --debug` runs
+	// when no command is given.
+	AppTaskDebugDefaultCommand = "sh"
+)
+
 var ErrAppTaskAttachMessage = errors.New("api: malformed app task attach message")
+
+// IsAppTaskDebugCommand reports whether command starts a debug session.
+func IsAppTaskDebugCommand(command []string) bool {
+	return len(command) > 0 && command[0] == AppTaskDebugCommand
+}
+
+// ValidAppTaskDebugCommand checks a debug session's shape: interactive, not
+// shell-interpreted, with a non-blank command after the marker.
+func ValidAppTaskDebugCommand(command []string, interactive, shell bool) bool {
+	return interactive && !shell && len(command) >= 2 && strings.TrimSpace(command[1]) != ""
+}
 
 // IsAppTaskSessionBuiltin reports whether command names a reserved
 // interactive built-in, valid or not.
@@ -165,4 +190,21 @@ func DecodeAppTaskAttachTerminal(payload []byte) (AppTaskAttachTerminalMessage, 
 		return AppTaskAttachTerminalMessage{}, ErrAppTaskAttachMessage
 	}
 	return terminal, nil
+}
+
+// InteractiveSessionsUnavailableTitle titles the refusal of an interactive
+// task while the installation has interactive sessions off; the CLI keys its
+// hint on it.
+const InteractiveSessionsUnavailableTitle = "Interactive sessions unavailable"
+
+// ErrInteractiveSessionsNotEnabled refuses an interactive task. The app-tasks
+// capability can be available while this gate is off, so the refusal names
+// what is off and what still works: an agent told only "not enabled" plus
+// "feature list shows what is available" saw app-tasks listed and had no way
+// to run its DDL (agent eval 2026-11-23).
+func ErrInteractiveSessionsNotEnabled() *Problem {
+	return NewProblem(http.StatusNotImplemented, CodeNotImplemented, InteractiveSessionsUnavailableTitle,
+		"interactive sessions (postgres query and connect, app exec --interactive/--tty, app cp, port-forward) are not enabled on this Gregale installation, "+
+			"although app tasks without a session still run: `gregale app exec APP -- COMMAND` without --interactive works. To change a database schema, attach it with --access migration "+
+			"(MIGRATION_DATABASE_URL) and run the change in release.command")
 }

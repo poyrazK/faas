@@ -214,6 +214,12 @@ var roleMatrixCells = []struct {
 	{OrgActionManageAppSecrets, state.OrgRoleDeveloper, true},
 	{OrgActionManageAppSecrets, state.OrgRoleViewer, false},
 	{OrgActionManageAppSecrets, state.OrgRoleBilling, false},
+	// ADR-20261128195037 §3: env exec opens values; owners and admins only.
+	{OrgActionReadAppSecretValues, state.OrgRoleOwner, true},
+	{OrgActionReadAppSecretValues, state.OrgRoleAdmin, true},
+	{OrgActionReadAppSecretValues, state.OrgRoleDeveloper, false},
+	{OrgActionReadAppSecretValues, state.OrgRoleViewer, false},
+	{OrgActionReadAppSecretValues, state.OrgRoleBilling, false},
 	{OrgActionManageAppSecurity, state.OrgRoleOwner, true},
 	{OrgActionManageAppSecurity, state.OrgRoleAdmin, true},
 	{OrgActionManageAppSecurity, state.OrgRoleDeveloper, false},
@@ -234,6 +240,11 @@ var roleMatrixCells = []struct {
 	{OrgActionManageSecurity, state.OrgRoleDeveloper, false},
 	{OrgActionManageSecurity, state.OrgRoleViewer, false},
 	{OrgActionManageSecurity, state.OrgRoleBilling, false},
+	{OrgActionManageSupportAccess, state.OrgRoleOwner, true},
+	{OrgActionManageSupportAccess, state.OrgRoleAdmin, true},
+	{OrgActionManageSupportAccess, state.OrgRoleDeveloper, false},
+	{OrgActionManageSupportAccess, state.OrgRoleViewer, false},
+	{OrgActionManageSupportAccess, state.OrgRoleBilling, false},
 	{OrgActionSetApplicationStandardLocalIntent, state.OrgRoleOwner, true},
 	{OrgActionSetApplicationStandardLocalIntent, state.OrgRoleAdmin, true},
 	{OrgActionSetApplicationStandardLocalIntent, state.OrgRoleDeveloper, true},
@@ -620,6 +631,7 @@ func TestAllOrgActions_Complete(t *testing.T) {
 		OrgActionDeployApp:                         true,
 		OrgActionReadAppLogs:                       true,
 		OrgActionManageAppSecrets:                  true,
+		OrgActionReadAppSecretValues:               true,
 		OrgActionManageAppSecurity:                 true,
 		OrgActionDeleteApp:                         true,
 		OrgActionApproveAppRelease:                 true,
@@ -629,6 +641,7 @@ func TestAllOrgActions_Complete(t *testing.T) {
 		OrgActionSetApplicationStandardLocalIntent: true,
 		OrgActionManagePreviews:                    true,
 		OrgActionManageSecurity:                    true,
+		OrgActionManageSupportAccess:               true,
 	}
 	got := map[OrgAction]bool{}
 	for _, a := range AllOrgActions {

@@ -92,7 +92,7 @@ functions:
     root: functions/payments
     webhooks:
       - name: stripe
-        provider: stripe          # stripe or generic
+        provider: stripe          # stripe, generic, standard_webhooks, github or shopify
         signing_secret_env: STRIPE_WEBHOOK_SECRET
         delivery_path: /
   - name: digest
@@ -427,7 +427,9 @@ synchronous handler.
   `POST /` with the header `X-Gregale-Invocation-Completion: <id>` and the
   body `{invocation_id, app_id, status, outcome, attempts, result | error}`,
   where `status` is `succeeded` or the failure outcome. The completion is an
-  async invocation with its own retries.
+  async invocation with its own retries. Only Gregale sets that header:
+  a public request that carries it has it removed before your function
+  sees the request, so a request with the header is a real completion.
 - `input` and `output` are JSON Schema. The callee checks each call's body
   against its own `input` before the handler runs, and answers 422
   `function_input_invalid` naming the field at fault. Only calls from these
@@ -536,6 +538,11 @@ In Python, write `async def handler(input, wf)` with the same operations
   (`@gregale/sdk-node` in `package.json`, `gregale-sdk` in
   `requirements.txt` or `pyproject.toml`); `gregale deploy` refuses it
   otherwise. Workflows are available on Hobby and higher plans.
+- A workflow function runs only through workflow runs. A plain request to
+  its URL, or a sibling's `call()`, answers `404`
+  `workflow_function_not_invocable`; start a run with
+  `functions.<name>.start()` or `gregale workflow run`. Its deploy checks
+  that its route answers rather than calling the handler.
 
 `gregale dev --local` drives workflow functions in process: steps and
 `wf.call` really run against the local functions, sleeps finish at once
@@ -638,8 +645,7 @@ gregale deploy            # the setting applies from the next deploy
 
 or `concurrency: 16` in a `functions:` entry. Each worker then takes up to
 16 requests at once, and a second worker starts only when the first is full.
-The value can be up to your plan's per-instance concurrency (`gregale app
-<slug> --concurrency`: Free 4, Hobby 5, Pro 25, Scale 80).
+The value can be up to your plan's limit: Free 4, Hobby 5, Pro 25, Scale 80.
 
 - Requests on one worker share its module state. Keep per-request data in
   local variables, not globals.

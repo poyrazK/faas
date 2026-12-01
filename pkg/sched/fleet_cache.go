@@ -99,8 +99,12 @@ type NodeTelemetry struct {
 	LastRequestAt       time.Time
 	NetTxBytes          *int64
 	NetRxBytes          *int64
+	InternalTxBytes     *int64
 	OpenConns           int64
-	FlowSummaries       []flowcount.FlowSummary
+	// OpenInboundConns is the part of OpenConns a peer opened toward the
+	// instance; nil on nodes that do not report the split.
+	OpenInboundConns *int64
+	FlowSummaries    []flowcount.FlowSummary
 	// ADR-361 decision 6 fan-out sample and plan ceiling (0 = none).
 	EgressNewDestinationsPerMin      *int64
 	EgressNewDestinationsLimitPerMin int64
@@ -299,6 +303,10 @@ func cloneNodeTelemetryRows(rows []NodeTelemetry) []NodeTelemetry {
 }
 
 func cloneNodeTelemetry(row NodeTelemetry) NodeTelemetry {
+	if row.OpenInboundConns != nil {
+		v := *row.OpenInboundConns
+		row.OpenInboundConns = &v
+	}
 	row.FlowSummaries = append([]flowcount.FlowSummary(nil), row.FlowSummaries...)
 	return row
 }
@@ -323,6 +331,32 @@ func (c *NodeTelemetryCache) LookupOpenConns(instanceID string, now time.Time) (
 		}
 	}
 	return 0, false
+}
+
+// LookupOpenInboundConns returns the freshest compute-side count of flows a
+// peer opened toward an instance. found reports a fresh row for the
+// instance; known reports that its node split the count by direction. A
+// fresh row from an older node is found but not known.
+func (c *NodeTelemetryCache) LookupOpenInboundConns(instanceID string, now time.Time) (value int64, found, known bool) {
+	if c == nil || instanceID == "" {
+		return 0, false, false
+	}
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	for _, entry := range c.nodes {
+		if now.Sub(entry.lastSeen) > TelemetryFreshness {
+			continue
+		}
+		for _, row := range entry.rows {
+			if row.InstanceID == instanceID {
+				if row.OpenInboundConns == nil {
+					return 0, true, false
+				}
+				return *row.OpenInboundConns, true, true
+			}
+		}
+	}
+	return 0, false, false
 }
 
 // LookupInflightRequests returns a fresh per-instance request count and the

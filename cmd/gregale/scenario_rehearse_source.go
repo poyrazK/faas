@@ -99,6 +99,11 @@ func (s *testRehearsalSession) captureInputs(o testRehearsalOptions) error {
 	if !ok || scenario.Behavior == nil {
 		return errors.New("select a declared scenario with behavior observations")
 	}
+	if o.Efficiency {
+		if err := validateTestEfficiencyScenario(scenario); err != nil {
+			return err
+		}
+	}
 	s.scenario = scenario
 	s.identity.Scenario, s.identity.RecipeSHA256 = o.Scenario, testBehaviorDigest(scenario)
 	digest := sha256.Sum256(body)
@@ -183,8 +188,12 @@ func (s *testRehearsalSession) validateEngine(o testRehearsalOptions) error {
 		return errors.New("staged scenarios and managed faults require the real-vm engine")
 	}
 	profiles, _ := selectedTestProfiles(o.Profile)
-	if o.Engine == "real-vm" && estimateTestWorkloadMinutes(s.scenario, 2*o.Repeat*len(profiles)) > o.MaxWorkloadMinutes {
-		return errors.New("both revisions exceed --max-workload-minutes; select fewer profiles or attempts, or raise the limit")
+	runs := 2 * o.Repeat * len(profiles)
+	if o.EfficiencyComputeBudget != nil {
+		runs += 2 * o.Repeat
+	}
+	if o.Engine == "real-vm" && estimateTestWorkloadMinutes(s.scenario, runs) > o.MaxWorkloadMinutes {
+		return errors.New("rehearsal runs including any same-build calibration exceed --max-workload-minutes")
 	}
 	return nil
 }

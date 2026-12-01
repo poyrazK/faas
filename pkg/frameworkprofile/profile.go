@@ -69,6 +69,20 @@ type Profile struct {
 	// build with no detected start inherits from the runtime base (python3 on
 	// the Python runner) (Hunt 12 H12-29).
 	StartFromConfig bool `json:"start_from_config,omitempty"`
+	// StartPinned reports that StartCommand also replaces the built image's
+	// command although no file named it: the command Railpack builds for this
+	// Flask or FastAPI source cannot serve the application the profile
+	// located (a `main:app` without a main module, `python main.py` that only
+	// defines the app, or none at all), see pythonStartPinned (ADR-1500
+	// amendment 4). Profiles written before it lack the mark and keep the
+	// image's command.
+	StartPinned bool `json:"start_pinned,omitempty"`
+	// GoBuiltStart reports that StartCommand is the inferred Go `go run .`,
+	// which `gregale dev` runs, while the Railpack build compiles the app and
+	// starts its ./out binary. A Procfile, railpack.json or gregale.yaml start
+	// clears it: that command is what the guest runs (prod hunt r47).
+	// Profiles written before it report their start command unchanged.
+	GoBuiltStart bool `json:"go_built_start,omitempty"`
 	// HealthFromConfig reports that HealthPath is gregale.yaml's explicit
 	// hosting.health, which keeps HTTP readiness even on a raw-TCP routed
 	// port (ADR-20261027090000).
@@ -87,6 +101,46 @@ type Profile struct {
 	ImageHealthcheck *ImageHealthcheck `json:"image_healthcheck,omitempty"`
 	// ImageHealthcheckRequired is imaged's effective immutable-manifest receipt.
 	ImageHealthcheckRequired bool `json:"image_healthcheck_required,omitempty"`
+	// UploadedImage marks a Dockerfile-kind deployment whose source is an
+	// already built single-image OCI archive (ADR-20261127120000): builderd
+	// hands it to imaged without a builder VM.
+	UploadedImage *UploadedImage `json:"uploaded_image,omitempty"`
+}
+
+// UploadedImage records the uploaded archive apid accepted.
+type UploadedImage struct {
+	ManifestDigest string `json:"manifest_digest"`
+	// Name is the local repository tag the CLI read, informational only.
+	Name string `json:"name,omitempty"`
+}
+
+// UploadedImageIn returns the uploaded image a persisted profile records, or
+// nil when the profile is absent, unreadable or describes a source build.
+func UploadedImageIn(raw []byte) *UploadedImage {
+	if len(raw) == 0 {
+		return nil
+	}
+	var p struct {
+		UploadedImage *UploadedImage `json:"uploaded_image"`
+	}
+	if json.Unmarshal(raw, &p) != nil {
+		return nil
+	}
+	return p.UploadedImage
+}
+
+// ForUploadedImage is the profile of a prebuilt image: a Dockerfile build
+// with nothing left to build. Readiness is the port accepting connections,
+// as for a registry image, because the image never promised /healthz.
+func ForUploadedImage(manifestDigest, name string, port int) Profile {
+	if port <= 0 {
+		port = api.DefaultAppPort
+	}
+	return Profile{
+		Version: Version, Framework: string(markers.FrameworkDocker), Family: string(markers.FrameworkDocker),
+		Port: port, HealthPath: "/healthz", HealthDefaulted: true,
+		UploadedImage: &UploadedImage{ManifestDigest: manifestDigest, Name: name},
+	}
 }
 
 // Warning is actionable profile feedback. Source paths are relative to the
@@ -169,7 +223,12 @@ func Analyze(fsys fs.FS) (Profile, error) {
 		// showed `gunicorn handler:app --bind 0.0.0.0:$PORT` while the
 		// guest ran `gunicorn --workers 2 handler:app` (Hunt 12 H12-3).
 		if web := procfileWebCommand(fsys); web != "" {
-			profile.StartCommand = web
+			profile.StartCommand, profile.StartPinned, profile.GoBuiltStart = web, false, false
+		}
+		// railpack.json's deploy.startCommand outranks the Procfile and
+		// Railpack's own detection, so it is the command the guest runs.
+		if start := railpackConfigStartCommand(fsys); start != "" {
+			profile.StartCommand, profile.StartPinned, profile.GoBuiltStart = start, false, false
 		}
 	}
 	// An unknown tree may be a home directory, not a project: do not scan it.
@@ -188,6 +247,9 @@ func Analyze(fsys fs.FS) (Profile, error) {
 		} else {
 			profile.ConfigFile = "gregale.yml"
 		}
+		if profile.HealthFromConfig && profile.HealthPath == "/" {
+			profile.Warnings = append(profile.Warnings, rootHealthPathWarning(profile.ConfigFile))
+		}
 	}
 	profile.Warnings = append(profile.Warnings, loopbackWarnings(fsys)...)
 	profile.Inferred = profile.StartCommand != "" && profile.Framework != string(markers.FrameworkUnknown)
@@ -195,10 +257,23 @@ func Analyze(fsys fs.FS) (Profile, error) {
 	return profile, nil
 }
 
+// rootHealthPathWarning flags hosting.health: /. Gregale answers GET and
+// HEAD on an app's health path at its edge without running the app (unless
+// health_path_wakes is on), so with "/" every visitor to the home page got
+// {"status":"ok","source":"edge"} and never reached the app. Coding agents
+// set it when an app had no health route (agent eval baseline 2026-11-17).
+func rootHealthPathWarning(configFile string) Warning {
+	return Warning{
+		Code:    "health_path_root",
+		Message: `hosting.health is "/": Gregale answers the health path at its edge, so visitors to / get {"status":"ok"} instead of the app's page. Add a small route such as /healthz and name it instead.`,
+		Sources: []string{configFile},
+	}
+}
+
 func applyHostingConfig(profile *Profile, cfg hostingconfig.Config) {
 	if start := strings.TrimSpace(cfg.Start); start != "" {
 		profile.StartCommand = start
-		profile.StartFromConfig = true
+		profile.StartFromConfig, profile.StartPinned, profile.GoBuiltStart = true, false, false
 	}
 	if cfg.Port != 0 {
 		profile.Port = cfg.Port
@@ -277,6 +352,7 @@ func inferPython(fsys fs.FS, profile *Profile) {
 		module, symbol, ok := findPythonApplication(fsys, `FastAPI\s*\(`)
 		if ok {
 			profile.StartCommand = fmt.Sprintf("uvicorn %s:%s --host 0.0.0.0 --port $PORT", module, symbol)
+			profile.StartPinned = pythonStartPinned(fsys, all, "uvicorn")
 		} else {
 			profile.StartCommand = "uvicorn app:app --host 0.0.0.0 --port $PORT"
 			profile.Warnings = append(profile.Warnings, pythonEntrypointWarning("FastAPI", "app:app"))
@@ -294,6 +370,7 @@ func inferPython(fsys fs.FS, profile *Profile) {
 		module, symbol, ok := findPythonApplication(fsys, `Flask\s*\(`)
 		if ok {
 			profile.StartCommand = fmt.Sprintf("gunicorn %s:%s --bind 0.0.0.0:$PORT", module, symbol)
+			profile.StartPinned = pythonStartPinned(fsys, all, "gunicorn")
 		} else {
 			profile.StartCommand = "gunicorn app:app --bind 0.0.0.0:$PORT"
 			profile.Warnings = append(profile.Warnings, pythonEntrypointWarning("Flask", "app:app"))
@@ -325,6 +402,22 @@ func pythonDependencyNamed(content, name string) bool {
 	return regexp.MustCompile(pattern).MatchString(content)
 }
 
+// goLocalStart is the Go start command for `gregale dev`, which runs the
+// source directly.
+const goLocalStart = "go run ."
+
+// DeployedStartCommand is the command a deployed build runs. It differs
+// from StartCommand only for Go: StartCommand is the local `go run .` that
+// `gregale dev` uses, while the Railpack build compiles the app and starts
+// its ./out binary. The deploy summary and build plan showed `go run .`, as
+// if every cold start compiled the source (prod hunt r47).
+func DeployedStartCommand(p Profile) string {
+	if p.GoBuiltStart && p.StartCommand == goLocalStart && !p.StartFromConfig {
+		return "./out"
+	}
+	return p.StartCommand
+}
+
 func inferGo(fsys fs.FS, profile *Profile) {
 	profile.Framework = "go-net-http"
 	profile.PackageManager = "go"
@@ -336,7 +429,7 @@ func inferGo(fsys fs.FS, profile *Profile) {
 			break
 		}
 	}
-	profile.StartCommand = "go run ."
+	profile.StartCommand, profile.GoBuiltStart = goLocalStart, true
 }
 
 func inferDocker(fsys fs.FS, profile *Profile) {
@@ -490,7 +583,14 @@ func looksLikeDevelopmentCommand(command string) bool {
 	return false
 }
 
-var healthPathRegex = regexp.MustCompile(`(?i)(?:get|route|handle|head|live|post|put|patch|delete)\s*\(\s*["'](/(?:healthz?|readyz?|livez?|ready|live))["']`)
+// healthPathRegex finds a conventional health route in source: a framework
+// registration (app.get("/healthz"), @app.route, http.HandleFunc), a plain
+// router's switch case (case "/healthz":) or a path comparison
+// (url.pathname === "/healthz", self.path == "/healthz", r.URL.Path ==
+// "/healthz"). A plain node:http server declared its /healthz only in a
+// switch, so its 503 went unprobed under TCP readiness and an unhealthy
+// release deployed (journeys 2026-11-16 TestHealthGate; ADR-079 amendment 2).
+var healthPathRegex = regexp.MustCompile(`(?i)(?:(?:get|route|handle|handlefunc|head|live|post|put|patch|delete)\s*\(\s*|\bcase\s+|[=!]==?\s*)["'](/(?:healthz?|readyz?|livez?|ready|live))["']`)
 
 // inferHealthPath only accepts conventional readiness names. Choosing an
 // arbitrary application route as a smoke endpoint is worse than retaining the
@@ -526,6 +626,19 @@ func sourceCodeFiles(fsys fs.FS) []string {
 
 func isSourceCodeFile(name string) bool {
 	return strings.HasSuffix(name, ".js") || strings.HasSuffix(name, ".ts") || strings.HasSuffix(name, ".py") || strings.HasSuffix(name, ".go")
+}
+
+// isTestSourceFile reports test code by the Go, Node and Python conventions.
+func isTestSourceFile(name string) bool {
+	name = filepath.ToSlash(name)
+	base := filepath.Base(name)
+	for _, dir := range strings.Split(filepath.Dir(name), "/") {
+		if dir == "test" || dir == "tests" || dir == "__tests__" {
+			return true
+		}
+	}
+	return strings.HasSuffix(base, "_test.go") || strings.HasPrefix(base, "test_") && strings.HasSuffix(base, ".py") ||
+		strings.Contains(base, ".test.") || strings.Contains(base, ".spec.")
 }
 
 // Source inference reads conventional project layouts, so the walk is bounded:
@@ -639,12 +752,41 @@ func pythonModuleName(name string) string {
 	return strings.ReplaceAll(name, "/", ".")
 }
 
+// loopbackBindLine reports whether a line names a loopback address where an
+// address is bound: beside listen, bind, host or serve. rest-api-postgres's
+// check that a caller's remoteAddress is 127.0.0.1, and a client URL such as
+// http://localhost:5432, warned on every deploy of our own starter (prod hunt
+// r42).
+func loopbackBindLine(body string) bool {
+	for _, line := range strings.Split(body, "\n") {
+		lower := strings.ToLower(line)
+		if !strings.Contains(lower, "127.0.0.1") && !strings.Contains(lower, "localhost") {
+			continue
+		}
+		rest := strings.ReplaceAll(lower, "localhost", "")
+		// run( and run_app( catch positional binds: Flask `app.run("127.0.0.1", 5000)`,
+		// `uvicorn.run(app, "127.0.0.1")`, aiohttp `web.run_app(app, host=...)`.
+		for _, word := range []string{"listen", "bind", "host", "serve", "run(", "run_app("} {
+			if strings.Contains(rest, word) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func loopbackWarnings(fsys fs.FS) []Warning {
 	var warnings []Warning
 	files := collectSourceFiles(fsys, 256, isSourceCodeFile)
 	for _, path := range files {
+		// Tests never serve traffic, and a source that also names 0.0.0.0
+		// chooses its bind address (the MCP starters bind loopback only
+		// off-platform); warning on either was noise on our own starters.
+		if isTestSourceFile(path) {
+			continue
+		}
 		body := readFile(fsys, path)
-		if strings.Contains(body, "127.0.0.1") || strings.Contains(body, "localhost") {
+		if loopbackBindLine(body) && !strings.Contains(body, "0.0.0.0") {
 			warnings = append(warnings, Warning{Code: "loopback_bind_possible", Message: "The source references localhost or 127.0.0.1; bind to 0.0.0.0 for public API traffic.", Sources: []string{path}})
 		}
 	}
@@ -691,6 +833,74 @@ func procfileWebCommand(fsys fs.FS) string {
 		}
 	}
 	return ""
+}
+
+// railpackConfigStartCommand returns railpack.json's deploy.startCommand, or
+// "" when the file is absent, unreadable or names none.
+func railpackConfigStartCommand(fsys fs.FS) string {
+	var config struct {
+		Deploy struct {
+			StartCommand string `json:"startCommand"`
+		} `json:"deploy"`
+	}
+	if json.Unmarshal([]byte(readFile(fsys, "railpack.json")), &config) != nil {
+		return ""
+	}
+	return strings.TrimSpace(config.Deploy.StartCommand)
+}
+
+// railpackPythonMainFiles are the files whose presence gives Railpack's
+// Python provider a start command (getMainPythonFile), in its order.
+var railpackPythonMainFiles = []string{"main.py", "app.py", "start.py", "bot.py", "hello.py", "server.py"}
+
+// fastapiServerExtra matches a FastAPI requirement whose extras install
+// uvicorn without naming it: fastapi[standard], fastapi[all] and
+// fastapi[standard-no-fastapi-cloud-cli].
+var fastapiServerExtra = regexp.MustCompile(`(^|[^a-z0-9_.-])fastapi\s*\[[^\]]*\b(standard|all)\b`)
+
+// pythonStartPinned reports whether a located Flask or FastAPI application's
+// inferred start must replace the built image's command because the command
+// Railpack 0.38's Python provider (GetStartCommand) builds cannot serve it:
+//
+//   - With none of its main files, Railpack detects no start and the image
+//     keeps its base's CMD (python3, Hunt 12 H12-29).
+//   - A Flask app whose manifests mention gunicorn, or a FastAPI app whose
+//     manifests mention uvicorn, starts as `main:app` whichever module
+//     defines the application. Without a root main module that fails; a main
+//     module may re-export the application, so its presence keeps it.
+//   - Otherwise Railpack runs `python <main file>`, which only defines the
+//     application and exits unless the file starts a server itself. FastAPI's
+//     own install, fastapi[standard], brings uvicorn without naming it.
+//
+// Railpack tests a dependency as a case-insensitive substring of a manifest,
+// comments included; only root manifests are read here. The pinned command
+// runs server, so it must be installed. manifests is the comment-stripped,
+// lowercased dependency text.
+func pythonStartPinned(fsys fs.FS, manifests, server string) bool {
+	if !pythonDependencyNamed(manifests, server) && (server != "uvicorn" || !fastapiServerExtra.MatchString(manifests)) {
+		return false
+	}
+	script := ""
+	for _, name := range railpackPythonMainFiles {
+		if fileExists(fsys, name) {
+			script = name
+			break
+		}
+	}
+	if script == "" {
+		return true
+	}
+	var raw strings.Builder
+	for _, name := range []string{"requirements.txt", "pyproject.toml", "Pipfile"} {
+		raw.WriteString(strings.ToLower(readFile(fsys, name)))
+		raw.WriteByte('\n')
+	}
+	uses := func(dependency string) bool { return strings.Contains(raw.String(), dependency) }
+	if uses("flask") && uses("gunicorn") || uses("fastapi") && uses("uvicorn") {
+		return !fileExists(fsys, "main.py") && !fileExists(fsys, "main/__init__.py")
+	}
+	body := readFile(fsys, script)
+	return !strings.Contains(body, "__main__") && !strings.Contains(body, ".run(")
 }
 
 func fileExists(fsys fs.FS, path string) bool {

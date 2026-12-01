@@ -227,7 +227,7 @@ func TestAuthTemplateRuntimeBounds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for name, bound := range map[string]int{"accessTokenSeconds": api.AuthAccessTokenTTLSeconds, "pool": api.AuthMaxPoolConnections, "frontPool": api.AuthFrontPoolConnections,
+	for name, bound := range map[string]int{"accessTokenSeconds": api.AuthAccessTokenTTLSeconds, "testCodeMinDigits": api.AuthTestCodeMinDigits, "testCodeMaxDigits": api.AuthTestCodeMaxDigits, "pool": api.AuthMaxPoolConnections, "frontPool": api.AuthFrontPoolConnections,
 		"bodyBytes": api.AuthMaxRequestBytes, "authzBodyBytes": api.AuthAuthzBodyBytes, "authzConfigBytes": api.AuthAuthzConfigBytes, "redirectURLs": api.AuthMaxRedirectURLs,
 		"migrationStatementMs": api.AuthMigrationStatementTimeoutMS, "invitationSeconds": api.AuthInvitationTTLSeconds,
 		"emailTimeoutMs": api.AuthEmailTimeoutMs, "hookBodyBytes": api.AuthHookBodyBytes, "storageURLSeconds": api.AuthStorageURLSeconds,
@@ -242,7 +242,8 @@ func TestAuthTemplateRuntimeBounds(t *testing.T) {
 		"eventBatch": api.AuthEventBatch, "eventLeaseSeconds": api.AuthEventLeaseSeconds, "eventMaxBackoffSeconds": api.AuthEventMaxBackoffSeconds, "eventRetentionSeconds": api.AuthEventRetentionSeconds, "smsCodeSeconds": api.AuthSMSCodeSeconds,
 		"ssoMetadataBytes": api.AuthSSOMetadataBytes, "ssoDomains": api.AuthSSOMaxDomains, "smsCountries": api.AuthSMSMaxCountries,
 		"scimPageSize": api.AuthSCIMPageSize, "scimBodyBytes": api.AuthSCIMBodyBytes, "oauthClients": api.AuthOAuthMaxClients, "anonymousRetentionMaxDays": api.AuthAnonymousRetentionMaxDays,
-		"serviceAccountsPerOrg": api.AuthServiceAccountsPerOrg, "serviceAccountSecrets": api.AuthServiceAccountSecrets, "serviceAccountSecretMaxDays": api.AuthServiceAccountSecretMaxDays, "serviceAccountTokensPerMinute": api.AuthServiceAccountTokensPerMinute} {
+		"serviceAccountsPerOrg": api.AuthServiceAccountsPerOrg, "serviceAccountSecrets": api.AuthServiceAccountSecrets, "serviceAccountSecretMaxDays": api.AuthServiceAccountSecretMaxDays, "serviceAccountTokensPerMinute": api.AuthServiceAccountTokensPerMinute, "passwordMinLength": api.AuthPasswordMinLengthFloor,
+		"passwordFailuresPerAddress": api.AuthPasswordFailuresPerAddress, "passwordFailuresPerAccount": api.AuthPasswordFailuresPerAccount, "secondStepFailuresPerUser": api.AuthSecondStepFailuresPerUser, "attemptWindowSeconds": api.AuthAttemptWindowSeconds, "oauthRegistrationsPerAddress": api.AuthOAuthRegistrationsPerAddress, "oauthRegistrationWindowSeconds": api.AuthOAuthRegistrationWindowSeconds, "oauthUnusedClientHours": api.AuthOAuthUnusedClientHours, "oauthUnusedClients": api.AuthOAuthUnusedClients, "adminKeyLookupsPerAddress": api.AuthAdminKeyLookupsPerAddress, "trustedNetworkDays": api.AuthTrustedNetworkDays, "trustedNetworkMaxAccounts": api.AuthTrustedNetworkMaxAccounts, "trustedBudgetMultiplier": api.AuthTrustedBudgetMultiplier, "newDeviceDays": api.AuthNewDeviceDays, "signInSeenRefreshSeconds": api.AuthSignInSeenRefreshSeconds, "messagesPerRecipientDefault": api.AuthMessagesPerRecipientDefault, "messagesPerRecipientMax": api.AuthMessagesPerRecipientMax, "messagesPerNetworkMax": api.AuthMessagesPerNetworkMax, "messageWindowSeconds": api.AuthMessageWindowSeconds, "securityLogDaysDefault": api.AuthSecurityLogDaysDefault, "securityLogMaxDays": api.AuthSecurityLogMaxDays, "securityEventsQueued": api.AuthSecurityEventsQueued, "storageUploadDefaultBytes": api.AuthStorageUploadDefaultBytes, "storageUploadMaxBytes": int(api.AuthStorageUploadMaxBytes)} {
 		if !strings.Contains(string(config), fmt.Sprintf("%s: %d", name, bound)) {
 			t.Fatalf("runtime %s differs from canonical limit", name)
 		}

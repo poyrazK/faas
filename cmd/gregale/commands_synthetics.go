@@ -113,7 +113,7 @@ func cmdSyntheticsCreate(args []string) int {
 		for _, seconds := range api.SyntheticCheckIntervalsSeconds {
 			minutes = append(minutes, strconv.Itoa(seconds/60))
 		}
-		return printErr("Invalid synthetic check", fmt.Errorf("--every-minutes must be one of %s; shorter intervals would keep the app permanently awake", strings.Join(minutes, ", ")))
+		return printErr("Invalid synthetic check", fmt.Errorf("--every-minutes must be one of %s; each probe resets the app's idle timer, so any interval at or under its idle timeout keeps it awake", strings.Join(minutes, ", ")))
 	}
 	req, prob := api.NormalizeCreateSyntheticCheck(api.CreateSyntheticCheckRequest{
 		Name: *name, Method: *method, Path: *path, ExpectedStatus: *expect, TimeoutMS: *timeout, IntervalSeconds: *every * 60,
@@ -134,6 +134,8 @@ func cmdSyntheticsCreate(args []string) int {
 	}
 	_, _ = fmt.Fprintf(osStdout, "Created check %s (%s): %s %s every %d minutes, expecting %s\n", check.Name, check.ID, check.Method, check.URL, check.IntervalSeconds/60, describeExpected(check.ExpectedStatus))
 	_, _ = fmt.Fprintln(osStdout, "Each probe is a normal request; one that wakes a parked app is billed like any other.")
+	_, _ = fmt.Fprintf(osStdout, "If it fails %d runs in a row, Gregale emails the app's owner (at most daily). To route it yourself instead:\n  gregale alert create --app %s --metric %s --synthetic-check %s ...\n",
+		api.SyntheticCheckFailingRuns, *slug, api.AlertRuleMetricSyntheticConsecutiveFailures, check.ID)
 	if check.Warning != "" {
 		PrintWarn(os.Stderr, "%s", check.Warning)
 	}
@@ -147,16 +149,20 @@ func cmdSyntheticsSetEnabled(args []string, enabled bool) int {
 	if err := parseInterspersed(fs, args); err != nil {
 		return 1
 	}
-	fillLinkedApp(slug)
-	if *slug == "" || fs.NArg() != 1 {
-		PrintUsage(os.Stderr, "usage: gregale alert check "+verb+" [--app <slug>] <check-id|name>", "synthetics")
+	// <check> or <app> <check>; syntheticCheckArgs reads which.
+	ref, ok := syntheticCheckArgs(slug, fs.Args())
+	if fs.NArg() != 1 && fs.NArg() != 2 {
+		ok = false
+	}
+	if !ok {
+		PrintUsage(os.Stderr, "usage: gregale alert check "+verb+" [<slug>|--app <slug>] <check-id|name>", "synthetics")
 		return 1
 	}
 	client, err := authedClient()
 	if err != nil {
 		return printErr("Not logged in", err)
 	}
-	id, err := resolveSyntheticCheckRef(context.Background(), client, *slug, fs.Arg(0))
+	id, err := resolveSyntheticCheckRef(context.Background(), client, *slug, ref)
 	if err != nil {
 		return printErr("Could not "+verb+" synthetic check", err)
 	}
@@ -179,22 +185,26 @@ func cmdSyntheticsRm(args []string) int {
 	if err := parseInterspersed(fs, args); err != nil {
 		return 1
 	}
-	fillLinkedApp(slug)
-	if *slug == "" || fs.NArg() != 1 {
-		PrintUsage(os.Stderr, "usage: gregale alert check delete [--app <slug>] <check-id|name> [--yes]", "synthetics")
+	// <check> or <app> <check>; syntheticCheckArgs reads which.
+	ref, ok := syntheticCheckArgs(slug, fs.Args())
+	if fs.NArg() != 1 && fs.NArg() != 2 {
+		ok = false
+	}
+	if !ok {
+		PrintUsage(os.Stderr, "usage: gregale alert check delete [<slug>|--app <slug>] <check-id|name> [--yes]", "synthetics")
 		return 1
 	}
 	client, err := authedClient()
 	if err != nil {
 		return printErr("Not logged in", err)
 	}
-	id, err := resolveSyntheticCheckRef(context.Background(), client, *slug, fs.Arg(0))
+	id, err := resolveSyntheticCheckRef(context.Background(), client, *slug, ref)
 	if err != nil {
 		return printErr("Could not delete synthetic check", err)
 	}
 	if err := client.DeleteSyntheticCheck(context.Background(), *slug, id); err != nil {
 		return printErr("Could not delete synthetic check", err)
 	}
-	_, _ = fmt.Fprintf(osStdout, "Deleted check %s\n", fs.Arg(0))
+	_, _ = fmt.Fprintf(osStdout, "Deleted check %s\n", ref)
 	return 0
 }

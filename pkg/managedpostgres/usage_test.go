@@ -100,7 +100,7 @@ func TestUsagePolicyAdmitWithCeilingsRejectsPlanStorageCap(t *testing.T) {
 // admission enforces, the plan's capped by the operator policy.
 func TestServiceEffectiveComputeCeilingAppliesOperatorPolicy(t *testing.T) {
 	policy := enabledUsagePolicy() // operator cap: 1000 unit-seconds
-	s := &Service{registry: &Registry{usage: policy}}
+	s := &Service{registry: registryWithUsage(policy)}
 	if got := s.EffectiveComputeCeiling(1_440_000); got != 1000 {
 		t.Fatalf("plan above the operator cap = %d, want 1000", got)
 	}
@@ -108,7 +108,7 @@ func TestServiceEffectiveComputeCeilingAppliesOperatorPolicy(t *testing.T) {
 		t.Fatalf("plan below the operator cap = %d, want 500", got)
 	}
 	policy.Enabled = false
-	if got := (&Service{registry: &Registry{usage: policy}}).EffectiveComputeCeiling(1_440_000); got != 1_440_000 {
+	if got := (&Service{registry: registryWithUsage(policy)}).EffectiveComputeCeiling(1_440_000); got != 1_440_000 {
 		t.Fatalf("disabled policy = %d, want the plan ceiling", got)
 	}
 	if got := (*Service)(nil).EffectiveComputeCeiling(7); got != 7 {
@@ -301,10 +301,12 @@ func TestServiceCreateRejectsUnsupportedSpecBeforeAdmission(t *testing.T) {
 
 type usageTestProvider struct {
 	*fakeProvider
-	readings      []MeterReading
-	usageCalls    []string
-	windows       []UsageWindow
-	usageError    func(UsageWindow) error
+	readings   []MeterReading
+	usageCalls []string
+	windows    []UsageWindow
+	usageError func(UsageWindow) error
+	// usageErrorFor, when set, answers per provider resource before usageError.
+	usageErrorFor func(string, UsageWindow) error
 	usageReadings func(UsageWindow) []MeterReading
 	// backgroundCalls counts Usage calls made under WithBackgroundRequests.
 	backgroundCalls int
@@ -325,6 +327,11 @@ func (p *usageTestProvider) Usage(ctx context.Context, providerResourceID string
 	}
 	p.usageCalls = append(p.usageCalls, providerResourceID)
 	p.windows = append(p.windows, window)
+	if p.usageErrorFor != nil {
+		if err := p.usageErrorFor(providerResourceID, window); err != nil {
+			return Usage{}, err
+		}
+	}
 	if p.usageError != nil {
 		if err := p.usageError(window); err != nil {
 			return Usage{}, err
@@ -486,7 +493,12 @@ func TestUsageCollectorRecordsSharedRestoreUsageOnlyAgainstSource(t *testing.T) 
 	if snapshot.ReadyDatabases != 3 || snapshot.Stale(registry.UsagePolicy(), now) {
 		t.Fatalf("restore descendants did not share source coverage: %+v", snapshot)
 	}
-	if !snapshot.Stale(registry.UsagePolicy(), now.Add(time.Hour)) {
+	// One uncollected window is the latest-window grace (ADR-20261115190000
+	// amendment 1); a second one must block.
+	if snapshot.Stale(registry.UsagePolicy(), now.Add(time.Hour)) {
+		t.Fatal("the window that just closed paused an account with headroom")
+	}
+	if !snapshot.Stale(registry.UsagePolicy(), now.Add(2*time.Hour)) {
 		t.Fatal("shared source coverage hid an uncollected window")
 	}
 }
@@ -577,8 +589,14 @@ func TestNewDatabaseDoesNotMakeItsAccountStale(t *testing.T) {
 	if snapshot.Stale(policy, database.CreatedAt.Add(time.Minute)) {
 		t.Fatal("a database created this window made its account stale")
 	}
+	// Its first window, once closed, is the latest-window grace while the
+	// account has headroom (ADR-20261115190000 amendment 1); a second
+	// uncollected window blocks.
 	nextWindow := database.CreatedAt.Truncate(policy.Window).Add(policy.Window)
-	if !snapshot.Stale(policy, nextWindow) {
-		t.Fatal("an uncollected database stayed fresh after its first window closed")
+	if snapshot.Stale(policy, nextWindow) {
+		t.Fatal("a database whose first window just closed made its account stale")
+	}
+	if !snapshot.Stale(policy, nextWindow.Add(policy.Window)) {
+		t.Fatal("an uncollected database stayed fresh after its second window closed")
 	}
 }

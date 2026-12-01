@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/frameworkprofile"
+	"github.com/onebox-faas/faas/pkg/verifycontract"
 )
 
 const SchemaVersion = 1
@@ -63,6 +64,85 @@ type SmokeResult struct {
 	ErrorCode      string         `json:"error_code,omitempty"`
 	Error          string         `json:"error,omitempty"`
 	RouteChecks    *RouteCheckSet `json:"route_checks,omitempty"`
+	// VerificationContract is the app's gregale.verify.yaml report for this
+	// candidate (ADR-20261122220000); absent when the app has no contract or
+	// the capability is not released to it.
+	VerificationContract *verifycontract.Report `json:"verification_contract,omitempty"`
+	// MCPContract is the tool contract gate's check of a listed MCP
+	// server's candidate (ADR-20261127191645); absent for other apps.
+	MCPContract *MCPContractReport `json:"mcp_contract,omitempty"`
+}
+
+// MCPContractReport is a candidate's comparison with the MCP tool contract
+// its listing promised.
+type MCPContractReport struct {
+	Verdict        string              `json:"verdict"`
+	BaselineSHA256 string              `json:"baseline_sha256"`
+	ContractSHA256 string              `json:"contract_sha256,omitempty"`
+	Overridden     bool                `json:"overridden,omitempty"`
+	Changes        []MCPContractChange `json:"changes,omitempty"`
+	// ToolScan summarizes the candidate's tool safety scan
+	// (ADR-20261128135329); nil when its catalog could not be listed.
+	ToolScan *MCPToolScanReport `json:"tool_scan,omitempty"`
+	// Behavior is the run of the listing's behavior checks
+	// (ADR-20261129075023); nil when the listing has none or the catalog
+	// could not be listed.
+	Behavior *MCPBehaviorReport `json:"behavior,omitempty"`
+}
+
+// MCPBehaviorReport is the receipt's view of a behavior check run.
+type MCPBehaviorReport struct {
+	ChecksSHA256 string              `json:"checks_sha256"`
+	Passed       int                 `json:"passed"`
+	Failed       int                 `json:"failed"`
+	Overridden   bool                `json:"overridden,omitempty"`
+	Results      []MCPBehaviorResult `json:"results"`
+}
+
+// MCPBehaviorResult is one mcphosting.BehaviorResult (same JSON shape).
+type MCPBehaviorResult struct {
+	Name   string `json:"name"`
+	Kind   string `json:"kind"`
+	Target string `json:"target,omitempty"`
+	Status string `json:"status"`
+	Code   string `json:"code,omitempty"`
+	Path   string `json:"path,omitempty"`
+}
+
+// MCPToolScanReport is the receipt's view of a tool safety scan: counts, and
+// the high findings the baseline had not reviewed.
+type MCPToolScanReport struct {
+	RuleSet    int                  `json:"rule_set"`
+	High       int                  `json:"high"`
+	Medium     int                  `json:"medium"`
+	Low        int                  `json:"low"`
+	NewHigh    int                  `json:"new_high"`
+	Overridden bool                 `json:"overridden,omitempty"`
+	Findings   []MCPToolScanFinding `json:"findings,omitempty"`
+}
+
+// MCPToolScanFinding is one mcptoolscan.Finding (same JSON shape).
+type MCPToolScanFinding struct {
+	Rule     string `json:"rule"`
+	Severity string `json:"severity"`
+	Kind     string `json:"kind"`
+	Name     string `json:"name"`
+	Path     string `json:"path"`
+	Excerpt  string `json:"excerpt,omitempty"`
+	// TextSHA256 digests the whole field; a review covers that exact text.
+	TextSHA256 string `json:"text_sha256,omitempty"`
+}
+
+// MCPContractChange is one mcphosting.ContractChange (same JSON shape).
+type MCPContractChange struct {
+	Tool             string `json:"tool,omitempty"`
+	Resource         string `json:"resource,omitempty"`
+	ResourceTemplate string `json:"resource_template,omitempty"`
+	Prompt           string `json:"prompt,omitempty"`
+	Capability       string `json:"capability,omitempty"`
+	Path             string `json:"path"`
+	Kind             string `json:"kind"`
+	Severity         string `json:"severity"`
 }
 
 // APIRouteProbe is a bounded, read-only request selected from an app's

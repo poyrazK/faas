@@ -11,6 +11,51 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const checkOrgKey = `-- name: CheckOrgKey :one
+SELECT id FROM api_keys
+WHERE id = $1 AND org_id = $2 AND org_role IS NOT NULL
+  AND status IN ('active', 'grace') AND (expires_at IS NULL OR expires_at > now())
+`
+
+type CheckOrgKeyParams struct {
+	ID    pgtype.UUID
+	OrgID pgtype.UUID
+}
+
+// CheckOrgKey is LockOrgKey for a read-only transaction.
+func (q *Queries) CheckOrgKey(ctx context.Context, db DBTX, arg CheckOrgKeyParams) (pgtype.UUID, error) {
+	row := db.QueryRow(ctx, checkOrgKey, arg.ID, arg.OrgID)
+	var id pgtype.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
+const checkSupportGrant = `-- name: CheckSupportGrant :one
+SELECT g.id FROM support_grants g
+JOIN orgs o ON o.id = g.org_id
+JOIN accounts a ON a.id = g.created_by_account_id AND a.status IN ('active', 'past_due')
+WHERE g.id = $1::uuid AND g.org_id = $2::uuid
+  AND g.revoked_at IS NULL AND g.expires_at > now()
+  AND (EXISTS (SELECT 1 FROM org_memberships m
+               WHERE m.org_id = g.org_id AND m.account_id = g.created_by_account_id
+                 AND m.removed_at IS NULL AND m.role IN ('owner', 'admin'))
+       OR (o.personal_org AND o.personal_owner_account_id = g.created_by_account_id))
+`
+
+type CheckSupportGrantParams struct {
+	ID    pgtype.UUID
+	OrgID pgtype.UUID
+}
+
+// CheckSupportGrant is LockSupportGrant for a read-only transaction, where
+// PostgreSQL prohibits row locks.
+func (q *Queries) CheckSupportGrant(ctx context.Context, db DBTX, arg CheckSupportGrantParams) (pgtype.UUID, error) {
+	row := db.QueryRow(ctx, checkSupportGrant, arg.ID, arg.OrgID)
+	var id pgtype.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
 const lockAPIKey = `-- name: LockAPIKey :one
 SELECT id FROM api_keys
 WHERE id = $1 AND account_id = $2 AND org_id = $3
@@ -94,6 +139,77 @@ func (q *Queries) LockOIDCBearer(ctx context.Context, db DBTX, arg LockOIDCBeare
 	var id pgtype.UUID
 	err := row.Scan(&id)
 	return id, err
+}
+
+const lockOrgKey = `-- name: LockOrgKey :one
+SELECT id FROM api_keys
+WHERE id = $1 AND org_id = $2 AND org_role IS NOT NULL
+  AND status IN ('active', 'grace') AND (expires_at IS NULL OR expires_at > now())
+FOR SHARE
+`
+
+type LockOrgKeyParams struct {
+	ID    pgtype.UUID
+	OrgID pgtype.UUID
+}
+
+// An organization-owned key fences its own requests instead of its
+// minter's membership: it stays authorized while it is unrevoked and
+// unexpired, whoever minted it (ADR-20261129100000).
+func (q *Queries) LockOrgKey(ctx context.Context, db DBTX, arg LockOrgKeyParams) (pgtype.UUID, error) {
+	row := db.QueryRow(ctx, lockOrgKey, arg.ID, arg.OrgID)
+	var id pgtype.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
+const lockSupportGrant = `-- name: LockSupportGrant :one
+SELECT g.id FROM support_grants g
+JOIN orgs o ON o.id = g.org_id
+JOIN accounts a ON a.id = g.created_by_account_id AND a.status IN ('active', 'past_due')
+WHERE g.id = $1::uuid AND g.org_id = $2::uuid
+  AND g.revoked_at IS NULL AND g.expires_at > now()
+  AND (EXISTS (SELECT 1 FROM org_memberships m
+               WHERE m.org_id = g.org_id AND m.account_id = g.created_by_account_id
+                 AND m.removed_at IS NULL AND m.role IN ('owner', 'admin'))
+       OR (o.personal_org AND o.personal_owner_account_id = g.created_by_account_id))
+FOR SHARE OF g
+`
+
+type LockSupportGrantParams struct {
+	ID    pgtype.UUID
+	OrgID pgtype.UUID
+}
+
+// A support grant fences a support request instead of a membership
+// (ADR-20261116163508): the grant must still be unrevoked, unexpired and
+// held by an active owner or admin. Revoking takes a row lock, so a revoke
+// and an in-flight support write have a database-defined order.
+func (q *Queries) LockSupportGrant(ctx context.Context, db DBTX, arg LockSupportGrantParams) (pgtype.UUID, error) {
+	row := db.QueryRow(ctx, lockSupportGrant, arg.ID, arg.OrgID)
+	var id pgtype.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
+const memberIsActive = `-- name: MemberIsActive :one
+SELECT EXISTS (
+    SELECT 1 FROM org_memberships
+    WHERE org_id = $1 AND account_id = $2 AND removed_at IS NULL
+)
+`
+
+type MemberIsActiveParams struct {
+	OrgID     pgtype.UUID
+	AccountID pgtype.UUID
+}
+
+// MemberIsActive tells a minter who left from one held out by a policy.
+func (q *Queries) MemberIsActive(ctx context.Context, db DBTX, arg MemberIsActiveParams) (bool, error) {
+	row := db.QueryRow(ctx, memberIsActive, arg.OrgID, arg.AccountID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
 }
 
 const notifyIntent = `-- name: NotifyIntent :exec

@@ -334,6 +334,10 @@ func (s *server) queueSend(w http.ResponseWriter, r *http.Request, acct state.Ac
 	if !decodeJSONLimit(w, r, &req, int64(limits.MaxSourceBytesPerInvocation)) {
 		return
 	}
+	if problem := bindingQueueAllowed(r, req.QueueName, req.Environment); problem != nil {
+		api.WriteProblem(w, problem)
+		return
+	}
 	work, problem := s.queueGroupKeyWork(acct, req.GroupKey, req.Work)
 	if problem != nil {
 		api.WriteProblem(w, problem)
@@ -373,6 +377,10 @@ func (s *server) queueSendBatch(w http.ResponseWriter, r *http.Request, acct sta
 	}
 	var req api.QueueSendBatchRequest
 	if !decodeJSONLimit(w, r, &req, api.QueueSendBatchMaxBytes) {
+		return
+	}
+	if problem := bindingQueueAllowed(r, req.QueueName, req.Environment); problem != nil {
+		api.WriteProblem(w, problem)
 		return
 	}
 	if len(req.Messages) == 0 || len(req.Messages) > api.QueueSendBatchMaxMessages {
@@ -631,9 +639,13 @@ func (s *server) appMessageTemplate(ctx context.Context, acct state.Account, app
 		Headers:          traceHeaders,
 		DueAt:            time.Now().UTC(),
 		RetryPolicyJSON:  effectiveQueueRetryPolicy(app, selection.Binding, retryPolicy, limits.MaxQueueAttempts),
-		// The store counts and inserts under one app lock, so concurrent
-		// senders cannot overshoot; keep_latest replacement is net zero.
+		// Counted from the backlog counters without the app's admission
+		// lock, so an app's sends never serialize on it (2026-11-12 prod
+		// throughput test: ~30 msg/s per app). Concurrent senders may pass
+		// the cap by the messages they insert at once (ADR-20261022105723
+		// amendment 2026-11-17); keep_latest replacement is net zero.
 		AdmissionMaxPending: limits.MaxQueueDepth,
+		AdmissionUnlocked:   true,
 		// ADR-20261022105723: the account's pending queue bytes. Apps of
 		// one account do not share a lock, so concurrent senders to
 		// different apps may pass the cap by their own messages.
@@ -704,7 +716,8 @@ func (s *server) queueReceive(w http.ResponseWriter, r *http.Request, acct state
 	}
 	var headers map[string]string
 	_ = json.Unmarshal(inv.Headers, &headers)
-	writeJSON(w, http.StatusOK, api.QueueReceiveResponse{ID: inv.ID, Payload: inv.Payload, Result: inv.Result, TraceID: headers[api.TraceIDHeader], Traceparent: headers["traceparent"]})
+	writeJSON(w, http.StatusOK, api.QueueReceiveResponse{ID: inv.ID, Payload: inv.Payload, Result: inv.Result, State: string(inv.State),
+		TraceID: headers[api.TraceIDHeader], Traceparent: headers["traceparent"]})
 }
 
 func (s *server) receiveProductionQueueInvocation(r *http.Request, acct state.Account, app state.App) (state.Invocation, error) {

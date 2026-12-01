@@ -1,0 +1,224 @@
+# Managed Redis
+
+> Preview. Managed Redis is available on Hobby, Pro and Scale once it is
+> enabled for your account.
+
+Gregale runs Redis-compatible caches on [Valkey](https://valkey.io), the
+open-source fork of Redis. Every Redis client library and `redis-cli` work
+unchanged. A cache runs in its own isolated VM, is reachable only from your
+apps, and scales to zero when nothing uses it.
+
+## Create a cache
+
+```bash
+gregale redis create sessions --memory 128
+```
+
+- `--memory` is the data size in MB: a multiple of 32, from 32 up to 512
+  (384 on Hobby). Default 128. The cache's VM, which is what you are billed
+  for, is the size plus 64 MB plus an eighth of the size (a 128 MB cache
+  runs in a 208 MB VM), so memory fragmentation never takes the cache down.
+- `--eviction-policy` decides what happens when the cache is full. Default
+  `allkeys-lru` (evict the least recently used key). `noeviction` refuses
+  writes with an `OOM` error instead. Also `allkeys-lfu`, `allkeys-random`,
+  `volatile-lru`, `volatile-lfu`, `volatile-random`, `volatile-ttl`.
+- `--idle-timeout` is how long the cache stays up with no traffic before it
+  parks, in seconds: 300 (5 minutes) to 86400 (24 hours) on every plan.
+  Default 900 (15 minutes). Change it later with
+  `gregale redis resize sessions --idle-timeout 3600`, which needs no new VM.
+
+| Plan | Caches |
+| --- | ---: |
+| Free | — |
+| Hobby | 1 |
+| Pro | 3 |
+| Scale | 10 |
+
+A cache counts as an app towards your plan's app limit.
+
+## Connect an app
+
+```bash
+gregale redis bind sessions --app web
+```
+
+This sets `REDIS_URL` on `web` (use `--env` for another name) to
+`redis://sessions.svc.gregale:6379`. System variables such as `PATH`, `HOME`,
+`LD_PRELOAD` or `NODE_OPTIONS` are refused. If `web` already has the variable
+and is not bound to this cache, the bind is refused with
+`409 redis_binding_env_exists`; bind under another name or pass `--replace`. The app picks it up at its next deploy or
+wake. A cache binds only to an app that exists, so for a new app deploy once,
+bind, and deploy again. An app that needs Redis to start fails that first
+deploy's health check; the deploy after binding fixes it.
+
+Binding also lets a project app call the cache. An app in a project reaches
+only its own project's services under the default `project` policy, and a
+cache is not part of any project, so the binding is what lets it connect. To
+take that away:
+
+```bash
+gregale redis unbind sessions --app web
+```
+
+The project app's `REDIS_URL` stays set until you remove it with
+`gregale env unset`; its connections are refused from then on.
+
+**An app outside a project reaches every cache in the account, bound or not.**
+Standalone apps keep `account` service reachability unless they opt into a
+declared policy ([internal services](internal-services.md)), so for them a
+binding only sets `REDIS_URL` and `unbind` does not refuse connections. To
+limit a standalone app to the services it names, set
+`service_binding_policy: "declared"` with its `service_binding_targets`.
+
+Caches have no password and no per-key or per-app permissions: any app that
+can connect can read, write and delete every key, `FLUSHALL` included. A
+cache has no public address, and only apps in the same account that are
+allowed to call it can connect, so clients configured with a bare
+`host:port` work too. An app that calls with the `account` service policy
+(`x-gregale-service-policy: account`) reaches every service in the account,
+caches included, without a binding. Keep data that one app must not see from
+another in a separate account, or put the apps in projects and bind only the
+apps that need each cache.
+
+## Run a command from your machine
+
+```bash
+gregale redis exec sessions PING
+gregale redis exec sessions LRANGE queue 0 -1
+gregale redis exec sessions --app worker -- GET user:42
+```
+
+A cache has no public address, so `gregale redis exec` sends the command from a
+short task in an app bound to the cache (`gregale redis get` lists them under
+*Bound to*). It uses the only bound app, or the one named with `--app`. The
+command goes through the same private address and binding as the app's own
+connections, and the reply prints the way `redis-cli` prints it. The app's image
+needs no Redis client; an app deployed before this command existed needs one
+redeploy.
+
+It sends one command per call and waits for one reply, so commands that stream
+(`SUBSCRIBE`, `MONITOR`) are refused. Put `--` before a command whose first
+word starts with a dash.
+
+## Docker Compose
+
+When you deploy a Compose project, a `redis` or `valkey` service becomes a
+managed cache named `<project>-<service>`. Every service that pointed at it
+gets the cache's address in the same form it used: `REDIS_URL=redis://redis:6379/0`
+becomes `redis://<project>-redis.svc.gregale:6379/0`, and
+`REDIS_ADDR=redis:6379` becomes `<project>-redis.svc.gregale:6379`, and each
+of those services may call the cache. A key you have already set keeps its
+value; for a service that already had its key set before caches granted calls,
+run `gregale redis bind` once to let it connect. The deploy plan shows each cache it will
+create, or why it will not.
+
+## Scale to zero
+
+An idle cache parks. Its memory is saved with it, so keys are still there when
+it wakes. The next connection wakes it, and the first command waits for the
+wake.
+
+## What is kept
+
+The cache is a cache: it has no disk persistence or replica.
+
+- Kept: data across parking and waking.
+- Lost: data when the cache's machine fails or the cache crashes.
+
+Keep data you cannot lose in [managed PostgreSQL](postgres.md) or object
+storage.
+
+## Resize, update and restart
+
+```bash
+gregale redis resize sessions --memory 256
+gregale redis update sessions
+gregale redis restart sessions
+```
+
+All three keep your data. A resize or update starts a new VM that copies the
+cache before it takes over; open connections are closed at the switch, so a
+client reconnects (most Redis clients do on their own). Shrinking
+below the data the cache holds needs `--evict`, which lets the cache evict keys
+by its policy. A restart saves the cache's memory and restores it. A parked
+cache, or one switching to its new VM during a resize or update, has nothing
+running to restart; its next connection starts it with its data.
+
+One change runs at a time: a resize or update while an earlier create, resize
+or update is still starting its VM answers `409 redis_change_in_progress`.
+Retry when `gregale redis get sessions` shows it active.
+
+## Usage and alerts
+
+`gregale redis get sessions` shows the cache's latest usage sample: memory
+used out of its limit, keys, hit rate, evicted keys and connected clients.
+The counters run from the cache's last start.
+
+```text
+Used:      92.4 MiB of 128.0 MiB (72.2%)
+Keys:      18342
+Hit rate:  94.1%
+Evicted:   0 keys since start
+Clients:   3
+Sampled:   2026-11-30T10:42:07Z
+```
+
+Samples are taken while an app is connected, at most once a minute, on that
+app's own connection, so sampling never wakes a parked cache or keeps it
+awake. A cache nobody has used yet shows no sample. Samples are kept for 7
+days.
+
+Alert on a cache like on an app, by its name:
+
+```bash
+gregale alert preset enable cache_memory_high --app sessions --channel OPS_SLACK_ID
+gregale alert preset enable cache_reset --app sessions --channel OPS_SLACK_ID
+gregale alert create --app sessions --metric cache_evicted_keys \
+  --name evictions --comparison gt --threshold 100 --window-spec 1h --channel OPS_SLACK_ID
+```
+
+- `cache_memory_used_pct`: the highest memory use within the window, as a
+  percentage of the limit. The `cache_memory_high` preset fires at 90% over
+  15 minutes.
+- `cache_evicted_keys`: keys the cache evicted within the window to stay
+  under its limit.
+- `cache_resets`: times the cache came back empty within the window, because
+  its VM restarted instead of resuming with its data. A resize or update
+  keeps the data and does not count. The `cache_reset` preset fires on any
+  reset within an hour.
+
+These alerts notify only (channels or webhook) and read samples, so a cache
+with no connected app does not fire them; a below-threshold rule (`lt`,
+`lte`) reports no data then instead of zero. They take windows of 5m, 15m,
+1h, 6h or 24h. A cache takes only these three metrics, so no alert can roll
+back or otherwise change it, and they work only on a cache. After a resize
+the memory metric reads only the new cache, so the alert clears at once.
+
+## Limits
+
+- Commands that change the server (`CONFIG`, `DEBUG`, `MODULE`, `SHUTDOWN`,
+  `SAVE`, `BGSAVE`, `BGREWRITEAOF`, `REPLICAOF`, `SLAVEOF`, `FAILOVER`,
+  `CLUSTER`, `ACL`, `MONITOR`, `SYNC`, `PSYNC`, `REPLCONF`) are refused, and so
+  is `MIGRATE`, which would make the cache open its own connection to another
+  host. To copy keys between caches, read them in your app and write them to
+  the other cache. Lua scripts, functions, pub/sub, streams and transactions
+  work.
+- Only `gregale redis` commands change a cache. App commands that would
+  change it (`deploy`, `app restart`, `app rename`, `app delete`, `env set`,
+  `domains add`, scaling and auth settings) answer `409 managed_cache_app`
+  and name the `gregale redis` command to use: `resize` to change its size,
+  `update` to move it to the current Valkey release, `restart` to restart it
+  with its data, `delete` to delete it. Reads such as `gregale logs` and
+  `gregale app instances` work.
+
+## Delete a cache
+
+```bash
+gregale redis delete sessions
+```
+
+The cache and its data are deleted. A cache that apps are still bound to is
+not deleted: the refusal names each app and its `gregale redis unbind` step.
+Unbind them, remove their `REDIS_URL` with `gregale env unset`, then delete the
+cache. Otherwise each app's `REDIS_URL` would point at a deleted cache, which
+answers every command with `ERR cache unavailable`.

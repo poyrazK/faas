@@ -67,6 +67,10 @@ type Snapshot struct {
 	// Manager opens the key and sets Storage before restoring.
 	CaptureID string
 	SealedKey []byte
+	// SealedCache marks a sealed park or warm snapshot (ADR-20261110210000
+	// slice 3d-3) rather than a crash capture: it is cache, so a key that
+	// cannot be opened or a failed restore cold boots (ADR-005).
+	SealedCache bool
 	// Storage, when set, carries a sealed crash capture's objects
 	// (ADR-733): the backing identity is verified and the capture restored
 	// through it instead of the shared store.
@@ -209,6 +213,9 @@ type RestoreSpec struct {
 	// health.v1 Check action. Both probe types target <HostIP>:8080.
 	// Forwarded from WakeRequest by Manager.bringUp.
 	HealthcheckPath string
+	// ProbeHost (ADR-20261119140000) is the Host header readiness GETs
+	// send; empty sends the instance address.
+	ProbeHost string
 	// HealthcheckGRPC selects standard gRPC health.v1 Check readiness. An
 	// empty service checks overall server health.
 	HealthcheckGRPC        bool
@@ -240,6 +247,14 @@ type RestoreSpec struct {
 	// capacity so it matches the drive the snapshot was captured with.
 	AgentInput bool
 	InputKey   string
+	// SandboxVolume is the restore counterpart of ColdBootSpec's: the
+	// session's workspace volume, bound in under the name its capture
+	// recorded.
+	SandboxVolume string
+	// sandboxSessionCapture marks a persistent session's restore from its
+	// own pause capture; vmmd loads it with dirty page tracking when diff
+	// captures are on (ADR-20261122132055).
+	sandboxSessionCapture bool
 	// Storage, when set, carries a sealed crash capture's memory, vmstate,
 	// private drive and backing identity (a crashcrypt.Backend decrypting
 	// on read). Those objects are copied into this instance's staging and
@@ -313,6 +328,10 @@ type SnapshotSpec struct {
 	// shared backend (ADR-733 sealed crash captures: a crashcrypt.Backend
 	// that stores only ciphertext). Local-path publication is disabled.
 	Storage storage.StorageBackend
+	// whilePaused runs once the snapshot files exist and before the guest
+	// resumes (a sandbox fork clones the session's volume there,
+	// ADR-20261122132055 §3). Its error fails the capture.
+	whilePaused func() error
 }
 
 // SnapshotInfo is the result of a snapshot create.

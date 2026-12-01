@@ -10,6 +10,8 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -84,7 +86,9 @@ type SandboxWakeRequest struct {
 	QuietPauseAfter time.Duration
 	// Network is the session's network mode (§6): api.SandboxNetworkNone
 	// boots it without a network, api.SandboxNetworkRegistries with
-	// DNS-gated egress to package registries and git hosts on TCP 443.
+	// DNS-gated egress to package registries and git hosts on TCP 443, and
+	// api.SandboxNetworkWeb with DNS-gated egress to public names on TCP 80
+	// and 443 through the tenant egress gateway (ADR-20261112121456).
 	Network string
 	// ImageKey boots a seller image (a materialized job image, full rootfs)
 	// as drive1 in place of LayerKey; vmmd stages /etc/faas/sandbox.json
@@ -96,17 +100,41 @@ type SandboxWakeRequest struct {
 	StartCmd     string
 	ReadyCmd     string
 	ReadyTimeout time.Duration
+	// Browser starts the sandbox browser as the session's start and ready
+	// commands, after a cold boot or a restore (ADR-20261116182615 §1). Its
+	// commands are vmmd's; a session with commands of its own or an image
+	// drive cannot have it.
+	Browser bool
+	// EgressAllow and EgressDeny are a web-mode session's domain policy
+	// (ADR-20261117091026 §3): the resolver's grant refuses a name the
+	// policy does not allow. vmmd validated them.
+	EgressAllow []string
+	EgressDeny  []string
 	// Snapshot restores the session from a warm snapshot CaptureSandboxSnapshot
 	// took of the same drives and machine (ADR-20261027090013 §12), and
 	// falls back to a cold boot (ADR-005). It was captured before the
 	// template's commands, so a restored session gets them by
-	// template_start. A registries session restores only a networked
-	// snapshot, a none session only a networkless one.
+	// template_start. A registries or web session restores only a
+	// networked snapshot, a none session only a networkless one.
 	Snapshot *Snapshot
+	// SessionCapture marks Snapshot as the session's own pause capture
+	// (ADR-20261122132055 §2), taken after its commands and browser started:
+	// a restore runs none of them again. A cold-boot fallback (ADR-005) runs
+	// them as for a new session.
+	SessionCapture bool
+	// ForkedFrom is the source session of a fork restored from its fork
+	// capture (ADR-20261122132055 §3). Once the guest answers, it is told,
+	// so commands see GREGALE_FORKED_FROM and those that asked reseed.
+	ForkedFrom string
+	// Volume is a persistent session's workspace volume, a host path from
+	// SandboxVolumes.Ensure (ADR-20261122132055 §4). guest-init mounts it at
+	// /workspace. A warm snapshot has no such drive, so a session with a
+	// volume cold-boots unless it restores its own capture.
+	Volume string
 }
 
 // WakeSandbox cold-boots one sandbox session VM on the execution-only path
-// (a fresh jail, cgroup and lease; a network only in registries mode) and
+// (a fresh jail, cgroup and lease; a network only in registries or web mode) and
 // returns once
 // guest-init's sandbox server answers, so the first call never races the
 // boot. The VM lives until Destroy.
@@ -118,11 +146,22 @@ func (m *Manager) WakeSandbox(ctx context.Context, req SandboxWakeRequest) (*Ins
 		req.LayerKey == "" || req.VcpuCount <= 0 || req.MemSizeMiB <= 0 || req.CPUMillicores <= 0 || req.QuietPauseAfter < 0 {
 		return nil, errors.New("fcvm: incomplete sandbox wake request")
 	}
-	registries := req.Network == api.SandboxNetworkRegistries
-	if !registries && req.Network != api.SandboxNetworkNone {
+	var network string
+	switch req.Network {
+	case api.SandboxNetworkNone:
+	case api.SandboxNetworkRegistries, api.SandboxNetworkWeb:
+		network = req.Network
+	default:
 		return nil, fmt.Errorf("fcvm: sandbox network mode %q is not supported", req.Network)
 	}
-	if req.Snapshot != nil && req.Snapshot.Networkless == registries {
+	networked := network != ""
+	if req.SessionCapture && req.Snapshot == nil {
+		return nil, errors.New("fcvm: a session capture restore needs its snapshot")
+	}
+	if req.Volume != "" && !req.SessionCapture {
+		req.Snapshot = nil
+	}
+	if req.Snapshot != nil && req.Snapshot.Networkless == networked {
 		return nil, fmt.Errorf("fcvm: a %s sandbox cannot restore this snapshot's network", req.Network)
 	}
 	dialer, ok := m.vmm.(SandboxDialer)
@@ -141,11 +180,16 @@ func (m *Manager) WakeSandbox(ctx context.Context, req SandboxWakeRequest) (*Ins
 	} else if req.StartCmd != "" || req.ReadyCmd != "" {
 		return nil, errors.New("fcvm: sandbox commands need an image drive")
 	}
+	if req.Browser && (req.ImageKey != "" || req.StartCmd != "" || req.ReadyCmd != "") {
+		return nil, errors.New("fcvm: the sandbox browser goes with a preset session, without commands of its own")
+	}
 	inst, err := m.Wake(ctx, WakeRequest{
-		Instance: req.Instance, ExecutionOnly: true, sandboxID: req.SandboxID, sandboxRegistries: registries,
+		Instance: req.Instance, ExecutionOnly: true, sandboxID: req.SandboxID, sandboxNetwork: network,
+		sandboxEgressAllow: req.EgressAllow, sandboxEgressDeny: req.EgressDeny,
 		sandboxManifest: manifest, AccountID: req.AccountID, Plan: req.Plan,
 		BaseKey: req.BaseKey, LayerKey: layer, VcpuCount: req.VcpuCount, MemSizeMiB: req.MemSizeMiB,
 		CPUMillicores: req.CPUMillicores, QuietPauseAfter: req.QuietPauseAfter, Snapshot: req.Snapshot,
+		sandboxVolume: req.Volume, sandboxSessionCapture: req.SessionCapture,
 	})
 	if err != nil {
 		return nil, err
@@ -155,21 +199,110 @@ func (m *Manager) WakeSandbox(ctx context.Context, req SandboxWakeRequest) (*Ins
 		defer cancel()
 		return nil, errors.Join(cause, m.Destroy(destroyCtx, req.Instance))
 	}
-	if inst == nil || !inst.ExecutionOnly || inst.SandboxID != req.SandboxID || inst.Lease.Networkless == registries ||
-		registries && (!inst.Net.SandboxRegistries || !inst.Net.DNSGated) {
+	if inst == nil || !inst.ExecutionOnly || inst.SandboxID != req.SandboxID || inst.Lease.Networkless == networked ||
+		networked && !inst.Net.DNSGated || inst.Net.SandboxRegistries != (network == api.SandboxNetworkRegistries) ||
+		inst.Net.SandboxWeb != (network == api.SandboxNetworkWeb) {
 		return destroy(fmt.Errorf("fcvm: sandbox wake did not produce a %s sandbox VM", req.Network))
 	}
 	if err := awaitSandboxListener(ctx, dialer, req.Instance, agentRunDialWindow+req.ReadyTimeout); err != nil {
 		return destroy(err)
 	}
-	// A cold boot ran the commands from its manifest; a restore's snapshot
-	// was captured before them.
-	if inst.Method == WakeRestore && (req.StartCmd != "" || req.ReadyCmd != "") {
+	// A cold boot ran the commands from its manifest; a warm snapshot was
+	// captured before them. The browser's commands have no manifest, so they
+	// run here after either. A restored pause capture already runs them.
+	switch {
+	case req.SessionCapture && inst.Method == WakeRestore:
+	case req.Browser:
+		if err := startSandboxTemplate(ctx, dialer, sandboxBrowserCommands(req)); err != nil {
+			return destroy(err)
+		}
+	case inst.Method == WakeRestore && (req.StartCmd != "" || req.ReadyCmd != ""):
 		if err := startSandboxTemplate(ctx, dialer, req); err != nil {
 			return destroy(err)
 		}
 	}
+	if req.ForkedFrom != "" {
+		m.markSandboxForked(ctx, dialer, req)
+	}
 	return inst, nil
+}
+
+// markSandboxForked tells a fork's guest its source. A guest-init from
+// before the marker refuses the op; the fork runs on without it.
+func (m *Manager) markSandboxForked(ctx context.Context, dialer SandboxDialer, req SandboxWakeRequest) {
+	markCtx, cancel := context.WithTimeout(ctx, sandboxForkMarkTimeout)
+	defer cancel()
+	conn, err := dialer.DialSandbox(markCtx, req.Instance)
+	if err == nil {
+		var res sandboxproto.ForkedResult
+		err = sandboxproto.Do(markCtx, conn, sandboxproto.Request{Op: sandboxproto.OpForked, ForkedFrom: req.ForkedFrom},
+			func(uint32, []byte) error { return nil }, &res)
+		_ = conn.Close()
+		if err == nil {
+			m.log.Info("fcvm: sandbox fork marked", "instance", req.Instance, "forked_from", req.ForkedFrom, "signaled", res.Signaled)
+			return
+		}
+	}
+	m.log.Warn("fcvm: sandbox fork not marked", "instance", req.Instance, "forked_from", req.ForkedFrom, "err", err)
+}
+
+// sandboxForkMarkTimeout bounds telling a fork's guest it is one.
+const sandboxForkMarkTimeout = 5 * time.Second
+
+// The sandbox browser's commands (ADR-20261116182615 §1): gregale-browser
+// in agent-base starts Chromium and its CDP relay; its --wait polls the
+// relay. vmmd owns them; no caller supplies them.
+const (
+	sandboxBrowserStartCmd     = "gregale-browser"
+	sandboxBrowserReadyCmd     = "gregale-browser --wait 2"
+	sandboxBrowserReadyTimeout = 45 * time.Second
+	// sandboxBrowserPrewarmTimeout bounds the capture's prewarm.
+	sandboxBrowserPrewarmTimeout = 90 * time.Second
+	// sandboxBrowserPrewarmOutputBytes bounds the prewarm's output, which
+	// nobody reads.
+	sandboxBrowserPrewarmOutputBytes = 64 << 10
+)
+
+// sandboxBrowserCommands is req with the browser's commands.
+// The start command names the plan's live view limits (ADR-20261128180713
+// §1); a plan without a live view starts no live server.
+func sandboxBrowserCommands(req SandboxWakeRequest) SandboxWakeRequest {
+	req.StartCmd, req.ReadyCmd, req.ReadyTimeout = sandboxBrowserStartCommand(req.Plan), sandboxBrowserReadyCmd, sandboxBrowserReadyTimeout
+	return req
+}
+
+// sandboxBrowserStartCommand is the browser's start command on plan.
+func sandboxBrowserStartCommand(plan api.Plan) string {
+	i := plan.PlanIndex()
+	if api.SandboxLiveViewersMax[i] < 1 {
+		// Explicit: the guest's own default starts a live server.
+		return sandboxBrowserStartCmd + " --live-viewers 0"
+	}
+	return fmt.Sprintf("%s --live-viewers %d --live-fps %d", sandboxBrowserStartCmd, api.SandboxLiveViewersMax[i], api.SandboxLiveViewFPS[i])
+}
+
+// prewarmSandboxBrowser runs gregale-browser --prewarm in a capture's VM:
+// it starts Chromium, waits for it, stops it and deletes its profile, so
+// Chromium's files are in the snapshot's page cache and nothing that runs is
+// (ADR-20261116182615 §2).
+func prewarmSandboxBrowser(ctx context.Context, dialer SandboxDialer, instance string) error {
+	ctx, cancel := context.WithTimeout(ctx, sandboxBrowserPrewarmTimeout+sandboxTemplateStartSlack)
+	defer cancel()
+	conn, err := dialer.DialSandbox(ctx, instance)
+	if err != nil {
+		return fmt.Errorf("fcvm: sandbox %s browser prewarm: %w", instance, err)
+	}
+	defer func() { _ = conn.Close() }()
+	var res sandboxproto.ExecResult
+	op := sandboxproto.Request{Op: sandboxproto.OpExec, Argv: []string{sandboxBrowserStartCmd, "--prewarm"},
+		TimeoutMillis: sandboxBrowserPrewarmTimeout.Milliseconds(), MaxOutputBytes: sandboxBrowserPrewarmOutputBytes}
+	if err := sandboxproto.Do(ctx, conn, op, func(uint32, []byte) error { return nil }, &res); err != nil {
+		return fmt.Errorf("fcvm: sandbox %s browser prewarm: %w", instance, err)
+	}
+	if res.ExitCode != 0 || res.TimedOut || res.Signal != 0 {
+		return fmt.Errorf("fcvm: sandbox %s browser prewarm exited %d (signal %d, timed out %v)", instance, res.ExitCode, res.Signal, res.TimedOut)
+	}
+	return nil
 }
 
 // sandboxTemplateStartSlack is the time template_start may take beyond the
@@ -214,8 +347,8 @@ func awaitSandboxListener(ctx context.Context, dialer SandboxDialer, instance st
 }
 
 // networkless reports whether a wake boots without a tenant network: every
-// execution-only VM except a sandbox session in registries mode.
-func (r WakeRequest) networkless() bool { return r.ExecutionOnly && !r.sandboxRegistries }
+// execution-only VM except a sandbox session in registries or web mode.
+func (r WakeRequest) networkless() bool { return r.ExecutionOnly && r.sandboxNetwork == "" }
 
 // applySandboxRegistriesEgress is a registries-mode sandbox's egress
 // (ADR-20261027090013 §6, under ADR-361 and ADR-373): DNS pinned to the
@@ -233,4 +366,94 @@ func applySandboxRegistriesEgress(nc *netns.Config, plan api.Plan) {
 		nc.EgressConnRate, nc.EgressConnBurst = lim.EgressNewConnPerSecond, lim.EgressNewConnBurst
 		nc.EgressDestConnRate, nc.EgressDestConnBurst = lim.EgressNewConnPerDestPerSecond, lim.EgressNewConnPerDestBurst
 	}
+}
+
+// sandboxWebEgressPorts are the ports a web-mode session reaches
+// (ADR-20261112121456 §2). QUIC stays dropped (ADR-361), so browsers fall
+// back to TCP.
+var sandboxWebEgressPorts = []uint16{80, 443}
+
+// applySandboxWebEgress is a web-mode sandbox's egress (ADR-20261112121456
+// §2, under ADR-361 and ADR-373): DNS pinned to the public-names resolver,
+// new TCP only to addresses it answered and only on 80 and 443, and the
+// plan's connection rates. Like registries mode, no bridge service, database
+// or private service address is reachable.
+func applySandboxWebEgress(nc *netns.Config, plan api.Plan) {
+	nc.SandboxWeb = true
+	// The tenant is root in the guest (ADR-20261027090013 §10).
+	nc.GuestMAC = netns.SandboxGuestMAC
+	nc.DNSGated = true
+	nc.EgressPorts = slices.Clone(sandboxWebEgressPorts)
+	if lim, ok := api.LimitsFor(plan); ok {
+		nc.EgressConnRate, nc.EgressConnBurst = lim.EgressNewConnPerSecond, lim.EgressNewConnBurst
+		nc.EgressDestConnRate, nc.EgressDestConnBurst = lim.EgressNewConnPerDestPerSecond, lim.EgressNewConnPerDestBurst
+	}
+}
+
+// errSandboxWebNeedsGateway refuses a web-mode session on a node whose
+// tenant egress leaves from its own address (ADR-20261112121456 §3).
+var errSandboxWebNeedsGateway = errors.New("sandbox web egress needs the tenant egress gateway (FAAS_TENANT_EGRESS_IFACE), which this node does not route through")
+
+// sandboxWebEgressRefusal reports why this node cannot boot a web-mode
+// session, or nil. It fails closed: without DNS gating, or without the
+// agent tunnel or the ADR-372 gateway unless the operator allowed node
+// egress for a test fleet.
+func (m *Manager) sandboxWebEgressRefusal() error {
+	if m.dnsGatingOff {
+		return errors.New("sandbox web egress needs DNS-gated egress, which this vmmd has switched off")
+	}
+	if m.sandboxWebNodeEgress || m.agentEgressOn() {
+		// The agent tunnel carries the session (ADR-20261117185346), and
+		// prepareAgentEgressWake refuses the boot when it cannot.
+		return nil
+	}
+	if p := netns.ActiveHostPolicyForRender(); p == nil || strings.TrimSpace(p.TenantEgressIface) == "" {
+		return errSandboxWebNeedsGateway
+	}
+	return nil
+}
+
+// SandboxTaskResult is a sandbox task command's end (ADR-20261116182615 §3):
+// its exit code and standard output, capped at the task's limit.
+type SandboxTaskResult struct {
+	ExitCode  int
+	Output    []byte
+	TimedOut  bool
+	Truncated bool
+}
+
+// RunSandboxTask runs argv in sandboxID's VM as the session's user, bounded
+// by timeout, and returns its exit code and at most maxOutput bytes of its
+// standard output. Standard error is discarded.
+func (m *Manager) RunSandboxTask(ctx context.Context, instance, sandboxID string, argv []string, timeout time.Duration, maxOutput int64) (SandboxTaskResult, error) {
+	if len(argv) == 0 || timeout <= 0 || maxOutput <= 0 {
+		return SandboxTaskResult{}, errors.New("fcvm: incomplete sandbox task")
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout+sandboxTemplateStartSlack)
+	defer cancel()
+	conn, err := m.DialSandboxSession(ctx, instance, sandboxID)
+	if err != nil {
+		return SandboxTaskResult{}, fmt.Errorf("fcvm: sandbox %s task: %w", instance, err)
+	}
+	defer func() { _ = conn.Close() }()
+	var out SandboxTaskResult
+	collect := func(stream uint32, data []byte) error {
+		if stream != sandboxproto.FrameStdout {
+			return nil
+		}
+		room := maxOutput - int64(len(out.Output))
+		if int64(len(data)) > room {
+			data, out.Truncated = data[:max(room, 0)], true
+		}
+		out.Output = append(out.Output, data...)
+		return nil
+	}
+	var res sandboxproto.ExecResult
+	op := sandboxproto.Request{Op: sandboxproto.OpExec, Argv: argv, TimeoutMillis: timeout.Milliseconds(), MaxOutputBytes: maxOutput}
+	if err := sandboxproto.Do(ctx, conn, op, collect, &res); err != nil {
+		return SandboxTaskResult{}, fmt.Errorf("fcvm: sandbox %s task: %w", instance, err)
+	}
+	out.ExitCode, out.TimedOut = res.ExitCode, res.TimedOut
+	out.Truncated = out.Truncated || res.OutputTruncated
+	return out, nil
 }

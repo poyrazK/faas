@@ -742,12 +742,10 @@ func (s *SynthServer) handleInvocationDispatch(w http.ResponseWriter, r *http.Re
 	// Echo the post-dispatch state + result back so the drain can
 	// call CompleteInvocation(result) on the same transaction.
 	encoder := json.NewEncoder(w)
-	if req.Source == "workflow" || state.InvocationHasOperation(out) || ((req.ExclusiveClaim != nil || inv.ManagedOperationID != "") && req.OperationResultVersion == api.ManagedOperationResultVersion) {
-		// This authenticated JSON transport is not an HTML context. Preserve
-		// the handler's byte budget: HTML escaping could expand a valid 1 MiB
-		// result beyond the scheduler's bounded response envelope.
-		encoder.SetEscapeHTML(false)
-	}
+	// This authenticated JSON transport is not an HTML context. Preserve the
+	// handler's byte budget: HTML escaping could expand a result that fits
+	// its limit beyond the scheduler's bounded response envelope.
+	encoder.SetEscapeHTML(false)
 	_ = encoder.Encode(struct {
 		State       string          `json:"state"`
 		Result      json.RawMessage `json:"result,omitempty"`
@@ -1116,7 +1114,7 @@ func (s *SynthServer) dispatchBatchRecordWithin(ctx context.Context, req batchDi
 		AccountID: req.AccountID,
 		Source:    state.InvocationSource(req.Source),
 		Method:    http.MethodPost,
-		Path:      "/_triggers/" + req.Source + "/" + req.TriggerID,
+		Path:      api.TriggerDeliveryPathPrefix + req.Source + "/" + req.TriggerID,
 		Payload:   payload,
 		Headers:   jsonOrEmpty(rec.Headers),
 	}
@@ -1212,12 +1210,53 @@ func (s *SynthServer) dispatchBatchRecordWithin(ctx context.Context, req batchDi
 			DeploymentID:   out.ResolvedDeploymentID,
 		}
 	}
+	status, code := batchDispatchStatusRetry, "function_state_"+string(out.State)
+	if rec.InvocationID != "" && invocationRefusedInput(statusCode) {
+		// docs/dead-letters.md: a queue message whose handler refused its
+		// input with a 4xx is dead-lettered, not retried. A 400 was retried
+		// to max_attempts like a 503 (prod 2026-11-19). 408 and 429 remain
+		// retryable, as for webhook receivers. Its own code keeps the
+		// dead letter from reading "max_attempts" after one attempt
+		// (prod 2026-11-20); an older schedd files the unknown code as
+		// poison_record, the same reason.
+		status, code = "dead_letter", batchCodeRefusedInput
+	}
 	return batchDispatchResult{
 		ItemIdentifier: rec.ItemIdentifier,
-		Status:         batchDispatchStatusRetry,
-		Error:          fmt.Sprintf("function state=%s", out.State),
-		Code:           "function_state_" + string(out.State),
+		Status:         status,
+		Error:          batchFailureDetail(out.State, statusCode, out.Result),
+		Code:           code,
 	}
+}
+
+// batchCodeRefusedInput marks a record its handler refused with a 4xx.
+const batchCodeRefusedInput = "function_refused_input"
+
+// invocationRefusedInput reports a 4xx that retrying the same input cannot fix.
+func invocationRefusedInput(statusCode int) bool {
+	return statusCode >= 400 && statusCode < 500 && statusCode != http.StatusRequestTimeout && statusCode != http.StatusTooManyRequests
+}
+
+// batchFailureDetailMaxBytes bounds the response excerpt a dead letter keeps.
+const batchFailureDetailMaxBytes = 300
+
+// batchFailureDetail names what the function answered. A dead letter said
+// only "max_attempts: function state=failed", without the status or the
+// handler's message (prod 2026-11-19); the invocation record of the same
+// delivery already kept "application returned HTTP 404: {…}".
+func batchFailureDetail(state any, statusCode int, result []byte) string {
+	detail := fmt.Sprintf("function state=%v", state)
+	if statusCode != 0 {
+		detail = fmt.Sprintf("function returned HTTP %d", statusCode)
+	}
+	excerpt := strings.TrimSpace(string(result))
+	if excerpt == "" {
+		return detail
+	}
+	if len(excerpt) > batchFailureDetailMaxBytes {
+		excerpt = strings.ToValidUTF8(excerpt[:batchFailureDetailMaxBytes], "") + "…"
+	}
+	return detail + ": " + excerpt
 }
 
 // batchFailuresEnvelope is the function's response shape for
@@ -1339,6 +1378,15 @@ func (s *SynthServer) WithWorkerJobEvidence(record func(context.Context, state.I
 	return s
 }
 
+// ErrInvocationResultTooLarge reports a workflow step or operation whose
+// handler returned more than its result limit. The handler already ran, so
+// the dispatch is permanent, not a retry (2026-11-29 async review).
+var ErrInvocationResultTooLarge = errors.New("invocation result too large")
+
+// InvocationResultTooLargeCode is the problem code schedd records on such an
+// invocation's last error.
+const InvocationResultTooLargeCode = "invocation_result_too_large"
+
 // writeSynthDispatchFailure answers a dispatch the runner never received. The
 // status stays 502 so schedd keeps treating it as retryable. When the cause is
 // a customer-facing problem (for example plan_limit_concurrency while an older
@@ -1347,6 +1395,18 @@ func (s *SynthServer) WithWorkerJobEvidence(record func(context.Context, state.I
 // instead of a bare "gateway returned 502" (production-us hunt #9, H9-153).
 // Other errors keep the plain-text body schedd never surfaces.
 func writeSynthDispatchFailure(w http.ResponseWriter, err error) {
+	if errors.Is(err, ErrInvocationResultTooLarge) {
+		// The handler ran and finished; only its result is unusable. A 4xx
+		// makes schedd end the invocation instead of running it again.
+		w.Header().Set("Content-Type", "application/problem+json")
+		w.WriteHeader(http.StatusUnprocessableEntity)
+		_ = json.NewEncoder(w).Encode(struct {
+			Code   string `json:"code"`
+			Detail string `json:"detail,omitempty"`
+			Status int    `json:"status"`
+		}{Code: InvocationResultTooLargeCode, Detail: err.Error(), Status: http.StatusUnprocessableEntity})
+		return
+	}
 	var p *api.Problem
 	if !errors.As(err, &p) || p == nil || p.Code == "" {
 		http.Error(w, err.Error(), http.StatusBadGateway)

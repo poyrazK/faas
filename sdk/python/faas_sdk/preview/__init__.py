@@ -168,6 +168,51 @@ from .._project_inspection import (
 from .._project_inspection import (
     validate_project_plan as validate_project_plan,
 )
+from .._project_verification import (
+    ProjectVerificationOptions as ProjectVerificationOptions,
+)
+from .._project_verification import (
+    ProjectVerificationReport as ProjectVerificationReport,
+)
+from .._project_verification import (
+    ProjectVerificationTarget as ProjectVerificationTarget,
+)
+from .._project_verification import (
+    VerificationCheck as VerificationCheck,
+)
+from .._project_verification import (
+    VerificationCheckContext as VerificationCheckContext,
+)
+from .._project_verification import (
+    VerificationCheckEvidence as VerificationCheckEvidence,
+)
+from .._project_verification import (
+    VerificationCheckResult as VerificationCheckResult,
+)
+from .._project_verification import (
+    VerificationCode as VerificationCode,
+)
+from .._project_verification import (
+    VerificationHealth as VerificationHealth,
+)
+from .._project_verification import (
+    VerificationOutcome as VerificationOutcome,
+)
+from .._project_verification import (
+    VerificationTimeline as VerificationTimeline,
+)
+from .._project_verification import (
+    VerificationTimelineEvent as VerificationTimelineEvent,
+)
+from .._project_verification import (
+    VerificationWorkload as VerificationWorkload,
+)
+from .._project_verification import (
+    VerificationWorkloadReport as VerificationWorkloadReport,
+)
+from .._project_verification import (
+    project_verification_target as project_verification_target,
+)
 from .._project_workflows import (
     ProjectApplicationResult as ProjectApplicationResult,
 )
@@ -279,6 +324,72 @@ from .._source_preparation import (
 from .._source_preparation import (
     prepare_source as prepare_source,
 )
+from .._typed_jobs import (
+    JobCheckpoint as JobCheckpoint,
+)
+from .._typed_jobs import (
+    JobCheckpointInput as JobCheckpointInput,
+)
+from .._typed_jobs import (
+    JobItemOutcome as JobItemOutcome,
+)
+from .._typed_jobs import (
+    JobProgress as JobProgress,
+)
+from .._typed_jobs import (
+    JobRunOptions as JobRunOptions,
+)
+from .._typed_jobs import (
+    JobSubmitOptions as JobSubmitOptions,
+)
+from .._typed_jobs import (
+    TypedJob as TypedJob,
+)
+from .._typed_jobs import (
+    TypedJobRun as TypedJobRun,
+)
+from ..job_runtime import (
+    JobCode as JobCode,
+)
+from ..job_runtime import (
+    JobContext as JobContext,
+)
+from ..job_runtime import (
+    JobContract as JobContract,
+)
+from ..job_runtime import (
+    JobError as JobError,
+)
+from ..job_runtime import (
+    JobInput as JobInput,
+)
+from ..job_runtime import (
+    JobInputBinding as JobInputBinding,
+)
+from ..job_runtime import (
+    JobStore as JobStore,
+)
+from ..job_runtime import (
+    LocalJobOutcome as LocalJobOutcome,
+)
+from ..job_runtime import (
+    LocalJobStore as LocalJobStore,
+)
+from ..job_runtime import (
+    decode_job_output as decode_job_output,
+)
+from ..job_runtime import (
+    prepare_job_input as prepare_job_input,
+)
+from ..job_runtime import (
+    read_job_input as read_job_input,
+)
+from ..job_runtime import (
+    run_job_task as run_job_task,
+)
+from ..job_runtime import (
+    run_local_job_batch as run_local_job_batch,
+)
 from ._binding_creation import (
     BindingVerificationCreationError,
     acreate_binding_verification_from_review,
@@ -313,6 +424,12 @@ from ._event_deadline_policy import (
     EventDeadlineRatioOptions,
     EventDeadlineTarget,
 )
+from ._event_outbox_protocol import EVENT_OUTBOX_SCHEMA
+from ._outbound_action_protocol import OUTBOUND_ACTION_SCHEMA
+from ._pipeline_compensation_protocol import PIPELINE_COMPENSATION_SCHEMA
+from ._pipeline_tool_protocol import PIPELINE_TOOL_SCHEMA
+from ._stripe_webhook_protocol import STRIPE_WEBHOOK_SCHEMA
+from ._work_inbox_protocol import WORK_INBOX_SCHEMA
 from ._wrapper import FaaSClient as FaaSClient
 from .ai_gateway import (
     AI_CALL_HEADER,
@@ -330,6 +447,13 @@ from .ai_gateway import (
     ai_prompt,
     is_valid_ai_user_id,
     opaque_ai_user_id,
+)
+from .application_toolkit import (
+    ApplicationToolkit,
+    ApplicationToolkitError,
+    ToolkitAccess,
+    ToolkitAdapter,
+    ToolkitMount,
 )
 from .commit import CommitEventRouting, ainsert_commit_event, insert_commit_event
 from .commit_delivery_report import CommitDeliveryReportError, aget_commit_delivery_report
@@ -499,6 +623,7 @@ from .event_consumer_transactions import (
     new_event_consumer_request,
     with_event_consumer_transaction,
 )
+from .event_contract import EventContract
 from .event_deadline_checkpoint import acknowledge_event_deadline_alerts, validate_event_deadline_checkpoint
 from .event_deadline_investigation import (
     EventDeadlineInvestigationOptions,
@@ -511,7 +636,77 @@ from .event_deadline_watch import (
     EventDeadlineWatchOptions,
     awatch_event_subscription_deadlines,
 )
+from .event_outbox import EventOutbox, EventOutboxReconciliation, EventOutboxRecoveryOptions, EventPublisher
+from .event_outbox_state import (
+    EventOutboxError,
+    EventOutboxOutcome,
+    EventOutboxRetryPolicy,
+    EventOutboxStatus,
+    EventPublicationOptions,
+    EventPublicationOutcome,
+    EventPublicationReceipt,
+)
+from .event_outbox_transaction import (
+    EventOutboxConnection,
+    EventOutboxPool,
+    EventOutboxTransaction,
+    PsycopgEventOutboxPool,
+    with_event_outbox_transaction,
+)
+from .event_pipeline_state import (
+    EVENT_PIPELINE_SCHEMA,
+    EventPipelineError,
+    EventPipelineReceipt,
+    EventPipelineStore,
+    PostgresEventPipelineStore,
+    event_pipeline_identity,
+)
+from .event_pipelines import (
+    EventPipeline,
+    EventPipelineAction,
+    EventPipelineDelivery,
+    EventPipelineOutcome,
+    PipelineEvent,
+)
+from .execution_environments import awatch_execution_environment, watch_execution_environment
 from .executions import ExecutionEvent, ExecutionID, awatch_execution, decode_execution_artifact, watch_execution
+from .file_pipelines import (
+    FILE_PIPELINE_SCHEMA,
+    FileCreatedEvent,
+    FileDelivery,
+    FilePipeline,
+    FilePipelineError,
+    FilePipelineInput,
+    FilePipelineIntent,
+    FilePipelineOptions,
+    FilePipelineOutcome,
+    FilePipelineOwner,
+    FilePipelineReceipt,
+    FilePipelineScope,
+    FilePipelineStore,
+    NativeFileVerifier,
+    PostgresFilePipelineStore,
+    file_event_invocation_id,
+    file_pipeline_identity,
+    parse_file_created_event,
+)
+from .files import (
+    BytesFileSource,
+    FileBucket,
+    FileCheckpoint,
+    FileCode,
+    FileError,
+    FileMetadata,
+    FileObject,
+    FileOptions,
+    FilePage,
+    FilePart,
+    FileProgress,
+    FileSource,
+    FileUploadResult,
+    PathFileSource,
+    file_source_digest,
+)
 from .flags import (
     GREGALE_CLIENT_COUNTRY_HEADER,
     GREGALE_CLIENT_UA_FAMILY_HEADER,
@@ -534,6 +729,48 @@ from .flags import (
     validate_bundle,
 )
 from .issues import IssueReporter
+from .job_pipeline_client import (
+    JobPipelineClient,
+    PipelineCheckpoint,
+    PipelineInspection,
+    PipelineStepInspection,
+    TypedPipelineRun,
+    job_pipeline_live_snapshot,
+)
+from .job_pipelines import (
+    JobPipeline,
+    JobPipelineContext,
+    JobPipelineOptions,
+    PipelineItem,
+    PipelineJob,
+    PipelineJobResult,
+)
+from .live_jobs import (
+    LiveJob,
+    LiveJobError,
+    LiveJobFailure,
+    LiveJobSink,
+    LiveJobSnapshot,
+    LiveJobSource,
+    LiveJobStatus,
+    LiveJobWaiting,
+    realtime_live_job_source,
+)
+from .live_work_inbox import (
+    LiveWorkInboxCode,
+    LiveWorkInboxError,
+    LiveWorkInboxSink,
+    LiveWorkInboxSnapshot,
+    LiveWorkInboxSource,
+    WorkInboxInvalidation,
+    WorkInboxWatchTarget,
+    parse_live_work_inbox_snapshot,
+    read_work_inbox_snapshot,
+    realtime_live_work_inbox_source,
+    watch_work_inbox,
+    work_inbox_invalidation,
+    work_inbox_watch_target,
+)
 from .operations import (
     CustomerOperationRequest,
     OperationCommitUnknownError,
@@ -554,6 +791,213 @@ from .operations import (
     with_operation_transaction,
 )
 from .operations_runtime import GregaleOperations, OperationExecutionContext, OperationHTTPError
+from .outbound_action_mcp import OutboundActionMCP
+from .outbound_action_state import ActionOperation as OutboundActionOperation
+from .outbound_action_state import ActionState as OutboundActionState
+from .outbound_action_state import (
+    OutboundActionActor,
+    OutboundActionError,
+    OutboundActionIntent,
+    OutboundActionObservation,
+    OutboundActionRecord,
+    OutboundActionReference,
+    OutboundActionRequest,
+    OutboundActionResult,
+    OutboundActionReview,
+    OutboundActionStore,
+    OutboundActionView,
+    PostgresOutboundActionStore,
+    outbound_action_contracts,
+    outbound_action_identity,
+    parse_outbound_action_record,
+)
+from .outbound_actions import OutboundAction, OutboundActionProvider, OutboundActionReader, OutboundActionResponse
+from .pipeline_children import (
+    NativePipelineChildrenTransport,
+    PipelineBatchResult,
+    PipelineChild,
+    PipelineChildOptions,
+    PipelineChildren,
+    PipelineChildrenTransport,
+    PipelineChildView,
+    pipeline_children_live_snapshot,
+)
+from .pipeline_children_state import (
+    PIPELINE_CHILDREN_SCHEMA,
+    PipelineChildrenError,
+    PipelineChildrenReceipt,
+    PipelineChildrenStore,
+    PostgresPipelineChildrenStore,
+    pipeline_children_identity,
+    pipeline_children_intent,
+)
+from .pipeline_compensation_mcp import CompensationMCP
+from .pipeline_compensation_state import (
+    CompensationAction,
+    CompensationActor,
+    CompensationCommand,
+    CompensationEffect,
+    CompensationError,
+    CompensationInput,
+    CompensationOutcome,
+    CompensationPlan,
+    CompensationResult,
+    CompensationStore,
+    CompensationTask,
+    PostgresCompensationStore,
+    compensation_contracts,
+)
+from .pipeline_compensations import (
+    CompensationContext,
+    CompensationSource,
+    CompensationSourceStage,
+    PipelineCompensation,
+)
+from .pipeline_gates import (
+    PIPELINE_GATE_SCHEMA,
+    NativePipelineGateTransport,
+    PipelineGateActor,
+    PipelineGateError,
+    PipelineGateOptions,
+    PipelineGateOutcome,
+    PipelineGateRecord,
+    PipelineGateService,
+    PipelineGateStore,
+    PipelineGateTransport,
+    PipelineGateView,
+    PostgresPipelineGateStore,
+    pipeline_gate_intent,
+)
+from .pipeline_output_resources import PipelineOutputResource
+from .pipeline_schedule_state import (
+    PipelineSchedule,
+    PipelineScheduleCatchUp,
+    PipelineScheduleDST,
+    PipelineScheduleError,
+    PipelineScheduleFire,
+    PipelineScheduleHistory,
+    PipelineScheduleInfo,
+    PipelineScheduleInspection,
+    PipelineScheduleOccurrence,
+    PipelineSchedulePreview,
+    PipelineScheduleReplayOutcome,
+)
+from .pipeline_schedules import PipelineScheduleAction, PipelineScheduleClient, ScheduledPipelineRun
+from .pipeline_start_preview import PipelineStartPreview, PipelineStartPreviewPolicy, PipelineStartPreviewSource
+from .pipeline_state import (
+    PIPELINE_JOB_SCHEMA,
+    PinnedPipelineSource,
+    PinnedPipelineSourceFailure,
+    PipelineError,
+    PipelineFailure,
+    PipelineJobReceipt,
+    PipelineJobStore,
+    PipelineScope,
+    PostgresPipelineJobStore,
+    pipeline_failure,
+    pipeline_job_identity,
+    read_pinned_pipeline_source,
+    read_pipeline_artifact,
+)
+from .pipeline_task_approvals import (
+    PipelineTaskApproval,
+    PipelineTaskApprovalChoice,
+    PipelineTaskApprovalReceipt,
+    PipelineTaskApprovalView,
+)
+from .pipeline_task_client import (
+    PipelineTaskApprovalClient,
+    PipelineTaskArtifactLink,
+    PipelineTaskCheckpoint,
+    PipelineTaskClarification,
+    PipelineTaskClient,
+    PipelineTaskClientCode,
+    PipelineTaskClientError,
+    PipelineTaskClientMethod,
+    PipelineTaskCompletion,
+    PipelineTaskHandoffClient,
+    PipelineTaskObservation,
+    PipelineTaskReader,
+    PipelineTaskResource,
+    PipelineTaskReviewerInbox,
+    PipelineTaskStatusObservation,
+    PipelineTaskTransport,
+    read_pipeline_task_manifest,
+)
+from .pipeline_task_handoffs import (
+    PIPELINE_TASK_HANDOFF_SCHEMA,
+    PipelineTaskHandoff,
+    PipelineTaskHandoffCandidate,
+    PipelineTaskHandoffPage,
+    PipelineTaskHandoffRecord,
+    PipelineTaskHandoffSettings,
+    PipelineTaskHandoffSnapshot,
+    PipelineTaskHandoffStore,
+    PipelineTaskHandoffSummary,
+    PipelineTaskHandoffView,
+    PostgresPipelineTaskHandoffStore,
+)
+from .pipeline_task_http import PipelineTaskHttpTransport
+from .pipeline_task_input import PipelineTaskFormRequest, PipelineTaskInputForm
+from .pipeline_task_manifest import (
+    PIPELINE_TASK_MANIFEST_URI,
+    PipelineTaskArtifactDescriptor,
+    PipelineTaskManifest,
+    PipelineTaskManifestEntry,
+    PipelineTaskManifestError,
+    PipelineTaskRevision,
+    parse_pipeline_task_manifest,
+)
+from .pipeline_task_recovery import (
+    PipelineTaskRecoveryInput,
+    PipelineTaskRecoveryPolicy,
+    PipelineTaskRecoveryPreview,
+    PipelineTaskRecoverySource,
+)
+from .pipeline_tasks import (
+    PIPELINE_TASK_RECOVERY_SCHEMA,
+    PIPELINE_TASK_SCHEMA,
+    PipelineTaskBinding,
+    PipelineTaskCaller,
+    PipelineTaskHandle,
+    PipelineTaskProgress,
+    PipelineTasks,
+    PipelineTaskSnapshot,
+    PipelineTaskStore,
+    PostgresPipelineTaskStore,
+)
+from .pipeline_tool_mcp import PipelineToolMCP, PipelineToolMCPError
+from .pipeline_tool_state import (
+    PipelineToolAction,
+    PipelineToolActor,
+    PipelineToolError,
+    PipelineToolReceipt,
+    PipelineToolStore,
+    PostgresPipelineToolStore,
+)
+from .pipeline_tools import (
+    PipelineTool,
+    PipelineToolApproval,
+    PipelineToolRequest,
+    PipelineToolResult,
+    PipelineToolStart,
+    PipelineToolStartMatch,
+    PipelineToolStatus,
+)
+from .query_tool_mcp import QueryMCPError, QueryResourceReference, QueryToolMCP
+from .query_tools import (
+    QueryActor,
+    QueryAuthorizedLoadContext,
+    QueryCode,
+    QueryLoadContext,
+    QueryLoadPage,
+    QueryPage,
+    QueryResource,
+    QueryResourceContent,
+    QueryResourceLink,
+    QueryTool,
+    QueryToolError,
+)
 from .realtime_activity import RealtimeActivity, RealtimeActivityTracker
 from .realtime_backpressure import RealtimeBackpressureMonitor, RealtimeBackpressureStatus, RealtimeProcessingStatus
 from .realtime_catch_up import RealtimeCatchUpStatus, RealtimeCatchUpTracker, RealtimeCatchUpWaitError
@@ -641,8 +1085,304 @@ from .realtime_workers import (
     consume_realtime_consumer_group,
     consume_realtime_consumer_group_with_credential,
 )
+from .stripe_refund_actions import (
+    StripeRefundActionProvider,
+    StripeRefundInput,
+    StripeRefundResult,
+    stripe_refund_contract,
+)
+from .stripe_webhook_state import (
+    StripeDeliveryContext,
+    StripeWebhookDecision,
+    StripeWebhookDelivery,
+    StripeWebhookError,
+    StripeWebhookEvent,
+    StripeWebhookIgnore,
+    StripeWebhookIgnoreReason,
+    StripeWebhookOutcome,
+    StripeWebhookReceipt,
+    StripeWebhookStage,
+    stripe_delivery_context_from_headers,
+)
+from .stripe_webhooks import StripeWebhookAction, StripeWebhookAdapter
+from .tasks import (
+    Task,
+    TaskDeliveryError,
+    TaskDestination,
+    TaskExecutionError,
+    TaskIntent,
+    TaskResult,
+    TaskRun,
+    TaskSubmissionError,
+)
+from .work_inbox import (
+    PostgresWorkInboxStore,
+    WorkInbox,
+    WorkInboxCandidate,
+    WorkInboxEntry,
+    WorkInboxExactLookup,
+    WorkInboxFilter,
+    WorkInboxKind,
+    WorkInboxNextStep,
+    WorkInboxReference,
+    WorkInboxReview,
+    WorkInboxScan,
+    WorkInboxSelector,
+    WorkInboxSource,
+    WorkInboxState,
+    WorkInboxStore,
+    create_work_inbox,
+    outbound_work_inbox_source,
+    pipeline_work_inbox_source,
+    work_inbox_position,
+)
+from .work_inbox_follow_up import (
+    WorkInboxFollowUp,
+    WorkInboxFollowUpOptions,
+    WorkInboxHumanReview,
+    WorkInboxNoAction,
+    WorkInboxToolCall,
+)
 
 __all__ = (
+    "ApplicationToolkit",
+    "ApplicationToolkitError",
+    "ToolkitAccess",
+    "ToolkitAdapter",
+    "ToolkitMount",
+    "LiveWorkInboxCode",
+    "LiveWorkInboxError",
+    "LiveWorkInboxSink",
+    "LiveWorkInboxSnapshot",
+    "LiveWorkInboxSource",
+    "WorkInboxInvalidation",
+    "WorkInboxWatchTarget",
+    "parse_live_work_inbox_snapshot",
+    "read_work_inbox_snapshot",
+    "realtime_live_work_inbox_source",
+    "watch_work_inbox",
+    "work_inbox_invalidation",
+    "work_inbox_watch_target",
+    "WorkInbox",
+    "WorkInboxExactLookup",
+    "WorkInboxReference",
+    "WorkInboxFollowUp",
+    "WorkInboxFollowUpOptions",
+    "WorkInboxHumanReview",
+    "WorkInboxNoAction",
+    "WorkInboxToolCall",
+    "WORK_INBOX_SCHEMA",
+    "PostgresWorkInboxStore",
+    "WorkInboxCandidate",
+    "WorkInboxEntry",
+    "WorkInboxFilter",
+    "WorkInboxKind",
+    "WorkInboxNextStep",
+    "WorkInboxReview",
+    "WorkInboxScan",
+    "WorkInboxSelector",
+    "WorkInboxSource",
+    "WorkInboxState",
+    "WorkInboxStore",
+    "create_work_inbox",
+    "outbound_work_inbox_source",
+    "pipeline_work_inbox_source",
+    "work_inbox_position",
+    "QueryAuthorizedLoadContext",
+    "QueryActor",
+    "QueryCode",
+    "QueryLoadContext",
+    "QueryLoadPage",
+    "QueryPage",
+    "QueryResource",
+    "QueryResourceContent",
+    "QueryResourceLink",
+    "QueryTool",
+    "QueryToolError",
+    "QueryMCPError",
+    "QueryResourceReference",
+    "QueryToolMCP",
+
+    "OUTBOUND_ACTION_SCHEMA",
+    "OutboundActionState",
+    "OutboundActionOperation",
+    "OutboundActionActor",
+    "OutboundActionError",
+    "OutboundActionIntent",
+    "OutboundActionObservation",
+    "OutboundActionRecord",
+    "OutboundActionReference",
+    "OutboundActionRequest",
+    "OutboundActionResult",
+    "OutboundActionReview",
+    "OutboundActionStore",
+    "OutboundActionView",
+    "PostgresOutboundActionStore",
+    "outbound_action_contracts",
+    "outbound_action_identity",
+    "parse_outbound_action_record",
+    "OutboundAction",
+    "OutboundActionProvider",
+    "OutboundActionReader",
+    "OutboundActionResponse",
+    "OutboundActionMCP",
+    "StripeRefundActionProvider",
+    "StripeRefundInput",
+    "StripeRefundResult",
+    "stripe_refund_contract",
+
+    "PIPELINE_COMPENSATION_SCHEMA",
+    "CompensationActor",
+    "CompensationAction",
+    "CompensationCommand",
+    "CompensationError",
+    "CompensationEffect",
+    "CompensationInput",
+    "CompensationOutcome",
+    "CompensationTask",
+    "CompensationResult",
+    "CompensationPlan",
+    "CompensationStore",
+    "PostgresCompensationStore",
+    "compensation_contracts",
+    "PipelineCompensation",
+    "CompensationSource",
+    "CompensationSourceStage",
+    "CompensationContext",
+    "CompensationMCP",
+
+    'PIPELINE_TOOL_SCHEMA',
+    'PipelineToolAction',
+    'PipelineToolActor',
+    'PipelineToolError',
+    'PipelineToolReceipt',
+    'PipelineToolStore',
+    'PostgresPipelineToolStore',
+    "PipelineOutputResource",
+    "PipelineToolResult",
+    "PipelineTaskArtifactLink",
+    "PipelineTaskCheckpoint",
+    "PipelineTaskClarification",
+    "PipelineTaskClient",
+    "PipelineTaskClientCode",
+    "PipelineTaskClientError",
+    "PipelineTaskClientMethod",
+    "PipelineTaskCompletion",
+    "PipelineTaskObservation",
+    "PipelineTaskReader",
+    "PipelineTaskResource",
+    "PipelineTaskStatusObservation",
+    "PipelineTaskTransport",
+    "PipelineTaskHttpTransport",
+    "PIPELINE_TASK_MANIFEST_URI",
+    "PipelineTaskArtifactDescriptor",
+    "PipelineTaskManifest",
+    "PipelineStartPreview",
+    "PipelineStartPreviewPolicy",
+    "PipelineStartPreviewSource",
+    "PipelineTaskManifestEntry",
+    "PipelineTaskRevision",
+    "PipelineTaskManifestError",
+    "parse_pipeline_task_manifest",
+    "read_pipeline_task_manifest",
+    "PIPELINE_TASK_HANDOFF_SCHEMA",
+    "PipelineTaskHandoff",
+    "PipelineTaskApproval",
+    "PipelineTaskApprovalChoice",
+    "PipelineTaskApprovalClient",
+    "PipelineTaskApprovalReceipt",
+    "PipelineTaskApprovalView",
+    "PipelineTaskHandoffClient",
+    "PipelineTaskHandoffCandidate",
+    "PipelineTaskHandoffPage",
+    "PipelineTaskHandoffSnapshot",
+    "PipelineTaskHandoffSummary",
+    "PipelineTaskReviewerInbox",
+    "PipelineTaskHandoffRecord",
+    "PipelineTaskHandoffSettings",
+    "PipelineTaskHandoffStore",
+    "PipelineTaskHandoffView",
+    "PostgresPipelineTaskHandoffStore",
+    "PipelineTaskFormRequest",
+    "PipelineTaskInputForm",
+    "PIPELINE_TASK_RECOVERY_SCHEMA",
+    "PipelineTaskRecoveryInput",
+    "PipelineTaskRecoveryPolicy",
+    "PipelineTaskRecoveryPreview",
+    "PipelineTaskRecoverySource",
+    "PIPELINE_TASK_SCHEMA",
+    "PipelineTaskBinding",
+    "PipelineTaskCaller",
+    "PipelineTaskHandle",
+    "PipelineTaskProgress",
+    "PipelineTaskSnapshot",
+    "PipelineTaskStore",
+    "PipelineTasks",
+    "PostgresPipelineTaskStore",
+    'PipelineTool',
+    'PipelineToolRequest',
+    'PipelineToolStart',
+    'PipelineToolStartMatch',
+    'PipelineToolStatus',
+    'PipelineToolApproval',
+    'PipelineToolMCP',
+    'PipelineToolMCPError',
+
+    "StripeWebhookAdapter",
+    "StripeWebhookAction",
+    "StripeWebhookDelivery",
+    "StripeDeliveryContext",
+    "StripeWebhookEvent",
+    "StripeWebhookDecision",
+    "StripeWebhookStage",
+    "StripeWebhookIgnore",
+    "StripeWebhookIgnoreReason",
+    "StripeWebhookReceipt",
+    "StripeWebhookOutcome",
+    "StripeWebhookError",
+    "stripe_delivery_context_from_headers",
+    "STRIPE_WEBHOOK_SCHEMA",
+
+    "PipelineScheduleClient",
+    "PipelineScheduleAction",
+    "ScheduledPipelineRun",
+    "PipelineSchedule",
+    "PipelineScheduleError",
+    "PipelineScheduleInfo",
+    "PipelineScheduleHistory",
+    "PipelineScheduleInspection",
+    "PipelineSchedulePreview",
+    "PipelineScheduleOccurrence",
+    "PipelineScheduleReplayOutcome",
+    "PipelineScheduleFire",
+    "PipelineScheduleDST",
+    "PipelineScheduleCatchUp",
+
+    "EventPublisher",
+    "EventOutbox",
+    "EventOutboxRecoveryOptions",
+    "EventOutboxReconciliation",
+    "EventOutboxError",
+    "EventOutboxStatus",
+    "EventOutboxOutcome",
+    "EventOutboxRetryPolicy",
+    "EventPublicationOptions",
+    "EventPublicationOutcome",
+    "EventPublicationReceipt",
+    "EventOutboxPool",
+    "EventOutboxConnection",
+    "EventOutboxTransaction",
+    "PsycopgEventOutboxPool",
+    "with_event_outbox_transaction",
+    "EVENT_OUTBOX_SCHEMA",
+
+    'EventContract', 'EventPipeline', 'EventPipelineAction', 'EventPipelineDelivery', 'EventPipelineOutcome', 'PipelineEvent', 'EVENT_PIPELINE_SCHEMA', 'EventPipelineError', 'EventPipelineReceipt', 'EventPipelineStore', 'PostgresEventPipelineStore', 'event_pipeline_identity',
+    'PipelineChildren', 'PipelineChild', 'PipelineChildOptions', 'PipelineChildView', 'PipelineBatchResult', 'PipelineChildrenTransport', 'NativePipelineChildrenTransport', 'pipeline_children_live_snapshot', 'PIPELINE_CHILDREN_SCHEMA', 'PipelineChildrenError', 'PipelineChildrenReceipt', 'PipelineChildrenStore', 'PostgresPipelineChildrenStore', 'pipeline_children_identity', 'pipeline_children_intent',
+    'LiveJobWaiting', 'PIPELINE_GATE_SCHEMA', 'NativePipelineGateTransport', 'PipelineGateActor', 'PipelineGateError', 'PipelineGateOptions', 'PipelineGateOutcome', 'PipelineGateRecord', 'PipelineGateService', 'PipelineGateStore', 'PipelineGateTransport', 'PipelineGateView', 'PostgresPipelineGateStore', 'pipeline_gate_intent',
+    'PipelineFailure', 'pipeline_failure', 'job_pipeline_live_snapshot', 'PIPELINE_JOB_SCHEMA', 'PipelineError', 'PipelineJobReceipt', 'PipelineJobStore', 'PipelineScope', 'PostgresPipelineJobStore', 'pipeline_job_identity', 'read_pipeline_artifact', 'PinnedPipelineSource', 'PinnedPipelineSourceFailure', 'read_pinned_pipeline_source', 'JobPipeline', 'JobPipelineContext', 'JobPipelineOptions', 'PipelineItem', 'PipelineJob', 'PipelineJobResult', 'JobPipelineClient', 'PipelineCheckpoint', 'PipelineInspection', 'PipelineStepInspection', 'TypedPipelineRun',
+    'LiveJob', 'LiveJobError', 'LiveJobFailure', 'LiveJobSink', 'LiveJobSnapshot', 'LiveJobSource', 'LiveJobStatus', 'realtime_live_job_source',
+    "BytesFileSource", "FileBucket", "FileCheckpoint", "FileCode", "FileError", "FileMetadata", "FileObject", "FileOptions", "FilePage", "FilePart", "FileProgress", "FileSource", "FileUploadResult", "PathFileSource", "file_source_digest",
+    'FILE_PIPELINE_SCHEMA', 'FileCreatedEvent', 'FileDelivery', 'FilePipeline', 'FilePipelineError', 'FilePipelineInput', 'FilePipelineIntent', 'FilePipelineOptions', 'FilePipelineOutcome', 'FilePipelineOwner', 'FilePipelineReceipt', 'FilePipelineScope', 'FilePipelineStore', 'NativeFileVerifier', 'PostgresFilePipelineStore', 'file_event_invocation_id', 'file_pipeline_identity', 'parse_file_created_event',
     *_PACKAGE_ALL,
     "AI_CALL_HEADER",
     "AI_PROMPT_VERSION_HEADER",
@@ -683,9 +1423,12 @@ __all__ = (
     "CrashSnapshotResult",
     "capture_crash_snapshot",
     "acapture_crash_snapshot",
+    "Task", "TaskRun", "TaskIntent", "TaskResult", "TaskDestination", "TaskExecutionError", "TaskSubmissionError", "TaskDeliveryError",
     "ExecutionEvent",
     "ExecutionID",
     "watch_execution",
+    "watch_execution_environment",
+    "awatch_execution_environment",
     "awatch_execution",
     "decode_execution_artifact",
     "DEV_BRIDGE_CONTEXT_HEADER",
@@ -965,4 +1708,3 @@ def __getattr__(name: str):
     from importlib import import_module
 
     return getattr(import_module("faas_sdk"), name)
-

@@ -105,6 +105,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -219,10 +220,13 @@ const cacheTouchQueueSize = 256
 // parent backend (typically OCIRegistryStorageBackend or a
 // PrefixRouter) and the cache root directory.
 type LocalCacheBackend struct {
-	parent       StorageBackend
-	root         string
-	maxBytes     int64
-	mu           sync.Mutex
+	parent   StorageBackend
+	root     string
+	maxBytes int64
+	mu       sync.Mutex
+	// driveDeltas makes Put upload snapshot drives as deltas against their
+	// layer (drive_delta_cache.go).
+	driveDeltas  atomic.Bool
 	touchQueue   chan string
 	touchPending sync.Map // cache path -> struct{}
 	chtimes      func(string, time.Time, time.Time) error
@@ -242,14 +246,27 @@ type LocalCacheBackend struct {
 	// zero disables the check. diskSpace reports free and total bytes.
 	// Both are guarded by mu.
 	minFreeBytes int64
-	diskSpace    func(string) (free, total int64, err error)
+	// ownerMinFreeBytes is the floor this cache holds while it is the
+	// eviction owner (OwnerMinFreeBytes); zero keeps minFreeBytes.
+	ownerMinFreeBytes int64
+	diskSpace         func(string) (free, total int64, err error)
 	// evictionTier orders eviction (cache_retention.go); nil is plain
 	// oldest-first. Guarded by mu.
 	evictionTier func(key string) int
+	// evictionOwner is set while this process holds the cache's eviction
+	// owner lock (cache_owner.go).
+	evictionOwner bool
 	// routes maps a generation-routed key to its name in the parent
 	// (cache_generation.go, ADR-20261026181418). Guarded by routesMu.
 	routesMu sync.RWMutex
 	routes   map[string]string
+	// fills holds the in-flight background fill of each immutable key
+	// (cache_detached_fill.go, ADR-20261121220000). Guarded by fillsMu.
+	fillsMu sync.Mutex
+	fills   map[string]*detachedFill
+	// detachedFillTimeout bounds one background fill; zero is
+	// DefaultDetachedFillTimeout.
+	detachedFillTimeout time.Duration
 }
 
 // ReclaimFreeBytes evicts the oldest unpinned entries, beyond the byte budget,
@@ -289,6 +306,21 @@ func (c *LocalCacheBackend) SetMinFreeBytes(n int64) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.minFreeBytes = n
+}
+
+// SetOwnerMinFreeBytes sets the floor the cache holds while this process is
+// its eviction owner (ClaimEvictionOwnership); see OwnerMinFreeBytes.
+func (c *LocalCacheBackend) SetOwnerMinFreeBytes(n int64) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.ownerMinFreeBytes = n
+}
+
+// MinFreeBytes reports the free-space floor the cache holds now.
+func (c *LocalCacheBackend) MinFreeBytes() int64 {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.minFreeBytes
 }
 
 // NewLocalCacheBackend wires a LocalCacheBackend rooted at
@@ -349,12 +381,21 @@ func (c *LocalCacheBackend) LocalPath(key string) (string, bool, error) {
 // file or this wrapper supplied a cache hit. It never calls parent.Get, so a
 // cache hit cannot fall through to a remote existence check or blob copy.
 func (c *LocalCacheBackend) LocalPathWithSource(key string) (string, LocalPathSource, bool, error) {
+	// A local-only entry has no parent copy yet: a local parent would name
+	// a path that does not exist until the upload (ADR-20261122132055 §2).
+	if c.LocalOnly(key) {
+		cacheFile, _ := c.cacheFileFor(key)
+		if regularFileExists(cacheFile) {
+			c.touchCacheFile(cacheFile)
+			return cacheFile, LocalPathSourceCache, true, nil
+		}
+	}
 	if resolver, ok := c.parent.(LocalPathSourceResolver); ok {
-		if p, source, local, err := resolver.LocalPathWithSource(key); err == nil && local {
+		if p, source, local, err := resolver.LocalPathWithSource(key); err == nil && local && !isDriveDeltaPayload(key, p) {
 			return p, source, true, nil
 		}
 	} else if resolver, ok := c.parent.(LocalPathResolver); ok {
-		if p, local, err := resolver.LocalPath(key); err == nil && local {
+		if p, local, err := resolver.LocalPath(key); err == nil && local && !isDriveDeltaPayload(key, p) {
 			return p, LocalPathSourceBackend, true, nil
 		}
 	}
@@ -381,8 +422,14 @@ func (c *LocalCacheBackend) Exists(ctx context.Context, key string) (bool, error
 // filename. The hash is hex-encoded SHA-256 (64 lowercase hex
 // chars), with the leading 2 chars used as the bucket directory
 // so a single flat directory doesn't grow unbounded.
+//
+// A generation-routed key (RouteGeneration) is kept under its parent name,
+// so each generation of a runtime base has its own file and generation
+// marker (ADR-20261116190000). A release that pre-stages another generation
+// then never replaces the file the serving vmmd boots, and the node need not
+// drain for it.
 func (c *LocalCacheBackend) cacheFileFor(key string) (path string, metaPath string) {
-	full := CacheFileForKey(c.root, key)
+	full := CacheFileForKey(c.root, c.parentKey(key))
 	return full, full + ".meta"
 }
 
@@ -489,6 +536,9 @@ func (c *LocalCacheBackend) Put(ctx context.Context, key string, r io.Reader) er
 	parentKey := c.parentKey(key)
 	tmp, tmpErr := c.spoolFile(dir)
 	if tmpErr != nil {
+		if source, ok := r.(DriveDeltaSource); ok {
+			r = source.File
+		}
 		if err := c.parent.Put(ctx, parentKey, r); err != nil {
 			return fmt.Errorf("storage: cache: put %q: parent: %w", key, err)
 		}
@@ -537,7 +587,7 @@ func (c *LocalCacheBackend) Put(ctx context.Context, key string, r io.Reader) er
 	if _, err := tmp.Seek(0, io.SeekStart); err != nil {
 		return fmt.Errorf("storage: cache: put %q: rewind spool: %w", key, err)
 	}
-	if err := c.parent.Put(ctx, parentKey, tmp); err != nil {
+	if err := c.putParent(ctx, key, parentKey, tmp, r); err != nil {
 		return fmt.Errorf("storage: cache: put %q: parent: %w", key, err)
 	}
 
@@ -564,8 +614,10 @@ func (c *LocalCacheBackend) Put(ctx context.Context, key string, r io.Reader) er
 	}
 	keep = true
 	_ = os.Remove(path + ".generation")
+	// The parent holds this write, so it is no longer local-only.
+	_ = os.Remove(path + localOnlySuffix)
 	_ = os.Chmod(path, 0o644)
-	if err := os.WriteFile(metaPath, []byte(key), 0o644); err != nil {
+	if err := os.WriteFile(metaPath, []byte(c.parentKey(key)), 0o644); err != nil {
 		// Sidecar failure is non-fatal but degrades List.
 		_ = err
 	}
@@ -639,7 +691,16 @@ func (c *LocalCacheBackend) fetch(ctx context.Context, key, parentKey string, re
 		if cached, ok := c.openCache(key); ok {
 			return cached, nil
 		}
+		if detachedFillKey(key) {
+			return c.fetchDetached(ctx, key, parentKey)
+		}
 	}
+	return c.fetchFromParent(ctx, key, parentKey, refresh)
+}
+
+// fetchFromParent reads parentKey under the caller's context and installs it
+// as key's entry.
+func (c *LocalCacheBackend) fetchFromParent(ctx context.Context, key, parentKey string, refresh bool) (io.ReadCloser, error) {
 	rc, err := c.parent.Get(ctx, parentKey)
 	if err != nil {
 		// A refresh is an explicit integrity operation (used when
@@ -654,8 +715,17 @@ func (c *LocalCacheBackend) fetch(ctx context.Context, key, parentKey string, re
 		return nil, fmt.Errorf("storage: cache: get %q: parent: %w", key, err)
 	}
 	defer func() { _ = rc.Close() }()
+	var src io.Reader = rc
+	if isSnapshotDriveKey(key) {
+		drive, cleanup, derr := c.fetchedDrive(ctx, key, rc)
+		if derr != nil {
+			return nil, fmt.Errorf("storage: cache: get %q: %w", key, derr)
+		}
+		defer cleanup()
+		src = drive
+	}
 	// A refresh promises an installed entry when it returns, so it never defers.
-	cached, err := c.materializeCache(ctx, key, rc, !refresh && deferredCacheDurability(ctx))
+	cached, err := c.materializeCache(ctx, key, src, !refresh && deferredCacheDurability(ctx))
 	if err != nil {
 		return nil, fmt.Errorf("storage: cache: get %q: parent read: %w", key, err)
 	}
@@ -734,14 +804,16 @@ func regularFileExists(path string) bool {
 
 // parentLocalArtifactExists reports whether the wrapped backend already owns
 // a canonical local copy. Generation markers for those keys describe that
-// parent artifact, so they do not need a duplicate blob in this cache.
+// parent artifact, so they do not need a duplicate blob in this cache. A
+// parent's drive delta is not a copy of the drive: the cache entry is, and
+// stays pinned while its generation is marked.
 func (c *LocalCacheBackend) parentLocalArtifactExists(key string) bool {
 	resolver, ok := c.parent.(LocalPathResolver)
 	if !ok {
 		return false
 	}
 	path, local, err := resolver.LocalPath(key)
-	return err == nil && local && path != "" && regularFileExists(path)
+	return err == nil && local && path != "" && regularFileExists(path) && !isDriveDeltaPayload(key, path)
 }
 
 // refresh reports whether the next Get must read the parent and replace the
@@ -970,9 +1042,14 @@ func (c *LocalCacheBackend) materializeCache(ctx context.Context, key string, sr
 		}
 	}()
 
-	n, err := copyArtifactContext(ctx, tmp, src, key)
-	if err != nil {
-		return nil, err
+	// A drive rebuilt from a delta arrives as a clone of its layer; keep
+	// sharing the layer's blocks (ADR-633).
+	n, cloned := cloneSpool(tmp, src, key)
+	if !cloned {
+		n, err = copyArtifactContext(ctx, tmp, src, key)
+		if err != nil {
+			return nil, err
+		}
 	}
 	if deferDurability && n <= c.maxBytes {
 		f, err := os.Open(tmpPath) //nolint:forbidigo // tmpPath was created by os.CreateTemp in this cache directory.
@@ -1030,7 +1107,9 @@ func (c *LocalCacheBackend) installLocked(key, tmpPath string) error {
 	}
 	_ = os.Chmod(path, 0o664)
 	_ = os.Remove(path + ".generation")
-	if err := os.WriteFile(metaPath, []byte(key), 0o644); err != nil {
+	// The sidecar names the file's own key: a routed entry's parent name,
+	// which resolves to this file in every daemon, routed or not.
+	if err := os.WriteFile(metaPath, []byte(c.parentKey(key)), 0o644); err != nil {
 		// The blob remains usable; without its sidecar it is simply
 		// invisible to List and will be treated as a cache miss later.
 		_ = err
@@ -1171,6 +1250,7 @@ func (c *LocalCacheBackend) evictCache(key string) {
 	if err := os.Remove(path + ".generation"); err != nil && !errors.Is(err, os.ErrNotExist) {
 		_ = err
 	}
+	_ = os.Remove(path + localOnlySuffix)
 }
 
 // enforceBudgetLocked walks the cache directory, sums allocated filesystem
@@ -1185,6 +1265,8 @@ func (c *LocalCacheBackend) evictCache(key string) {
 // cannot fill the disk that builder drives and capture staging share; that
 // eviction spares protect, the entry just installed. Caller holds c.mu.
 func (c *LocalCacheBackend) enforceBudgetLocked(protect string) error {
+	// Entries carry their sidecar's key, which is a routed key's parent name.
+	protect = c.parentKey(protect)
 	entries, err := c.snapshotCacheLocked()
 	if err != nil {
 		return err
@@ -1210,6 +1292,9 @@ func (c *LocalCacheBackend) enforceBudgetLocked(protect string) error {
 	// so fan-out retired the replica and the next wake fetched the whole
 	// snapshot again (production-us, 2026-11-15: 38 of 46 retired replicas
 	// on one node had their memory file but not their vmstate).
+	// While another process owns eviction (vmmd on a compute node), this
+	// one leaves the snapshot captures and app layers it cannot rank alone.
+	deferred := c.deferToOwnerLocked()
 	groups := make(map[string]evictionGroup, len(entries))
 	for _, e := range entries {
 		g := cacheEvictionGroup(e.key)
@@ -1221,7 +1306,7 @@ func (c *LocalCacheBackend) enforceBudgetLocked(protect string) error {
 		if !seen || e.modTime.After(cur.newest) {
 			cur.newest = e.modTime
 		}
-		cur.pinned = cur.pinned || e.pinned
+		cur.pinned = cur.pinned || e.pinned || (deferred && ownerProtectedKey(e.key))
 		cur.protected = cur.protected || e.key == protect
 		groups[g] = cur
 	}
@@ -1242,6 +1327,13 @@ func (c *LocalCacheBackend) enforceBudgetLocked(protect string) error {
 	// ADR-633: count blocks shared between entries (a snapshot drive and
 	// its app layer) once.
 	footprint := newCacheFootprint(entries)
+	// Low disk evicts only the shortfall measured here. The filesystem's own
+	// free count lags the removals (XFS frees unlinked blocks in the
+	// background, and reflink-shared blocks not at all), so evicting until
+	// statfs agrees overshot: one 1 GiB build preflight evicted ~25 GB,
+	// live snapshots included (2026-11-13, ADR-20261115140000).
+	shortfall := c.diskShortfallLocked()
+	start := footprint.total()
 	current := ""
 	for i, e := range entries {
 		group := cacheEvictionGroup(e.key)
@@ -1250,7 +1342,7 @@ func (c *LocalCacheBackend) enforceBudgetLocked(protect string) error {
 			// Budget is checked between groups only: a capture that
 			// started going goes whole.
 			withinBudget := footprint.total() <= c.maxBytes
-			if withinBudget && !c.diskLowLocked() {
+			if withinBudget && (shortfall <= 0 || start-footprint.total() >= shortfall || !c.diskLowLocked()) {
 				break
 			}
 			current = group
@@ -1275,6 +1367,19 @@ func (c *LocalCacheBackend) enforceBudgetLocked(protect string) error {
 		}
 	}
 	return nil
+}
+
+// diskShortfallLocked is how many bytes the cache filesystem lacks to reach
+// minFreeBytes now; zero when it has enough or cannot say. Caller holds c.mu.
+func (c *LocalCacheBackend) diskShortfallLocked() int64 {
+	if c.minFreeBytes <= 0 {
+		return 0
+	}
+	free, total, err := c.diskSpace(c.root)
+	if err != nil || total <= 0 || free >= c.minFreeBytes {
+		return 0
+	}
+	return c.minFreeBytes - free
 }
 
 // evictionGroup is the eviction state of one capture (or one plain entry).
@@ -1343,7 +1448,7 @@ func (c *LocalCacheBackend) snapshotCacheLocked() ([]cacheEntry, error) {
 			if f.IsDir() {
 				continue
 			}
-			if strings.HasSuffix(f.Name(), ".meta") || strings.HasSuffix(f.Name(), ".generation") {
+			if strings.HasSuffix(f.Name(), ".meta") || strings.HasSuffix(f.Name(), ".generation") || strings.HasSuffix(f.Name(), localOnlySuffix) {
 				continue
 			}
 			info, err := f.Info()
@@ -1359,12 +1464,14 @@ func (c *LocalCacheBackend) snapshotCacheLocked() ([]cacheEntry, error) {
 				continue
 			}
 			_, generationErr := os.Stat(path + ".generation")
+			// A local-only entry (cache_local_only.go) has no other copy.
+			_, localErr := os.Stat(path + localOnlySuffix)
 			out = append(out, cacheEntry{
 				key:     string(metaBytes),
 				path:    path,
 				size:    cacheDiskUsage(info),
 				modTime: info.ModTime(),
-				pinned:  generationErr == nil && !c.parentLocalArtifactExists(string(metaBytes)),
+				pinned:  generationErr == nil && !c.parentLocalArtifactExists(string(metaBytes)) || localErr == nil,
 			})
 		}
 	}

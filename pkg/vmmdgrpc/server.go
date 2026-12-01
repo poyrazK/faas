@@ -264,6 +264,10 @@ type flowSnapshotter interface {
 
 // Server implements vmmdpb.VmmdServer.
 type Server struct {
+	// borrowed is elastic builder slots' vmmd half (ADR-20261118154632);
+	// nil runs no borrowed builders. See WithBorrowedBuilders.
+	borrowed *BorrowedBuilders
+
 	parkStore     state.OperatorParkStore
 	parkNodeID    string
 	restartStore  state.OperatorRestartStore
@@ -283,12 +287,27 @@ type Server struct {
 	// keeps (ADR-20261027090013 §5), keyed by instance. The zero value is
 	// ready to use.
 	sandboxRuns sync.Map
+	// sandboxDetached holds the persistent session VMs whose stream ended
+	// without a close or a pause, by instance, until a reattach takes one
+	// over or its grace ends (ADR-20261122132055 §7).
+	sandboxDetached sync.Map
+	// sandboxDetachMu guards sandboxStopping against a detach in flight: a
+	// stopping vmmd keeps no VM for a reattach (ADR-20261122132055 §7).
+	sandboxDetachMu sync.Mutex
+	sandboxStopping bool
+	// sandboxReattachGrace is how long a detached VM waits; zero is
+	// api.SandboxReattachGraceSec. Tests shorten it.
+	sandboxReattachGrace time.Duration
 	// sandboxUsageEvery is how often RunSandbox reports a session's usage;
 	// zero is api.SandboxUsageReportSec. Tests shorten it.
 	sandboxUsageEvery time.Duration
 	// sandboxStorage keeps persisted sandbox workspaces (ADR-20261027090013
 	// step 7); nil persists none. See WithSandboxWorkspaces.
 	sandboxStorage storage.StorageBackend
+	// sandboxVolumes keeps persistent sessions' workspace volumes
+	// (ADR-20261122132055 §4); nil refuses sessions with one.
+	sandboxVolumes       *fcvm.SandboxVolumes
+	executionFileStorage storage.StorageBackend
 
 	vmm VmmdAPI
 	ops *wire.OpsMetrics
@@ -814,6 +833,14 @@ func (s *Server) CreateColdBoot(ctx context.Context, req *vmmdpb.CreateColdBootR
 	const op = "CreateColdBoot"
 	ctx = withIncomingCorrelation(ctx)
 	start := time.Now()
+	if req.GetBuild().GetBorrowed() && !s.borrowed.Supported() {
+		// builderd asks only after Ping said yes; the flag or the slice may
+		// have gone since. Refuse rather than run it in faas-cp-build.slice,
+		// whose 5 GiB fence a second builder can overrun (ADR-20261118154632).
+		err := status.Error(codes.FailedPrecondition, "this vmmd runs no borrowed builders: builder_elastic_slots is off or faas-borrowed.slice is missing")
+		s.ops.Observe(op, time.Since(start), err)
+		return nil, err
+	}
 	wr, err := toColdBootRequest(ctx, req)
 	if err != nil {
 		s.ops.Observe(op, time.Since(start), err)
@@ -1006,6 +1033,9 @@ func (s *Server) ExecuteExecution(ctx context.Context, req *vmmdpb.ExecuteExecut
 		s.ops.Observe(op, time.Since(start), err)
 		return nil, grpcerr.ToStatus(toProblem(err))
 	}
+	if wireReq.UsesFileTransport() {
+		return nil, status.Error(codes.InvalidArgument, "stored files require ExecuteExecutionFiles or the broker stream")
+	}
 	result, err := executionVMM.ExecuteExecution(ctx, req.GetInstance(), wireReq)
 	if err != nil {
 		s.ops.Observe(op, time.Since(start), err)
@@ -1041,6 +1071,9 @@ func (s *Server) RestoreExecution(ctx context.Context, req *vmmdpb.RestoreExecut
 	inst, err := executionVMM.WakeExecution(ctx, wakeReq)
 	s.ops.Observe(op, time.Since(start), err)
 	if err != nil {
+		// This envelope is payload-free. Keep the operator's preparation cause
+		// before schedd turns it into the bounded public restore_failed result.
+		s.log.Warn("vmmd: execution restore failed", "instance", wakeReq.Instance, "err", err)
 		return nil, grpcerr.ToStatus(toProblem(err))
 	}
 	if inst == nil {
@@ -1142,12 +1175,22 @@ func (s *Server) PauseAndSnapshot(ctx context.Context, req *vmmdpb.PauseAndSnaps
 		s.ops.Observe(op, time.Since(start), err)
 		return nil, grpcerr.ToStatus(err)
 	}
-	info, err := s.vmm.Park(ctx, req.GetInstance(), fcvm.SnapshotSpec{
+	spec := fcvm.SnapshotSpec{
 		VMStatePath:       req.GetVmstatePath(),
 		StorageKey:        req.GetStorageKey(),
 		VMStateStorageKey: req.GetVmstateStorageKey(),
 		BeforeCheckpoint:  req.GetBeforeCheckpoint(),
-	})
+	}
+	var sealedKey []byte
+	if captureID := req.GetSealCaptureId(); captureID != "" {
+		store, sealed, problem := s.sealParkCapture(captureID, req)
+		if problem != nil {
+			s.ops.Observe(op, time.Since(start), problem)
+			return nil, grpcerr.ToStatus(problem)
+		}
+		spec.Storage, sealedKey = store, sealed
+	}
+	info, err := s.vmm.Park(ctx, req.GetInstance(), spec)
 	s.ops.Observe(op, time.Since(start), err)
 	if err != nil {
 		return nil, grpcerr.ToStatus(toProblem(err))
@@ -1158,8 +1201,33 @@ func (s *Server) PauseAndSnapshot(ctx context.Context, req *vmmdpb.PauseAndSnaps
 		VmstateBytes:              info.VMStateBytes,
 		StoredBytes:               info.StoredBytes,
 		BeforeCheckpointCompleted: req.GetBeforeCheckpoint(),
+		SealedKey:                 sealedKey,
 		Capture:                   info.Capture.ToProto(),
 	}, nil
+}
+
+// sealParkCapture (ADR-20261110210000 slice 3d-3) returns the encrypting
+// storage for a sealed park capture. The capture id must be the token of the
+// mem storage key, because restore opens the key by that id, and both halves
+// must go through the storage backend: a host-path vmstate would land in
+// plaintext.
+func (s *Server) sealParkCapture(captureID string, req *vmmdpb.PauseAndSnapshotRequest) (storage.StorageBackend, []byte, *api.Problem) {
+	refuse := func(detail string) *api.Problem {
+		return api.NewProblem(int(codes.FailedPrecondition), api.CodeValidation,
+			"Cannot seal snapshot", detail).WithDocs(wire.DocsBaseURL + "/vmmd#pause")
+	}
+	token, ok := state.SnapshotCaptureToken(req.GetStorageKey())
+	if !ok || token != captureID {
+		return nil, nil, refuse("seal_capture_id must be the capture token of storage_key")
+	}
+	if req.GetVmstateStorageKey() == "" || req.GetVmstatePath() != "" {
+		return nil, nil, refuse("a sealed snapshot needs vmstate_storage_key and no vmstate_path")
+	}
+	store, sealed, err := s.sealCaptureStorage(captureID)
+	if err != nil {
+		return nil, nil, refuse(err.Error())
+	}
+	return store, sealed, nil
 }
 
 // WarmSnapshot (issue #470 / PR #470-FU-A) is the warm-tier twin
@@ -1520,7 +1588,11 @@ func (s *Server) Destroy(ctx context.Context, req *vmmdpb.DestroyRequest) (*vmmd
 	s.ForgetActivity(req.GetInstance())
 	s.diverged.Forget(req.GetInstance())
 	s.ops.Observe(op, time.Since(start), nil)
-	return &vmmdpb.DestroyResponse{Instance: req.GetInstance(), ExitCode: int32(code), RehearsalWorkerFaultId: req.GetRehearsalWorkerFaultId(), RehearsalColdPreparationId: req.GetRehearsalColdPreparationId()}, nil
+	return &vmmdpb.DestroyResponse{
+		Instance: req.GetInstance(), ExitCode: int32(code),
+		RehearsalWorkerFaultId: req.GetRehearsalWorkerFaultId(), RehearsalColdPreparationId: req.GetRehearsalColdPreparationId(),
+		PreemptedForTenants: s.borrowed.TakePreempted(req.GetInstance()),
+	}, nil
 }
 
 // StopInstance (M-2 / ADR-138 §Decision 1) is the graceful
@@ -1646,7 +1718,17 @@ func (s *Server) Stats(ctx context.Context, _ *vmmdpb.StatsRequest) (*vmmdpb.Sta
 				row.EgressFloodDropsLimitPerMin = fanout.FloodLimit
 			}
 		}
+		if provider, ok := s.vmm.(interface {
+			InternalEgressBytes(string) (uint64, bool)
+		}); ok {
+			if internal, present := provider.InternalEgressBytes(inst); present {
+				row.InternalTxBytes = wrapperspb.Int64(int64(min(internal, uint64(1<<62))))
+			}
+		}
 		row.OpenConns = openConns[inst]
+		if inbound, ok := flowTelemetry.inboundConns[inst]; ok {
+			row.OpenInboundConns = wrapperspb.Int64(inbound)
+		}
 		row.EgressCircuitEnforcement = s.egressCircuitEnforcement(inst)
 		row.HttpAdmissionEnforcement = s.httpAdmissionEnforcement(inst)
 		row.FlowSummaries = flowSummariesToProto(flowTelemetry.summaries[inst])
@@ -1670,7 +1752,11 @@ func (s *Server) openConns(ctx context.Context) map[string]int64 {
 
 type flowTelemetrySnapshot struct {
 	openConns map[string]int64
-	summaries map[string][]flowcount.FlowSummary
+	// inboundConns holds the flows a peer opened toward each instance. An
+	// instance is absent when the reader cannot split directions or its
+	// lookup failed, so Stats leaves open_inbound_conns unset.
+	inboundConns map[string]int64
+	summaries    map[string][]flowcount.FlowSummary
 }
 
 // flowTelemetry performs one conntrack warm and serves both the legacy
@@ -1687,7 +1773,7 @@ func (s *Server) flowTelemetry(ctx context.Context) flowTelemetrySnapshot {
 	}
 	hosts := provider.SnapshotLiveHostIPs()
 	if len(hosts) == 0 {
-		return flowTelemetrySnapshot{openConns: map[string]int64{}, summaries: map[string][]flowcount.FlowSummary{}}
+		return flowTelemetrySnapshot{openConns: map[string]int64{}, inboundConns: map[string]int64{}, summaries: map[string][]flowcount.FlowSummary{}}
 	}
 	instances := make([]state.Instance, 0, len(hosts))
 	for id, hostIP := range hosts {
@@ -1710,6 +1796,19 @@ func (s *Server) flowTelemetry(ctx context.Context) flowTelemetrySnapshot {
 		}
 		counts[id] = value
 	}
+	inbound := make(map[string]int64)
+	if counter, ok := s.flowCounter.(flowcount.InboundCounter); ok {
+		for id := range counts {
+			value, err := counter.OpenInbound(ctx, id)
+			if err != nil {
+				if s.log != nil {
+					s.log.Warn("vmmd: conntrack inbound lookup failed", "instance", id, "err", err)
+				}
+				continue
+			}
+			inbound[id] = value
+		}
+	}
 
 	summaries := make(map[string][]flowcount.FlowSummary)
 	if snapshotter, ok := s.flowCounter.(flowSnapshotter); ok {
@@ -1726,7 +1825,7 @@ func (s *Server) flowTelemetry(ctx context.Context) flowTelemetrySnapshot {
 			}
 		}
 	}
-	return flowTelemetrySnapshot{openConns: counts, summaries: summaries}
+	return flowTelemetrySnapshot{openConns: counts, inboundConns: inbound, summaries: summaries}
 }
 
 // buildInstanceStatsRow assembles one wire row from the per-instance
@@ -1846,6 +1945,8 @@ func (s *Server) Ping(ctx context.Context, _ *vmmdpb.PingRequest) (*vmmdpb.PingR
 		SupportsSecretAliases:              true,
 		SupportsImageHealthcheck:           true,
 		SupportsImageHealthcheckMonitoring: true,
+		SupportsBorrowedBuilders:           s.borrowed.Supported(),
+		SupportsCacheExportStaging:         true,
 	}
 	// ADR-20261022184531: schedd's heartbeat marks a node that cannot adopt
 	// its configured base generation degraded. The report is cached; Ping

@@ -30,6 +30,9 @@ func (s *server) createDatabaseSwitch(w http.ResponseWriter, r *http.Request, ac
 		api.WriteProblem(w, api.ErrDatabaseSwitchUnavailable("Managed PostgreSQL is not configured on this platform.", ""))
 		return
 	}
+	if !s.databaseSwitchCanVerify(w, r, app) {
+		return
+	}
 	if p, ok := principalFrom(r); !ok || !principalHasScope(p, api.ScopesManagedPostgresManageSurface) {
 		api.WriteProblem(w, api.NewProblem(http.StatusForbidden, api.CodeForbidden, "Insufficient scope",
 			"a database switch restores and rebinds a managed PostgreSQL database; the key needs the postgres:manage scope as well"))
@@ -93,7 +96,7 @@ func (s *server) keepReleaseSwitchFor(r *http.Request, acct state.Account, app s
 	if split, ok := s.trafficSplitEarlierRelease(ctx, app.ID, scope); ok {
 		return state.DatabaseSwitch{}, api.ErrDatabaseSwitchUnavailable(
 			"More than one release serves this scope, so the app cannot be switched as one.",
-			fmt.Sprintf("Return all traffic to one release (gregale traffic promote --app %s --deployment %s), then switch.", app.Slug, split.earlier))
+			fmt.Sprintf("Return all traffic to one release (gregale release traffic rollback %s --to %s), then switch.", app.Slug, split.earlier))
 	}
 	source, problem := s.keepReleaseSwitchSource(ctx, acct, app, scope, strings.TrimSpace(req.DatabaseID), point)
 	if problem != nil {

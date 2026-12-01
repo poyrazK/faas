@@ -15,12 +15,12 @@ Operators: see the [operator guide](managed-postgres.md).
 
 ## Plans
 
-| Plan | Databases | Pooled storage | Compute per month | Restore window | Classes |
-| --- | ---: | ---: | ---: | ---: | --- |
-| Free | — | — | — | — | — |
-| Hobby | 1 | 1 GiB | 25 CU-hours | 7 days | development |
-| Pro | 3 | 5 GiB | 75 CU-hours | 7 days | development, burstable |
-| Scale | 10 | 20 GiB | 200 CU-hours | 7 days | development, burstable, production |
+| Plan | Databases | Pooled storage | Compute per month | Included restore history | Restore window | Classes |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| Free | — | — | — | — | — | — |
+| Hobby | 1 | 1 GiB | 25 CU-hours | 1 GiB | 7 days | development |
+| Pro | 3 | 5 GiB | 75 CU-hours | 5 GiB | 7 days | development, burstable |
+| Scale | 10 | 20 GiB | 200 CU-hours | 20 GiB | 7 days | development, burstable, production |
 
 - The Free plan includes no managed PostgreSQL: create, `gregale dev
   --postgres`, a Compose `postgres` service and restores answer
@@ -28,9 +28,39 @@ Operators: see the [operator guide](managed-postgres.md).
   database.
 - Storage is pooled across your databases: one database may use the whole
   pool.
-- Compute suspends when a database is idle. Always-on compute is not part of
-  these plans.
-- Storage is a limit. Compute and egress past the allowance are billed only
+- Compute suspends when a database is idle, by default after 2 minutes
+  without activity. Every wake bills at least that long, so a shorter time
+  costs less and a longer one avoids more cold starts. Choose it per database
+  from 1 minute to 1 hour:
+
+  ```sh
+  gregale postgres suspend-timeout set orders-db 5m
+  gregale postgres suspend-timeout set orders-db default
+  ```
+
+  A suspended database takes the new time at once; a running one takes it
+  the next time it suspends, without dropping connections. `gregale postgres
+  get` shows the current value. Always-on compute is not part of these plans.
+- **Start with your app.** A suspended
+  database normally starts on your app's first query after idle, so that
+  request waits for the app's wake and then the database's (a few hundred
+  milliseconds). Turn on `app-wake` and the database starts as soon as
+  an app bound to it starts waking, so the two overlap:
+
+  ```sh
+  gregale postgres app-wake set orders-db on
+  gregale postgres app-wake set orders-db off
+  ```
+
+  It is off by default. Every app wake starts the database, including wakes
+  that never query it (a health check, a static page, a cron job), and each
+  start bills at least one suspend timeout of compute. A database is started
+  at most once a minute this way. `gregale postgres get` shows
+  `wake_with_app`.
+- Restore history (what point-in-time restore keeps) and snapshots are
+  included up to the size of the storage pool, averaged over the month.
+- Without overage, storage is a limit and nothing past the plan is billed.
+  Compute, storage, restore history and egress past the plan are billed only
   when you turn on overage; see [Usage and limits](#usage-and-limits).
 - A database runs in a single zone. Gregale makes no high-availability
   promise for it; point-in-time restore and the 7-day undo of a delete are the
@@ -59,12 +89,14 @@ Operators: see the [operator guide](managed-postgres.md).
 ## Create a database
 
 ```sh
-gregale postgres create orders --region eu-central-1
+gregale postgres create orders
 gregale postgres get orders
 ```
 
 The database starts in `provisioning` and moves to `ready`. Options:
 
+- `--region REGION`: optional. New databases go to the platform default
+  region; `gregale postgres capabilities` shows it.
 - `--class development|burstable|production`: the compute class your plan
   allows. The default is `development`.
 - `--postgres-major N`: the PostgreSQL major version, 15 to 18. The default is
@@ -76,19 +108,37 @@ The database starts in `provisioning` and moves to `ready`. Options:
 To create a database and attach it to an app in one step:
 
 ```sh
-gregale add postgres --app my-api --region eu-central-1
+gregale add postgres --app my-api
 gregale add postgres --database orders --app my-api --env production
 ```
 
 `add postgres` reuses a matching database when there is one. Otherwise it
 creates one named `<app>-postgres`, waits until it is ready, and binds it to
 the app as `DATABASE_URL`. `--database` attaches an existing database by name
-or ID. `--region` is needed only when a database is created.
+or ID. New databases are placed in the platform default region.
+
+Add `--with-migrations` to prepare both `DATABASE_URL` for the app and
+`MIGRATION_DATABASE_URL` for its release task. Preview the setup first with
+`--dry-run`:
+
+```sh
+gregale add postgres --app checkout --scope staging --region eu-central-1 --with-migrations --dry-run --json
+gregale add postgres --app checkout --scope staging --region eu-central-1 --with-migrations --json
+```
+
+The preview shows which resources Gregale would create or reuse and the
+conflicts it found in that scope. The server checks availability and quota
+again when applying the setup. If setup is interrupted, rerun the same
+command. An incomplete JSON result includes any known database and binding
+IDs and their last observed states. After setup, run the app's checked-in
+release command through a deployment. The result includes a scoped doctor
+command. When the release is serving, doctor can suggest a connection
+probe for that release.
 
 ## Connect an app
 
-Attach a database to an app, and Gregale delivers its connection URL as an app
-secret:
+To connect an app to Postgres, attach the database to it. Gregale delivers
+the connection URL as an app secret:
 
 ```sh
 gregale postgres attach orders my-api --env DATABASE_URL
@@ -101,8 +151,19 @@ gregale postgres attach orders my-api --env DATABASE_URL
 - A bound app can reach its database on every plan. Other destinations on port
   5432 stay closed unless the app declares that egress port (Pro and Scale).
 
-Or declare the database in `gregale.yaml`, and `gregale deploy` binds it
-before it starts the new compute:
+> **Schema changes need a second binding.** The default `read_write` access
+> can read and write rows in `public` but cannot `CREATE`, `ALTER` or `DROP`
+> anything, so a migration run at app startup fails with `permission denied`.
+> Attach the database again with `--access migration --env MIGRATION_DATABASE_URL`
+> and run your migration tool as a release task pointed at that URL. Serving
+> instances never receive it. The access levels are listed under
+> [Connect from your laptop](#connect-from-your-laptop).
+
+### Declare the database in gregale.yaml
+
+Instead of `gregale postgres attach`, you can declare the database in
+`gregale.yaml`, and `gregale deploy` binds it before it starts the new
+compute:
 
 ```yaml
 databases:
@@ -147,6 +208,106 @@ databases:
 - Creating a database needs a credential with `postgres:manage`. Deploy
   tokens and `deploy:write` keys can bind existing databases but not create
   them.
+
+## Diagnose an app's database
+
+```sh
+gregale postgres doctor orders --app checkout --scope staging
+gregale postgres doctor orders --app checkout --scope staging --env ORDERS_DATABASE_URL --json
+```
+
+Doctor checks database state and connection holds, credential delivery and
+rotation, and the latest attempted deployment's release command. It lists
+the deployments currently serving in the selected scope, so you can see when
+a failed release leaves an earlier version serving.
+
+When a deploy can identify the affected database and binding, its failure
+output includes a doctor command for that target and any releases still
+serving in the same scope. Agents can use
+[`gregale_diagnose_postgres`](mcp.md#query-postgresql) to diagnose a binding
+by key.
+
+The app and scope default to the linked context. Outside a linked checkout
+pass `--app`, and the scope defaults to `default`. Use `--env` for an app
+that uses a key other than `DATABASE_URL`. For an organization database use
+`gregale --org ORGANIZATION postgres doctor`.
+
+Doctor reads metadata and leaves sleeping databases idle. When the database
+and runtime binding are ready, it prints a separate
+[`app binding verify` command](service-bindings.md#verify-a-binding-with-a-canary) for each
+serving deployment and the selected key. Running the probe can wake the
+database. It checks a connection from the deployment and runs `SELECT 1`.
+Verify the resulting schema separately.
+
+JSON includes the exact target, the latest attempt's `deployment_id`, and
+`serving_deployment_ids`. An empty serving list means no release is serving
+in that scope. A null list means the serving set is unavailable. When a
+connection probe is available, `connectivity_probes` contains its deployment
+ID and command arguments. Each entry in `checks` has a stable
+`name`, `status` and `code`. A `next_action` identifies the follow-up when
+one is needed. Exit status is 0 when every check is `ok` or `na` and 1 for
+`fail`, `pending` or `unknown`. Errors resolving the app or database use the
+usual CLI error format and exit codes.
+
+## Triage a PostgreSQL incident
+
+```sh
+gregale postgres incident get orders --app checkout --since 30m
+gregale postgres incident get orders --app checkout --env staging --since 2h --json
+```
+
+The report combines serving deployment IDs for the selected scope, cached
+provider health, recorded database wakes, the connection budget, and retained
+PostgreSQL spans.
+It leaves sleeping databases idle. Select a database bound to the app in
+that scope. The app and scope can come from the linked checkout. The
+lookback defaults to 30 minutes and accepts positive durations up to 30 days.
+
+The span sample covers the whole app. A connection to another database can
+contribute to it, and a regression compares the two halves of the effective
+sample window. The wake history covers the selected database, can lag, and
+lists recorded starts with their timestamps. Each source reports its own
+availability and time window. Empty evidence leaves the assessment inconclusive
+where it matters. JSON includes stable reason codes, API evidence paths and a
+suggested next action. A successful read exits 0 even if the report needs attention.
+The `connection_budget` section includes modeled peak demand (reserved
+connections for enforced allocations), qualified usable capacity, and the
+snapshot expiry. A complete budget includes signed connection headroom.
+Zero headroom or a budget overrun suggests reviewing pools and deployment
+overlap before adding demand. The snapshot covers the whole database and
+represents planning or reservations. Live session occupancy and lock waits
+require their own observations. An expired snapshot keeps its timestamps
+and removes its numbers from the assessment. See the
+[connection budget model](data-api.md#runtime-admission-and-overload).
+
+Agents can use the same report through
+[`gregale_get_postgres_incident`](mcp.md#query-postgresql).
+
+## Preview rollout connection capacity
+
+```sh
+gregale postgres capacity plan orders --app checkout --extra-instances 4 --pool-max 5 --json
+```
+
+Choose a database already bound to the selected app and scope. Count peak
+instances above the existing budget baseline, including extra rollout overlap.
+`--pool-max` is the maximum connections per additional instance.
+
+The preview adds the scenario's connection demand to the database-wide
+modeled peak or reserved connections. It reports the projected headroom,
+shortfall, and snapshot expiry. For example, four extra instances with pools
+of five add 20 connections. A snapshot with 12 available reports a shortfall
+of eight. The preview leaves sleeping databases idle and returns `unknown`
+when the snapshot is missing, incomplete, or expired. A successful read exits
+0 and reports the verdict in `status`. Agents can use
+[`gregale_preview_postgres_capacity`](mcp.md#query-postgresql).
+
+For a replica limit increase, see the [app scale preview](apps.md#preview-app-setting-changes).
+It calculates the extra replica count from the proposed change and compares the
+projection with the budgets of databases bound in that environment.
+
+To review the extra replica that can start alongside a serving release, use the
+[deploy capacity check](deploys.md#check-postgresql-capacity-during-a-rollout).
 
 ## Connect from your laptop
 
@@ -220,7 +381,7 @@ gregale postgres attach orders my-api --access migration --env MIGRATION_DATABAS
 
 A failed release command leaves the previous deployment serving. A rollback
 never undoes a migration; see
-[Releases that change the database](deploys.md#releases-that-change-the-database).
+[Releases that change the database](releases.md#releases-that-change-the-database).
 
 To rotate a credential, run `gregale postgres bindings list orders`, then
 `gregale postgres bindings rotate BINDING_ID --wait`. Rotation returns once
@@ -236,6 +397,37 @@ The `rest-api-postgres` and `rest-api-postgres-python` starters
 adopt rotated credentials and reconnect after a restore. See the
 [pool runtime guide](postgres-pool-runtime.md).
 
+## Run SQL from the CLI
+
+`gregale postgres query` (alias `postgres sql`) runs a query against a managed
+database, through the same bound-app tunnel as above, and prints the rows. It needs no `psql`, so scripts and coding agents
+can use it:
+
+```sh
+gregale postgres sql orders "select status, count(*) from orders group by 1"
+gregale postgres sql orders --file audit.sql --json
+gregale postgres sql orders --write "update orders set status = 'void' where id = 42"
+```
+
+- It is read-only unless you pass `--write`. A read runs as the only statement
+  of a `READ ONLY` transaction that is always rolled back, on a `read_only`
+  binding when the database has one. A second statement, or one that writes,
+  fails with a hint. Without a `read_only` binding it uses the app's
+  credential, so functions with side effects that a read-only transaction
+  still allows (`pg_terminate_backend`, advisory locks) run with that role's
+  rights; attach a `read_only` binding for a hard boundary.
+- `--write` runs the text as a script on a `read_write`, `migration` or
+  `session` binding and commits it. To try a destructive change first, run it
+  on a [branch](#branches): `gregale postgres branch orders pr-42 --ttl 2h`,
+  attach the branch to an app, then `gregale postgres sql pr-42 --write …`.
+- `--max-rows` (default 500) caps the rows kept per result, and `--timeout`
+  (default 30 s) bounds each run: the statement timeout for a read, a cancel
+  of the whole script for `--write`.
+- With `--json`, numbers, booleans and `json`/`jsonb` stay typed, `NULL` is
+  `null`, and every other value is its PostgreSQL text form. Each result also
+  lists its column names and types and the command tag (`SELECT 1204`, which
+  counts every row, kept or not).
+
 ## Restore to a point in time
 
 A restore creates a new database from any moment inside the restore window. The
@@ -246,9 +438,118 @@ gregale postgres restore orders --name orders-before-import --point-in-time 2026
 gregale postgres attach orders-before-import my-api --env RESTORED_DATABASE_URL
 ```
 
-`gregale postgres get` shows `restore_range`: the earliest and latest point a
-restore can target now. The earliest is the later of the database's creation
-and the start of its restore window.
+`gregale postgres get` and `gregale postgres doctor` show restore readiness.
+For automation, read the `restore_readiness` object in JSON. It shows the
+configured window, the provider's effective retention policy, and
+confirmed bounds when the provider reports the oldest recoverable point.
+The earliest bound is clamped to database creation and the current
+retention window. A `restore_history_limited` result means a shorter,
+24-hour policy applies. `restore_history_shorter_than_policy` means
+the provider's recoverable history starts later than the policy permits.
+
+If the provider reports the policy alone, readiness is `unknown` with
+`restore_history_bounds_unverified` and no range. This can happen on Neon,
+where increasing retention does not recover history already dropped.
+If reading the policy fails, readiness uses `restore_window_unknown`.
+The legacy `restore_range` field can still show configured bounds in the
+latter case. Use `restore_readiness.range` for confirmed bounds.
+
+The observation leaves sleeping databases idle. A restore verifies that
+data can be recovered at a specific point.
+
+Both commands also show `latest_restore_verification`. A `verified` result
+gives the restore point, when Gregale recorded the provider lineage check,
+and the copy's database ID and current state. Copies that have been cleaned
+up can still appear with state `deleted`. `no_evidence` means Gregale found
+no matching verification for the source's current data resource.
+`unknown` means Gregale could not determine the verification history.
+To check application data in the copy, run a separate SQL check.
+
+### Plan a restore drill
+
+```sh
+gregale postgres drill plan orders --expect-table public.orders --json
+```
+
+The plan reports current short-lived branch capacity and any restore
+bounds the provider can confirm. When those bounds are available, omit
+`--point-in-time` for a suggested point or supply an RFC3339 timestamp
+to check. `--expect-table` selects the table the drill will try to read.
+
+A `ready` plan includes `command_args` with the database ID, restore
+point and a run ID to reuse if the start request needs a retry. A
+`blocked` or `unknown` plan includes a stable `code` and `next_action`.
+When the provider reports a policy without the actual history bounds, an
+explicit drill within that policy can verify the chosen point. The plan
+still reports known branch capacity and blocks a full queue.
+In scripts, read `status` to decide whether to proceed. The command exits
+0 when it retrieves a plan.
+
+Planning uses `postgres:read` and leaves the database idle. Starting the
+drill requires `postgres:manage` and checks admission again. On backends
+that report retention, start verifies the point against the reported
+window. An owner can queue up to its short-lived branch allowance in
+outstanding drills. If the queue is full, wait for cleanup before starting
+a new run. Retrying the same request with the same run ID still returns the
+existing run. A drill copy uses one short-lived branch slot, standard
+branch usage billing and a two-hour expiry.
+
+### Run a restore drill
+
+```sh
+gregale postgres drill run orders --point-in-time "$RECOVERY_POINT" \
+  --expect-table public.orders --wait --json
+gregale postgres drill status orders "$RUN_ID" --json
+gregale postgres drill list orders --json
+```
+
+A drill restores a temporary copy and runs a read-only SQL check on it.
+By default it verifies that the copy accepts SQL. With `--expect-table`,
+it also checks that the named table can be read, including when the table
+is empty. Use an unquoted `schema.table` name. The source and its app
+bindings stay in place. The copy uses a short-lived branch allowance and
+ordinary branch usage billing, with a two-hour expiry as a cleanup backstop.
+Drills require a backend that supports point-in-time restore and managed
+read-only queries.
+
+With `--wait`, the CLI exits successfully when the check passed and cleanup
+finished. Use `restore-drill-status` to read the current step after a timeout
+or a disconnect. Supply a UUID with `--run-id` and reuse it with the same
+point and table when retrying an uncertain start.
+
+JSON reports the run ID, restore point, status, step, and result code.
+A successful check records `checked_at` and `time_to_check_ms`.
+`step: cleanup` means the result is recorded and copy removal is pending.
+`step: complete` means the run has finished. `cleaned_at` records when
+cleanup was confirmed. Database detail and `doctor` show the latest attempt
+in `latest_restore_drill_attempt` and the last successful check in
+`latest_restore_drill`, both for the current source data identity.
+
+`restore-drill-list` returns retained attempts for the database, newest
+recorded first. This includes failed and in-progress checks and runs from
+previous source data identities. Each item has `matches_current_source`
+so you can tell whether it applies to the current data. Pass the response's
+`next_cursor` as `--cursor` to read another page. Reading history leaves the
+database idle.
+
+### Check restore drill freshness in CI
+
+```sh
+gregale postgres drill check orders --max-age 7d --json
+```
+
+Choose a positive age limit such as `24h` or `7d`. The command exits 0
+when the latest attempt for the current source data has a successful SQL
+check within that limit. A newer failed or running attempt blocks the gate
+even when an older check passed recently. The result includes the latest
+attempt, the last success, their restore points and cleanup steps, and
+the ages of any successful checks.
+
+The result codes are `restore_drill_fresh`, `restore_drill_evidence_missing`,
+`restore_drill_evidence_stale`, `restore_drill_pending`, `restore_drill_failed`,
+and `restore_drill_evidence_unavailable`. Blocked verdicts exit 1.
+A successful SQL check can pass while copy cleanup is pending. The gate
+uses the server clock and recorded metadata, and leaves the database idle.
 
 Attach the restored database under its own environment key when you want an
 app to read it. A source you delete while a database restored from it exists
@@ -278,7 +579,7 @@ every plan:
   source keeps its 7-day undo, but recovering it then needs room under your
   plan's limit (delete or purge the copy, or upgrade). A purged source is
   kept, with its name and storage, until the copy is deleted.
-- A [rollback that restores the database](deploys.md#rollbacks-that-restore-the-database)
+- A [rollback that restores the database](releases.md#rollbacks-that-restore-the-database)
   never uses the slot: its copy becomes the app's database, so the account
   needs room for it inside the limit.
 
@@ -307,7 +608,7 @@ resuming my-api on v42
 ```
 
 It runs the same steps as a
-[rollback that restores the database](deploys.md#rollbacks-that-restore-the-database),
+[rollback that restores the database](releases.md#rollbacks-that-restore-the-database),
 except that the release stays the same: restore, stage and verify credentials,
 fence and drain the app, move every binding the app has to the database in
 the scope (`--env`, default `default`) in one transaction, then resume. Until
@@ -341,8 +642,8 @@ What a recovery gives back, and how long it takes:
 | A database deleted by mistake | `gregale postgres recover`, within 7 days | everything | minutes |
 | A provider zone outage | none from Gregale | committed writes are kept by the provider | until the provider recovers; no high-availability promise |
 
-The restore point can be any moment inside the restore window (7 days). The
-switch's own steps are bounded: the restore 1 hour, settling 2 minutes,
+Pick a point inside the reported restore bounds. The switch's own steps
+are bounded: the restore 1 hour, settling 2 minutes,
 draining 10 minutes; a step that runs over fails the switch and the app keeps
 serving.
 
@@ -418,12 +719,29 @@ databases by up to two hours.
   allowance the databases are suspended until the 1st of next month or an
   upgrade, unless compute overage is on. A suspended database keeps its data.
 - Compute overage (`gregale postgres overage on|off`) keeps the databases
-  running past the allowance, up to twice it, and bills the excess. It is off
-  by default on Hobby and Pro and on by default on Scale; turning it off on
-  Scale is kept.
+  running past the allowance, up to twice it, and bills the excess at $0.2331
+  per CU-hour. It is off by default on Hobby and Pro and on by default on
+  Scale; turning it off on Scale is kept.
 - Storage: at the pooled storage limit, writes that would grow a database
   fail. Reads, deletes and `VACUUM` keep working, and nothing is suspended or
-  deleted.
+  deleted. With overage on, the limit is twice the pool, and storage past the
+  pool, averaged over the month, is billed at $0.50 per GiB-month.
+- Restore history and snapshots: `usage` shows `history_byte_seconds` (what
+  point-in-time restore keeps), `snapshot_byte_seconds` and
+  `included_history_bytes`, which equals your storage pool. Restore history
+  uses the included amount first. It grows with how much your databases write,
+  not with their size: rewriting 1 GiB a day keeps about 7 GiB with a 7-day
+  restore window. With overage on, what passes the included amount, averaged
+  over the month, is billed at $0.21 per GB-month for restore history and
+  $0.0945 per GB-month for snapshots (10^9 bytes). A month that billed it
+  keeps the charge if you turn overage off.
+- With overage off, restore history is bounded instead of billed. Once this
+  month's restore history and snapshots pass twice the included amount,
+  `usage` shows `history_state: limited` and your databases keep only the
+  last 24 hours of history until the 1st of next month, or until you turn
+  overage on. Restoring to a point older than 24 hours is refused while
+  limited, and history dropped while limited does not come back. Writes,
+  reads and data are not affected.
 - Egress: each database has its own 500 GB (10^9 bytes) monthly egress
   allowance, separate from your apps' plan allowance. `usage` shows
   `egress_allowance_bytes` (per database) and what all the databases sent
@@ -448,6 +766,51 @@ the API say why in `hold`: `compute_ceiling`, `egress`, `inactive` (the
 account is suspended), `plan_excess` or `preview` (a PR preview database once
 the account used 80% of its compute). `usage` shows `hold` when every database
 of the account is held. A held database keeps its data.
+
+`usage` also splits the month's compute by database, with each one's starts
+and awake time over the last 30 days, so you can see which database used it.
+
+### Why is my database awake
+
+A scale-to-zero database bills compute while it is up. If it is up more than
+your traffic explains, ask what started it:
+
+```sh
+gregale postgres activity orders-db
+gregale postgres activity orders-db --since 7d
+```
+
+`activity` lists the database's compute starts with a likely cause for each,
+the time it stayed awake per cause, and what to do about the largest ones.
+When a setting is the fix, the hint prints it ready to run (`fix:`), for
+example `gregale postgres suspend-timeout set orders-db 1m` or
+`gregale postgres app-wake set orders-db off`; `--json` and the API return
+them as `fix_commands`.
+The cause is the first of these that matches the start's timing:
+
+| Cause | Meaning |
+|---|---|
+| `app_wake` | `app-wake` is on and an app bound to the database woke. |
+| `cron` | A cron of a bound app fired just before. The cron's path is shown. |
+| `request` | A request woke a bound app. |
+| `app_start` | A bound app started without a request and connected at once. |
+| `running_app` | A bound app was already running, for example holding pool connections. |
+| `external` | None of these: a local client, a BI tool, a monitor, or a copied connection string. |
+
+Causes are best guesses from timing, not billing. A cron every 15 minutes
+keeps a database with a 2-minute suspend timeout up about 13% of the time
+even when the job does nothing; run it less often, or let it skip the
+database when there is nothing to do. Starts are recorded from the usage
+sweep, so the latest can lag by up to an hour, and kept 30 days. Reading
+`activity` never wakes the database. It is also in the API
+(`GET /v1/postgres/databases/{id}/activity`) and the MCP tool
+`gregale_get_postgres_activity`.
+
+Gregale also emails you once a week about a database that was awake 6 hours
+a day or more over the last week (Monday to Monday, UTC) when one cause
+other than requests started at least half of its starts. The email names
+the cause and the fix. Requests are your app's real traffic, so they never
+trigger it.
 
 ## Delete, recover and purge
 
@@ -517,7 +880,8 @@ the same operations. Company databases, in beta, use
   bind.
 - Responses never contain passwords, connection URLs or provider IDs.
   Credentials reach your app only as app secrets.
-- Every CLI command takes `--json` and prints the API's response.
+- CLI commands accept `--json`. Doctor combines recorded metadata from
+  several API responses into a diagnosis.
 
 ## Deleting your account
 

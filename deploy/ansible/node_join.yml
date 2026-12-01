@@ -97,7 +97,7 @@
           test -x /usr/local/bin/gregalectl
           test -s /etc/faas/manifest.yaml
           test -s /etc/faas/storage.env
-          test -s /etc/faas/imaged-storage.env
+          test -f /etc/faas/imaged-storage.env
           test -s /etc/faas/runtime-bases.env
           for service in faas-vmmd faas-schedd faas-gatewayd-internal faas-builderd faas-imaged; do
             systemctl is-enabled --quiet "$service.service"
@@ -119,14 +119,28 @@
         faas_join_managed_host: "{{ faas_join_managed_host_probe.rc == 0 }}"
         faas_join_bootstrap_contract_current: "{{ faas_join_managed_host_probe.rc == 0 and (faas_join_recorded_bootstrap_contract.content | default('') | b64decode | trim) == faas_join_bootstrap_contract_sha256 }}"
 
+    - name: Read the recorded compute role hashes
+      ansible.builtin.slurp:
+        src: /var/lib/faas/bootstrap/compute-roles.json
+      register: faas_join_recorded_role_record
+      failed_when: false
+
     # ADR-20261115120000: CD names the roles whose content hash differs from
     # the node's record (gregalectl deploy join --roles). Only a managed host
     # converges just those; a fresh or rebuilt one converges every role.
+    # The role hashes cover repository content only. When the manifest-
+    # rendered inventory or the operator vars moved since the record
+    # (faas_join_environment_sha256; rc.364 moved the apps domain), every
+    # role converges, as on the control plane (control_plane_converge.yml).
     - name: Select the compute roles this convergence applies
       ansible.builtin.set_fact:
         faas_join_converge_roles: >-
           {{ faas_join_converge_roles_requested
-             if (faas_join_managed_host and (faas_join_converge_roles_requested | default([]) | length > 0))
+             if (faas_join_managed_host
+                 and (faas_join_converge_roles_requested | default([]) | length > 0)
+                 and (faas_join_environment_sha256 is not defined
+                      or ((faas_join_recorded_role_record.content | default('') | b64decode | default('{}', true) | from_json).environment | default(''))
+                         == faas_join_environment_sha256))
              else none }}
 
     - name: Report the managed-host rollout decision
@@ -233,12 +247,30 @@
         that:
           - >-
             (lookup('ansible.builtin.file', faas_join_storage_env_source) |
-            regex_search('(?m)^FAAS_STORAGE_BACKEND=(oci|gcs)\s*$')) is not none
+            regex_search('(?m)^FAAS_STORAGE_BACKEND=(oci|gcs|s3)\s*$')) is not none
           - >-
+            (((lookup('ansible.builtin.file', faas_join_storage_env_source) |
+            regex_search('(?m)^FAAS_STORAGE_BACKEND=gcs\s*$')) is none) and
             ((lookup('ansible.builtin.file', faas_join_storage_env_source) |
-            regex_search('(?m)^FAAS_STORAGE_BACKEND=gcs\s*$')) is none) or
+            regex_search('(?m)^FAAS_STORAGE_FALLBACK_BACKEND=gcs\s*$')) is none)) or
             ((lookup('ansible.builtin.file', faas_join_storage_env_source) |
             regex_search('(?m)^FAAS_GCS_BUCKET=[a-z0-9][a-z0-9._-]+\s*$')) is not none)
+          - >-
+            ((lookup('ansible.builtin.file', faas_join_storage_env_source) |
+            regex_search('(?m)^FAAS_STORAGE_BACKEND=s3\s*$')) is none) or
+            (((lookup('ansible.builtin.file', faas_join_storage_env_source) |
+            regex_search('(?m)^FAAS_S3_BUCKET=[a-z0-9][a-z0-9.-]+\s*$')) is not none) and
+            ((lookup('ansible.builtin.file', faas_join_storage_env_source) |
+            regex_search('(?m)^FAAS_S3_ENDPOINT=https://\S+$')) is not none) and
+            ((lookup('ansible.builtin.file', faas_join_storage_env_source) |
+            regex_search('(?m)^FAAS_S3_REGION=\S+$')) is not none) and
+            ((((lookup('ansible.builtin.file', faas_join_storage_env_source) |
+            regex_search('(?m)^FAAS_S3_ACCESS_KEY_ID=\S+$')) is not none) and
+            ((lookup('ansible.builtin.file', faas_join_storage_env_source) |
+            regex_search('(?m)^FAAS_S3_SECRET_ACCESS_KEY=\S+$')) is not none)) or
+            ((faas_storage_grants | default(false) | bool) and
+            ((lookup('ansible.builtin.file', faas_join_storage_env_source) |
+            regex_search('(?m)^FAAS_S3_(ACCESS_KEY_ID|SECRET_ACCESS_KEY)=')) is none))))
           - >-
             (((lookup('ansible.builtin.file', faas_join_storage_env_source) |
             regex_search('(?m)^FAAS_STORAGE_BACKEND=oci\s*$')) is none) and
@@ -259,8 +291,9 @@
             (lookup('ansible.builtin.file', faas_join_storage_env_source) |
             regex_search('(?m)^FAAS_STORAGE_LOCAL_PREFIXES=.*snap/')) is none
         fail_msg: >-
-          storage.env must select OCI or GCS remote storage and configure its
-          endpoint, set FAAS_STORAGE_LOCAL_PREFIXES=none,
+          storage.env must select OCI, GCS or S3 remote storage and configure its
+          endpoint (for S3 a key pair, or none with faas_storage_grants),
+          set FAAS_STORAGE_LOCAL_PREFIXES=none,
           FAAS_REQUIRE_SHARED_ARTIFACTS=1, and set
           FAAS_STORAGE_CACHE_SERVE_STALE=0. It must not route snap/ through
           FAAS_STORAGE_LOCAL_PREFIXES for a multi-box compute node.
@@ -270,18 +303,30 @@
       ansible.builtin.assert:
         that:
           - >-
-            (lookup('ansible.builtin.file', faas_join_imaged_storage_env_source) |
-            regex_search('(?m)^FAAS_OCI_USERNAME=.+$')) is not none
-          - >-
-            (lookup('ansible.builtin.file', faas_join_imaged_storage_env_source) |
-            regex_search('(?m)^FAAS_OCI_PASSWORD=.+$')) is not none
-          - >-
-            (lookup('ansible.builtin.file', faas_join_imaged_storage_env_source) |
-            regex_search('(?m)^FAAS_(?!OCI_(USERNAME|PASSWORD)=)')) is none
+            (((lookup('ansible.builtin.file', faas_join_imaged_storage_env_source) |
+            regex_search('(?m)^FAAS_OCI_USERNAME=.+$')) is not none) and
+            ((lookup('ansible.builtin.file', faas_join_imaged_storage_env_source) |
+            regex_search('(?m)^FAAS_OCI_PASSWORD=.+$')) is not none) and
+            ((lookup('ansible.builtin.file', faas_join_imaged_storage_env_source) |
+            regex_search('(?m)^FAAS_(?!OCI_(USERNAME|PASSWORD)=)')) is none)) or
+            (((lookup('ansible.builtin.file', faas_join_imaged_storage_env_source) |
+            regex_search('(?m)^FAAS_S3_ACCESS_KEY_ID=.+$')) is not none) and
+            ((lookup('ansible.builtin.file', faas_join_imaged_storage_env_source) |
+            regex_search('(?m)^FAAS_S3_SECRET_ACCESS_KEY=.+$')) is not none) and
+            ((lookup('ansible.builtin.file', faas_join_imaged_storage_env_source) |
+            regex_search('(?m)^FAAS_(?!S3_(ACCESS_KEY_ID|SECRET_ACCESS_KEY)=)')) is none)) or
+            ((faas_storage_grants | default(false) | bool) and
+            ((lookup('ansible.builtin.file', faas_join_storage_env_source) |
+            regex_search('(?m)^FAAS_STORAGE_BACKEND=(gcs|s3)$')) is not none) and
+            ((lookup('ansible.builtin.file', faas_join_imaged_storage_env_source) |
+            regex_search('(?m)^[ \t]*(export[ \t]+)?[A-Za-z_][A-Za-z0-9_]*=')) is none))
         fail_msg: >-
-          imaged-storage.env must contain only non-empty FAAS_OCI_USERNAME and
-          FAAS_OCI_PASSWORD assignments. Registry topology remains owned by
-          the shared read-only storage.env contract.
+          imaged-storage.env must contain only one non-empty credential pair:
+          FAAS_OCI_USERNAME and FAAS_OCI_PASSWORD, or FAAS_S3_ACCESS_KEY_ID and
+          FAAS_S3_SECRET_ACCESS_KEY; on an S3 or GCS node with
+          faas_storage_grants it may hold no
+          assignment at all (ADR-20261117190000 slice 5). Storage topology
+          remains owned by the shared storage.env contract.
       no_log: true
 
     - name: Create the shared daemon group before staging group-readable keys
@@ -795,23 +840,6 @@
         group: root
         mode: "0644"
 
-    - name: Stage the release-pinned Firecracker guest kernel
-      ansible.builtin.shell:
-        cmd: >-
-          set -euo pipefail;
-          umask 077;
-          tmp=$(mktemp /var/lib/faas/bootstrap/vmlinux.XXXXXX);
-          trap 'rm -f "$tmp"' EXIT;
-          tar --extract --gzip --file /var/lib/faas/bootstrap/release.tar.gz
-          --to-stdout vmlinux > "$tmp";
-          test -s "$tmp";
-          install -o root -g root -m 0644 "$tmp"
-          /var/lib/faas/bootstrap/vmlinux;
-          rm -f "$tmp";
-          trap - EXIT
-        executable: /bin/bash
-      changed_when: true
-
     - name: Stage the release signature bundle
       ansible.builtin.copy:
         src: "{{ faas_join_release_signature_source }}"
@@ -837,49 +865,86 @@
           - /var/lib/faas/bootstrap/release.tar.gz
       changed_when: false
 
+    # ADR-20261123150000: the guest kernel, the release-built Firecracker VMM
+    # and the operator CLI promoted below come out of the verified bundle in
+    # ONE decompression (three before, 26 s per run). A stamp records the
+    # bundle's sha256 and each staged file's; a rerun on the same bundle (an
+    # activation that converges roles after preparation staged them) keeps the
+    # files while their hashes still match.
+    #
     # Releases carry the patched Firecracker as firecracker-vmm. The firecracker
     # role installs it under the upstream basename and checks it against
     # release.firecracker_digest. A release without it (built before the patch,
     # or a rollback to one) removes any staged copy so the role keeps upstream's
     # binary, which that release's manifest digest names.
-    - name: Stage the release-built Firecracker VMM
+    - name: Stage the release-pinned kernel, Firecracker VMM and operator CLI
       ansible.builtin.shell:
-        cmd: >-
-          set -euo pipefail;
-          umask 077;
-          if ! tar --list --gzip --file /var/lib/faas/bootstrap/release.tar.gz
-          firecracker-vmm > /dev/null 2>&1; then
-          rm -f /var/lib/faas/bootstrap/firecracker-vmm;
-          echo absent;
-          exit 0;
-          fi;
-          tmp=$(mktemp /var/lib/faas/bootstrap/firecracker-vmm.XXXXXX);
-          trap 'rm -f "$tmp"' EXIT;
-          tar --extract --gzip --file /var/lib/faas/bootstrap/release.tar.gz
-          --to-stdout firecracker-vmm > "$tmp";
-          test -s "$tmp";
-          install -o root -g root -m 0755 "$tmp"
-          /var/lib/faas/bootstrap/firecracker-vmm;
-          rm -f "$tmp";
-          trap - EXIT;
+        cmd: |
+          set -euo pipefail
+          umask 077
+          dir=/var/lib/faas/bootstrap
+          bundle="$dir/release.tar.gz"
+          stamp="$dir/release-members.stamp"
+          want="$(sha256sum "$bundle" | cut -d' ' -f1)"
+          current() {
+            [[ -s "$stamp" && "$(sed -n 1p "$stamp")" == "$want" ]] || return 1
+            [[ "$(sed -n '2,$p' "$stamp" | wc -l)" -eq 3 ]] || return 1
+            while read -r name sum; do
+              if [[ "$sum" == absent ]]; then
+                [[ ! -e "$dir/$name" ]] || return 1
+              else
+                [[ -s "$dir/$name" && "$(sha256sum "$dir/$name" | cut -d' ' -f1)" == "$sum" ]] || return 1
+              fi
+            done < <(sed -n '2,$p' "$stamp")
+          }
+          if current; then
+            echo current
+            exit 0
+          fi
+          rm -f "$stamp"
+          tmp="$(mktemp -d "$dir/members.XXXXXX")"
+          trap 'rm -rf "$tmp"' EXIT
+          if ! tar --extract --gzip --file "$bundle" --directory "$tmp" \
+              -- vmlinux gregalectl firecracker-vmm 2> "$tmp/.tar-errors"; then
+            # Only a release without firecracker-vmm may leave a member out.
+            if grep -v -x -E -e '[^ :]*tar: firecracker-vmm: Not found in archive' \
+                -e '[^ :]*tar: Exiting with failure status due to previous errors' \
+                "$tmp/.tar-errors" | grep -q .; then
+              cat "$tmp/.tar-errors" >&2
+              exit 1
+            fi
+          fi
+          test -s "$tmp/vmlinux"
+          test -s "$tmp/gregalectl"
+          install -o root -g root -m 0644 "$tmp/vmlinux" "$dir/vmlinux"
+          install -o root -g root -m 0755 "$tmp/gregalectl" "$dir/gregalectl-release"
+          vmm=absent
+          if [[ -s "$tmp/firecracker-vmm" ]]; then
+            install -o root -g root -m 0755 "$tmp/firecracker-vmm" "$dir/firecracker-vmm"
+            vmm="$(sha256sum "$dir/firecracker-vmm" | cut -d' ' -f1)"
+          else
+            rm -f "$dir/firecracker-vmm"
+          fi
+          {
+            echo "$want"
+            echo "vmlinux $(sha256sum "$dir/vmlinux" | cut -d' ' -f1)"
+            echo "gregalectl-release $(sha256sum "$dir/gregalectl-release" | cut -d' ' -f1)"
+            echo "firecracker-vmm $vmm"
+          } > "$tmp/stamp"
+          install -o root -g root -m 0600 "$tmp/stamp" "$stamp"
           echo staged
         executable: /bin/bash
-      register: faas_join_firecracker_stage
-      changed_when: (faas_join_firecracker_stage.stdout | trim) == 'staged'
+      register: faas_join_release_members_stage
+      changed_when: (faas_join_release_members_stage.stdout | trim) == 'staged'
 
-    - name: Delete kernel temporaries left by interrupted or older rollouts
-      ansible.builtin.command:
-        argv:
-          - find
-          - /var/lib/faas/bootstrap
-          - -maxdepth
-          - "1"
-          - -type
-          - f
-          - -name
-          - vmlinux.*
-          - -print
-          - -delete
+    - name: Delete staging temporaries left by interrupted or older rollouts
+      ansible.builtin.shell:
+        cmd: |
+          set -euo pipefail
+          find /var/lib/faas/bootstrap -maxdepth 1 \
+            \( -type f -name 'vmlinux.*' -o -type f -name 'firecracker-vmm.*' -o -type d -name 'members.*' \) \
+            -print -exec rm -rf {} +
+        executable: /bin/bash
       register: faas_join_kernel_temp_cleanup
       changed_when: (faas_join_kernel_temp_cleanup.stdout | trim) != ''
 
@@ -985,21 +1050,42 @@
           - /var/lib/faas/bootstrap/release.tar.gz
       changed_when: false
 
+    # ADR-20261123150000: the first play staged this exact bundle's gregalectl
+    # (gregalectl-release, hashed in release-members.stamp); copy it instead of
+    # decompressing the bundle again. Without a matching stamp, extract as
+    # before.
     - name: Promote the catalog-aware gregalectl from the verified release
       ansible.builtin.shell:
-        cmd: >-
-          set -eu -o pipefail;
-          umask 077;
-          tmp=$(mktemp /var/lib/faas/bootstrap/gregalectl.XXXXXX);
-          trap 'rm -f "$tmp"' EXIT;
-          tar --extract --gzip --file /var/lib/faas/bootstrap/release.tar.gz
-          --to-stdout gregalectl > "$tmp";
-          test -s "$tmp";
-          chmod 0755 "$tmp";
-          mv -f "$tmp" /usr/local/bin/gregalectl;
+        cmd: |
+          set -euo pipefail
+          umask 077
+          dir=/var/lib/faas/bootstrap
+          stamp="$dir/release-members.stamp"
+          staged="$dir/gregalectl-release"
+          tmp="$(mktemp "$dir/gregalectl.XXXXXX")"
+          trap 'rm -f "$tmp"' EXIT
+          want=""
+          if [[ -s "$stamp" && -s "$staged" ]] &&
+              [[ "$(sed -n 1p "$stamp")" == "$(sha256sum "$dir/release.tar.gz" | cut -d' ' -f1)" ]]; then
+            want="$(awk '$1 == "gregalectl-release" { print $2 }' "$stamp")"
+          fi
+          if [[ -n "$want" && "$(sha256sum "$staged" | cut -d' ' -f1)" == "$want" ]]; then
+            if [[ "$(sha256sum /usr/local/bin/gregalectl | cut -d' ' -f1)" == "$want" ]]; then
+              echo current
+              exit 0
+            fi
+            cp "$staged" "$tmp"
+          else
+            tar --extract --gzip --file "$dir/release.tar.gz" --to-stdout gregalectl > "$tmp"
+          fi
+          test -s "$tmp"
+          chmod 0755 "$tmp"
+          mv -f "$tmp" /usr/local/bin/gregalectl
           trap - EXIT
+          echo promoted
         executable: /bin/bash
-      changed_when: true
+      register: faas_join_gregalectl_promote
+      changed_when: (faas_join_gregalectl_promote.stdout | trim) == 'promoted'
 
 - name: Install, render, start, and activate the adopted node
   hosts: compute_nodes
@@ -1095,12 +1181,19 @@
       # the edge keeps working with an operator binary that predates it.
       # ADR-20261031122757: a node that also runs the S3 gateway holds back
       # the gateway's too (--object-gateway, only with --edge).
+      # ADR-20261118154632 amendment 1: a node provisioned with more than one
+      # reserved builder slot (manifest builder_reserved_slots) holds back
+      # BuilderSlotReserveMB per slot, and the report carries the build and
+      # control-plane slice fences for them. Passed only above one, like
+      # --edge.
       ansible.builtin.command:
         argv: >-
           {{ ['/usr/local/bin/gregalectl', 'compute-nodes', 'sizing',
               '--role', faas_box_role | default('compute-only', true), '--json']
              + (['--edge'] if (faas_edge_on_compute_nodes | default(false) | bool) else [])
-             + (['--object-gateway'] if (faas_object_gateway_on_compute_nodes | default(false) | bool) else []) }}
+             + (['--object-gateway'] if (faas_object_gateway_on_compute_nodes | default(false) | bool) else [])
+             + (['--builder-reserved-slots', faas_builder_reserved_slots | string]
+                if (faas_builder_reserved_slots | default(1) | int) > 1 else []) }}
       changed_when: false
       register: faas_node_sizing_raw
 
@@ -1190,6 +1283,66 @@
           MemoryMax={{ faas_node_sizing.tenant_slice_max_mb }}M
           CPUQuota={{ faas_join_tenant_cpu_quota_pct }}%
 
+    # ADR-20261118154632 amendment 1: faas-cp-build.slice holds exactly the
+    # reserved builders the node is provisioned for, under a faas-cp.slice
+    # grown to keep the daemons' room beside it. Drop-ins win over both the
+    # systemd_slices role's units and the renderer's faas-cp.slice, and are
+    # rewritten on every rollout like the tenant fence above. With one slot
+    # (the default) they are removed and the role's values apply.
+    - name: Require the builder slice fences in the capacity report
+      ansible.builtin.assert:
+        that:
+          - (faas_node_sizing.builder_reserved_slots | default(1) | int) == (faas_builder_reserved_slots | int)
+          - (faas_node_sizing.build_slice_memory_max_mb | default(0) | int) > 0
+          - (faas_node_sizing.build_slice_cpu_quota_pct | default(0) | int) > 0
+          - (faas_node_sizing.cp_slice_memory_max_mb | default(0) | int) > (faas_node_sizing.build_slice_memory_max_mb | default(0) | int)
+        fail_msg: >-
+          gregalectl compute-nodes sizing did not size this host for
+          {{ faas_builder_reserved_slots }} reserved builder slots
+          (report={{ faas_node_sizing }}); the operator binary may predate
+          --builder-reserved-slots.
+      when: (faas_builder_reserved_slots | default(1) | int) > 1
+
+    - name: Ensure the builder slice drop-in directories exist
+      ansible.builtin.file:
+        path: "/etc/systemd/system/{{ item }}.d"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+      loop: [faas-cp.slice, faas-cp-build.slice]
+      when: (faas_builder_reserved_slots | default(1) | int) > 1
+
+    - name: Fence faas-cp-build.slice for the reserved builder slots
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/faas-cp-build.slice.d/90-builder-slots.conf
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          [Slice]
+          MemoryMax={{ faas_node_sizing.build_slice_memory_max_mb }}M
+          CPUQuota={{ faas_node_sizing.build_slice_cpu_quota_pct }}%
+      when: (faas_builder_reserved_slots | default(1) | int) > 1
+
+    - name: Grow faas-cp.slice around the reserved builder slots
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/faas-cp.slice.d/90-builder-slots.conf
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          [Slice]
+          MemoryMax={{ faas_node_sizing.cp_slice_memory_max_mb }}M
+      when: (faas_builder_reserved_slots | default(1) | int) > 1
+
+    - name: Remove the builder slice fences from a one-slot node
+      ansible.builtin.file:
+        path: "/etc/systemd/system/{{ item }}.d/90-builder-slots.conf"
+        state: absent
+      loop: [faas-cp.slice, faas-cp-build.slice]
+      when: (faas_builder_reserved_slots | default(1) | int) <= 1
+
     - name: Reload systemd so the re-fenced tenant slice takes effect
       # Unconditional rather than a handler: handlers flush at the end of
       # the play, and the tenant fence must already be live before this play
@@ -1212,6 +1365,7 @@
           Environment=FAAS_COMPUTE_MAX_CONCURRENCY={{ faas_join_max_concurrency | default((faas_join_tenant_vcpus | int) * 5, true) }}
           Environment=FAAS_COMPUTE_ADMISSION_CEILING_MB={{ faas_join_admission_ceiling_mb | default(faas_node_sizing.admission_ceiling_mb, true) }}
           Environment=FAAS_VCPU_BUDGET={{ faas_join_vcpu_budget | default((faas_join_tenant_vcpus | int) * 8, true) }}
+          Environment=FAAS_BUILDER_RESERVED_SLOTS={{ faas_builder_reserved_slots | default(1) | int }}
 
     # vmmd restart adoption switches (roles/vmmd_service/defaults/main.yml).
     # Rendered on every run, not only on bootstrap convergence, so a host var
@@ -1275,9 +1429,11 @@
         that:
           - (vmmd_idle_ladder | default('off')) in ['off', 'observe', 'on']
           - not (vmmd_idle_ladder_apps | default(false) | bool) or (vmmd_idle_ladder | default('off')) == 'on'
+          - not (vmmd_idle_ladder_compress | default(false) | bool) or (vmmd_idle_ladder | default('off')) == 'on'
         fail_msg: >-
           vmmd_idle_ladder must be off, observe or on, and vmmd_idle_ladder_apps
-          needs vmmd_idle_ladder = on (group_vars/compute_nodes/vmmd_idle_ladder.yml).
+          and vmmd_idle_ladder_compress need vmmd_idle_ladder = on
+          (group_vars/compute_nodes/vmmd_idle_ladder.yml).
 
     - name: Install the idle ladder switches
       ansible.builtin.copy:
@@ -1292,6 +1448,9 @@
           {% endif %}
           {% if vmmd_idle_ladder_apps | default(false) | bool %}
           Environment=FAAS_IDLE_LADDER_APPS=1
+          {% endif %}
+          {% if vmmd_idle_ladder_compress | default(false) | bool %}
+          Environment=FAAS_IDLE_LADDER_COMPRESS=1
           {% endif %}
 
     # Restore speed-ups (group_vars/compute_nodes/vmmd_restore_speedups.yml),
@@ -1348,7 +1507,7 @@
           [Service]
           Environment=FAAS_IMAGED_LAYER_REUSE={{ '1' if (imaged_app_layer_reuse | default(false) | bool) else '0' }}
 
-    - name: Install builderd's shared platform blobs switch
+    - name: Install builderd's shared platform blobs, BuildKit seed, deferred cache export and zstd layer switches
       ansible.builtin.copy:
         dest: /etc/systemd/system/faas-builderd.service.d/zz-faas-perf-switches.conf
         owner: root
@@ -1357,6 +1516,85 @@
         content: |
           [Service]
           Environment=FAAS_BUILD_SHARED_PLATFORM_BLOBS={{ '1' if (builderd_shared_platform_blobs | default(false) | bool) else '0' }}
+          Environment=FAAS_BUILD_BUILDKIT_SEED={{ '1' if (builderd_buildkit_seed | default(false) | bool) else '0' }}
+          Environment=FAAS_BUILD_DEFER_CACHE_EXPORT={{ '1' if (builderd_defer_cache_export | default(false) | bool) else '0' }}
+          Environment=FAAS_BUILD_LAYER_ZSTD={{ '1' if (builderd_layer_zstd | default(false) | bool) else '0' }}
+
+    # ADR-20261118154632 amendment 1: the guaranteed builds builderd runs,
+    # the count the build slice and tenant fence above are sized for.
+    - name: Install builderd's reserved builder slot count
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/faas-builderd.service.d/zz-faas-builder-slots.conf
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          [Service]
+          Environment=FAAS_BUILDER_RESERVED_SLOTS={{ faas_builder_reserved_slots | default(1) | int }}
+
+    # ADR-20261023171905: this node's schedd records its quiet pauses in the
+    # billing pause ledger (group_vars/compute_nodes/quiet_pause_billing.yml).
+    # meterd's quiet_pause_unbilled mode on the control plane decides what the
+    # ledger does to bills. The switch was a hand drop-in from 2026-11-17.
+    - name: Install schedd's quiet pause ledger switch
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/faas-schedd.service.d/zz-faas-quiet-pause-ledger.conf
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          [Service]
+          Environment=FAAS_QUIET_PAUSE_LEDGER={{ '1' if (schedd_quiet_pause_ledger | default(false) | bool) else '0' }}
+
+    - name: Remove the hand-installed quiet pause ledger drop-in
+      ansible.builtin.file:
+        path: /etc/systemd/system/faas-schedd.service.d/70-faas-quiet-pause-ledger.conf
+        state: absent
+
+    # Release commands (group_vars/compute_nodes/release_commands.yml): this
+    # node's schedd dispatches release tasks and imaged runs them. Hand
+    # drop-ins with the same names until 2026-11-22; lost in the GCP -> OVH
+    # move, which made managed PostgreSQL migrations impossible.
+    - name: Install schedd's release task dispatch switch
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/faas-schedd.service.d/zz-faas-release-phase.conf
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          [Service]
+          Environment=FAAS_APP_TASK_DISPATCH={{ '1' if (faas_release_commands | default(false) | bool) else '0' }}
+
+    - name: Create imaged's drop-in directory
+      ansible.builtin.file:
+        path: /etc/systemd/system/faas-imaged.service.d
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Install imaged's release phase switch
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/faas-imaged.service.d/zz-faas-release-phase.conf
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          [Service]
+          Environment=FAAS_RELEASE_PHASE_ENABLED={{ '1' if (faas_release_commands | default(false) | bool) else '0' }}
+
+    # ADR-20261109170000: refuse v1 layer signatures, which do not name their
+    # storage key and can be replayed onto another app's layer. Only true once
+    # `gregalectl artifact resign` has converted every stored layer.
+    - name: Install schedd's v2-only artifact signature switch
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/faas-schedd.service.d/zz-faas-artifact-signatures.conf
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          [Service]
+          Environment=FAAS_ARTIFACT_SIGNATURE_REQUIRE_V2={{ '1' if (artifact_signature_require_v2 | default(false) | bool) else '0' }}
 
     # The 2026-11-15 trial set these switches, and the edge's binary hop (now
     # manifest hot_path.edge_binary_hop), by hand; fsn-2 also kept its
@@ -1455,6 +1693,44 @@
         mode: "0755"
       when: (faas_join_rollout_phase | default('full')) != 'activate'
 
+    # ADR-20261123150000: verify and extract the release for activation while
+    # the node still serves, alongside the runtime-base pre-stage. Activation's
+    # install reuses the tree after re-checking its bytes and cosign (32 s per
+    # node on the serialized path before). Best effort: an older operator CLI
+    # (a rollback) or any failure leaves activation's full install in charge.
+    # The node still serves tenants here, so the stage runs in a transient
+    # unit capped at 2 GiB (it holds the 489 MB bundle in memory) with low CPU
+    # and IO weight; hitting the cap only costs the reuse.
+    - name: Stage the verified release for activation in the background
+      ansible.builtin.command:
+        argv:
+          - systemd-run
+          - --quiet
+          - --wait
+          - --pipe
+          - --collect
+          # Ends before async gives up and well before activation's
+          # bounded wait on the install lock.
+          - --property=RuntimeMaxSec=840
+          - --property=MemoryMax=2G
+          - --property=MemorySwapMax=0
+          - --property=CPUWeight=20
+          - --property=IOWeight=20
+          - --
+          - /usr/local/bin/gregalectl
+          - release
+          - install
+          - --git-sha
+          - "{{ faas_join_release_git_sha }}"
+          - --tarball-path
+          - /var/lib/faas/bootstrap/release.tar.gz
+          - --stage-only
+      async: 900
+      poll: 0
+      register: faas_join_release_stage_job
+      changed_when: false
+      when: (faas_join_rollout_phase | default('full')) == 'prepare'
+
     - name: Extract the signed candidate for runtime-base pre-staging
       ansible.builtin.unarchive:
         src: /var/lib/faas/bootstrap/release.tar.gz
@@ -1516,16 +1792,26 @@
         - faas_join_active_vmmd.stat.exists
         - (faas_join_serving_vmmd_pid.stdout | default('0') | trim) not in ['', '0']
 
-    - name: Defer runtime-base pre-staging past the drain when a generation changes
+    # ADR-20261116190000: the candidate keeps each runtime base generation in
+    # its own cache file, so pre-staging a changed generation never touches
+    # the file the serving vmmd boots. Only a cache that already lost the
+    # serving generation (exit 4), or faas_join_side_by_side_bases=false,
+    # still defers the pre-stage past the drain barrier.
+    - name: Defer runtime-base pre-staging past the drain only when the serving bases are not intact
       ansible.builtin.set_fact:
-        faas_join_defer_runtime_prestage: "{{ (faas_join_base_generations.rc | default(0)) in [3, 4] }}"
+        faas_join_defer_runtime_prestage: >-
+          {{ (faas_join_base_generations.rc | default(0)) == 4
+             or ((faas_join_base_generations.rc | default(0)) == 3
+                 and not (faas_join_side_by_side_bases | default(true) | bool)) }}
 
     - name: Report the runtime base generation decision
       ansible.builtin.debug:
         msg: >-
-          {{ 'Runtime base generations change: pre-staging after the drain barrier, so the serving vmmd keeps its own generation while the node takes traffic.'
+          {{ 'Runtime base generations: the cache no longer holds a generation the serving vmmd boots, or side-by-side bases are off; pre-staging after the drain barrier.'
              if faas_join_defer_runtime_prestage | bool else
-             'Runtime base generations unchanged: pre-staging before the drain.' }}
+             ('Runtime base generations change: pre-staging the new generation beside the serving one, before any drain.'
+              if (faas_join_base_generations.rc | default(0)) == 3 else
+              'Runtime base generations unchanged: pre-staging before the drain.') }}
 
     # A fresh host has the daemon units installed by bootstrap.yml, but the
     # production TOML files are intentionally owned by the manifest renderer.
@@ -1675,6 +1961,31 @@
           ansible.builtin.systemd:
             daemon_reload: true
 
+    - name: Wait for the background release stage
+      ansible.builtin.async_status:
+        jid: "{{ faas_join_release_stage_job.ansible_job_id }}"
+      register: faas_join_release_stage
+      until: faas_join_release_stage.finished | default(false) | bool
+      retries: 180
+      delay: 5
+      failed_when: false
+      changed_when: (faas_join_release_stage.rc | default(1)) == 0
+      when:
+        - (faas_join_rollout_phase | default('full')) == 'prepare'
+        - faas_join_release_stage_job.ansible_job_id is defined
+
+    - name: Report a release stage activation will redo
+      ansible.builtin.debug:
+        msg: >-
+          The release was not staged for reuse (rc
+          {{ faas_join_release_stage.rc | default('unknown') }}):
+          {{ (faas_join_release_stage.stderr | default('') | trim)[-600:] }}.
+          Activation installs from the tarball instead.
+      when:
+        - (faas_join_rollout_phase | default('full')) == 'prepare'
+        - faas_join_release_stage_job.ansible_job_id is defined
+        - (faas_join_release_stage.rc | default(1)) != 0
+
     - name: Record completed non-disruptive rollout preparation
       ansible.builtin.copy:
         dest: /var/lib/faas/bootstrap/prepared-release.sha
@@ -1705,6 +2016,32 @@
       changed_when: false
       when: (faas_join_rollout_phase | default('full')) == 'activate'
 
+    # --activate-prepared starts above, so it also skipped the first play's
+    # compute-node lookup. The no-drain decision and the drain rescue read it:
+    # without it the adoption check never ran and every current-contract
+    # activation drained the node (rc.354: ~5.6 min per node, every live guest
+    # migrated), and a failed drain could not tell the node had been active
+    # (ADR-20261118060000). A run from the top keeps its earlier lookup.
+    - name: Look up the existing compute node skipped by --activate-prepared
+      delegate_to: "{{ faas_join_db_operator_host | default(inventory_hostname) }}"
+      ansible.builtin.command:
+        argv:
+          - /usr/local/bin/gregalectl
+          - compute-nodes
+          - show
+          - --node
+          - "{{ faas_join_database_node }}"
+          - --break-glass-db
+      register: faas_join_activate_existing_compute_node
+      changed_when: false
+      failed_when: faas_join_activate_existing_compute_node.rc not in [0, 3]
+      when: faas_join_existing_compute_node is not defined
+
+    - name: Use the activation's compute-node lookup
+      ansible.builtin.set_fact:
+        faas_join_existing_compute_node: "{{ faas_join_activate_existing_compute_node }}"
+      when: faas_join_existing_compute_node is not defined
+
     # --activate-prepared starts above, so it skipped the pre-stage check:
     # repeat it here for every mode. Its answer forces the drain, places the
     # deferred pre-stage behind the drain barrier, and guards the rescue's
@@ -1714,6 +2051,13 @@
         path: /opt/faas/current/bin/vmmd
         follow: true
       register: faas_join_serving_vmmd_binary
+
+    # The adoption check reads the active vmmd stat, which --activate-prepared
+    # skipped; this stat reads the same path (ADR-20261118060000).
+    - name: Use the serving vmmd stat when --activate-prepared skipped the earlier one
+      ansible.builtin.set_fact:
+        faas_join_active_vmmd: "{{ faas_join_serving_vmmd_binary }}"
+      when: faas_join_active_vmmd is not defined
 
     - name: Read the serving vmmd process before draining
       ansible.builtin.command:
@@ -1742,6 +2086,50 @@
       when:
         - faas_join_serving_vmmd_binary.stat.exists
         - (faas_join_drain_vmmd_pid.stdout | default('0') | trim) not in ['', '0']
+
+    # ADR-20261116190000: a changed generation (exit 3) was pre-staged beside
+    # the serving one and needs no drain. A cache that already lost a serving
+    # generation (exit 4) still drains, and so does every changed generation
+    # with faas_join_side_by_side_bases=false (the ADR-20261024085817 path).
+    - name: Decide whether the runtime base generations force a drain
+      ansible.builtin.set_fact:
+        faas_join_base_generations_drain: >-
+          {{ (faas_join_drain_base_generations.rc | default(0)) == 4
+             or ((faas_join_drain_base_generations.rc | default(0)) == 3
+                 and not (faas_join_side_by_side_bases | default(true) | bool)) }}
+
+    # The candidate's pre-stage ran before this point. Before a no-drain
+    # restart installs a changed generation, prove the candidate vmmd can
+    # adopt it: cached here, or published under its generation's keys. The
+    # post-install adoption gate runs only after a drain, so this check is the
+    # no-drain path's gate. A base it cannot adopt drains the node as before.
+    - name: Require the candidate to adopt every changed runtime base before restarting without a drain
+      ansible.builtin.command:
+        argv:
+          - "/opt/faas/prestage/{{ faas_join_release_git_sha }}/vmmd"
+          - base-adoption-check
+          - --serving-pid
+          - "{{ faas_join_drain_vmmd_pid.stdout | trim }}"
+          - --candidate-env-file
+          - /etc/faas/runtime-bases.env
+      register: faas_join_candidate_base_adoption
+      changed_when: false
+      failed_when: false
+      # 6 x 10 s: a publication still in flight from another node.
+      retries: 6
+      delay: 10
+      until: faas_join_candidate_base_adoption.rc == 0
+      when:
+        - (faas_join_drain_base_generations.rc | default(0)) == 3
+        - not (faas_join_base_generations_drain | default(false) | bool)
+
+    - name: Drain when the candidate cannot adopt a changed runtime base
+      ansible.builtin.set_fact:
+        faas_join_base_generations_drain: true
+      when:
+        - faas_join_candidate_base_adoption is defined
+        - faas_join_candidate_base_adoption.rc is defined
+        - faas_join_candidate_base_adoption.rc != 0
 
     # Existing nodes enter draining first: placement stops admitting new work,
     # while the forwarding bridge remains available to live instances until
@@ -1799,13 +2187,36 @@
     # that cannot answer, a config that does not adopt). Anything else is a
     # broken check and fails the play before a service is touched.
     # faas_join_force_drain keeps the drain for host work and debugging.
+    #
+    # ADR-20261116191802: a guest refused at one instant is usually mid-
+    # operation (a park, a capture, a stop), and the same check passes seconds
+    # later: fsn-2 refused on rc.346 and rc.347, drained 5.6 minutes, and
+    # passed when re-run by hand. So the check runs again while only guests
+    # are refused, up to faas_join_adoption_check_attempts times, and stops at
+    # once on a node-level refusal (top-level reason: adoption switched off, a
+    # serving vmmd that cannot answer), which waiting does not change.
     - name: Ask the candidate vmmd whether it adopts every live guest
-      ansible.builtin.command:
-        argv:
-          - "/opt/faas/prestage/{{ faas_join_release_git_sha }}/vmmd"
-          - adoption-check
-          - --config
-          - /etc/faas/vmmd.toml
+      ansible.builtin.shell: |
+        set -uo pipefail
+        attempts={{ faas_join_adoption_check_attempts | default(7) | int }}
+        delay={{ faas_join_adoption_check_delay_seconds | default(10) | int }}
+        for attempt in $(seq 1 "$attempts"); do
+          out=$("/opt/faas/prestage/{{ faas_join_release_git_sha }}/vmmd" adoption-check --config /etc/faas/vmmd.toml)
+          rc=$?
+          if [ "$rc" -ne 3 ]; then
+            break
+          fi
+          # A node-level refusal names a top-level reason; waiting does not help.
+          if printf '%s' "$out" | python3 -c 'import json,sys; sys.exit(0 if (json.load(sys.stdin).get("reason") or "") else 1)' 2>/dev/null; then
+            break
+          fi
+          echo "adoption-check attempt $attempt/$attempts refused guests; retrying in ${delay}s" >&2
+          [ "$attempt" -lt "$attempts" ] && sleep "$delay"
+        done
+        printf '%s\n' "$out"
+        exit "$rc"
+      args:
+        executable: /bin/bash
       # The candidate judges with the switches the restarted vmmd will run
       # with (zz-faas-adoption.conf above), not only vmmd.toml's.
       environment:
@@ -1847,30 +2258,116 @@
         - faas_join_active_vmmd.stat.exists
         - not (faas_join_force_drain | default(false) | bool)
 
-    # A changed runtime base generation always drains: its pre-stage runs
-    # behind the drain barrier, and the serving vmmd must not take new
-    # guests once the cache holds the candidate's generation.
+    # ADR-20261116191802 A2: guests the candidate still refuses after the
+    # retries are parked one by one, so a few of them cost a park each
+    # instead of a drain of every guest on the node. Only when nothing else
+    # forces the drain (the serving vmmd hands off, no base generation forces
+    # one, no forced drain), only per-guest refusals (no node-level
+    # reason), and at most faas_join_park_refused_max of them: parking a
+    # large share of a node is a drain anyway.
+    - name: Collect the guests the candidate still refuses
+      ansible.builtin.set_fact:
+        faas_join_adoption_refused_ids: >-
+          {{ ((faas_join_adoption_check.stdout | from_json).unadoptable | default([], true))
+             | map(attribute='instance') | select('string') | list }}
+        faas_join_adoption_node_reason: >-
+          {{ (faas_join_adoption_check.stdout | from_json).reason | default('', true) }}
+      when:
+        - faas_join_adoption_check is defined
+        - (faas_join_adoption_check.rc | default(0)) == 3
+        - (faas_join_adoption_check.stdout | default('') | length) > 0
+
+    - name: Park the guests the candidate refused instead of draining the node
+      delegate_to: "{{ faas_join_db_operator_host | default(inventory_hostname) }}"
+      ansible.builtin.command:
+        argv:
+          - /usr/local/bin/gregalectl
+          - instances
+          - force-park
+          - --instance-id
+          - "{{ item }}"
+          - --reason
+          - node_join_unadoptable
+          - --break-glass-db
+          - --timeout
+          - "{{ faas_join_park_refused_timeout | default('120s') }}"
+          - --yes
+      loop: "{{ faas_join_adoption_refused_ids | default([]) }}"
+      register: faas_join_refused_parks
+      changed_when: true
+      # A failed park leaves its guest refused; the check below then drains.
+      failed_when: false
+      when:
+        - (faas_join_adoption_refused_ids | default([]) | length) > 0
+        - (faas_join_adoption_refused_ids | default([]) | length) <= (faas_join_park_refused_max | default(10) | int)
+        - (faas_join_adoption_node_reason | default('') | length) == 0
+        - (faas_join_serving_vmmd_adopts.stdout | default('no')) == 'yes'
+        - not (faas_join_base_generations_drain | default(false) | bool)
+        - not (faas_join_force_drain | default(false) | bool)
+
+    - name: Ask the candidate vmmd again after parking the refused guests
+      ansible.builtin.command:
+        argv:
+          - "/opt/faas/prestage/{{ faas_join_release_git_sha }}/vmmd"
+          - adoption-check
+          - --config
+          - /etc/faas/vmmd.toml
+      environment:
+        FAAS_VMMD_ADOPTION_RECORD: "{{ 'true' if (vmmd_adoption_record | default(false) | bool) else '' }}"
+        FAAS_VMMD_ADOPT_RUNNING_VMS: "{{ 'true' if (vmmd_adopt_running_vms | default(false) | bool) else '' }}"
+        FAAS_VMMD_ADOPT_ADMITTED_RUNTIMES: "{{ 'true' if (vmmd_adopt_admitted_runtimes | default(false) | bool) else '' }}"
+        FAAS_VMMD_FLAT_TENANT_CGROUPS: "{{ 'true' if (vmmd_flat_tenant_cgroups | default(false) | bool) else '' }}"
+      register: faas_join_adoption_recheck
+      changed_when: false
+      failed_when: faas_join_adoption_recheck.rc not in [0, 3]
+      when:
+        - faas_join_refused_parks is defined
+        - faas_join_refused_parks.results is defined
+        - (faas_join_refused_parks.results | rejectattr('skipped', 'defined') | list | length) > 0
+
+    # The decision and the post-restart adoption report read the last check.
+    - name: Use the check after parking for the drain decision
+      ansible.builtin.set_fact:
+        faas_join_adoption_check: "{{ faas_join_adoption_recheck }}"
+      when:
+        - faas_join_adoption_recheck is defined
+        - faas_join_adoption_recheck.rc is defined
+
+    # A runtime base generation drains only when the decision above says so:
+    # its pre-stage then runs behind the drain barrier.
     - name: Decide whether this rollout restarts vmmd without draining
       ansible.builtin.set_fact:
         faas_join_skip_drain: >-
           {{ (faas_join_adoption_check.rc | default(3)) == 0 and
              (faas_join_serving_vmmd_adopts.stdout | default('no')) == 'yes' and
              not (faas_join_force_drain | default(false) | bool) and
-             (faas_join_drain_base_generations.rc | default(0)) == 0 }}
+             not (faas_join_base_generations_drain | default(false) | bool) }}
 
     - name: Report the no-drain decision
       ansible.builtin.debug:
         msg: >-
           {{ 'Restarting without a drain: the candidate adopts every live guest.'
              if faas_join_skip_drain | bool else
-             'Draining: the release changes a runtime base generation.'
-             if (faas_join_drain_base_generations.rc | default(0)) in [3, 4] else
+             'Draining: the cache no longer holds a runtime base generation the serving vmmd boots.'
+             if (faas_join_drain_base_generations.rc | default(0)) == 4 else
+             'Draining: the release changes a runtime base generation the candidate cannot adopt yet, or faas_join_side_by_side_bases is off.'
+             if faas_join_base_generations_drain | default(false) | bool else
              'Draining: faas_join_force_drain is set.'
              if faas_join_force_drain | default(false) | bool else
              'Draining: the serving vmmd does not hand its guests off (adopt_running_vms is off); the next rollout can skip the drain.'
              if (faas_join_adoption_check.rc | default(3)) == 0 else
              'Draining: ' ~ ((faas_join_adoption_check.stdout | default('{}') | from_json).reason
              | default('the candidate cannot adopt every live guest', true)) }}
+
+    # ADR-20261116191802: name every guest the candidate refused and why, so a
+    # drain is never unexplained (rc.346 and rc.347 logged only the fallback).
+    - name: Report the guests the candidate refused
+      ansible.builtin.debug:
+        msg: "{{ (faas_join_adoption_check.stdout | from_json).unadoptable | default([], true) }}"
+      when:
+        - faas_join_adoption_check is defined
+        - (faas_join_adoption_check.rc | default(0)) == 3
+        - (faas_join_adoption_check.stdout | default('') | length) > 0
 
     - name: Gracefully drain the existing node before release installation
       when: >-
@@ -1993,14 +2490,15 @@
               applicable, and no service or release was replaced. Last drain
               status: {{ faas_compute_node_drain_status.stdout | default('unknown', true) }}
 
-    # ADR-20261024085817: a release that changes a runtime base generation
-    # pre-stages here, behind the drain barrier. The drained node's serving
-    # vmmd is still up (the one-shot requires it) and takes no new guests.
+    # ADR-20261024085817: when the runtime base generations forced the drain,
+    # the pre-stage runs here, behind the drain barrier. The drained node's
+    # serving vmmd is still up (the one-shot requires it) and takes no new
+    # guests. Otherwise (ADR-20261116190000) it already ran before the drain.
     - name: Pre-stage changed runtime bases behind the drain barrier
       ansible.builtin.systemd:
         name: faas-imaged-prestage.service
         state: started
-      when: (faas_join_drain_base_generations.rc | default(0)) in [3, 4]
+      when: faas_join_base_generations_drain | default(false) | bool
 
     # ADR-1343: the edge socket stays open while the edge restarts, so tunnel
     # requests queue, and a queued request starts the edge, which wants
@@ -2017,10 +2515,8 @@
       when:
         - not (faas_join_skip_drain | bool)
         - faas_edge_on_compute_nodes | default(false) | bool
-      loop:
-        - faas-cloudflared.service
-        - faas-gatewayd-public-edge.socket
-        - faas-gatewayd-public-edge.service
+      # public_edge.entry direct runs no connector (ADR-20261102081618 step 6).
+      loop: "{{ (['faas-cloudflared.service'] if (faas_edge_tunnel | default(true) | bool) else []) + ['faas-gatewayd-public-edge.socket', 'faas-gatewayd-public-edge.service'] }}"
 
     # A no-drain rollout keeps every daemon serving through the install and
     # restarts them once below: stopping them here would stop vmmd, and the
@@ -2154,7 +2650,17 @@
     # The release-only fast path intentionally skips role templates. Keep the
     # tenant-bridge service proxy converged anyway: guest DNS resolves through
     # this listener, and an omitted key leaves every microVM without egress
-    # name resolution even though gatewayd itself is healthy.
+    # name resolution even though gatewayd itself is healthy. The renderer
+    # writes it on the vmmd bridge, beside the ADR-576 service_tcp_listen that
+    # gatewayd requires on the same address, so only an explicit operator
+    # address or a render without the key (an older gregalectl) is applied.
+    - name: Check whether the rendered gateway config names the guest service proxy
+      ansible.builtin.command:
+        argv: [grep, -Eq, '^service_proxy_listen\s*=', /etc/faas/gatewayd-internal.toml]
+      register: faas_join_service_proxy_rendered
+      changed_when: false
+      failed_when: faas_join_service_proxy_rendered.rc not in [0, 1]
+
     - name: Converge the guest service proxy listener on managed compute nodes
       ansible.builtin.lineinfile:
         path: /etc/faas/gatewayd-internal.toml
@@ -2166,6 +2672,21 @@
         owner: root
         group: faas
         mode: "0640"
+      when: >-
+        (faas_gatewayd_service_proxy_listen | default('', true) | length > 0) or
+        faas_join_service_proxy_rendered.rc != 0
+
+    - name: Keep the service TCP listener on the guest service proxy address
+      ansible.builtin.lineinfile:
+        path: /etc/faas/gatewayd-internal.toml
+        regexp: '^service_tcp_listen\s*='
+        backrefs: true
+        line: >-
+          service_tcp_listen = "{{ (faas_gatewayd_service_proxy_listen | regex_replace(':[0-9]+$', '')) }}:10082"
+        owner: root
+        group: faas
+        mode: "0640"
+      when: faas_gatewayd_service_proxy_listen | default('', true) | length > 0
 
     - name: Remove the legacy vmmd schedd target override
       ansible.builtin.file:
@@ -2556,10 +3077,7 @@
         name: "{{ item }}"
         state: started
       when: faas_edge_on_compute_nodes | default(false) | bool
-      loop:
-        - faas-gatewayd-public-edge.socket
-        - faas-gatewayd-public-edge.service
-        - faas-cloudflared.service
+      loop: "{{ ['faas-gatewayd-public-edge.socket', 'faas-gatewayd-public-edge.service'] + (['faas-cloudflared.service'] if (faas_edge_tunnel | default(true) | bool) else []) }}"
 
     - name: Wait for vmmd's local socket on single-box targets
       ansible.builtin.wait_for:
@@ -2717,7 +3235,9 @@
     # configured runtime base generation stops here and stays drained. The
     # pre-stage publishes every such base; the bounded wait covers a
     # publication still in flight from the serving imaged or another node.
-    # A no-drain restart changes no generation and never left service.
+    # A no-drain restart never left service: when it changes a generation,
+    # the candidate's base-adoption-check gated it before the restart
+    # (ADR-20261116190000).
     - name: Require the installed vmmd to adopt every configured runtime base before activation
       when: not (faas_join_skip_drain | bool)
       block:

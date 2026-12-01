@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"time"
 
@@ -42,9 +43,32 @@ func cmdAppExec(slug string, args []string) int {
 	waitTimeout := fs.Duration("wait-timeout", appTaskWaitTimeoutDefault, "maximum time for the CLI to remain attached")
 	interactive := fs.Bool("interactive", false, "attach stdin and stream output live, -i (ADR-1037)")
 	tty := fs.Bool("tty", false, "allocate a remote terminal, -t (requires --interactive)")
-	flags, positionals := splitArgsForFlags(expandShortExecFlags(args), "shell", "detach", "interactive", "tty")
+	debug := fs.Bool("debug", false, "add busybox debug tools to the session, for images without a shell (implies -it)")
+	noTTY := fs.Bool("no-tty", false, "with --debug: no remote terminal")
+	count := fs.Int("count", 0, "run the command as N tasks; {index} and {count} in the command become each task's shard (2.."+strconv.Itoa(api.AppTaskFanOutMax)+")")
+	flags, positionals := splitArgsForFlags(expandShortExecFlags(args), "shell", "detach", "interactive", "tty", "debug", "no-tty")
 	if err := fs.Parse(flags); err != nil {
 		return 1
+	}
+	if *count != 0 && (*count < 2 || *count > api.AppTaskFanOutMax || *interactive || *tty || *debug || *operationPolicy != "" || *idempotencyKey != "") {
+		return printErr("Invalid --count", fmt.Errorf("--count runs 2 to %d batch tasks; it cannot be combined with -i, -t, --debug, --operation-policy or --idempotency-key", api.AppTaskFanOutMax))
+	}
+	if *noTTY && !*debug {
+		printAppExecUsage()
+		return 1
+	}
+	if *debug {
+		// ADR-20261117070620: the session runs the command with the runtime
+		// base's busybox on PATH, after the image's own tools.
+		if *shell {
+			return printErr("Invalid app command", errors.New("--debug runs a command directly; drop --shell and pass the command, e.g. -- sh -c '...'"))
+		}
+		command := positionals
+		if len(command) == 0 {
+			command = []string{api.AppTaskDebugDefaultCommand}
+		}
+		positionals = append([]string{api.AppTaskDebugCommand}, command...)
+		*interactive, *tty = true, !*noTTY
 	}
 	if *interactive || *tty {
 		if !*interactive || *detach || *operationPolicy != "" || *maxOutputBytes != 0 || slug == "" {
@@ -100,6 +124,12 @@ func cmdAppExec(slug string, args []string) int {
 	if err != nil {
 		return printErr("Not logged in", err)
 	}
+	if *count != 0 {
+		return runAppExecFanOut(appExecFanOut{
+			client: client, slug: slug, request: request, count: *count,
+			detach: *detach, pollInterval: *pollInterval, waitTimeout: *waitTimeout,
+		})
+	}
 	managed := *operationPolicy != ""
 	var task api.AppTaskResponse
 	var operationID string
@@ -138,6 +168,7 @@ func cmdAppExec(slug string, args []string) int {
 	defer stop()
 	waitContext, cancel := context.WithTimeout(interruptContext, *waitTimeout)
 	defer cancel()
+	queued := appTaskQueuedNote{slug: slug, since: time.Now()}
 	for (managed && operationID != "") || (!managed && !task.Status.Terminal()) {
 		select {
 		case <-waitContext.Done():
@@ -198,6 +229,7 @@ func cmdAppExec(slug string, args []string) int {
 				}
 				return printErr("App command status failed", err)
 			}
+			queued.observe(task)
 		}
 	}
 	if jsonOutput {
@@ -207,6 +239,27 @@ func cmdAppExec(slug string, args []string) int {
 		return appTaskExitCode(task)
 	}
 	return renderAppTaskTerminal(task)
+}
+
+// appTaskQueuedNoteAfter is how long an attached task may stay queued before
+// the CLI says why it has not started.
+const appTaskQueuedNoteAfter = 10 * time.Second
+
+// appTaskQueuedNote prints, once, that an attached task is still waiting: the
+// account may be at its plan's running-task limit (ADR-230), so the task
+// starts when one of its other tasks finishes.
+type appTaskQueuedNote struct {
+	slug  string
+	since time.Time
+	shown bool
+}
+
+func (n *appTaskQueuedNote) observe(task api.AppTaskResponse) {
+	if n.shown || jsonOutput || task.Status != api.AppTaskStatusQueued || time.Since(n.since) < appTaskQueuedNoteAfter {
+		return
+	}
+	n.shown = true
+	PrintProgress(osStderr, "Task %s is still queued: it starts when one of the account's running tasks finishes or node capacity frees. See them with gregale app tasks %s", task.ID, quoteCLIArg(n.slug))
 }
 
 func validJSONScalar(value string) bool {
@@ -225,7 +278,7 @@ func validJSONScalar(value string) bool {
 func printAppExecUsage() {
 	PrintUsage(
 		osStderr,
-		"usage: gregale app <slug> exec [--shell] [--detach] [--timeout-seconds N] [--max-output-bytes N] [--operation-policy NAME --operation-key JSON] [--equivalence-key KEY] [--idempotency-key KEY] [--poll-interval D] [--wait-timeout D] -- <command> [args...]\n       gregale app <slug> exec -i [-t] [--shell] [--timeout-seconds N] [--wait-timeout D] [-- <command> [args...]]   (interactive; default command /bin/sh)",
+		"usage: gregale app exec <slug> [--shell] [--detach] [--timeout-seconds N] [--max-output-bytes N] [--operation-policy NAME --operation-key JSON] [--equivalence-key KEY] [--idempotency-key KEY] [--poll-interval D] [--wait-timeout D] [--count N] -- <command> [args...]\n       gregale app exec <slug> -i [-t] [--shell] [--timeout-seconds N] [--wait-timeout D] [-- <command> [args...]]   (interactive; default command /bin/sh)\n       gregale app exec <slug> --debug [--no-tty] [--timeout-seconds N] [-- <command> [args...]]   (busybox tools for images without a shell; default command sh)",
 		"apps",
 	)
 }

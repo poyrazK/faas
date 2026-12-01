@@ -60,6 +60,7 @@ import (
 type EdgeRuleCacheResolved struct {
 	EdgeRuleCondition
 	ID                          string
+	DataAPIPublicRead           bool // applies the Data API representation policy
 	AccountID                   string
 	AppID                       string
 	Priority                    int
@@ -67,6 +68,7 @@ type EdgeRuleCacheResolved struct {
 	Methods                     map[string]bool // effective cache allowlist; nil = any method for direct callers
 	MatchHeaders                map[string]string
 	MaxAgeSeconds               int      // fresh window; 0 = no fresh hits
+	RefreshOnlyWhenAwake        bool     // a background refresh may only use a ready target
 	StaleWhileRevalidateSeconds int      // serve stale immediately while refreshing; 0 = disabled
 	StaleIfErrorSeconds         int      // post-fresh window; 0 = no stale-on-error
 	VaryOn                      []string // closed subset of {Accept-Language, Accept-Encoding}
@@ -128,6 +130,7 @@ func (r *EdgeRuleCacheResolved) toStateEdgeRuleCacheAction() *state.EdgeRuleCach
 	// stored action.
 	vary := append([]string(nil), r.VaryOn...)
 	return &state.EdgeRuleCacheAction{
+		RefreshOnlyWhenAwake:        r.RefreshOnlyWhenAwake,
 		MaxAgeSeconds:               r.MaxAgeSeconds,
 		StaleWhileRevalidateSeconds: r.StaleWhileRevalidateSeconds,
 		StaleIfErrorSeconds:         r.StaleIfErrorSeconds,

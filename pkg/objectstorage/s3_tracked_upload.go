@@ -60,7 +60,7 @@ func (p *S3) confirmTrackedObjectEncrypted(ctx context.Context, bucket, key, rec
 		}
 		return p.confirmOwnedNodeReceipt(ctx, bucket, key, receipt, size)
 	}
-	out, err := p.client.HeadObject(ctx, &s3.HeadObjectInput{Bucket: aws.String(bucket), Key: aws.String(key)}, func(o *s3.Options) { o.RetryMaxAttempts = 1 })
+	out, err := p.client.HeadObject(ctx, &s3.HeadObjectInput{Bucket: aws.String(bucket), Key: aws.String(key), ChecksumMode: putChecksumMode(ctx)}, func(o *s3.Options) { o.RetryMaxAttempts = 1 })
 	if err != nil {
 		return UploadResult{}, normalize(err)
 	}
@@ -70,7 +70,11 @@ func (p *S3) confirmTrackedObjectEncrypted(ctx context.Context, bucket, key, rec
 	if !validEncryptionResponse(out.ResultMetadata, encryption) || !validProtectedHead(ctx, out) || !validStoredEncryptionResponse(out.Metadata, out.ResultMetadata, encryption) || !validTrackedProofHeaders(out.ResultMetadata, ReservedUploadReceiptMetadataKey) || !validCopySnapshotVersion(out.ResultMetadata, aws.ToString(out.VersionId), "") || aws.ToBool(out.DeleteMarker) {
 		return UploadResult{}, ErrUnavailable
 	}
-	return UploadResult{VerifiedProtection: capturedWriteProtection(ctx).Proof(), Encryption: publicObjectEncryption(encryption), ETag: aws.ToString(out.ETag), ProviderVersionID: aws.ToString(out.VersionId)}, nil
+	checksum, err := trackedPutSHA256(ctx, out.ResultMetadata)
+	if err != nil {
+		return UploadResult{}, err
+	}
+	return UploadResult{ChecksumSHA256: checksum, VerifiedProtection: capturedWriteProtection(ctx).Proof(), Encryption: publicObjectEncryption(encryption), ETag: aws.ToString(out.ETag), ProviderVersionID: aws.ToString(out.VersionId)}, nil
 }
 
 func invalidS3Write(receipt string) error {

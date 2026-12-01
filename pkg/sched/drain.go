@@ -892,6 +892,14 @@ func (d *Drain) dispatchOne(ctx context.Context, inv state.Invocation) {
 			"inv", inv.ID, "app_id", inv.AppID)
 		return
 	}
+	// Maintenance mode answers every request 503 without a wake; queued,
+	// async and cron deliveries woke the app anyway (prod hunt r81). Hold
+	// them, without spending an attempt, until maintenance is turned off.
+	if app.MaintenanceMode {
+		_ = d.store.FailInvocation(ctx, inv.ID, "app in maintenance mode; delivery held", time.Duration(api.EdgeRuleMaintenanceRetryAfterSeconds)*time.Second, 0)
+		d.log.Debug("drain: app in maintenance; deferred", "inv", inv.ID, "app_id", inv.AppID)
+		return
+	}
 	// 3. Claim. An app whose invocations may run past 30 s holds a lease
 	// that outlasts the run; an expired lease would requeue the invocation
 	// while its handler still ran (ADR-1180). Its delivery runs in the
@@ -1028,7 +1036,7 @@ func (d *Drain) deliverClaimed(ctx context.Context, inv state.Invocation, timeou
 				retryAfter = 0
 			}
 			budget := d.invocationAttemptBudget(ctx, inv)
-			failErr := d.store.FailInvocation(ctx, inv.ID, "debug replay: "+err.Error(), retryAfter, budget, failOutcome(err), state.WithInvocationClaim(inv))
+			failErr := d.store.FailInvocation(ctx, inv.ID, "debug replay: "+invocationErrorText(err), retryAfter, budget, failOutcome(err), state.WithInvocationClaim(inv))
 			if failErr == nil && retryAfter == 0 {
 				d.emitDone(ctx, inv, state.InvocationFailed)
 			}
@@ -1196,12 +1204,13 @@ func (d *Drain) deliverClaimed(ctx context.Context, inv state.Invocation, timeou
 		if errors.Is(err, ErrPermanentInvoke) {
 			retryAfter = 0
 		}
+		retryAfter = asyncTimeoutRetryDelay(inv, err, retryAfter)
 		budget := d.invocationAttemptBudget(ctx, inv)
 		retryAfter, budget = d.applicationFailure(ctx, inv, err, retryAfter, budget)
 		if errors.Is(err, ErrDispatchRefused) {
 			retryAfter, budget = cronPlatformRetry(inv, retryAfter, budget)
 		}
-		failErr := d.store.FailInvocation(ctx, inv.ID, "invoke: "+err.Error(), retryAfter, budget, failOutcome(err), state.WithInvocationClaim(inv))
+		failErr := d.store.FailInvocation(ctx, inv.ID, "invoke: "+invocationErrorText(err), retryAfter, budget, failOutcome(err), state.WithInvocationClaim(inv))
 		d.observeScheduledFailure(inv, retryAfter, budget, failErr, err)
 		if failErr == nil && retryAfter == 0 {
 			d.emitDone(ctx, inv, state.InvocationFailed)
@@ -1262,7 +1271,7 @@ func (d *Drain) settleCronWorkPolicyResponse(ctx context.Context, inv, response 
 	budget := 0
 	var message string
 	if dispatchErr != nil {
-		message = "invoke: " + dispatchErr.Error()
+		message = "invoke: " + invocationErrorText(dispatchErr)
 	} else {
 		message = fmt.Sprintf("scheduled outcome %q classified as %s", response.OutcomeCode, decision.Action)
 	}
@@ -1518,6 +1527,36 @@ func (d *Drain) invocationRetryDelay(ctx context.Context, inv state.Invocation) 
 		return delay
 	}
 	return time.Duration(d.retryAfterSeconds) * time.Second
+}
+
+// asyncTimeoutBackoff is the retry curve for an async invoke whose request
+// timed out: the app received it and may still be running it, so the flat
+// default delay started a second copy beside the first (prod 2026-11-15: a
+// 45 s job behind a 30 s request timeout ran 6 times, ~32 s apart).
+var asyncTimeoutBackoff = dispatch.RetryPolicy{BaseSeconds: 30, MaxSeconds: 900}
+
+// asyncTimeoutRetryDelay stretches the retry delay of a timed-out async
+// invoke without its own retry policy onto asyncTimeoutBackoff. Other
+// sources, explicit policies and terminal failures keep retryAfter.
+func asyncTimeoutRetryDelay(inv state.Invocation, err error, retryAfter time.Duration) time.Duration {
+	// apid stamps the plan's max_attempts on every async invocation, so only
+	// a declared delay curve counts as the caller's own policy. Checking the
+	// whole policy for Zero left this backoff dead on prod: a 45 s job behind
+	// a 30 s dispatch limit was retried 2/3/5/9/17 s after each timeout and
+	// never completed (2026-11-19).
+	if retryAfter <= 0 || inv.Source != state.InvocationAsyncInvoke || hasRetryDelayCurve(inv.RetryPolicy()) {
+		return retryAfter
+	}
+	if !errors.Is(err, ErrDispatchTimeout) && !errors.Is(err, context.DeadlineExceeded) {
+		return retryAfter
+	}
+	return max(retryAfter, asyncTimeoutBackoff.Backoff(inv.Attempts))
+}
+
+// hasRetryDelayCurve reports whether a retry policy declares its own delays;
+// max_attempts alone does not.
+func hasRetryDelayCurve(p dispatch.RetryPolicy) bool {
+	return p.BaseSeconds != 0 || p.MaxSeconds != 0 || p.JitterSeconds != 0
 }
 
 // cronPlatformRetry lets a plain HTTP cron run that Gregale refused before

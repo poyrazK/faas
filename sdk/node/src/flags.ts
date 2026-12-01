@@ -7,13 +7,17 @@ export interface ProgressiveRollout {
 }
 export interface FlagCondition { attribute: string; op: 'in' | 'not_in' | 'ends_with'; values: string[] }
 export interface FlagRule { id: string; customers?: string[]; group?: string; subjects?: string[]; attributes?: FlagCondition[]; rollout?: number; rollout_unit?: 'customer' | 'subject'; value: boolean; progression?: ProgressiveRollout }
-export interface VariantFlagRule { id: string; customers?: string[]; group?: string; subjects?: string[]; attributes?: FlagCondition[]; rollout?: number; rollout_unit?: 'customer' | 'subject'; value?: string }
+/** A running experiment on a weighted rule: its layer slice and the environment holdout apply (ADR 20261119173702 §2). */
+export interface RuleExperiment { key: string; control: string; unit: 'customer' | 'subject'; layer?: string; from?: number; to?: number }
+export interface VariantFlagRule { id: string; customers?: string[]; group?: string; subjects?: string[]; attributes?: FlagCondition[]; rollout?: number; rollout_unit?: 'customer' | 'subject'; value?: string; experiment?: RuleExperiment }
+export interface FlagHoldout { seed: string; basis_points: number }
+export interface FlagLayer { key: string; seed: string }
 export interface WeightedVariant { key: string; weight: number }
 export interface FeatureFlag { key: string; description?: string; type?: 'boolean'; enabled: boolean; killed?: boolean; default: boolean; seed: string; rules: FlagRule[]; variants?: never }
 export type BooleanFeatureFlag = FeatureFlag;
 export interface VariantFeatureFlag { key: string; description?: string; type: 'variant'; enabled: boolean; killed?: boolean; default: string; seed: string; rules: VariantFlagRule[]; variants: WeightedVariant[] }
 export type FlagDefinition = FeatureFlag | VariantFeatureFlag;
-export interface FlagsBundle { environment_id: string; version: number; flags: FlagDefinition[]; groups: Record<string, string[]> }
+export interface FlagsBundle { environment_id: string; version: number; flags: FlagDefinition[]; groups: Record<string, string[]>; holdout?: FlagHoldout; layers?: FlagLayer[] }
 export interface FlagDecision {
   flag: string; value: boolean; config_version: number; rule_id?: string;
   reason: string; bucket?: number; source: 'configuration' | 'fallback' | 'inherited'; inherited_from?: FlagDecisionOrigin;
@@ -42,10 +46,19 @@ export function parseFlagKills(value: string | null | undefined): Set<string> {
   for (const part of (value ?? '').split(',')) { const key = part.trim(); if (FLAG_KEY.test(key)) out.add(key); if (out.size >= 100) break; }
   return out;
 }
+/** The verified customer's analytics cohorts, stamped by Gregale's gateway: sorted keys, or "-" for none. */
+export const GREGALE_FLAG_COHORTS_HEADER = 'X-Faas-Flag-Cohorts';
+/** Parse a gregale.cohort value: cohort keys, or undefined when malformed. */
+export function parseFlagCohorts(value: string | null | undefined): string[] | undefined {
+  if (value === '-') return [];
+  if (!value) return undefined;
+  const keys = value.split(',');
+  return keys.length <= 20 && keys.every(k => FLAG_KEY.test(k)) ? keys : undefined;
+}
 /** Request attributes for rule conditions: gregale.* from the gateway, app.* from the application. */
 export type FlagAttributes = Record<string, string>;
 const APP_ATTRIBUTE_NAME = /^[a-z][a-z0-9_]{0,31}$/;
-const ATTRIBUTE_NAME = /^(gregale\.(country|ua_family)|app\.[a-z][a-z0-9_]{0,31})$/;
+const ATTRIBUTE_NAME = /^(gregale\.(country|ua_family|cohort)|app\.[a-z][a-z0-9_]{0,31})$/;
 const MAX_APP_ATTRIBUTES = 16;
 export function validFlagAttributeValue(value: unknown): value is string {
   return typeof value === 'string' && /^[\x20-\x7e]{1,128}$/.test(value);
@@ -54,6 +67,14 @@ export function validFlagAttributeValue(value: unknown): value is string {
 export function matchFlagConditions(conditions: FlagCondition[] | undefined, attributes: FlagAttributes | undefined): boolean {
   for (const c of conditions ?? []) {
     const value = attributes?.[c.attribute];
+    if (c.attribute === 'gregale.cohort') {
+      // in: a member of any listed cohort; not_in: of none (ADR 20261119102741 §4).
+      const cohorts = parseFlagCohorts(value);
+      if (!cohorts) return false;
+      const member = c.values.some(v => cohorts.includes(v));
+      if (c.op === 'in' ? !member : c.op === 'not_in' ? member : true) return false;
+      continue;
+    }
     if (!validFlagAttributeValue(value)) return false;
     if (c.op === 'in') { if (!c.values.includes(value)) return false; }
     else if (c.op === 'not_in') { if (c.values.includes(value)) return false; }
@@ -65,6 +86,37 @@ export function matchFlagConditions(conditions: FlagCondition[] | undefined, att
 const CUSTOMER_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const FLAG_KEY = /^[a-z][a-z0-9_-]{0,63}$/;
+/** Conversion event names (ADR 20261115163113). */
+const EVENT_NAME = /^[a-z][a-z0-9_.-]{0,63}$/;
+const EVENT_BATCH = 100;
+const EVENT_QUEUE_MAX = 1000;
+const EVENT_FLUSH_MS = 5000;
+const EVENT_MAX_ABS_VALUE = 1_000_000_000_000;
+/** Capabilities this SDK advertises to the runtime endpoint. */
+export const GREGALE_FLAG_SDK_CAPABILITIES = 'subject-targeting-v1, attribute-targeting-v1, kill-v1, track-v1, track-v2, cohort-targeting-v1, experiment-layers-v1, subject-exposures-v1';
+/** Product analytics event bounds (ADR 20261117084505). */
+const EVENT_PROPERTY_KEY = /^[a-z][a-z0-9_]{0,63}$/;
+const EVENT_MAX_PROPERTIES = 10;
+const EVENT_PROPERTY_MAX_BYTES = 256;
+const EVENT_MAX_FLAGS = 32;
+/** One event as sent to the runtime events endpoint. */
+interface QueuedFlagEvent { name: string; customer_id: string; value?: number; at: string; subject?: string; properties?: Record<string, string>; flags?: Record<string, string> }
+/** One subject experiment exposure (ADR 20261119173702 §1). */
+interface QueuedFlagExposure { flag: string; rule_id: string; variant: string; customer_id: string; subject: string; at: string }
+const EXPOSURE_BATCH = 100;
+const EXPOSURE_QUEUE_MAX = 1000;
+const EXPOSURE_DEDUPE_MS = 3_600_000;
+const EXPOSURE_DEDUPE_MAX = 10_000;
+/** Options for track(). value is an integer, such as cents. properties are up to 10
+ * string values for product analytics breakdowns and filters. subject overrides the
+ * request's subject (withSubject) as the end user; Gregale stores only its hash. */
+export interface FlagTrackOptions { value?: number; properties?: Record<string, string>; subject?: string }
+
+function validEventProperties(props: Record<string, string> | undefined): boolean {
+  if (props === undefined) return true;
+  const entries = Object.entries(props);
+  return entries.length <= EVENT_MAX_PROPERTIES && entries.every(([k, v]) => EVENT_PROPERTY_KEY.test(k) && typeof v === 'string' && Buffer.byteLength(v) <= EVENT_PROPERTY_MAX_BYTES);
+}
 
 export function flagBucket(seed: string, key: string, customer: string): number {
   return createHash('sha256').update(`${seed}\0${key}\0${customer}`).digest().readUInt32BE(0) % 10000;
@@ -77,6 +129,28 @@ export function flagSubjectBucket(seed: string, key: string, customer: string, s
 }
 export function flagSubjectVariantBucket(seed: string, key: string, customer: string, subject: string): number {
   return createHash('sha256').update(`${seed}\0${key}\0variant\0subject\0${customer}\0${subject}`).digest().readUInt32BE(0) % 10000;
+}
+function bucketOf(...parts: string[]): number {
+  return createHash('sha256').update(parts.join('\0')).digest().readUInt32BE(0) % 10000;
+}
+/** SHA-256(seed NUL "layer" NUL customer [NUL subject]) mod 10000 (ADR 20261119173702 §2). */
+export function flagLayerBucket(seed: string, customer: string, subject?: string): number {
+  return subject === undefined ? bucketOf(seed, 'layer', customer) : bucketOf(seed, 'layer', customer, subject);
+}
+/** SHA-256(seed NUL "holdout" NUL customer) mod 10000; the holdout is per customer. */
+export function flagHoldoutBucket(seed: string, customer: string): number {
+  return bucketOf(seed, 'holdout', customer);
+}
+/** Whether the unit is in the experiment's layer slice, and whether the holdout holds the customer out. */
+function experimentGate(bundle: FlagsBundle, x: RuleExperiment, customer: string, subject: string | undefined): { inSlice: boolean; held: boolean } {
+  if (x.layer) {
+    const layer = bundle.layers?.find(l => l.key === x.layer);
+    if (!layer) return { inSlice: false, held: false };
+    const b = flagLayerBucket(layer.seed, customer, x.unit === 'subject' ? subject : undefined);
+    if (b < (x.from ?? 0) || b >= (x.to ?? 0)) return { inSlice: false, held: false };
+  }
+  const h = bundle.holdout;
+  return { inSlice: true, held: !!h && h.basis_points > 0 && flagHoldoutBucket(h.seed, customer) < h.basis_points };
 }
 export function validFlagSubjectID(value: unknown): value is string {
   return typeof value === 'string' && /^[\x21-\x7e]{1,128}$/.test(value);
@@ -129,6 +203,11 @@ export function evaluateVariant(bundle: FlagsBundle, key: string, customer: stri
     const subjectScoped = !!rule.subjects?.length || rule.rollout_unit === 'subject';
     if (subjectScoped && !subject) { subjectMissing = true; continue; }
     if (rule.subjects?.length && !rule.subjects.includes(subject!)) continue;
+    if (rule.experiment) {
+      const gate = experimentGate(bundle, rule.experiment, customer, subject);
+      if (!gate.inSlice) continue;
+      if (gate.held) return { ...d, value: rule.experiment.control, rule_id: rule.id, reason: 'holdout' };
+    }
     let rolloutBucket: number | undefined;
     if (rule.rollout !== undefined) {
       rolloutBucket = rule.rollout_unit === 'subject' ? flagSubjectBucket(f.seed, f.key, customer, subject!) : flagBucket(f.seed, f.key, customer);
@@ -185,10 +264,18 @@ export class GregaleFlags {
   private readonly timeoutMs: number;
   private readonly refreshMs: number;
   private readonly apiURL: URL;
+  private readonly eventsURL: URL;
   private readonly identityURL: URL;
+  private events: QueuedFlagEvent[] = [];
+  private exposures: QueuedFlagExposure[] = [];
+  private exposed = new Map<string, number>();
+  private eventsDropped = 0;
+  private flushing?: Promise<void>;
+  private eventTimer?: ReturnType<typeof setInterval>;
 
   constructor(options: GregaleFlagsOptions) {
     this.apiURL = new URL('/v1/runtime/flags', options.apiURL);
+    this.eventsURL = new URL('/v1/runtime/flags/events', options.apiURL);
     if (this.apiURL.protocol !== 'https:') throw new Error('Flags API requires HTTPS');
     this.identityURL = new URL(options.identityEndpoint ?? process.env.FAAS_WORKLOAD_IDENTITY_ENDPOINT ?? '');
     if (this.identityURL.protocol !== 'http:' || !['127.0.0.1', '[::1]', 'localhost'].includes(this.identityURL.hostname)) throw new Error('Workload identity endpoint must be loopback HTTP');
@@ -204,8 +291,14 @@ export class GregaleFlags {
     // Application startup remains available with explicit fallback behavior.
     await this.refresh().catch(() => {});
     if (!this.timer) { this.timer = setInterval(() => { void this.refresh().catch(() => {}); }, this.refreshMs); this.timer.unref(); }
+    if (!this.eventTimer) { this.eventTimer = setInterval(() => { void this.flush().catch(() => {}); }, EVENT_FLUSH_MS); this.eventTimer.unref(); }
   }
-  close(): void { if (this.timer) clearInterval(this.timer); this.timer = undefined; }
+  /** Stops background refresh and event delivery; call flush() first to send queued events. */
+  close(): void {
+    if (this.timer) clearInterval(this.timer);
+    if (this.eventTimer) clearInterval(this.eventTimer);
+    this.timer = undefined; this.eventTimer = undefined;
+  }
   refresh(): Promise<void> {
     if (this.refreshing) return this.refreshing;
     this.refreshing = this.load().finally(() => { this.refreshing = undefined; });
@@ -213,17 +306,90 @@ export class GregaleFlags {
   }
   private async load(): Promise<void> {
     const signal = AbortSignal.timeout(this.timeoutMs);
-    const identity = await this.fetchImpl(this.identityURL, { signal, redirect: 'error', cache: 'no-store' });
-    if (!identity.ok) throw new Error('Flags workload identity unavailable');
-    const token = await boundedJSON(identity, 16_384) as { access_token?: string };
-    if (typeof token.access_token !== 'string' || !token.access_token || token.access_token.length > 8192) throw new Error('Invalid workload identity');
-    const response = await this.fetchImpl(this.apiURL, { signal, redirect: 'error', cache: 'no-store', headers: { Authorization: `Bearer ${token.access_token}`, 'X-Faas-Flags-Capabilities': 'subject-targeting-v1, attribute-targeting-v1, kill-v1' } });
+    const token = await this.identityToken(signal);
+    const response = await this.fetchImpl(this.apiURL, { signal, redirect: 'error', cache: 'no-store', headers: { Authorization: `Bearer ${token}`, 'X-Faas-Flags-Capabilities': GREGALE_FLAG_SDK_CAPABILITIES } });
     if (!response.ok) throw new Error(`Flags refresh failed (${response.status})`);
     // Configuration is bounded to 256 KiB; the runtime envelope adds scope/version.
     const next = validateBundle(await boundedJSON(response, 262_144 + 1024));
     if (this.bundle && (next.environment_id !== this.bundle.environment_id || next.version < this.bundle.version)) throw new Error('Flags configuration scope or version regressed');
     this.bundle = next;
     this.refreshedAt = this.now();
+  }
+  private async identityToken(signal: AbortSignal): Promise<string> {
+    const identity = await this.fetchImpl(this.identityURL, { signal, redirect: 'error', cache: 'no-store' });
+    if (!identity.ok) throw new Error('Flags workload identity unavailable');
+    const token = await boundedJSON(identity, 16_384) as { access_token?: string };
+    if (typeof token.access_token !== 'string' || !token.access_token || token.access_token.length > 8192) throw new Error('Invalid workload identity');
+    return token.access_token;
+  }
+  /** Records an event for this request's verified customer, for experiments (ADR
+   * 20261115163113) and product analytics (ADR 20261117084505). The event carries the
+   * request's subject and every flag decision the request has made so far. Call within
+   * runRequest. Returns false, and counts the event in droppedEvents(), when there is no
+   * verified customer, the name, value, properties or subject are invalid, or the local
+   * queue is full. Events are sent in batches every 5 s; await flush() before exit. */
+  track(name: string, options: FlagTrackOptions = {}): boolean {
+    const request = this.requests.getStore();
+    const value = options.value ?? 0;
+    const subject = options.subject ?? request?.subject;
+    if (!request?.customer || !EVENT_NAME.test(name) || !Number.isSafeInteger(value) || Math.abs(value) > EVENT_MAX_ABS_VALUE ||
+      !validEventProperties(options.properties) || (subject !== undefined && !validFlagSubjectID(subject)) || this.events.length >= EVENT_QUEUE_MAX) {
+      this.eventsDropped += 1;
+      return false;
+    }
+    const event: QueuedFlagEvent = { name, customer_id: request.customer, at: new Date(this.now()).toISOString() };
+    if (value !== 0) event.value = value;
+    if (subject !== undefined) event.subject = subject;
+    if (options.properties && Object.keys(options.properties).length > 0) event.properties = { ...options.properties };
+    const flags: Record<string, string> = {};
+    for (const [key, decision] of request.evidence) {
+      if (Object.keys(flags).length >= EVENT_MAX_FLAGS) break;
+      flags[key] = String(decision.value);
+    }
+    if (Object.keys(flags).length > 0) event.flags = flags;
+    this.events.push(event);
+    if (this.events.length >= EVENT_BATCH) void this.flush().catch(() => {});
+    return true;
+  }
+  /** Queues one subject exposure, at most once an hour per flag, customer, subject and variant. */
+  private recordExposure(d: VariantFlagDecision, customer: string, subject: string): void {
+    const now = this.now();
+    const dedupeKey = `${d.flag}\0${customer}\0${subject}\0${d.value}`;
+    const seen = this.exposed.get(dedupeKey);
+    if (seen !== undefined && now - seen < EXPOSURE_DEDUPE_MS) return;
+    if (this.exposed.size >= EXPOSURE_DEDUPE_MAX) this.exposed.clear();
+    if (this.exposures.length >= EXPOSURE_QUEUE_MAX) { this.eventsDropped += 1; return; }
+    this.exposed.set(dedupeKey, now);
+    this.exposures.push({ flag: d.flag, rule_id: d.rule_id ?? '', variant: d.value, customer_id: customer, subject, at: new Date(now).toISOString() });
+    if (this.exposures.length >= EXPOSURE_BATCH) void this.flush().catch(() => {});
+  }
+  /** Events dropped locally or refused by the API since this client started. */
+  droppedEvents(): number { return this.eventsDropped; }
+  /** Sends queued events now. A failed batch is dropped and counted, never retried forever. */
+  flush(): Promise<void> {
+    if (this.flushing) return this.flushing;
+    this.flushing = this.sendEvents().finally(() => { this.flushing = undefined; });
+    return this.flushing;
+  }
+  private async sendEvents(): Promise<void> {
+    while (this.events.length > 0 || this.exposures.length > 0) {
+      const batch = this.events.splice(0, EVENT_BATCH);
+      const exposures = this.exposures.splice(0, EXPOSURE_BATCH);
+      try {
+        const signal = AbortSignal.timeout(this.timeoutMs);
+        const token = await this.identityToken(signal);
+        const response = await this.fetchImpl(this.eventsURL, {
+          method: 'POST', signal, redirect: 'error', cache: 'no-store',
+          headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', 'X-Faas-Flags-Capabilities': GREGALE_FLAG_SDK_CAPABILITIES },
+          body: JSON.stringify(exposures.length > 0 ? { events: batch, exposures } : { events: batch }),
+        });
+        if (!response.ok) { this.eventsDropped += batch.length; continue; }
+        const result = await boundedJSON(response, 16_384) as { accepted?: number };
+        if (typeof result.accepted === 'number' && result.accepted < batch.length) this.eventsDropped += batch.length - result.accepted;
+      } catch {
+        this.eventsDropped += batch.length;
+      }
+    }
   }
   /** Call only on requests delivered by Gregale's gateway, which replaces reserved headers.
    * Refresh on resume when stale; a bounded refresh failure uses explicit fallbacks. */
@@ -244,6 +410,8 @@ export class GregaleFlags {
     if (/^[A-Z]{2}$/.test(country)) attributes['gregale.country'] = country;
     const uaFamily = normalized.get(GREGALE_CLIENT_UA_FAMILY_HEADER) ?? '';
     if (FLAG_KEY.test(uaFamily)) attributes['gregale.ua_family'] = uaFamily;
+    const cohorts = normalized.get(GREGALE_FLAG_COHORTS_HEADER) ?? '';
+    if (parseFlagCohorts(cohorts)) attributes['gregale.cohort'] = cohorts;
     const request: RequestFlags = {
       customer, attributes, kills: parseFlagKills(normalized.get(GREGALE_FLAG_KILLS_HEADER)), bundle: this.bundle,
       fresh: !!this.bundle && currentAge >= 0 && currentAge <= this.maxStaleMs,
@@ -315,6 +483,10 @@ export class GregaleFlags {
     }
     const d: VariantFlagDecision = r.fresh && r.bundle ? evaluateVariant(r.bundle, key, r.customer, fallback, r.subject, r.attributes, r.kills) : { flag: key, type: 'variant', value: fallback, config_version: r.bundle?.version ?? 0, reason: 'configuration_stale', source: 'fallback' };
     if (r.evidence.size < 32) r.evidence.set(key, { ...d, used: false });
+    if (d.reason === 'rule_match' && r.customer && r.subject && r.bundle) {
+      const rule = (r.bundle.flags.find(f => f.key === key) as VariantFeatureFlag | undefined)?.rules.find(x => x.id === d.rule_id);
+      if (rule?.experiment?.unit === 'subject') this.recordExposure(d, r.customer, r.subject);
+    }
     return d;
   }
   /** Mark at the point the selected application path is entered. */
@@ -383,7 +555,7 @@ function decodePropagationHeader(value: string | null): { customer_id: string; d
     const envelope: unknown = JSON.parse(raw.toString('utf8'));
     if (!isRecord(envelope) || !hasOnlyKeys(envelope, ['version', 'customer_id', 'decisions']) || envelope.version !== 1 || typeof envelope.customer_id !== 'string' || !UUID.test(envelope.customer_id) || !Array.isArray(envelope.decisions) || envelope.decisions.length === 0 || envelope.decisions.length > 32) return undefined;
     const decisions = new Map<string, PropagatedDecision>();
-    const reasons = new Set(['flag_missing', 'default', 'disabled', 'customer_missing', 'subject_missing', 'rule_match', 'configuration_stale', 'type_mismatch', 'killed']);
+    const reasons = new Set(['flag_missing', 'default', 'disabled', 'customer_missing', 'subject_missing', 'rule_match', 'configuration_stale', 'type_mismatch', 'killed', 'holdout']);
     const decisionKeys = ['flag', 'value', 'type', 'config_version', 'rule_id', 'reason', 'bucket', 'rollout_bucket', 'source', 'origin'];
     for (const rawDecision of envelope.decisions) {
       if (!isRecord(rawDecision) || !hasOnlyKeys(rawDecision, decisionKeys)) return undefined;
@@ -396,7 +568,9 @@ function decodePropagationHeader(value: string | null): { customer_id: string; d
       for (const bucket of [d.bucket, d.rollout_bucket]) if (bucket !== undefined && (!Number.isInteger(bucket) || (bucket as number) < 0 || (bucket as number) >= 10000)) return undefined;
       const fallbackReason = isFallbackReason(d.reason);
       if ((d.source === 'fallback') !== fallbackReason) return undefined;
-      if (d.reason === 'rule_match' ? typeof d.rule_id !== 'string' : d.rule_id !== undefined || d.bucket !== undefined || d.rollout_bucket !== undefined) return undefined;
+      if (d.reason === 'rule_match' ? typeof d.rule_id !== 'string'
+        : d.reason === 'holdout' ? typeof d.rule_id !== 'string' || d.bucket !== undefined || d.rollout_bucket !== undefined
+          : d.rule_id !== undefined || d.bucket !== undefined || d.rollout_bucket !== undefined) return undefined;
       if (!isRecord(d.origin) || !hasOnlyKeys(d.origin, ['app_id', 'environment_id']) || typeof d.origin.app_id !== 'string' || !UUID.test(d.origin.app_id) || typeof d.origin.environment_id !== 'string' || !UUID.test(d.origin.environment_id)) return undefined;
       const { origin: rawOrigin, ...decision } = d;
       decisions.set(d.flag, { ...decision, origin: rawOrigin } as unknown as PropagatedDecision);
@@ -421,6 +595,9 @@ function validateBundle(raw: unknown): FlagsBundle {
   const ids = (v: unknown): v is string[] => Array.isArray(v) && v.length <= 1000 && v.every(id => typeof id === 'string' && CUSTOMER_ID.test(id)) && new Set(v).size === v.length;
   if (!b || typeof b.environment_id !== 'string' || !CUSTOMER_ID.test(b.environment_id) || !Number.isSafeInteger(b.version) || b.version < 0 || !Array.isArray(b.flags) || b.flags.length > 100 || !b.groups || typeof b.groups !== 'object' || Array.isArray(b.groups) || Object.keys(b.groups).length > 100) throw new Error('Invalid Flags bundle');
   for (const [name, members] of Object.entries(b.groups)) if (!key(name) || !ids(members)) throw new Error('Invalid Flags group');
+  const seed = (v: unknown): v is string => typeof v === 'string' && v.length >= 1 && v.length <= 128;
+  if (b.holdout !== undefined && (!b.holdout || !seed(b.holdout.seed) || !Number.isInteger(b.holdout.basis_points) || b.holdout.basis_points < 0 || b.holdout.basis_points > 2000)) throw new Error('Invalid Flags holdout');
+  if (b.layers !== undefined && (!Array.isArray(b.layers) || b.layers.length > 10 || !b.layers.every(l => key(l?.key) && seed(l.seed)) || new Set(b.layers.map(l => l.key)).size !== b.layers.length)) throw new Error('Invalid Flags layers');
   const keys = new Set<string>();
   for (const f of b.flags) {
     const isVariant = f.type === 'variant';
@@ -444,6 +621,11 @@ function validateBundle(raw: unknown): FlagsBundle {
         typeof c?.attribute === 'string' && ATTRIBUTE_NAME.test(c.attribute) && ['in', 'not_in', 'ends_with'].includes(c.op) && (c.op !== 'ends_with' || c.attribute.startsWith('app.')) &&
         Array.isArray(c.values) && c.values.length >= 1 && c.values.length <= 100 && c.values.every(validFlagAttributeValue) && new Set(c.values).size === c.values.length));
       if (!key(r.id) || rules.has(r.id) || !validRuleValue || (r.customers !== undefined && !ids(r.customers)) || (r.group !== undefined && (!key(r.group) || !Object.hasOwn(b.groups, r.group))) || (r.subjects !== undefined && !validSubjects(r.subjects)) || (r.rollout_unit !== undefined && r.rollout_unit !== 'customer' && r.rollout_unit !== 'subject') || (r.rollout_unit !== undefined && r.rollout === undefined) || ((!!r.subjects?.length || r.rollout_unit === 'subject') && !tenantScoped) || (r.rollout !== undefined && (!Number.isInteger(r.rollout) || r.rollout < 0 || r.rollout > 10000)) || !validConditions || (!r.customers?.length && !r.group && !r.subjects?.length && !r.attributes?.length && r.rollout === undefined)) throw new Error('Invalid Flags rule');
+      const x = (r as VariantFlagRule).experiment;
+      if (x !== undefined && (!isVariant || r.value !== undefined || !x || typeof x.key !== 'string' || !/^[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?$/.test(x.key) || !variantKeys.has(x.control) ||
+        (x.unit !== 'customer' && x.unit !== 'subject') || (x.unit === 'subject') !== (r.rollout_unit === 'subject') ||
+        (x.layer === undefined ? (x.from !== undefined && x.from !== 0) || (x.to !== undefined && x.to !== 0) :
+          !b.layers?.some(l => l.key === x.layer) || !Number.isInteger(x.from ?? 0) || !Number.isInteger(x.to) || (x.from ?? 0) < 0 || (x.from ?? 0) >= (x.to ?? 0) || (x.to ?? 0) > 10000))) throw new Error('Invalid Flags rule experiment');
       rules.add(r.id);
     }
   }

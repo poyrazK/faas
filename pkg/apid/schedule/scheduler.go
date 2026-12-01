@@ -75,6 +75,15 @@ func SchedulerStanding(ctx context.Context, store SchedulerStore, sr state.Sched
 	if !deploys {
 		return lost("may no longer deploy " + app.Slug)
 	}
+	if sr.CachePreparation.PlanVersion != "" {
+		managesCache, err := appaccess.Standing(ctx, store, actor.ID, app, authz.OrgActionManageAppSecurity)
+		if err != nil {
+			return unreadable()
+		}
+		if !managesCache {
+			return lost("may no longer prepare the cache for " + app.Slug)
+		}
+	}
 	for _, f := range active {
 		if f.OrgID == "" || !covers(sr.OverrideFreezeIDs, f.ID) {
 			continue

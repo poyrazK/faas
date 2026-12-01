@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/builderslots"
 	"github.com/onebox-faas/faas/pkg/dbguest"
 )
 
@@ -223,6 +224,21 @@ const guestTimerArgs = "clocksource=kvm-clock lapic=notscdeadline "
 // new captures inherit the setting.
 const guestStallWarningArgs = "rcupdate.rcu_cpu_stall_suppress=1 workqueue.watchdog_thresh=0 "
 
+// guestHungTaskArgs turns off the hung-task detector, whose 120 s timer
+// fires after a snapshot restore's clock jump. hung_task_timeout_secs is a
+// sysctl with no boot parameter: the bare form was ignored by the kernel and
+// handed to init as an environment variable, which leaked into every job
+// process (prod 2026-11-15). The sysctl. prefix (Linux 5.8+) applies it.
+const guestHungTaskArgs = "sysctl.kernel.hung_task_timeout_secs=0 "
+
+// guestPortArgs lets the app's unprivileged user bind ports below 1024, as
+// Docker does by default in every container (ip_unprivileged_port_start=0).
+// Source builds run as the platform app user (ADR-1239 §2), so a Dockerfile
+// app without USER that listens on :80, as the official nginx and many
+// Express examples do, failed with EACCES (prod 2026-11-15). The guest is
+// the isolation boundary; the port is reachable only through the gateway.
+const guestPortArgs = "sysctl.net.ipv4.ip_unprivileged_port_start=0 "
+
 // guestBootCPUArgs switches off guest kernel work that the Firecracker 1.17
 // guest config builds in and Gregale does not use (ADR-983): boot-time crypto
 // self-tests over ~65 built-in algorithms, SELinux and audit. The guest kernel
@@ -247,7 +263,7 @@ const guestPageReportingArgs = "page_reporting.page_reporting_order=5 "
 var guestTimerProfile = guestTimerArgs
 
 const coldBootArgs = guestBootConsoleArgs + "reboot=k panic=1 pci=off " +
-	"nmi_watchdog=0 hung_task_timeout_secs=0 " + guestStallWarningArgs + guestBootCPUArgs + guestPageReportingArgs +
+	"nmi_watchdog=0 " + guestHungTaskArgs + guestPortArgs + guestStallWarningArgs + guestBootCPUArgs + guestPageReportingArgs +
 	// BuildKit generates a per-VM proxy CA during worker startup. The
 	// Firecracker guest has no boot-time user input, so explicitly allow the
 	// kernel CPU RNG and give virtio-rng maximum credit; otherwise getrandom(2)
@@ -260,7 +276,7 @@ const coldBootArgs = guestBootConsoleArgs + "reboot=k panic=1 pci=off " +
 // dedicated execution VM has no Firecracker network interface, so even the
 // guest kernel receives no tenant route or DNS/gateway hint.
 const executionBootArgs = guestBootConsoleArgs + "reboot=k panic=1 pci=off " +
-	"nmi_watchdog=0 hung_task_timeout_secs=0 " + guestStallWarningArgs + guestBootCPUArgs + guestPageReportingArgs +
+	"nmi_watchdog=0 " + guestHungTaskArgs + guestStallWarningArgs + guestBootCPUArgs + guestPageReportingArgs +
 	"random.trust_cpu=on rng_core.default_quality=1000 " +
 	"root=/dev/vda ro init=/sbin/init"
 
@@ -305,6 +321,9 @@ type ColdBootSpec struct {
 	// health.v1 Check action. Both probe types target <HostIP>:8080.
 	// Forwarded from WakeRequest by Manager.bringUp.
 	HealthcheckPath string
+	// ProbeHost (ADR-20261119140000) is the Host header readiness GETs
+	// send; empty sends the instance address.
+	ProbeHost string
 	// HealthcheckGRPC selects standard gRPC health.v1 Check readiness. An
 	// empty service checks overall server health.
 	HealthcheckGRPC        bool
@@ -326,6 +345,10 @@ type ColdBootSpec struct {
 	// only for functions) with api.FunctionRunnerBootArg so guest-init skips
 	// characterization's L7 probes, which would run the customer's handler.
 	FunctionRunner bool
+	// RawTCPListener boots a guest whose routed port is a raw TCP server
+	// (WakeRequest.RoutedPortRawTCP) with api.RawTCPListenerBootArg so
+	// guest-init does not send its HTTP and gRPC probes to it.
+	RawTCPListener bool
 	// WorkerPushDelivery lets a worker-mode app with a push queue binding
 	// bind its private delivery port at startup (WakeRequest field).
 	WorkerPushDelivery bool
@@ -373,6 +396,11 @@ type ColdBootSpec struct {
 	// drive2 after its scratch layer (ADR-20261030122204); the guest mounts it
 	// as BuildKit's root. Empty: no drive2. Only builder VMs take one.
 	BuildKitSeedDrive string
+	// SandboxVolume attaches a persistent sandbox session's workspace volume
+	// (ADR-20261122132055 §4), a host path, as a writable drive2 after its
+	// sandbox layer; guest-init mounts it at /workspace. The file is bound
+	// into the jail, never copied.
+	SandboxVolume string
 	// Backing is the ADR-510 backing check that ran before this boot, when a
 	// restore was attempted first; it rides wake.cold_boot_breakdown.
 	Backing BackingCheckTimings
@@ -518,6 +546,9 @@ func BuildColdBootConfig(s ColdBootSpec, slot int) VMConfig {
 	if s.BuildKitSeedDrive != "" {
 		drives = append(drives, Drive{DriveID: DriveBuildKitSeed, PathOnHost: s.BuildKitSeedDrive})
 	}
+	if s.SandboxVolume != "" {
+		drives = append(drives, Drive{DriveID: DriveSandboxVolume, PathOnHost: s.SandboxVolume})
+	}
 	if s.AgentInput {
 		drives = append(drives, Drive{DriveID: DriveAgentInput, PathOnHost: s.InputKey, IsReadOnly: true})
 	}
@@ -536,6 +567,9 @@ func BuildColdBootConfig(s ColdBootSpec, slot int) VMConfig {
 	}
 	if s.FunctionRunner && !s.Networkless {
 		bootArgs = strings.TrimSpace(bootArgs) + " " + api.FunctionRunnerBootArg
+	}
+	if s.RawTCPListener && !s.Networkless {
+		bootArgs = strings.TrimSpace(bootArgs) + " " + api.RawTCPListenerBootArg
 	}
 	return VMConfig{
 		BootSource:        BootSource{KernelImagePath: s.KernelKey, BootArgs: bootArgs},
@@ -603,6 +637,8 @@ func (s ColdBootSpec) Validate() error {
 		return fmt.Errorf("fcvm: cold boot: an input drive needs a networkless single-layer guest")
 	case s.BuildKitSeedDrive != "" && (!s.SkipReady || s.AgentInput || s.AppTask || s.Networkless || len(s.Workloads) > 0):
 		return fmt.Errorf("fcvm: cold boot: a buildkit seed drive needs a single-layer builder guest")
+	case s.SandboxVolume != "" && (s.AgentInput || s.BuildKitSeedDrive != "" || s.AppTask || len(s.Workloads) > 0):
+		return fmt.Errorf("fcvm: cold boot: a sandbox volume needs a single-layer sandbox guest")
 	}
 	return nil
 }
@@ -638,6 +674,11 @@ const (
 	// lets the privileged supervisor apply the per-build fence after jailer
 	// creates the instance scope.
 	BuilderCgroupParent = "faas.slice/faas-cp.slice/faas-cp-build.slice"
+	// BorrowedBuilderCgroupParent holds builder VMs on borrowed builder
+	// slots (ADR-20261118154632). It sits beside faas-cp.slice, so a
+	// borrowed build is outside the control-plane fence and uses memory the
+	// tenant slice is not using; builderd and vmmd take it back for tenants.
+	BorrowedBuilderCgroupParent = builderslots.BorrowedSlice
 	// defaultParentCgroup is the legacy 2-level hierarchy (free / hobby /
 	// pro / scale unaware) — kept as a non-empty fallback for callers
 	// that don't pass a plan through (e.g. unit tests that mock the

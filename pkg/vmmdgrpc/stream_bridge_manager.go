@@ -21,6 +21,7 @@ import (
 
 	vmmdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/vmmd/v1"
 	"github.com/onebox-faas/faas/pkg/fcvm"
+	"github.com/onebox-faas/faas/pkg/instancebridge"
 	"github.com/onebox-faas/faas/pkg/netns"
 	"github.com/onebox-faas/faas/pkg/sdunit"
 	"golang.org/x/net/http2"
@@ -48,12 +49,19 @@ type streamBridgeEntry struct {
 	stderr   *bytes.Buffer
 	// unit is set instead of cmd when the bridge runs as a systemd unit
 	// (bridge_unit.go).
-	unit      *bridgeUnit
+	unit *bridgeUnit
+	// control is the bridge unit's control connection (bridge_control.go);
+	// nil without FAAS_INSTANCE_BRIDGE_CONTROL. Guarded by the manager's mu.
+	control   *instancebridge.ControlClient
 	client    *http.Client
 	transport *http2.Transport
 	waitDone  chan struct{}
 	waitMu    sync.Mutex
 	waitErr   error
+
+	// guestErrors counts consecutive responses the bridge answered itself
+	// because its guest connection failed (bridgecompletion.GuestErrorHeader).
+	guestErrors int
 
 	ready    chan struct{}
 	starting bool
@@ -109,7 +117,10 @@ type streamBridgeManager struct {
 	// It outlives the entry (idle reaping, a freeze) so a thaw can start the
 	// bridge again beside the resume; forget drops it with the instance.
 	started map[string]streamBridgeStart
-	log     *slog.Logger
+	// instanceGuestErrors counts consecutive guest-connection failures per
+	// instance across its bridges (noteGuestTransport); forget drops it.
+	instanceGuestErrors map[string]int
+	log                 *slog.Logger
 
 	idleTimeout  time.Duration
 	reapInterval time.Duration
@@ -430,6 +441,7 @@ func (m *streamBridgeManager) closeInstance(ctx context.Context, instance string
 	}
 	m.mu.Lock()
 	if dropStarts {
+		delete(m.instanceGuestErrors, instance)
 		for key, start := range m.started {
 			if start.instance == instance {
 				delete(m.started, key)
@@ -601,12 +613,90 @@ func (m *streamBridgeManager) release(entry *streamBridgeEntry) {
 	entry.lastUsed = m.now()
 }
 
+// streamBridgeGuestErrorFence is how many consecutive guest-connection
+// failures retire a bridge. A bridge unit lives as long as its instance and is
+// never idle-reaped, so a guest connection stuck in a failed state inside it
+// otherwise fails every request until the instance goes away (2026-11-16: a
+// restored gRPC instance answered 502 for nine hours). A fresh bridge starts
+// with fresh guest connections; one failure alone (an app restarting its
+// listener) does not cost the requests the bridge carries.
+const streamBridgeGuestErrorFence = 3
+
+// streamBridgeInstanceReport is the per-instance streak, across bridge
+// replacements, at which the instance itself is reported unreachable and
+// replaced: a fresh bridge that fails the same way points at the guest.
+const streamBridgeInstanceReport = 2 * streamBridgeGuestErrorFence
+
+// guestTransportVerdict is what one exchange's outcome asks the caller to do.
+type guestTransportVerdict struct {
+	streak         int  // consecutive failures on this bridge
+	fenceBridge    bool // replace the bridge after relaying the response
+	reportInstance bool // report the instance unreachable so it is replaced
+}
+
+// noteGuestTransport records whether the bridge answered this exchange itself
+// because its guest connection failed. The bridge streak fences the bridge;
+// the instance streak, which survives bridge replacement, reports the
+// instance once. Any guest answer resets both.
+func (m *streamBridgeManager) noteGuestTransport(lease *streamBridgeLease, failed bool) guestTransportVerdict {
+	if m == nil || lease == nil || lease.entry == nil {
+		return guestTransportVerdict{}
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	instance := lease.entry.instance
+	if !failed {
+		lease.entry.guestErrors = 0
+		delete(m.instanceGuestErrors, instance)
+		return guestTransportVerdict{}
+	}
+	if m.instanceGuestErrors == nil {
+		m.instanceGuestErrors = map[string]int{}
+	}
+	lease.entry.guestErrors++
+	m.instanceGuestErrors[instance]++
+	return guestTransportVerdict{
+		streak:         lease.entry.guestErrors,
+		fenceBridge:    lease.entry.guestErrors == streamBridgeGuestErrorFence,
+		reportInstance: m.instanceGuestErrors[instance] == streamBridgeInstanceReport,
+	}
+}
+
+// livenessReporter is the fcvm.Manager surface that hands an instance to
+// schedd for replacement (DestroyForLivenessFailure).
+type livenessReporter interface {
+	ReportLivenessFailed(ctx context.Context, instanceID, reason string)
+}
+
+// reportTrafficUnreachable hands an instance that a fresh bridge still cannot
+// reach to schedd, which replaces it; the next request wakes a new one. The
+// reason keeps the restart out of the app's eviction budget: a broken
+// platform hop must not park a customer's app.
+func (s *Server) reportTrafficUnreachable(ctx context.Context, instance string) {
+	r, ok := s.vmm.(livenessReporter)
+	if !ok || instance == "" {
+		return
+	}
+	s.log.Warn("vmmd: instance unreachable through fresh bridges; asking schedd to replace it",
+		"instance", instance, "failures", streamBridgeInstanceReport)
+	go r.ReportLivenessFailed(context.WithoutCancel(ctx), instance, fcvm.LivenessReasonTrafficUnreachable)
+}
+
 func (m *streamBridgeManager) invalidate(ctx context.Context, lease *streamBridgeLease) {
 	if m == nil || lease == nil || lease.entry == nil {
 		return
 	}
 	entry := lease.entry
 	m.mu.Lock()
+	if entry.closed {
+		// Whoever closed it (a request that found it dead, the instance's
+		// stop, shutdown) also cleaned it up. A second cleanup closed the
+		// unit's pidfd twice, and the second close took whatever file had
+		// reused that number: on fsn-2 the resource journal's pending record
+		// ("close …/.pending-…: bad file descriptor").
+		m.mu.Unlock()
+		return
+	}
 	if current := m.entries[entry.mapKey()]; current == entry {
 		delete(m.entries, entry.mapKey())
 	}
@@ -619,6 +709,7 @@ func (m *streamBridgeManager) closeEntry(ctx context.Context, entry *streamBridg
 	if entry == nil {
 		return
 	}
+	m.closeControl(entry)
 	if entry.transport != nil {
 		entry.transport.CloseIdleConnections()
 	}

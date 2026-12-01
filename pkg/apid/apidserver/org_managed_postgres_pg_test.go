@@ -102,6 +102,10 @@ func TestOrgManagedPostgresPostgresHTTP(t *testing.T) {
 		{"GET", base + "/databases", nil, viewerHeaders, 200},
 		{"GET", base + "/databases/" + database.ID, nil, developerHeaders, 200},
 		{"GET", base + "/databases/" + database.ID, nil, billingHeaders, 403},
+		{"GET", base + "/databases/" + database.ID + "/restore-drill-runs/plan", nil, readHeaders, 200},
+		{"GET", base + "/databases/" + database.ID + "/restore-drill-runs/plan", nil, billingHeaders, 403},
+		{"GET", base + "/databases/" + personal.ID + "/restore-drill-runs/plan", nil, adminHeaders, 404},
+		{"POST", base + "/databases/" + database.ID + "/restore-drill-runs", nil, readHeaders, 403},
 		{"GET", base + "/usage", nil, billingHeaders, 200},
 		{"POST", base + "/databases", nil, developerHeaders, 403},
 		{"POST", base + "/databases/" + database.ID + "/restore", nil, developerHeaders, 403},
@@ -208,7 +212,7 @@ func TestOrgManagedPostgresPostgresHTTP(t *testing.T) {
 	if image.Code != 202 {
 		t.Fatalf("teammate deploy with retained binding: %d %s", image.Code, image.Body)
 	}
-	if rec := e.Do(t, "DELETE", "/v1/orgs/"+org.Slug, nil, adminHeaders); rec.Code != 409 {
+	if rec := e.Do(t, "DELETE", "/v1/orgs/"+org.Slug, nil, browserSessionHeaders(t, *e.S(), store, admin.ID, adminHeaders)); rec.Code != 409 {
 		t.Fatalf("organization deletion orphaned a live database: %d %s", rec.Code, rec.Body)
 	}
 	rotation := e.Do(t, "POST", base+"/bindings/"+crossBinding.ID+"/rotate", nil, adminHeaders)

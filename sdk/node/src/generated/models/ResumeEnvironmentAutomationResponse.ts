@@ -3,7 +3,7 @@
 /* tslint:disable */
 /* eslint-disable */
 /**
- * Crons enabled by resuming a stage's automation after a full environment clone.
+ * Crons, event subscriptions and bucket notifications enabled by resuming a stage's automation after a full environment clone.
  */
 export type ResumeEnvironmentAutomationResponse = {
   /**
@@ -18,5 +18,21 @@ export type ResumeEnvironmentAutomationResponse = {
    * Crons enabled by this call.
    */
   cron_ids: Array<string>;
+  /**
+   * Number of event subscriptions enabled.
+   */
+  event_subscriptions_resumed: number;
+  /**
+   * Event subscriptions enabled by this call.
+   */
+  event_subscription_ids: Array<string>;
+  /**
+   * Number of buckets whose copied notification rules were resumed.
+   */
+  bucket_notifications_resumed: number;
+  /**
+   * Buckets whose notification rules this call resumed.
+   */
+  bucket_ids: Array<string>;
 };
 

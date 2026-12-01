@@ -45,8 +45,11 @@ const (
 	// package-registry and git-host names, for sandbox sessions in
 	// registries mode (ADR-20261027090013 §6).
 	SandboxRegistriesDNSPort = 5356
-	DatabaseRoutePort        = 5432         // managed-database route port on DatabaseRouteAddress (ADR-1027); mirrors api.DatabaseRoutePort
-	TenantBridge             = "br-tenants" // root-ns bridge the veth host-side enslaves to
+	// SandboxWebDNSPort is the bridge resolver that answers public names
+	// only, for sandbox sessions in web mode (ADR-20261112121456 §2).
+	SandboxWebDNSPort = 5357
+	DatabaseRoutePort = 5432         // managed-database route port on DatabaseRouteAddress (ADR-1027); mirrors api.DatabaseRoutePort
+	TenantBridge      = "br-tenants" // root-ns bridge the veth host-side enslaves to
 	// nft chain-policy words (ADR-031). Forwarded as the `policy`
 	// value in the per-netns forward-chain argv, so goconst demands
 	// the literals live in named constants.
@@ -163,6 +166,11 @@ type Config struct {
 	// it reaches none of the bridge's service ports, and the DNS gate with
 	// port 443 alone leaves it only the addresses that resolver answered.
 	SandboxRegistries bool
+	// SandboxWeb marks a sandbox session VM in web mode
+	// (ADR-20261112121456 §2): isolated from the platform like
+	// SandboxRegistries, but its DNS goes to the public-names resolver and
+	// the DNS gate admits whatever that resolver answered.
+	SandboxWeb bool
 	// GuestMAC, when set, is the only MAC the guest may send from: with it,
 	// an ingress guard on the tap accepts only IPv4 from GuestIP and ARP for
 	// GuestIP, both from GuestMAC, and drops every other frame
@@ -364,6 +372,11 @@ func (c Config) appPortDNATRules(nft func(...string) []string) [][]string {
 	return rules
 }
 
+// sandbox reports whether the VM is a sandbox session with a network
+// (ADR-20261027090013 §6, ADR-20261112121456): it reaches no bridge service,
+// managed database or private service address.
+func (c Config) sandbox() bool { return c.SandboxRegistries || c.SandboxWeb }
+
 // databaseRouteRules admits guest TCP to the database route's one port
 // (ADR-1027) and drops everything else sent to the address. Like a service
 // address it is a platform hop, so the accept precedes every ADR-361/373
@@ -374,7 +387,7 @@ func (c Config) databaseRouteRules(nft func(...string) []string) [][]string {
 		return nil
 	}
 	drop := nft("add", "rule", "ip", "faas", "forward", "iifname", c.Tap, "ip", "daddr", addr.String(), "drop")
-	if c.SandboxRegistries {
+	if c.sandbox() {
 		// A sandbox session reaches no managed database (ADR-20261027090013 §6).
 		return [][]string{drop}
 	}
@@ -398,7 +411,7 @@ func (c Config) serviceAddressRules(nft func(...string) []string) [][]string {
 	}
 	block := prefix.Masked().String()
 	drop := nft("add", "rule", "ip", "faas", "forward", "iifname", c.Tap, "ip", "daddr", block, "drop")
-	if c.SandboxRegistries {
+	if c.sandbox() {
 		// A sandbox session reaches no private service (ADR-20261027090013 §6).
 		return [][]string{drop}
 	}
@@ -417,6 +430,20 @@ func (c Config) RetargetAppPortCommands() [][]string {
 	nx := []string{"ip", "netns", "exec", c.Netns, "nft"}
 	nft := func(parts ...string) []string { return append(append([]string{}, nx...), parts...) }
 	return append([][]string{nft("flush", "chain", "ip", "faas", "prerouting")}, c.appPortDNATRules(nft)...)
+}
+
+// TenantPortFloodOffCommand keeps other tenant ports' broadcast and multicast
+// off vethHost's br-tenants port. Every new namespace sends IPv6 router
+// solicitations, MLD reports and duplicate address checks, and ARP
+// broadcasts; flooded to every port, they moved each instance's root-side
+// veth counters (vmmd's ingress meter and the idle ladder's activity guard)
+// and resumed paused apps no traffic was meant for (ADR-20261107122928
+// amendment 2). Tenants reach each other only through the host, never over
+// the bridge. The kernel still floods what the bridge device itself sends,
+// such as the host's ARP for this lease, and unknown unicast still floods.
+// It is an ip command so it joins the setup's ip batch.
+func TenantPortFloodOffCommand(vethHost string) []string {
+	return []string{"ip", "link", "set", "dev", vethHost, "type", "bridge_slave", "mcast_flood", "off", "bcast_flood", "off"}
 }
 
 // SetupCommands returns the ordered argv list that creates the namespace, veth
@@ -440,6 +467,7 @@ func (c Config) SetupCommands() [][]string {
 		// veth pair; host end onto the tenant bridge, peer end into the netns.
 		cmd("ip", "link", "add", c.VethHost, "type", "veth", "peer", "name", c.VethPeer),
 		cmd("ip", "link", "set", c.VethHost, "master", TenantBridge),
+		TenantPortFloodOffCommand(c.VethHost),
 		cmd("ip", "link", "set", c.VethHost, "up"),
 		peerIntoNetns,
 		// Lease IPs are reused with new veth MACs. Their bridge neighbor
@@ -696,6 +724,9 @@ func (c Config) NftCommands() [][]string {
 			add("add", "counter", "ip", "faas", e.CounterName, "{}")
 		}
 	}
+	// R8-2: count the guest's own traffic to internal destinations, so
+	// billing can leave it out of app egress.
+	cmds = append(cmds, c.internalEgressAccounting(nft)...)
 	// NAT: publish :8080 to the guest; masquerade the guest's egress.
 	add("add", "chain", "ip", "faas", "prerouting", "{", "type", "nat", "hook", "prerouting", "priority", "dstnat", ";", "}")
 	cmds = append(cmds, c.appPortDNATRules(nft)...)
@@ -755,7 +786,7 @@ func (c Config) NftCommands() [][]string {
 		if c.QualificationOnly {
 			proxyPorts = []int{ServiceProxyPort}
 		}
-		if c.SandboxRegistries {
+		if c.sandbox() {
 			proxyPorts = nil
 		}
 		if c.RehearsalRunID != "" && !c.QualificationOnly {
@@ -770,7 +801,7 @@ func (c Config) NftCommands() [][]string {
 			add("add", "rule", "ip", "faas", "forward", "iifname", c.Tap,
 				"ip", "daddr", c.HostBridgeIP.String(), "tcp", "dport", strconv.Itoa(port), "accept")
 		}
-		if c.ServiceProxyHTTPS && !c.SandboxRegistries {
+		if c.ServiceProxyHTTPS && !c.sandbox() {
 			add("add", "rule", "ip", "faas", "forward", "iifname", c.Tap,
 				"ip", "daddr", c.HostBridgeIP.String(), "tcp", "dport", strconv.Itoa(ServiceProxyHTTPSPort), "accept")
 		}
@@ -780,11 +811,22 @@ func (c Config) NftCommands() [][]string {
 			dnsPort = RehearsalServiceDiscoveryDNSPort
 		case c.SandboxRegistries:
 			dnsPort = SandboxRegistriesDNSPort
+		case c.SandboxWeb:
+			dnsPort = SandboxWebDNSPort
 		}
 		add("add", "rule", "ip", "faas", "forward", "iifname", c.Tap,
 			"ip", "daddr", c.HostBridgeIP.String(), "udp", "dport", strconv.Itoa(dnsPort), "accept")
 		add("add", "rule", "ip", "faas", "forward", "iifname", c.Tap,
 			"ip", "daddr", c.HostBridgeIP.String(), "tcp", "dport", strconv.Itoa(dnsPort), "accept")
+		// Every other TCP port on the bridge address is refused with a reset
+		// instead of falling through to the lateral-movement drop. A service
+		// name the caller may not reach (a typo, another account's cache)
+		// resolves to this address, so a client dialling it on its service
+		// port (6379) gets "connection refused" at once rather than waiting
+		// out its connect timeout. The guest already knows the address from
+		// its route and DNS, so the reset discloses nothing.
+		add("add", "rule", "ip", "faas", "forward", "iifname", c.Tap,
+			"ip", "daddr", c.HostBridgeIP.String(), "meta", "l4proto", "tcp", "reject", "with", "tcp", "reset")
 	}
 	// PR scale-out tier-1 residual (Gap #4): per-netns operator
 	// exception accept rules. Each entry emits
@@ -818,7 +860,7 @@ func (c Config) NftCommands() [][]string {
 				}
 			}
 			if len(v4) > 0 {
-				add("add", "rule", "ip", "faas", "forward", "iifname", c.Tap, "ip", "daddr", "{", strings.Join(v4, ","), "}", "drop")
+				add("add", "rule", "ip", "faas", "forward", "iifname", c.Tap, "ip", "daddr", "{", strings.Join(v4, ","), "}", "goto", EgressDropChain)
 			}
 		}
 	} else if !c.QualificationOnly {
@@ -891,7 +933,7 @@ func (c Config) NftCommands() [][]string {
 		}
 		add("add", "rule", "ip", "faas", "forward",
 			"iifname", c.Tap, "ip", "daddr", e.Prefix.String(),
-			"counter", "name", e.CounterName, "drop")
+			"counter", "name", e.CounterName, "goto", EgressDropChain)
 	}
 	// ADR-361: count new destinations (fan-out), then drop guest-originated
 	// new flows over the plan's rate and anything that is not TCP, before
@@ -927,7 +969,7 @@ func (c Config) NftCommands() [][]string {
 	// after the allowlist exception, so 465/587 reach explicitly
 	// allowlisted destinations while port 25 still drops.
 	add("add", "rule", "ip", "faas", "forward", "iifname", c.Tap, "tcp", "dport", "{", c.denySMTPPortsSet(), "}", "counter", "name", EgressDenyCounterSMTP)
-	add("add", "rule", "ip", "faas", "forward", "iifname", c.Tap, "tcp", "dport", "{", c.denySMTPPortsSet(), "}", "drop")
+	add("add", "rule", "ip", "faas", "forward", "iifname", c.Tap, "tcp", "dport", "{", c.denySMTPPortsSet(), "}", "goto", EgressDropChain)
 	// ADR-361 port policy: everything not accepted above must be TCP to an
 	// egress_ports port. Allowlisted destinations were accepted above on any
 	// TCP port but the forbidden ones (465/587 stay open, bug hunt H69);
@@ -938,7 +980,7 @@ func (c Config) NftCommands() [][]string {
 	}
 	if len(c.EgressAllowlist) > 0 {
 		add("add", "rule", "ip", "faas", "forward", "iifname", c.Tap,
-			"counter", "name", EgressDenyCounterAllowlist, "drop")
+			"counter", "name", EgressDenyCounterAllowlist, "goto", EgressDropChain)
 	}
 	// The per-netns table is `ip faas` (not `inet faas` — nft requires an
 	// ip6-family table for `ip6 daddr` rules; mixing `ip` and `ip6` matches
@@ -999,7 +1041,7 @@ func (c Config) NftCommands() [][]string {
 		}
 		add("add", "rule", "ip6", "faas", "forward",
 			"iifname", c.Tap, "ip6", "daddr", e.Prefix.String(),
-			"counter", "name", e.CounterName, "drop")
+			"counter", "name", e.CounterName, "goto", EgressDropChain)
 	}
 	// ADR-032 — per-app egress allowlist v6 mirror. Same placement
 	// contract as the v4 sibling above (AFTER deny, BEFORE
@@ -1026,7 +1068,7 @@ func (c Config) NftCommands() [][]string {
 	}
 	if len(c.EgressAllowlist) > 0 {
 		add("add", "rule", "ip6", "faas", "forward", "iifname", c.Tap,
-			"counter", "name", EgressDenyCounterAllowlist, "drop")
+			"counter", "name", EgressDenyCounterAllowlist, "goto", EgressDropChain)
 	}
 	cmds = append(cmds, c.privateConntrackPolicyCommands(nft)...)
 	cmds = append(cmds, c.RehearsalNftCommands()...)
@@ -1100,6 +1142,24 @@ const (
 	// after EgressFlowTimeout of silence.
 	EgressFlowSet     = "egress_flows"
 	EgressFlowTimeout = "10m"
+	// EgressBlockedSet records the destination address, protocol and port
+	// of every guest TCP or UDP new flow a policy rule blocked: internal and
+	// metadata addresses, SMTP, ports outside egress_ports, unresolved
+	// destinations, anything outside an allowlist. Policy rules `goto`
+	// EgressDropChain, which updates the set and drops. Rate, flood and
+	// conntrack-cap limits drop inline and are not recorded (their counters
+	// cover them, and recording a flood would only churn the set). vmmd logs
+	// new entries as blocked rows of the egress flow log.
+	EgressBlockedSet = "egress_blocked"
+	EgressDropChain  = "egress_drop"
+	// egressBlockedSetSize and egressBlockedRecordRate bound what one guest
+	// can make vmmd log: the policy drops run before the flood and rate
+	// limits, so a guest scanning an internal range would otherwise fill the
+	// set at line rate. Over the rate, attempts are still dropped and
+	// counted, just not recorded; a scan shows up as its first destinations.
+	egressBlockedSetSize     = 4096
+	egressBlockedRecordRate  = "20/second"
+	egressBlockedRecordBurst = "100"
 	// EgressDatabaseSet holds address . port pairs of the app's bound managed
 	// databases (ADR 20261026150000), each with the answer's timeout, so the
 	// database port opens only to those addresses on every plan.
@@ -1148,7 +1208,35 @@ func (c Config) egressPolicyObjects(nft func(...string) []string, family string)
 	if elems := c.EgressPortElements(); elems != "" {
 		cmds = append(cmds, nft("add", "element", family, "faas", EgressPortsSet, "{", elems, "}"))
 	}
-	return cmds
+	return append(cmds, c.egressDropChain(nft, family)...)
+}
+
+// egressDropChain declares the egress_blocked set and the egress_drop chain
+// the policy drops jump to. The chain records the destination, protocol and
+// port of a blocked guest TCP or UDP new flow, then drops it, so vmmd can
+// log blocked attempts next to the flows that went out (ADR-371 addendum).
+// The record and the drop are separate rules: a full set fails the update
+// and an exceeded record rate ends the rule before it, and either way the
+// next rule still drops. Recording is rate-limited per instance and the set
+// is small (egressBlockedSetSize) so a scan cannot flood the log. The chain's last rule
+// is an unconditional drop, so `goto egress_drop` is a drop verdict. ICMP and
+// other protocols carry no port and are dropped without a record. Only
+// guest-originated (tap) packets are recorded; the callers already match
+// the tap, the guard keeps the record rule guest-scoped on its own.
+func (c Config) egressDropChain(nft func(...string) []string, family string) [][]string {
+	addrType := "ipv4_addr"
+	if family == "ip6" {
+		addrType = "ipv6_addr"
+	}
+	return [][]string{
+		nft("add", "set", family, "faas", EgressBlockedSet, "{", "type", addrType, ".", "inet_proto", ".", "inet_service", ";", "flags", "dynamic,timeout", ";",
+			"timeout", EgressFlowTimeout, ";", "size", strconv.Itoa(egressBlockedSetSize), ";", "}"),
+		nft("add", "chain", family, "faas", EgressDropChain),
+		nft("add", "rule", family, "faas", EgressDropChain, "iifname", c.Tap, "meta", "l4proto", "{", "tcp,udp", "}", "ct", "state", "new",
+			"limit", "rate", egressBlockedRecordRate, "burst", egressBlockedRecordBurst, "packets",
+			"update", "@"+EgressBlockedSet, "{", family, "daddr", ".", "meta", "l4proto", ".", "th", "dport", "}"),
+		nft("add", "rule", family, "faas", EgressDropChain, "drop"),
+	}
 }
 
 // EgressPortElements renders EgressPorts as a sorted, de-duplicated,
@@ -1230,7 +1318,7 @@ func (c Config) egressRateRule(nft func(...string) []string, family string) [][]
 // DNS and private networking.
 func (c Config) egressNonTCPRule(nft func(...string) []string, family string) []string {
 	return nft("add", "rule", family, "faas", "forward", "iifname", c.Tap,
-		"meta", "l4proto", "!=", "tcp", "counter", "name", EgressDenyCounterPolicy, "drop")
+		"meta", "l4proto", "!=", "tcp", "counter", "name", EgressDenyCounterPolicy, "goto", EgressDropChain)
 }
 
 // egressDNSGateRule drops guest-originated new TCP flows to addresses the
@@ -1241,7 +1329,7 @@ func (c Config) egressDNSGateRule(nft func(...string) []string, family string) [
 		return nil
 	}
 	return nft("add", "rule", family, "faas", "forward", "iifname", c.Tap, "ct", "state", "new",
-		family, "daddr", "!=", "@"+EgressResolvedSet, "counter", "name", EgressUnresolvedCounter, "drop")
+		family, "daddr", "!=", "@"+EgressResolvedSet, "counter", "name", EgressUnresolvedCounter, "goto", EgressDropChain)
 }
 
 // ResolvedEgressAddCommands adds fresh addresses to the egress_resolved
@@ -1351,7 +1439,7 @@ func refreshTimedElements(adds [][]string) [][]string {
 // egressPortRule drops guest-originated TCP to any port outside egress_ports.
 func (c Config) egressPortRule(nft func(...string) []string, family string) []string {
 	return nft("add", "rule", family, "faas", "forward", "iifname", c.Tap,
-		"tcp", "dport", "!=", "@"+EgressPortsSet, "counter", "name", EgressDenyCounterPolicy, "drop")
+		"tcp", "dport", "!=", "@"+EgressPortsSet, "counter", "name", EgressDenyCounterPolicy, "goto", EgressDropChain)
 }
 
 // GuestDNSPinCommands redirects every DNS query the guest sends, to any
@@ -1364,8 +1452,11 @@ func (c Config) GuestDNSPinCommands(nft func(...string) []string) [][]string {
 		return nil
 	}
 	resolver := ServiceDiscoveryDNSPort
-	if c.SandboxRegistries {
+	switch {
+	case c.SandboxRegistries:
 		resolver = SandboxRegistriesDNSPort
+	case c.SandboxWeb:
+		resolver = SandboxWebDNSPort
 	}
 	target := fmt.Sprintf("%s:%d", c.HostBridgeIP, resolver)
 	port := strconv.Itoa(ServiceDiscoveryDNSPort)

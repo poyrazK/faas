@@ -84,6 +84,11 @@ type resourceAdoption struct {
 	// Backing is the kernel, base and timer identity the guest booted with.
 	// A capture of the adopted guest needs it to be restorable.
 	Backing *BackingIdentity `json:"backing,omitempty"`
+	// DriveBase is the app layer key the guest's private drive was cloned
+	// from. A capture of the adopted guest uploads its drive as a delta
+	// against it (ADR-20261115213230); without it the whole drive goes up.
+	// Records written before it carry none.
+	DriveBase string `json:"drive_base,omitempty"`
 	// Bridge is the instance's bridge unit run (instance_bridge.go).
 	Bridge *resourceAdoptionBridge `json:"bridge,omitempty"`
 }
@@ -116,6 +121,10 @@ type resourceAdoptionInstance struct {
 	DeploymentID    string `json:"deployment_id,omitempty"`
 	Port            int    `json:"port,omitempty"`
 	HealthcheckPath string `json:"healthcheck_path,omitempty"`
+	// ProbeHost (ADR-20261119140000) keeps an adopted instance's liveness
+	// and readiness loops naming the app's public host after a vmmd restart.
+	// Records written before it carry none and keep the legacy probe.
+	ProbeHost string `json:"probe_host,omitempty"`
 	// HealthcheckGRPC selects gRPC readiness (main's health.v1 checks); later
 	// readers, such as rehearsal suspend, branch on it.
 	HealthcheckGRPC bool `json:"healthcheck_grpc,omitempty"`
@@ -372,7 +381,7 @@ func (r resourceJournalRecord) validateAdoption() error {
 		return errors.New("invalid adoption memory.max")
 	}
 	in := a.Instance
-	for _, s := range []string{in.AppID, in.AccountID, in.DeploymentID, in.HealthcheckPath, in.ExecutionMode, in.Runtime, in.ObservedClass} {
+	for _, s := range []string{in.AppID, in.AccountID, in.DeploymentID, in.HealthcheckPath, in.ProbeHost, in.ExecutionMode, in.Runtime, in.ObservedClass} {
 		if !adoptionString(s) {
 			return errors.New("invalid adoption instance string")
 		}
@@ -427,6 +436,9 @@ func (r resourceJournalRecord) validateAdoption() error {
 	}
 	if b := a.Backing; b != nil && (!b.complete() || !adoptionString(b.Kernel) || !adoptionString(b.Base) || !adoptionString(b.Timer)) {
 		return errors.New("invalid adoption backing identity")
+	}
+	if !validAdoptionDriveBase(a.DriveBase) {
+		return errors.New("invalid adoption drive base")
 	}
 	if err := a.Bridge.validate(r.Lease); err != nil {
 		return err
@@ -517,6 +529,7 @@ func (m *Manager) adoptionBlockFor(inst *Instance, now time.Time) resourceAdopti
 			DeploymentID:             inst.DeploymentID,
 			Port:                     inst.Port,
 			HealthcheckPath:          inst.HealthcheckPath,
+			ProbeHost:                inst.ProbeHost,
 			HealthcheckGRPC:          inst.HealthcheckGRPC,
 			HealthcheckGRPCService:   inst.HealthcheckGRPCService,
 			RoutedPortRawTCP:         inst.RoutedPortRawTCP,
@@ -688,6 +701,25 @@ func (m *Manager) adoptionPolicyFor(instance, appID string, block *resourceAdopt
 		block.Backing = &b
 	}
 	m.backingMu.Unlock()
+	if k, ok := m.vmm.(driveBaseKeeper); ok && m.adoptionDriveBase {
+		// The field is optional: a key the block cannot carry costs only a
+		// whole-drive upload at the adopted guest's park, never adoption.
+		if key := k.driveBaseKey(instance); validAdoptionDriveBase(key) {
+			block.DriveBase = key
+		}
+	}
+}
+
+func validAdoptionDriveBase(key string) bool {
+	return adoptionString(key) && !strings.HasPrefix(key, "snap/")
+}
+
+// driveBaseKeeper is a VMM that records the layer each guest's private
+// drive was cloned from (JailerVMM). Adoption carries it across a vmmd
+// restart.
+type driveBaseKeeper interface {
+	driveBaseKey(instance string) string
+	setDriveBaseKey(instance, key string)
 }
 
 // fenceMemoryMaxFor is the memory.max newCgroupFence writes for l.
@@ -695,7 +727,7 @@ func fenceMemoryMaxFor(l Lease) string {
 	if l.IsBuilder {
 		return memoryMaxValue(api.BuilderMemoryMaxMB(l.MemoryMaxMiB))
 	}
-	return memoryMaxValue(api.BillableRAMMB(l.MemoryMaxMiB))
+	return memoryMaxValue(api.AppVMMemoryMaxMB(l.MemoryMaxMiB))
 }
 
 // adoptionWriter commits adoption blocks off the wake critical path. Marks

@@ -316,6 +316,10 @@ func (s DeletionService) finish(ctx context.Context, j state.ObjectDeletion, r M
 }
 func (s DeletionService) failPreparation(ctx context.Context, j state.ObjectDeletion, cause error) (state.ObjectDeletion, error) {
 	if j.ProtectionRequired && errors.Is(cause, ErrObjectProtected) {
+		var blocked *lifecycleProtectionBlocked
+		if errors.As(cause, &blocked) {
+			j.ProtectionDeferral = blocked.deferral
+		}
 		return s.fail(ctx, j, "object_protected", cause)
 	}
 	return s.fail(ctx, j, "preparation_failed", cause)

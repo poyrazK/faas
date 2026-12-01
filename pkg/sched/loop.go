@@ -109,6 +109,9 @@ type Loop struct {
 	// queuePushLanes holds each push-queue trigger's lane allowance
 	// (ADR-972). In memory and per schedd; a restart ramps from one lane.
 	queuePushLanes queuePushLaneAllowance
+	// queueHoldRefreshed is when each held push-queue trigger last refreshed
+	// its messages' retention (trigger ID → time.Time; ADR-20261113180000).
+	queueHoldRefreshed sync.Map
 	// brokerLanes tracks broker trigger lanes and app owners (ADR-20261027162741).
 	brokerLanes brokerLanes
 	// triggerSecretIdentities opens Kafka credentials only in the
@@ -149,9 +152,13 @@ type Loop struct {
 	// runs on one work-pool slot, so it needs no lock.
 	eventRoutingHealthAt time.Time
 	// eventRoutingPaused remembers the events kill switch state for its log.
-	eventRoutingPaused    bool
-	now                   func() time.Time
-	flowCounts            FlowCounter
+	eventRoutingPaused bool
+	now                func() time.Time
+	flowCounts         FlowCounter
+	// inboundFlowsOnly, when it reports true, makes G7 count only the open
+	// flows a peer opened toward an instance (runtime config
+	// idle_inbound_flows_only_enabled). Nil keeps every open flow.
+	inboundFlowsOnly      func() bool
 	flowReaderUnavailable sync.Once
 	ops                   *wire.OpsMetrics // issue #171 shared registry; nil safe
 	// ownedApps is the previous reaper tick's owned app set, for
@@ -192,6 +199,7 @@ type Loop struct {
 	targets               *targets.Trigger                        // issue #462 (PR-C) concurrent_requests target trigger; nil opts out
 	floor                 *floor.Trigger                          // issue #557 / ADR-071 proactive min-instances floor reconciler; nil opts out
 	prewarm               *prewarm.Trigger                        // scheduled/predicted demand-window capacity restore; nil opts out
+	cronPrewake           *cronPrewake                            // ADR-20261107122928 amendment 3: prewarm intents before HTTP cron fires; nil opts out
 	recentLoad            *recentload.RecentLoad                  // issue #171 aggressive-reaper signal mirror; nil opts out
 	fleetRates            fleetRequestRates                       // H4-70 fleet-wide demand from instances.request_count
 	livenessWindow        *LivenessWindow                         // issue #554 / ADR-078 per-deployment liveness-restart tracker; nil opts out (Engine does not call ParkDeployment)
@@ -271,6 +279,7 @@ type Loop struct {
 	workflowScheduleAfter             string
 	workflowScheduleComplete          bool
 	workflowScheduleFailed            bool
+	stageWorkflowSchedules            stageWorkflowSchedulePass
 	tenantWorkflowScheduleMinute      int64
 	tenantWorkflowScheduleAfterApp    string
 	tenantWorkflowScheduleAfterTenant string
@@ -720,6 +729,30 @@ func (l *Loop) WithFlowCounter(fc FlowCounter) *Loop {
 	return l
 }
 
+// WithInboundFlowsOnly wires the switch that makes G7 count only inbound
+// flows (ADR-20261107122928 amendment 10). Nil leaves every open flow
+// counted.
+func (l *Loop) WithInboundFlowsOnly(enabled func() bool) *Loop {
+	l.inboundFlowsOnly = enabled
+	return l
+}
+
+// openFlows is the G7 open flow count for instance. With the inbound-only
+// switch on it is the count of flows a peer opened toward the instance, so
+// connections the guest holds open itself (an agent dialing home, an idle
+// database pool) no longer keep it out of idle parking. Where the node does
+// not split flows by direction it is the total, as with the switch off.
+func (l *Loop) openFlows(ctx context.Context, instance string) (int64, error) {
+	if l.inboundFlowsOnly != nil && l.inboundFlowsOnly() {
+		if counter, ok := l.flowCounts.(flowcount.InboundCounter); ok {
+			if inbound, err := counter.OpenInbound(ctx, instance); err == nil {
+				return inbound, nil
+			}
+		}
+	}
+	return l.flowCounts.Open(ctx, instance)
+}
+
 // WithOpsMetrics attaches the per-daemon Prometheus bundle to the
 // loop. Mirrors Engine.WithOpsMetrics so schedd wires a single
 // *wire.OpsMetrics to both. Nil is safe — observers no-op on a
@@ -939,6 +972,7 @@ func (l *Loop) Run(ctx context.Context) error {
 		db.NotifyRuntimeConfigRestart,
 		db.NotifyDeploymentChanged,
 		db.NotifySnapshotPrime,
+		db.NotifyLayerPublished,                  // ADR-038 amendment 2026-11-17: verify a layer before its prime.
 		db.NotifyCronRunNow,                      // PR-D / issue #791: multiplexed on the cron loop's existing LISTEN; zero extra pool connections.
 		db.NotifyAppDelete,                       // ADR-098: multiplexed on the cron loop's existing LISTEN; same zero-cost pattern as NotifyCronRunNow. Saves a 7th long-term pool subscriber (the standalone one tipped pool.MaxConns=8 over the edge and starved the async-invoke drain's BeginTx under e2e query bursts).
 		db.NotifyJobChanged,                      // issue #1184: wake job dispatch and reconcile cancelled task VMs on the existing LISTEN.
@@ -1880,6 +1914,7 @@ func (l *Loop) dispatchRetention(ctx context.Context) {
 		l.runRetention(ctx)
 		l.runDeadLetterRetention(ctx)
 		l.runCronHistoryRetention(ctx)
+		l.runCronPrewakeRetention(ctx)
 	})
 }
 
@@ -2206,6 +2241,20 @@ const maxConcurrentPrimes = api.SnapshotPrimeConcurrentSlots
 
 const maxSnapshotPrimeAttempts = 2
 
+// finalPrimeAttemptKey marks the context of dispatchPrime's last attempt, so a
+// transient capture failure there activates the release without a snapshot
+// instead of failing it (prod hunt r71).
+type finalPrimeAttemptKey struct{}
+
+func withFinalPrimeAttempt(ctx context.Context) context.Context {
+	return context.WithValue(ctx, finalPrimeAttemptKey{}, true)
+}
+
+func finalPrimeAttempt(ctx context.Context) bool {
+	final, _ := ctx.Value(finalPrimeAttemptKey{}).(bool)
+	return final
+}
+
 // maxPrimeRuntimeValuesRetries bounds how often a prime boots again because
 // the app's config or secrets changed while it booted.
 const maxPrimeRuntimeValuesRetries = 3
@@ -2288,7 +2337,11 @@ func (l *Loop) dispatchPrime(ctx context.Context, appID, deploymentID string) {
 		attempts, valuesChanged := 0, 0
 		for attempt := 1; attempt <= maxSnapshotPrimeAttempts; attempt++ {
 			attempts++
-			err = l.engine.Prime(ctx, appID, deploymentID)
+			primeCtx := ctx
+			if attempt == maxSnapshotPrimeAttempts {
+				primeCtx = withFinalPrimeAttempt(ctx)
+			}
+			err = l.engine.Prime(primeCtx, appID, deploymentID)
 			if err == nil || errors.Is(err, state.ErrSnapshotPrimeStale) {
 				return
 			}
@@ -2321,9 +2374,9 @@ func (l *Loop) dispatchPrime(ctx context.Context, appID, deploymentID string) {
 }
 
 // finishFailedPrime decides what a prime that failed after its retries does
-// to the deployment: a shutdown or a node-capacity refusal inside
-// api.SnapshotPrimeCapacityMaxWait leaves it snapshotting for prime recovery;
-// anything else fails it.
+// to the deployment: a shutdown, or a node-capacity or financial compute
+// authority refusal inside api.SnapshotPrimeCapacityMaxWait, leaves it
+// snapshotting for prime recovery; anything else fails it.
 func (l *Loop) finishFailedPrime(ctx context.Context, appID, deploymentID string, attempts int, err error) {
 	if snapshotPrimeInterruptedByShutdown(ctx, err) {
 		l.log.Info("sched: snapshot prime interrupted by daemon shutdown; leaving deployment recoverable",
@@ -2331,7 +2384,7 @@ func (l *Loop) finishFailedPrime(ctx context.Context, appID, deploymentID string
 		return
 	}
 	if l.engine.primeAwaitsCapacity(ctx, deploymentID, err) {
-		l.log.Info("sched: snapshot prime refused for node capacity; prime recovery will retry",
+		l.log.Info("sched: snapshot prime refused for node capacity or compute authority; prime recovery will retry",
 			"app", appID, "deployment", deploymentID, "max_wait", api.SnapshotPrimeCapacityMaxWait, "err", err)
 		return
 	}
@@ -2474,6 +2527,8 @@ func (l *Loop) handleAppWake(ctx context.Context, n db.Notification) error {
 //     replica target; other transitions remain informational.
 //   - snapshot_prime: imaged finished building a deployment's layer; boot it
 //     once, snapshot it, and park it (spec §5 step 6, ADR-018).
+//   - layer_published: imaged stored and replicated a deployment's layer;
+//     verify it now so its prime does not (ADR-038 amendment 2026-11-17).
 func (l *Loop) handleNotification(ctx context.Context, n db.Notification) {
 	switch n.Channel {
 	case db.NotifyAppWake:
@@ -2573,6 +2628,15 @@ func (l *Loop) handleNotification(ctx context.Context, n db.Notification) {
 					l.drainSupersededDeployment(context.WithoutCancel(ctx), id, deadline)
 				})
 			}
+			if p.Status == string(state.DeployLive) {
+				// A branch's deployment activates without a boot; boot it
+				// now so the branch's first request finds it running. Own
+				// key: the boot must not hold up the reconcile below.
+				id := deploymentID
+				l.submitWork(workDeploymentReconcile, "warm\x00"+id, func() {
+					l.engine.WarmEnvironmentBranchDeployment(context.WithoutCancel(ctx), id)
+				})
+			}
 			// Live activates the new mode. Failed/superseded/cancelled signals
 			// drain a worker that may have proved readiness immediately before
 			// activation failed, while preserving the prior live generation.
@@ -2604,6 +2668,8 @@ func (l *Loop) handleNotification(ctx context.Context, n db.Notification) {
 			return
 		}
 		l.dispatchPrime(ctx, p.AppID, p.DeploymentID)
+	case db.NotifyLayerPublished:
+		l.dispatchLayerVerify(ctx, n.Payload)
 	case db.NotifyCronRunNow:
 		// PR-D / issue #791: fire-now wake. The notify payload is
 		// informational (the row in cron_fire_now_requests is the
@@ -2908,6 +2974,8 @@ func (l *Loop) runReaper(ctx context.Context) {
 		}
 	}
 	liveByApp := l.reaperLiveInstances(ctx, store, apps)
+	probeWakes := l.recentPlatformProbeWakes(ctx, now)
+	managedCaches := l.reaperManagedCaches(ctx, store, apps)
 	for _, a := range apps {
 		plan := api.Plan("")
 		ladderHold := false
@@ -2952,7 +3020,7 @@ func (l *Loop) runReaper(ctx context.Context) {
 			var flowSummaries []flowcount.FlowSummary
 			flowSummaryDegraded := false
 			if l.flowCounts != nil {
-				if v, err := l.flowCounts.Open(ctx, ins.ID); err == nil {
+				if v, err := l.openFlows(ctx, ins.ID); err == nil {
 					open = v
 				} else {
 					flowCountDegraded = true
@@ -2976,13 +3044,15 @@ func (l *Loop) runReaper(ctx context.Context) {
 				// ADR-072: carrier for the post-snapshot
 				// app-wide max floor enrichment. Empty on legacy
 				// rows that pre-date the per-deployment column.
-				DeploymentID: ins.DeploymentID,
-				RAMMB:        ins.RAMMB,
-				LastRequest:  lastRequest,
-				Started:      ins.StartedAt,
-				IdleTimeoutS: a.IdleTimeoutS,
-				AppType:      string(a.Type),
-				NodeID:       ins.NodeID,
+				DeploymentID:    ins.DeploymentID,
+				RAMMB:           ins.RAMMB,
+				LastRequest:     lastRequest,
+				Started:         ins.StartedAt,
+				ProbeWakeDoneAt: probeWakes[ins.ID],
+				IdleTimeoutS:    a.IdleTimeoutS,
+				ManagedCache:    managedCaches[a.ID],
+				AppType:         string(a.Type),
+				NodeID:          ins.NodeID,
 				// Filled with the pinned environment policy below.
 				MinInstances:           planCappedFloor(plan, a.EffectiveMinInstances()),
 				WarmPoolSize:           a.WarmPoolSize,
@@ -3165,7 +3235,7 @@ func (l *Loop) runReaper(ctx context.Context) {
 	l.engine.CompressFrozenForDensity(ctx, now)
 	l.evictForMeasuredMemory(ctx, snapshot, activityByInstance, now)
 	for _, id := range reservationEvictions(l.engine.Ledger(), now, snapshot) {
-		if err := l.engine.EvictUnderPressure(ctx, id); err != nil {
+		if err := l.engine.EvictUnderPressure(ctx, id, EvictionReasonRAMPressure); err != nil {
 			l.log.Warn("reaper: eviction", "instance", id, "err", err)
 			continue
 		}
@@ -3216,12 +3286,35 @@ func (l *Loop) dispatchReaper(ctx context.Context) {
 func (l *Loop) parkFromReaper(ctx context.Context, info InstanceInfo, allowNewRequests bool) error {
 	parkCtx, cancel := context.WithTimeout(ctx, reaperParkTimeout)
 	defer cancel()
+	guest := l.freshGuestActivity(info.Instance)
+	if info.probeOnly() {
+		// A probe-only instance's open flows are the gateway's keep-alive
+		// connections (ADR-20261116120000 §3); only work in flight or a
+		// new request keeps it.
+		guest = l.requestsInFlight(info.Instance)
+	}
 	return l.engine.ParkIdle(parkCtx, info.Instance, IdleParkCheck{
 		LastRequest:      info.LastRequest,
 		RequestCount:     info.RequestCount,
 		AllowNewRequests: allowNewRequests,
-		Guest:            l.freshGuestActivity(info.Instance),
+		Guest:            guest,
 	})
+}
+
+// recentPlatformProbeWakes reads the probe wake ledger for the reaper tick:
+// each instance's latest unbilled health probe end. A store without the
+// ledger, or a failed read, leaves every instance on its idle timeout.
+func (l *Loop) recentPlatformProbeWakes(ctx context.Context, now time.Time) map[string]time.Time {
+	ledger, ok := l.engine.store.(state.PlatformProbeWakeStore)
+	if !ok {
+		return nil
+	}
+	wakes, err := ledger.RecentPlatformProbeWakes(ctx, now.Add(-api.ProtectionProbeWakeLookback))
+	if err != nil {
+		l.log.Warn("reaper: platform probe wakes", "err", err)
+		return nil
+	}
+	return wakes
 }
 
 // supersededDrainPoll is how often a superseded release's busy instances are
@@ -3321,7 +3414,7 @@ func (l *Loop) freshGuestActivity(instance string) func(context.Context) (GuestA
 			}
 		}
 		if l.flowCounts != nil {
-			if open, err := l.flowCounts.Open(ctx, instance); err == nil {
+			if open, err := l.openFlows(ctx, instance); err == nil {
 				guest.OpenConns, ok = open, true
 			}
 		}
@@ -4284,7 +4377,13 @@ func (h *httpGatewaySynth) invoke(ctx context.Context, appID string, inv state.I
 		// An ordinary 5xx is retryable under the durable invocation contract.
 		// Runner-caught exceptions are marked InvocationFailed above and take
 		// the permanent branch instead.
-		err = appAnsweredError{err: fmt.Errorf("application or gateway returned retryable HTTP %d", statusCode)}
+		// Keep what the app said: without it a dead-lettered invocation's
+		// error_detail read only "retryable HTTP 500" (prod 2026-11-15).
+		msg := fmt.Sprintf("application or gateway returned retryable HTTP %d", statusCode)
+		if detail := safetext.Ellipsis(strings.TrimSpace(string(out.Result)), invocationFailureDetailMaxBytes); detail != "" {
+			msg += ": " + detail
+		}
+		err = appAnsweredError{err: errors.New(msg)}
 	}
 	return out, err
 }
@@ -4445,6 +4544,13 @@ func (h *httpGatewaySynth) invokeWithStatusUsing(ctx context.Context, client *ht
 		responseLimit = api.MaxExclusiveGatewayResponseBytes
 	}
 	if err := httpjson.Decode(resp.Body, responseLimit, &out); err != nil {
+		if errors.Is(err, httpjson.ErrResponseTooLarge) {
+			// The gateway answered 200: the handler ran to completion and
+			// only its result is too large to keep. Running it again would
+			// repeat its side effects and hit the same bound (gateways that
+			// predate the result cap, 2026-11-29 async review).
+			return inv, 0, fmt.Errorf("%w: sched: invocation response: %w", ErrPermanentInvoke, err)
+		}
 		return inv, 0, fmt.Errorf("sched: invocation response: %w", err)
 	}
 	if out.State != "" {
@@ -4895,6 +5001,7 @@ const cronSweepSlice = 10 * time.Second
 func (l *Loop) runCronTick(ctx context.Context) {
 	l.cronSweepTried = map[string]struct{}{}
 	l.runCronSweep(ctx)
+	l.runCronPrewake(ctx)
 }
 
 // cronAppBudgetHeld reports an app a compute budget holds. The drain defers
@@ -5114,6 +5221,9 @@ func (l *Loop) dispatchOneCron(ctx context.Context, c state.Cron, now time.Time)
 			l.cronMetrics.decision("not_due")
 		}
 		// Already fired in the current window.
+		return
+	}
+	if len(c.Command) == 0 && l.pauseFailingCron(ctx, c) {
 		return
 	}
 	if len(c.Command) > 0 || c.SchedulePolicy != nil {
@@ -5915,7 +6025,7 @@ func (l *Loop) evictForMeasuredMemory(ctx context.Context, snapshot []InstanceIn
 	}
 	infos := indexInstanceInfos(snapshot)
 	for _, id := range SelectMemoryEvictions(now, snapshot, used, ceiling, resident) {
-		if err := l.engine.EvictUnderPressure(ctx, id); err != nil {
+		if err := l.engine.EvictUnderPressure(ctx, id, EvictionReasonMeasuredMemory); err != nil {
 			l.log.Warn("reaper: measured memory eviction", "instance", id, "err", err)
 			continue
 		}

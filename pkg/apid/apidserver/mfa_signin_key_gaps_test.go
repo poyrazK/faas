@@ -42,14 +42,19 @@ func approveCliCode(t *testing.T, srv *apidserver.Server, cookie *http.Cookie, a
 // Approving a CLI sign-in mints an admin key, so it needs what minting one
 // directly needs: a verified email and a fresh sign-in.
 func TestCliApprovalNeedsVerifiedEmailAndRecentSignIn(t *testing.T) {
-	srv, _, store := apidserver.V1AuthTestHarness(t)
+	srv, mailer, store := apidserver.V1AuthTestHarness(t)
 	mgr := *srv.Sessions()
 
 	unverified, _ := flowAccountKey(t, store, "cli-unverified@example.com", false)
+	cookie := flowSession(t, store, mgr, unverified.ID)
 	pendingCliCode(t, store, "a1b2c3d4")
-	if rec := approveCliCode(t, srv, flowSession(t, store, mgr, unverified.ID), unverified.ID, "a1b2c3d4"); !strings.Contains(rec.Body.String(), "Verify your email") {
-		t.Errorf("unverified approval = %d %q, want the verify-email page", rec.Code, rec.Header().Get("Location"))
+	recovery := approveCliCode(t, srv, cookie, unverified.ID, "a1b2c3d4")
+	body := recovery.Body.String()
+	if !strings.Contains(body, "Verify your email first") || !strings.Contains(body, "Email verified") ||
+		!strings.Contains(body, "<code>gregale login</code>") || strings.Contains(body, "already used or has expired") {
+		t.Fatalf("unverified approval = %d %q, want the email verification steps", recovery.Code, body)
 	}
+	checkVerificationResendForm(t, srv.Handler(), recovery, cookie, mailer)
 
 	owner, _ := flowAccountKey(t, store, "cli-owner@example.com", true)
 	session := flowSession(t, store, mgr, owner.ID)
@@ -63,6 +68,41 @@ func TestCliApprovalNeedsVerifiedEmailAndRecentSignIn(t *testing.T) {
 	}
 }
 
+func checkVerificationResendForm(t *testing.T, handler http.Handler, recovery *httptest.ResponseRecorder, cookie *http.Cookie, mailer *apidserver.RecordingMailer) {
+	t.Helper()
+	const path = "/v1/auth/verify-email/resend"
+	token := flowFormToken(t, recovery.Body.String(), path)
+	post := func(csrfCookie *http.Cookie) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(url.Values{"csrf_token": {token}}.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.Header.Set("Accept", "text/html")
+		req.Header.Set("Sec-Fetch-Site", "same-origin")
+		req.AddCookie(cookie)
+		if csrfCookie != nil {
+			req.AddCookie(csrfCookie)
+		}
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		return rec
+	}
+	if rec := post(nil); rec.Code != http.StatusForbidden || len(mailer.Snapshot()) != 0 {
+		t.Fatalf("resend without the form cookie = %d, want 403 and no mail", rec.Code)
+	}
+	for _, c := range recovery.Result().Cookies() {
+		if c.Value != token {
+			continue
+		}
+		rec := post(c)
+		messages := mailer.Snapshot()
+		if rec.Code != http.StatusAccepted || !strings.Contains(rec.Body.String(), "Check your email") ||
+			len(messages) != 1 || len(messages[0].To) != 1 || messages[0].To[0] != "cli-unverified@example.com" {
+			t.Fatalf("CLI verification resend = %d, mails = %d: %s", rec.Code, len(messages), rec.Body.String())
+		}
+		return
+	}
+	t.Fatal("verification recovery page did not set its form cookie")
+}
+
 func TestCliApprovalFromRecentSignInClaimsTheCode(t *testing.T) {
 	srv, _, store := apidserver.V1AuthTestHarness(t)
 	owner, _ := flowAccountKey(t, store, "cli-recent@example.com", true)
@@ -70,6 +110,31 @@ func TestCliApprovalFromRecentSignInClaimsTheCode(t *testing.T) {
 	rec := approveCliCode(t, srv, flowSession(t, store, *srv.Sessions(), owner.ID), owner.ID, "0badcafe")
 	if _, approver, err := store.PeekCliAuthCode(t.Context(), api.HashToken(mustHex(t, "0badcafe"))); err != nil || approver != owner.ID {
 		t.Fatalf("approval from a recent sign-in = %d %q, code approved by %q (%v)", rec.Code, rec.Header().Get("Location"), approver, err)
+	}
+}
+
+// An account with two-factor authentication is fresh only after a code. A
+// remembered browser signs in without one, so sending it to sign in again
+// looped; it goes to the authenticator challenge and back to the code.
+func TestCliApprovalWithMFASendsToChallengeNotSignIn(t *testing.T) {
+	srv, _, store := apidserver.V1AuthTestHarness(t)
+	owner, _ := flowAccountKey(t, store, "cli-mfa@example.com", true)
+	if err := store.SetMFASecret(t.Context(), owner.ID, []byte("secret"), nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.MarkMFAEnrolled(t.Context(), owner.ID); err != nil {
+		t.Fatal(err)
+	}
+	pendingCliCode(t, store, "c0ffee11")
+	// A just-issued session with no step-up: what a remembered browser's
+	// sign-in mints.
+	rec := approveCliCode(t, srv, flowSession(t, store, *srv.Sessions(), owner.ID), owner.ID, "c0ffee11")
+	want := "/dashboard/mfa?next=" + url.QueryEscape("/cli-auth?code=C0FFEE11")
+	if loc := rec.Header().Get("Location"); rec.Code != http.StatusSeeOther || loc != want {
+		t.Fatalf("approval without a step-up = %d %q, want 303 %q", rec.Code, loc, want)
+	}
+	if _, approver, err := store.PeekCliAuthCode(t.Context(), api.HashToken(mustHex(t, "c0ffee11"))); err != nil || approver != "" {
+		t.Fatalf("approval without a step-up claimed the code for %q (%v)", approver, err)
 	}
 }
 

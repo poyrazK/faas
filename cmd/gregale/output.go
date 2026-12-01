@@ -261,18 +261,22 @@ var jsonUsageHelp bool
 // printCommandValidation preserves legacy human diagnostics while emitting one
 // structured Problem for invalid invocations in machine-readable mode.
 func printCommandValidation(w io.Writer, format string, args ...any) {
+	printCommandValidationWithCLI(w, nil, format, args...)
+}
+
+func printCommandValidationWithCLI(w io.Writer, advice *cliFlagDiagnostic, format string, args ...any) {
 	if !jsonOutput || jsonUsageHelp {
 		_, _ = fmt.Fprintf(w, format, args...)
 		return
 	}
-	_ = writeJSONProblemWithExit(w, api.Problem{
+	_ = writeJSONProblemWithCLI(w, api.Problem{
 		Type:    docsSiteURL + "/errors/invalid-request",
 		Title:   "Invalid command usage",
 		Status:  400,
 		Code:    api.CodeValidation,
 		Detail:  strings.TrimSpace(fmt.Sprintf(format, args...)),
 		DocsURL: docsURLForTopic("cli"),
-	}, 1)
+	}, 1, advice)
 }
 
 // printUnknownSubcommand keeps dispatcher failures in the same single-error
@@ -280,19 +284,39 @@ func printCommandValidation(w io.Writer, format string, args ...any) {
 // text diagnostic and typo hint for interactive use.
 func printUnknownSubcommand(w io.Writer, path string, command cliCommand, got string) int {
 	command = visibleSubcommands(path, command)
-	detail := fmt.Sprintf("gregale %s: unknown subcommand %q", path, got)
-	suggestion, ok := suggestSubcommand(got, command)
-	if ok && jsonOutput && !jsonUsageHelp {
-		detail += fmt.Sprintf("; did you mean %q?", "gregale "+path+" "+suggestion)
+	shown := path
+	if tree, noun, ok := treeChoices(path); ok && typedNoun == noun {
+		// Typed as the tree noun (`org agent x`): answer in its words.
+		// The dispatcher's names (orgs: ls, info, rm, agent-policy...) are
+		// not what `org --help` lists (prod hunt r60).
+		shown, command = noun, tree
 	}
-	printCommandValidation(w, "%s\n", detail)
+	detail := fmt.Sprintf("gregale %s: unknown subcommand %q", shown, got)
+	suggestion, ok := suggestSubcommand(got, command)
+	// The word typed is never its own suggestion (`org agent x` offered
+	// "Did you mean agent?"): list the verbs instead.
+	ok = ok && suggestion != got
+	if ok && jsonOutput && !jsonUsageHelp {
+		detail += fmt.Sprintf("; did you mean %q?", "gregale "+shown+" "+suggestion)
+	}
+	printUnknownCommandValidation(w, path, got, "%s\n", detail)
 	if ok && !jsonOutput {
 		maybeSuggestSub(suggestion)
 	}
 	if !ok && !jsonOutput && len(command.Subcommands) > 0 {
-		printSubcommandChoices(w, path, command, got)
+		printSubcommandChoices(w, shown, command, got)
 	}
 	return 1
+}
+
+// Keep dispatchers' existing prose while giving their explicit unknown-command
+// branch the same metadata as the shared renderer.
+func printUnknownCommandValidation(w io.Writer, path, got, format string, args ...any) {
+	var advice *cliFlagDiagnostic
+	if jsonOutput && !jsonUsageHelp {
+		advice = describeCommandDiagnostic(cliUnknownCommand, append(strings.Fields(path), got))
+	}
+	printCommandValidationWithCLI(w, advice, format, args...)
 }
 
 // unknownSubcommandChoices follows a dispatcher's own "unknown … subcommand"
@@ -304,7 +328,22 @@ func unknownSubcommandChoices(w io.Writer, path string, command cliCommand, got 
 		return 1
 	}
 	command = visibleSubcommands(path, command)
-	if suggestion, ok := suggestSubcommand(got, command); ok {
+	if tree, noun, ok := treeChoices(path); ok {
+		if typedNoun == noun {
+			// The verbs `<noun> --help` lists, which run under the noun typed.
+			// A noun spelled as today's command (`env`, `registry`) is not
+			// here: its dispatcher's verbs all still run under it.
+			command.Subcommands = tree.Subcommands
+		} else if _, treeVerb := findCliSubcommand(tree.Subcommands, got); treeVerb {
+			// A tree verb after today's noun (`alerts get`) runs only under
+			// the tree noun.
+			_, _ = fmt.Fprintf(w, "  Did you mean 'gregale %s %s'?\n", noun, got)
+			return 1
+		}
+	}
+	// The word typed is never its own suggestion: a dispatcher that does not
+	// run it lists its verbs instead.
+	if suggestion, ok := suggestSubcommand(got, command); ok && suggestion != got {
 		_, _ = fmt.Fprintf(w, "  Did you mean %q?\n", suggestion)
 		return 1
 	}
@@ -312,6 +351,31 @@ func unknownSubcommandChoices(w io.Writer, path string, command cliCommand, got 
 		printSubcommandChoices(w, path, command, got)
 	}
 	return 1
+}
+
+// treeChoices returns the tree noun whose command is today's command path,
+// with its verbs as `<noun> --help` lists them. On prod rc.369 `cron
+// history` listed next, add, info, rm while `cron --help` lists create, get,
+// delete (ADR-20261026145832). `app` takes its slug before the verb, so its
+// dispatcher keeps its own choices.
+func treeChoices(path string) (cliCommand, string, bool) {
+	if strings.Contains(path, " ") || path == appSlugFallback {
+		return cliCommand{}, "", false
+	}
+	for _, noun := range cliTreeNouns {
+		if noun.Name == appSlugFallback || noun.Name == path || cliTreeNounCommand(noun.Name) != path || !cliTreeReshapes(noun.Name) || !cliTreeListsNoun(noun.Name) {
+			continue
+		}
+		// The offline view: an error path never waits on the API (H14-89).
+		discovery := cliTreeDiscoveryOf(offlineCapabilityView().discoverableCommands(visibleCliCommands()))
+		tree, ok := discovery.treeCommand(noun)
+		if !ok {
+			return cliCommand{}, "", false
+		}
+		tree = visibleSubcommands(noun.Name, tree)
+		return tree, noun.Name, len(tree.Subcommands) > 0
+	}
+	return cliCommand{}, "", false
 }
 
 // visibleSubcommands drops the subcommands whose capability is hidden for
@@ -336,7 +400,7 @@ func visibleSubcommands(path string, command cliCommand) cliCommand {
 // that takes an app gets it: `keys list h14-py` is no command (H14-64).
 func printSubcommandChoices(w io.Writer, path string, command cliCommand, got string) {
 	names := make([]string, 0, len(command.Subcommands))
-	listApp := ""
+	listApp, noun := "", "an app"
 	for _, sub := range command.Subcommands {
 		if slices.Contains(names, sub.Name) {
 			continue
@@ -344,11 +408,12 @@ func printSubcommandChoices(w io.Writer, path string, command cliCommand, got st
 		names = append(names, sub.Name)
 		if sub.Name == subList {
 			listApp = listAppForm(sub, got)
+			noun = listTargetNoun(sub)
 		}
 	}
 	_, _ = fmt.Fprintf(w, "  Subcommands: %s\n", strings.Join(names, ", "))
 	if listApp != "" && api.ValidAppSlug(got) && !commonVerbWord(got) {
-		_, _ = fmt.Fprintf(w, "  If %s is an app, the subcommand comes first: gregale %s %s\n", got, cliTreeSpellPath(path+" list"), listApp)
+		_, _ = fmt.Fprintf(w, "  If %s is %s, the subcommand comes first: gregale %s %s\n", got, noun, cliTreeSpellPath(path+" list"), listApp)
 	}
 	printConceptHints(w, path, command, got)
 }
@@ -369,11 +434,24 @@ func listAppForm(list cliSub, slug string) string {
 	return ""
 }
 
+// listTargetNoun names what a `list` verb's positional is: `environment list
+// <project-slug>` takes a project, so `projects environments bindtest` said
+// "If bindtest is an app" (prod hunt r73).
+func listTargetNoun(list cliSub) string {
+	for _, positional := range list.Positionals {
+		if strings.Contains(positional, "project") {
+			return "a project"
+		}
+	}
+	return "an app"
+}
+
 // commonVerbWord is a verb another CLI would accept here (`alerts get`); it
 // is a mistyped verb, not an app slug in the verb position.
 func commonVerbWord(word string) bool {
 	switch word {
-	case "get", "show", "describe", "view", "ls", "delete", "del", "remove", "create", "new", "edit", "set", "help", "status", "logs":
+	case "get", "show", "describe", "view", "ls", "delete", "del", "remove", "create", "new", "edit", "set", "help", "status", "logs",
+		"revoke", "update", "rotate", "enable", "disable":
 		return true
 	}
 	return false
@@ -409,20 +487,24 @@ func PrintUsage(w io.Writer, usage, topic string) {
 // PrintUsage remains the public call site so the doc-slug audit can continue
 // checking literal command topics.
 func printUsage(w io.Writer, usage, topic string) {
+	printUsageWithCLI(w, usage, topic, nil)
+}
+
+func printUsageWithCLI(w io.Writer, usage, topic string, advice *cliFlagDiagnostic) {
 	if flagHelpPrinted {
 		return
 	}
 	printAgentHint(osStderr) // ADR-20261112223000 §5; stderr only
 	usage = spellUsageForTree(usage)
 	if jsonOutput && !jsonUsageHelp {
-		_ = writeJSONProblemWithExit(w, api.Problem{
+		_ = writeJSONProblemWithCLI(w, api.Problem{
 			Type:    docsSiteURL + "/errors/invalid-request",
 			Title:   "Invalid command usage",
 			Status:  400,
 			Code:    api.CodeValidation,
 			Detail:  usage,
 			DocsURL: docsURLForTopic(topic),
-		}, 1)
+		}, 1, advice)
 		return
 	}
 	_, _ = fmt.Fprintf(w, "%s\n", compactUsage(usage))
@@ -434,6 +516,11 @@ func printUsage(w io.Writer, usage, topic string) {
 // flag errors name the command the user typed (`release gate delete`, not
 // `release-gates rm`).
 var treeUsageFrom, treeUsageTo string
+
+// typedNoun is the first word the current run() was typed with, before the
+// tree rewrite: `cron` or today's `crons`. Unknown-subcommand choices list
+// the verbs that run under it (treeChoices).
+var typedNoun string
 
 // spellUsageForTree spells today's command path in text as the typed tree
 // path.

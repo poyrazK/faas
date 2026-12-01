@@ -229,6 +229,8 @@ var CreateRuntimeArtifactCapture = createRuntimeArtifactCapture
 var CronAppTaskRetryAt = cronAppTaskRetryAt
 var CrossedUsageAlertThresholds = crossedUsageAlertThresholds
 var DecidePlanAdmission = decidePlanAdmission
+
+var DecideRouteAdmission = decideRouteAdmission
 var DecideProfileCanaryGate = decideProfileCanaryGate
 var DecideRouteMonitorRollback = decideRouteMonitorRollback
 var DecodeInitialReview = decodeInitialReview
@@ -440,6 +442,7 @@ var PublishRuntimeCaptureTestReceipt = publishRuntimeCaptureTestReceipt
 var PublishWorkflowEvent = publishWorkflowEvent
 var QualificationSmokeReceiptMatchesRequest = qualificationSmokeReceiptMatchesRequest
 var QualifyHistoricalAlertEvidence = qualifyHistoricalAlertEvidence
+var QualifyBootFailureEvidence = qualifyBootFailureEvidence
 var QueueCanaryStatus = queueCanaryStatus
 var QueueHealthFixtureLease = queueHealthFixtureLease
 var QueueHealthRun = queueHealthRun
@@ -1166,6 +1169,11 @@ var (
 	ObjectUploadGrantLookups = objectUploadGrantLookups
 )
 
+// EvaluateRouteMonitorAtForTest drives the worker at a settled replay timestamp.
+func (s *PgStore) EvaluateRouteMonitorAtForTest(ctx context.Context, accountID, appID string, now time.Time) (bool, error) {
+	return s.evaluateRouteMonitor(ctx, accountID, appID, now)
+}
+
 // BeginTrafficBindingForTest opens the app binding transaction a deploy uses,
 // so a test can time its analysis bound (Hunt 31 H31-11).
 func (s *PgStore) BeginTrafficBindingForTest(ctx context.Context, account, appID string) (pgx.Tx, error) {
@@ -1229,3 +1237,12 @@ func (m *MemStore) LapseTriggerRecordClaimForTest(id string) {
 		m.records[id] = r
 	}
 }
+
+// FinalUsageBeforeForTest reads accountID's final usage in [monthStart, at)
+// through the per-process cache the spend cap uses.
+func (s *PgStore) FinalUsageBeforeForTest(ctx context.Context, accountID string, monthStart, at time.Time) (int64, error) {
+	return s.finalUsageBefore(ctx, accountID, monthStart, at)
+}
+
+// UsageFinalBefore reports whether usage before at is final as of now.
+func UsageFinalBefore(at, now time.Time) bool { return usageFinalBefore(at, now) }

@@ -23,7 +23,7 @@ type sandboxRouter struct {
 func (r *sandboxRouter) RunSandbox(ctx context.Context, nodeID string, spec sched.SandboxSpec, hooks sched.SandboxHooks, control <-chan sched.SandboxControl) error {
 	r.nodeID, r.spec, r.resident = nodeID, spec, r.ledger.ResidentFor(spec.Instance)
 	if hooks.Booted != nil {
-		if err := hooks.Booted(ctx, "WAKE_COLD_BOOT", 10); err != nil {
+		if err := hooks.Booted(ctx, sched.SandboxBooted{Method: "WAKE_COLD_BOOT", BootMs: 10}); err != nil {
 			return err
 		}
 	}
@@ -46,10 +46,32 @@ func (r *sandboxRouter) RunSandbox(ctx context.Context, nodeID string, spec sche
 
 func sandboxRunnerFixture(t *testing.T, layer string) (*sched.AgentRunner, *sandboxRouter, *sched.NodeLedger, string) {
 	t.Helper()
+	return sandboxRunnerPoolFixture(t, layer, "agents-1")
+}
+
+// sandboxRunnerPoolFixture runs the agent pool on the named nodes beside one
+// compute node; it returns the last pool node's ID.
+func sandboxRunnerPoolFixture(t *testing.T, layer string, pool ...string) (*sched.AgentRunner, *sandboxRouter, *sched.NodeLedger, string) {
+	t.Helper()
+	runner, router, ledger, node, _ := sandboxRunnerPoolStoreFixture(t, layer, pool...)
+	return runner, router, ledger, node
+}
+
+// sandboxRunnerPoolStoreFixture is sandboxRunnerPoolFixture with its store,
+// for a test that changes a node.
+func sandboxRunnerPoolStoreFixture(t *testing.T, layer string, pool ...string) (*sched.AgentRunner, *sandboxRouter, *sched.NodeLedger, string, *state.MemStore) {
+	t.Helper()
+	return sandboxRunnerLargeFixture(t, layer, nil, pool...)
+}
+
+// sandboxRunnerLargeFixture is sandboxRunnerStoreFixture whose pool declares
+// large shapes on the nodes large names.
+func sandboxRunnerLargeFixture(t *testing.T, layer string, large []string, pool ...string) (*sched.AgentRunner, *sandboxRouter, *sched.NodeLedger, string, *state.MemStore) {
+	t.Helper()
 	ctx := context.Background()
 	store := state.NewMemStore()
 	var agentNode string
-	for _, name := range []string{"compute-1", "agents-1"} {
+	for _, name := range append([]string{"compute-1"}, pool...) {
 		n, err := store.UpsertComputeNode(ctx, state.ComputeNode{Name: name, TargetURL: "tcp://" + name + ":50051",
 			VPCPUs: 20, MemMB: 64000, MaxConcurrency: 200, AdmissionCeilingMB: 47600, VCPUBudget: 40, Active: true})
 		if err != nil {
@@ -64,11 +86,11 @@ func sandboxRunnerFixture(t *testing.T, layer string) (*sched.AgentRunner, *sand
 	}
 	router := &sandboxRouter{agentRouter: &agentRouter{ledger: ledger}}
 	runner, err := sched.NewAgentRunner(engine, router, sched.AgentRunConfig{BaseKey: "base/agent-base.ext4",
-		LayerKey: "layer/agent.ext4", SandboxLayerKey: layer, Nodes: []string{"agents-1"}})
+		LayerKey: "layer/agent.ext4", SandboxLayerKey: layer, Nodes: pool, LargeNodes: large})
 	if err != nil {
 		t.Fatal(err)
 	}
-	return runner, router, ledger, agentNode
+	return runner, router, ledger, agentNode, store
 }
 
 func sandboxAdmission() sched.SandboxAdmission {
@@ -129,7 +151,7 @@ func TestSandboxRunnerRefusals(t *testing.T) {
 		"free plan": func(a *sched.SandboxAdmission) { a.Plan = api.PlanFree },
 		"odd RAM":   func(a *sched.SandboxAdmission) { a.RAMMB = 1000 },
 		"no vCPU":   func(a *sched.SandboxAdmission) { a.VCPU = 0 },
-		"web":       func(a *sched.SandboxAdmission) { a.Network = api.SandboxNetworkWeb },
+		"open net":  func(a *sched.SandboxAdmission) { a.Network = "open" },
 	} {
 		a := sandboxAdmission()
 		edit(&a)

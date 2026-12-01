@@ -98,6 +98,61 @@ SELECT count(*)::bigint AS accounts_created,
        coalesce(percentile_disc(0.95) WITHIN GROUP (ORDER BY latency_seconds), 0)::bigint AS p95_seconds
 FROM samples;
 
+-- name: OperatorOverviewCodingAgents :many
+-- Deploys and new accounts by the coding agent the Gregale CLI reported
+-- (ADR-20261112223000 amendment 1: audit_log.data->>'actor_agent'). Deploys
+-- read the audit window through audit_log_received_at_idx; new accounts start
+-- from the beta funnel cohort and reach their audit rows through
+-- audit_log_account_idx, so neither scans the whole log. A deployment emits
+-- one of these kinds; DISTINCT deployment_id keeps a repeat from counting twice.
+WITH recent AS (
+    SELECT l.data->>'actor_agent' AS agent,
+           count(DISTINCT l.data->>'deployment_id')::bigint AS deploys
+    FROM audit_log l
+    WHERE l.received_at >= sqlc.arg(audit_since)::timestamptz
+      AND l.received_at <= sqlc.arg(observed_at)::timestamptz
+      AND l.kind IN ('app.deployed', 'deploy.local_tarball', 'deploy.source_ref', 'upload.session_committed')
+      AND l.data ? 'actor_agent'
+    GROUP BY 1
+), cohort AS MATERIALIZED (
+    SELECT id, created_at, plan
+    FROM accounts
+    WHERE created_at >= sqlc.arg(cohort_since)::timestamptz
+      AND created_at <= sqlc.arg(observed_at)::timestamptz
+), cohort_agents AS (
+    SELECT DISTINCT l.data->>'actor_agent' AS agent, c.id AS account_id, c.created_at, c.plan
+    FROM cohort c
+    JOIN audit_log l ON l.account_id = c.id
+    WHERE l.received_at >= c.created_at
+      AND l.received_at <= sqlc.arg(observed_at)::timestamptz
+      AND l.kind IN ('app.deployed', 'deploy.local_tarball', 'deploy.source_ref', 'upload.session_committed')
+      AND l.data ? 'actor_agent'
+), cohort_outcomes AS (
+    SELECT ca.agent, ca.plan,
+           EXISTS (
+               SELECT 1 FROM apps a JOIN instances i ON i.app_id = a.id
+               WHERE a.account_id = ca.account_id
+                 AND i.last_request_at >= ca.created_at
+                 AND i.last_request_at <= sqlc.arg(observed_at)::timestamptz
+           ) AS served
+    FROM cohort_agents ca
+), accounts_by_agent AS (
+    SELECT agent,
+           count(*)::bigint AS new_accounts,
+           count(*) FILTER (WHERE served)::bigint AS new_accounts_serving,
+           count(*) FILTER (WHERE plan <> 'free')::bigint AS new_accounts_paid
+    FROM cohort_outcomes
+    GROUP BY agent
+)
+SELECT coalesce(r.agent, a.agent)::text AS agent,
+       coalesce(r.deploys, 0)::bigint AS deploys,
+       coalesce(a.new_accounts, 0)::bigint AS new_accounts,
+       coalesce(a.new_accounts_serving, 0)::bigint AS new_accounts_serving,
+       coalesce(a.new_accounts_paid, 0)::bigint AS new_accounts_paid
+FROM recent r
+FULL JOIN accounts_by_agent a ON a.agent = r.agent
+ORDER BY 3 DESC, 2 DESC, 1; -- new_accounts, deploys, agent
+
 -- name: OperatorOverviewNodes :many
 SELECT name, active, last_heartbeat_at FROM compute_nodes ORDER BY name, id;
 
@@ -645,7 +700,11 @@ WITH evidence AS (
     AND operation.lease_expires_at>sqlc.arg(observed_at)::timestamptz
     AND operation.attempt_deadline>sqlc.arg(observed_at))) AS exclusive_current,
   EXISTS (SELECT 1 FROM schedule_occurrences occurrence
-   WHERE occurrence.id=task.occurrence_id AND occurrence.started_at IS NOT NULL) AS occurrence_started
+   WHERE occurrence.id=task.occurrence_id AND occurrence.started_at IS NOT NULL) AS occurrence_started,
+  -- ADR-230: queued past the account's concurrency cap, by design.
+  (task.status='queued' AND task.run_limit IS NOT NULL AND (SELECT count(*) FROM app_tasks active
+   WHERE active.account_id=task.account_id AND active.kind='manual' AND active.run_limit IS NOT NULL
+   AND active.status IN ('restoring','running'))>=task.run_limit) AS plan_limit_wait
  FROM app_tasks task JOIN apps app ON app.id=task.app_id
  WHERE task.status NOT IN ('succeeded','failed','timed_out','cancelled')
 ), classified AS (
@@ -662,7 +721,7 @@ WITH evidence AS (
     OR started_at IS NOT NULL THEN 'unknown'
    WHEN cancel_requested_at IS NOT NULL THEN 'cancellation_pending'
    WHEN start_deadline_at<sqlc.arg(observed_at) AND NOT occurrence_started THEN 'deadline_overdue'
-   WHEN admission_held OR NOT exclusive_current OR app_status='deleted' THEN 'held'
+   WHEN admission_held OR NOT exclusive_current OR app_status='deleted' OR plan_limit_wait THEN 'held'
    WHEN retry_at>sqlc.arg(observed_at) THEN 'retry_wait'
    ELSE 'queued' END
   WHEN status NOT IN ('restoring','running') OR lease_token IS NULL OR lease_owner IS NULL

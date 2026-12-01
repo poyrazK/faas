@@ -30,6 +30,22 @@ func IsDeploymentResponseCheckRequest(r *http.Request) bool {
 	return r != nil && r.Method == http.MethodPost && pathMatches("/v1/apps/*/deployments/*/response-check", r.URL.Path)
 }
 
+// IsDeploymentCachePreflightRequest identifies the bounded check of the saved route group.
+func IsDeploymentCachePreflightRequest(r *http.Request) bool {
+	return r != nil && r.Method == http.MethodPost && (pathMatches("/v1/apps/*/deployments/*/cache-preflight", r.URL.Path) ||
+		pathMatches("/v1/apps/*/deployments/*/cache-preflight/prepare", r.URL.Path))
+}
+
+// IsPreparedCachePromotionRequest identifies the bounded prepare and promote action.
+func IsPreparedCachePromotionRequest(r *http.Request) bool {
+	return r != nil && r.Method == http.MethodPost && pathMatches("/v1/deployments/*/promote-with-prepared-cache", r.URL.Path)
+}
+
+// IsDeploymentCacheCandidateStartRequest identifies the explicit, bounded candidate start.
+func IsDeploymentCacheCandidateStartRequest(r *http.Request) bool {
+	return r != nil && r.Method == http.MethodPost && pathMatches("/v1/apps/*/deployments/*/cache-preflight/start", r.URL.Path)
+}
+
 // deploySubmissionRoutes are the apid routes that receive deploy source or
 // submit a deployment. A commit unpacks and scans the whole source archive
 // several times before it records the deployment; on production-us that
@@ -114,7 +130,14 @@ var longWaitRoutes = []struct{ method, path string }{
 	{http.MethodPost, "/v1/apps/*/queues/*/leases"},
 	{http.MethodPost, "/v1/orgs/*/apps/*/queues/*/leases"},
 	{http.MethodGet, "/v1/apps/*/policy/status"},
+	// The tarball scan (`gregale deploy --project --dry-run`) was missing:
+	// a 7-service repository answered 503 "Briefly at capacity" at 6.9 s on
+	// every attempt for 12 minutes (2026-11-15 agent eval).
+	{http.MethodPost, "/v1/projects/scan"},
 	{http.MethodPost, "/v1/projects/scan/source-ref"},
+	{http.MethodPost, "/v1/orgs/*/projects/scan"},
+	{http.MethodPost, "/v1/orgs/*/projects/*/scan"},
+	{http.MethodPost, "/v1/orgs/*/projects/scan/source-ref"},
 	{http.MethodPost, "/v1/apps/*/deployments/dev-source"},
 
 	{http.MethodPost, "/v1/notification-channels/*/test"},

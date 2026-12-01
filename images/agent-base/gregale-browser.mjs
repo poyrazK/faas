@@ -1,0 +1,1813 @@
+#!/usr/bin/env node
+// gregale-browser — the sandbox browser (ADR-20261112121456 phase 2,
+// ADR-20261027090014 §4.3). It starts headless Chromium with its DevTools
+// protocol (CDP) on 127.0.0.1:9221 and serves CDP on 127.0.0.1:9222 through a
+// relay, the port a session exposes at its preview URL.
+//
+// The relay exists because a preview request keeps its preview host as Host,
+// and Chromium refuses DevTools requests whose Host is not localhost or an
+// address. The relay sends Chromium Host: 127.0.0.1:9221 and rewrites the
+// WebSocket URLs Chromium answers with to the caller's host, so
+// `chromium.connectOverCDP(previewURL, {headers})` works from outside.
+//
+// Usage:
+//   gregale-browser [--live-viewers N] [--live-fps N] [-- chromium flags...]
+//                                            start; runs until Chromium exits;
+//                                            serves the live view on the next
+//                                            port (ADR-20261128180713 §1)
+//                                            unless --live-viewers is 0
+//   gregale-browser --wait [seconds]         exit 0 once CDP answers
+//   gregale-browser profile-save             copy the profile, without its
+//                                            caches and with its cookies,
+//                                            to the profile area's save/
+//                                            (ADR-20261128180713 §2)
+//   gregale-browser profile-save-clear       remove the copy once it is archived
+//   gregale-browser profile-load             restart Chromium on the profile
+//                                            in the profile area's load/
+//   gregale-browser profile-handback         print and clear whether a person
+//                                            handed back control since
+//   gregale-browser --prewarm                start Chromium, wait for it,
+//                                            stop it and delete its profile
+//                                            (a warm snapshot's capture,
+//                                            ADR-20261116182615 §2)
+//   gregale-browser fetch [--max-chars N] [--timeout S] -- <url>
+//                                            load url in a new tab and print
+//                                            {url, final_url, status, title,
+//                                            text, truncated} (a browse
+//                                            task, ADR-20261116182615 §3)
+//   gregale-browser act <kind> [--ref N] [--key K] [--direction up|down]
+//                       [--submit] [--max-chars N] [--timeout S]
+//                       [--screenshot PATH] [-- value]
+//                                            act on the session's page and
+//                                            print its snapshot {url, title,
+//                                            status, elements, text,
+//                                            truncated} (a browser action,
+//                                            ADR-20261117065818); kind is
+//                                            navigate (value: url), click,
+//                                            type (value: text), press,
+//                                            scroll, back or snapshot;
+//                                            --screenshot also writes the
+//                                            viewport as a JPEG to PATH
+//                                            (ADR-20261117065818 §5)
+//
+// Only Node built-ins: it runs from the read-only agent-base drive0.
+import { spawn } from 'node:child_process';
+import { accessSync, constants as fsConstants, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import http from 'node:http';
+import net from 'node:net';
+import { join } from 'node:path';
+
+const RELAY_PORT = Number(process.env.GREGALE_BROWSER_PORT || 9222);
+const CDP_PORT = RELAY_PORT - 1;
+const CDP_HOST = `127.0.0.1:${CDP_PORT}`;
+
+// isLocal reports whether a Host header names this machine, so answers keep
+// plain ws:// for callers inside the sandbox.
+export function isLocal(host) {
+  const name = (host || '').replace(/:\d+$/, '').replace(/^\[|\]$/g, '');
+  return name === 'localhost' || name === '127.0.0.1' || name === '::1';
+}
+
+// rewriteBody points the WebSocket URLs in a /json answer at the caller's
+// host: wss:// through a preview URL, ws:// inside the sandbox.
+export function rewriteBody(body, host) {
+  if (!host) {
+    return body;
+  }
+  const scheme = isLocal(host) ? 'ws' : 'wss';
+  return body.split(`ws://${CDP_HOST}`).join(`${scheme}://${host}`).split(`ws=${CDP_HOST}`).join(`${scheme}=${host}`);
+}
+
+// upgradeHead is the WebSocket upgrade request sent to Chromium: the
+// caller's request with Host set to Chromium's and Origin dropped.
+export function upgradeHead(req) {
+  const lines = [`${req.method} ${req.url} HTTP/1.1`, `Host: ${CDP_HOST}`];
+  for (let i = 0; i < req.rawHeaders.length; i += 2) {
+    const name = req.rawHeaders[i].toLowerCase();
+    if (name !== 'host' && name !== 'origin') {
+      lines.push(`${req.rawHeaders[i]}: ${req.rawHeaders[i + 1]}`);
+    }
+  }
+  return lines.join('\r\n') + '\r\n\r\n';
+}
+
+// relay serves CDP on RELAY_PORT, forwarding to Chromium on CDP_PORT.
+export function relay() {
+  const server = http.createServer((req, res) => {
+    const headers = { ...req.headers, host: CDP_HOST };
+    delete headers.origin;
+    const up = http.request({ host: '127.0.0.1', port: CDP_PORT, method: req.method, path: req.url, headers }, (cdp) => {
+      if (!req.url.startsWith('/json')) {
+        res.writeHead(cdp.statusCode, cdp.headers);
+        cdp.pipe(res);
+        return;
+      }
+      const chunks = [];
+      cdp.on('data', (c) => chunks.push(c));
+      cdp.on('end', () => {
+        const body = Buffer.from(rewriteBody(Buffer.concat(chunks).toString('utf8'), req.headers.host), 'utf8');
+        const out = { ...cdp.headers, 'content-length': String(body.length) };
+        delete out['transfer-encoding'];
+        res.writeHead(cdp.statusCode, out);
+        res.end(body);
+      });
+    });
+    up.on('error', () => {
+      res.writeHead(502, { 'content-type': 'text/plain' });
+      res.end('gregale-browser: Chromium is not answering\n');
+    });
+    req.pipe(up);
+  });
+  server.on('upgrade', (req, socket, head) => {
+    const cdp = net.connect(CDP_PORT, '127.0.0.1', () => {
+      cdp.write(upgradeHead(req));
+      if (head.length > 0) {
+        cdp.write(head);
+      }
+      cdp.pipe(socket);
+      socket.pipe(cdp);
+    });
+    const close = () => {
+      cdp.destroy();
+      socket.destroy();
+    };
+    cdp.on('error', close);
+    socket.on('error', close);
+  });
+  server.listen(RELAY_PORT, '127.0.0.1');
+  return server;
+}
+
+function chromiumPath() {
+  for (const p of [process.env.GREGALE_BROWSER_CHROMIUM, '/usr/bin/chromium', '/usr/bin/chromium-browser']) {
+    if (existsSync(p)) {
+      return p;
+    }
+  }
+  throw new Error('gregale-browser: no Chromium in this image');
+}
+
+function versionOK(port) {
+  return new Promise((resolve) => {
+    const req = http.get({ host: '127.0.0.1', port, path: '/json/version', timeout: 1000 }, (res) => {
+      res.resume();
+      resolve(res.statusCode === 200);
+    });
+    req.on('error', () => resolve(false));
+    req.on('timeout', () => {
+      req.destroy();
+      resolve(false);
+    });
+  });
+}
+
+async function waitFor(port, seconds) {
+  const deadline = Date.now() + seconds * 1000;
+  while (Date.now() < deadline) {
+    if (await versionOK(port)) {
+      return true;
+    }
+    await new Promise((r) => setTimeout(r, 200));
+  }
+  return false;
+}
+
+function profileDir() {
+  return process.env.GREGALE_BROWSER_PROFILE || '/tmp/gregale-browser';
+}
+
+// launch starts Chromium with CDP on CDP_PORT.
+function launch(profile, extra) {
+  mkdirSync(profile, { recursive: true });
+  // --no-sandbox: the microVM is the sandbox, and the guest has no user
+  // namespaces for Chromium's own. The background flags keep Chromium from
+  // calling home (updates, sync, metrics) through the session's egress.
+  const args = ['--headless=new', '--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage', '--no-first-run',
+    '--no-default-browser-check', '--window-size=1280,800', '--disable-background-networking', '--disable-component-update', '--disable-sync',
+    '--disable-domain-reliability', '--metrics-recording-only', '--no-pings', '--remote-debugging-address=127.0.0.1', `--remote-debugging-port=${CDP_PORT}`,
+    '--remote-allow-origins=*', `--user-data-dir=${profile}`, ...extra, 'about:blank'];
+  return spawn(chromiumPath(), args, { stdio: ['ignore', 'inherit', 'inherit'] });
+}
+
+// prewarm runs Chromium once and stops it, leaving its files in the page
+// cache and nothing running or written: a snapshot captured afterwards has
+// no Chromium state two restores could share (CLAUDE.md invariant 5).
+async function prewarm() {
+  const profile = profileDir();
+  const chromium = launch(profile, []);
+  const exited = new Promise((r) => chromium.on('exit', r));
+  const ok = await waitFor(CDP_PORT, 60);
+  chromium.kill('SIGTERM');
+  const killer = setTimeout(() => chromium.kill('SIGKILL'), 10_000);
+  await exited;
+  clearTimeout(killer);
+  rmSync(profile, { recursive: true, force: true });
+  if (!ok) {
+    console.error('gregale-browser: Chromium did not answer on its DevTools port within 60 s');
+    process.exit(1);
+  }
+  console.log('gregale-browser: prewarmed');
+}
+
+async function start(extra, live = { viewers: 5, fps: 10 }) {
+  // A profile load restarts Chromium in place (SIGUSR2): its exit then is
+  // not the browser's end.
+  let chromium;
+  let reloading = false;
+  const run = () => {
+    chromium = launch(profileDir(), extra);
+    chromium.on('exit', (code, signal) => {
+      if (!reloading) {
+        process.exit(code ?? (signal ? 1 : 0));
+      }
+    });
+    return chromium;
+  };
+  run();
+  for (const sig of ['SIGINT', 'SIGTERM']) {
+    process.on(sig, () => chromium.kill(sig));
+  }
+  if (!(await waitFor(CDP_PORT, 30))) {
+    chromium.kill('SIGKILL');
+    console.error('gregale-browser: Chromium did not answer on its DevTools port within 30 s');
+    process.exit(1);
+  }
+  mkdirSync(stateDir(), { recursive: true, mode: 0o700 });
+  writeFileSync(join(stateDir(), 'browser.pid'), String(process.pid), { mode: 0o600 });
+  process.on('SIGUSR2', () => {
+    if (reloading) {
+      return;
+    }
+    reloading = true;
+    const done = (status) => {
+      reloading = false;
+      writeFileSync(join(stateDir(), 'reloaded'), JSON.stringify(status), { mode: 0o600 });
+    };
+    reloadProfile(chromium, run).then(done, (err) => {
+      // A load that failed part way still leaves a browser running, on
+      // whatever profile it got, and profile-load gets the failure.
+      if (chromium.exitCode !== null || chromium.signalCode !== null) {
+        run();
+      }
+      done({ ok: false, error: `the profile was not loaded: ${err.message}` });
+    });
+  });
+  relay();
+  if (live.viewers > 0) {
+    liveServer(LIVE_PORT, live);
+  }
+  console.log(`gregale-browser: CDP at http://127.0.0.1:${RELAY_PORT}`);
+}
+
+// cdpSession speaks CDP over one WebSocket: send resolves with a command's
+// result, and on(method) hears its events.
+export function cdpSession(ws) {
+  let next = 0;
+  const pending = new Map();
+  const listeners = new Map();
+  ws.addEventListener('message', (ev) => {
+    const msg = JSON.parse(typeof ev.data === 'string' ? ev.data : Buffer.from(ev.data).toString('utf8'));
+    if (msg.id !== undefined && pending.has(msg.id)) {
+      const { resolve, reject } = pending.get(msg.id);
+      pending.delete(msg.id);
+      if (msg.error) {
+        reject(new Error(msg.error.message || 'CDP error'));
+      } else {
+        resolve(msg.result);
+      }
+      return;
+    }
+    for (const fn of listeners.get(msg.method) || []) {
+      fn(msg.params || {});
+    }
+  });
+  ws.addEventListener('close', () => {
+    for (const { reject } of pending.values()) {
+      reject(new Error('the browser closed the connection'));
+    }
+    pending.clear();
+  });
+  return {
+    send(method, params = {}) {
+      const id = ++next;
+      return new Promise((resolve, reject) => {
+        pending.set(id, { resolve, reject });
+        ws.send(JSON.stringify({ id, method, params }));
+      });
+    },
+    on(method, fn) {
+      listeners.set(method, [...(listeners.get(method) || []), fn]);
+    },
+  };
+}
+
+// fetchArgs reads fetch's flags; the URL comes after --, so it is never a
+// flag.
+export function fetchArgs(argv) {
+  const dash = argv.indexOf('--');
+  const flags = dash >= 0 ? argv.slice(0, dash) : argv;
+  const url = dash >= 0 ? argv[dash + 1] : undefined;
+  const out = { maxChars: 20000, timeout: 60, url };
+  for (let i = 0; i < flags.length; i += 2) {
+    const value = Number(flags[i + 1]);
+    if (!Number.isInteger(value) || value < 1) {
+      throw new Error(`gregale-browser fetch: ${flags[i]} needs a positive integer`);
+    }
+    if (flags[i] === '--max-chars') {
+      out.maxChars = value;
+    } else if (flags[i] === '--timeout') {
+      out.timeout = value;
+    } else {
+      throw new Error(`gregale-browser fetch: unknown flag ${flags[i]}`);
+    }
+  }
+  if (!url || !/^https?:\/\//i.test(url)) {
+    throw new Error('gregale-browser fetch: give an http or https URL after --');
+  }
+  return out;
+}
+
+// pageResult is fetch's output: the page's text cut to maxChars.
+export function pageResult(url, finalURL, status, title, text, maxChars) {
+  const chars = Array.from(text || '');
+  const truncated = chars.length > maxChars;
+  return {
+    url,
+    final_url: finalURL || url,
+    status: status || 0,
+    title: Array.from(title || '').slice(0, 1024).join(''),
+    text: truncated ? chars.slice(0, maxChars).join('') : text || '',
+    truncated,
+  };
+}
+
+const PAGE_TEXT = `({title: document.title, url: location.href,
+  text: document.body ? document.body.innerText : (document.documentElement ? document.documentElement.textContent : '')})`;
+
+// fetchPage loads url in a new tab of the Chromium on port and reads its
+// text once the page loaded, or what it has when the time is nearly up.
+export async function fetchPage(port, { url, maxChars, timeout }) {
+  const deadline = Date.now() + timeout * 1000;
+  const target = await new Promise((resolve, reject) => {
+    const req = http.request({ host: '127.0.0.1', port, method: 'PUT', path: '/json/new?about:blank' }, (res) => {
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => {
+        try {
+          resolve(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+        } catch {
+          reject(new Error('the browser did not open a tab'));
+        }
+      });
+    });
+    req.on('error', reject);
+    req.end();
+  });
+  const ws = new WebSocket(target.webSocketDebuggerUrl);
+  await new Promise((resolve, reject) => {
+    ws.addEventListener('open', resolve, { once: true });
+    ws.addEventListener('error', () => reject(new Error('the browser refused the tab connection')), { once: true });
+  });
+  const cdp = cdpSession(ws);
+  try {
+    let frameId;
+    let status = 0;
+    let loaded;
+    const load = new Promise((r) => (loaded = r));
+    cdp.on('Page.loadEventFired', () => loaded());
+    cdp.on('Network.responseReceived', (p) => {
+      if (p.type === 'Document' && (!frameId || p.frameId === frameId)) {
+        status = p.response.status;
+      }
+    });
+    await cdp.send('Page.enable');
+    await cdp.send('Network.enable');
+    const nav = await cdp.send('Page.navigate', { url });
+    if (nav.errorText) {
+      throw new Error(`could not load ${url}: ${nav.errorText}`);
+    }
+    frameId = nav.frameId;
+    // Leave a fifth of the time, at least 2 s, to read the page.
+    const wait = Math.max(0, deadline - Date.now() - Math.max(2000, timeout * 200));
+    await Promise.race([load, new Promise((r) => setTimeout(r, wait))]);
+    const { result } = await cdp.send('Runtime.evaluate', { expression: PAGE_TEXT, returnByValue: true });
+    const page = result.value || {};
+    return pageResult(url, page.url, status, page.title, page.text, maxChars);
+  } finally {
+    ws.close();
+    http.get({ host: '127.0.0.1', port, path: `/json/close/${target.id}` }).on('error', () => {});
+  }
+}
+
+// fetchMain runs a browse task: it uses the session's Chromium, starting one
+// when none is running, and prints the page as JSON. A failure prints its
+// reason on stdout, which is what the task returns, and exits 1.
+async function fetchMain(argv) {
+  let chromium;
+  let timer;
+  let code = 0;
+  try {
+    const args = fetchArgs(argv);
+    if (!(await waitFor(CDP_PORT, 2))) {
+      chromium = launch(profileDir(), []);
+      if (!(await waitFor(CDP_PORT, 30))) {
+        throw new Error('Chromium did not answer on its DevTools port within 30 s');
+      }
+    }
+    const late = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`gregale-browser fetch: ${args.url} did not load within ${args.timeout} s`)),
+        args.timeout * 1000);
+    });
+    const page = await Promise.race([fetchPage(CDP_PORT, args), late]);
+    process.stdout.write(JSON.stringify(page) + '\n');
+  } catch (err) {
+    console.log(err.message);
+    code = 1;
+  } finally {
+    clearTimeout(timer);
+  }
+  if (chromium) {
+    const exited = new Promise((r) => chromium.on('exit', r));
+    chromium.kill('SIGTERM');
+    await Promise.race([exited, new Promise((r) => setTimeout(r, 5000))]);
+    chromium.kill('SIGKILL');
+    rmSync(profileDir(), { recursive: true, force: true });
+  }
+  process.exit(code);
+}
+
+// ACT_KINDS are the actions act takes (ADR-20261117065818 §1); ACT_KEYS the
+// keys press may press, with their CDP key event fields.
+export const ACT_KINDS = ['navigate', 'click', 'type', 'press', 'scroll', 'back', 'snapshot',
+  'select', 'hover', 'wait', 'upload', 'tab_open', 'tab_switch', 'tab_close'];
+// WAIT_FOR are the conditions wait takes (ADR-20261128180713 §3).
+export const WAIT_FOR = ['text', 'ref_gone', 'url_contains', 'load', 'ms'];
+// TABS_MAX is the most tabs a session keeps; a page's popups past it are
+// closed.
+export const TABS_MAX = 10;
+export const ACT_KEYS = {
+  Enter: { key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: '\r' },
+  Tab: { key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 },
+  Escape: { key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 },
+  Backspace: { key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8 },
+  ArrowUp: { key: 'ArrowUp', code: 'ArrowUp', windowsVirtualKeyCode: 38 },
+  ArrowDown: { key: 'ArrowDown', code: 'ArrowDown', windowsVirtualKeyCode: 40 },
+  ArrowLeft: { key: 'ArrowLeft', code: 'ArrowLeft', windowsVirtualKeyCode: 37 },
+  ArrowRight: { key: 'ArrowRight', code: 'ArrowRight', windowsVirtualKeyCode: 39 },
+  PageUp: { key: 'PageUp', code: 'PageUp', windowsVirtualKeyCode: 33 },
+  PageDown: { key: 'PageDown', code: 'PageDown', windowsVirtualKeyCode: 34 },
+  Home: { key: 'Home', code: 'Home', windowsVirtualKeyCode: 36 },
+  End: { key: 'End', code: 'End', windowsVirtualKeyCode: 35 },
+};
+const ACT_ELEMENTS_MAX = 150;
+
+// actArgs reads act's kind and flags. A value (navigate's URL, type's
+// text) comes after --, so it is never a flag.
+export function actArgs(argv) {
+  const kind = argv[0];
+  if (!ACT_KINDS.includes(kind)) {
+    throw new Error(`gregale-browser act: kind must be one of ${ACT_KINDS.join(', ')}`);
+  }
+  const rest = argv.slice(1);
+  const dash = rest.indexOf('--');
+  const flags = dash >= 0 ? rest.slice(0, dash) : rest;
+  const out = { kind, maxChars: 4000, timeout: 30, value: dash >= 0 ? rest[dash + 1] : undefined, submit: false };
+  if (kind === 'select' || kind === 'upload') {
+    // Their values are every argument after --, each one value.
+    out.values = dash >= 0 ? rest.slice(dash + 1) : [];
+  }
+  for (let i = 0; i < flags.length; i++) {
+    const flag = flags[i];
+    if (flag === '--submit') {
+      out.submit = true;
+      continue;
+    }
+    const raw = flags[++i];
+    if (flag === '--for') {
+      if (!WAIT_FOR.includes(raw)) {
+        throw new Error(`gregale-browser act: --for must be one of ${WAIT_FOR.join(', ')}`);
+      }
+      out.waitFor = raw;
+      continue;
+    }
+    if (flag === '--key') {
+      if (!Object.hasOwn(ACT_KEYS, raw)) {
+        throw new Error(`gregale-browser act: --key must be one of ${Object.keys(ACT_KEYS).join(', ')}`);
+      }
+      out.key = raw;
+      continue;
+    }
+    if (flag === '--screenshot') {
+      if (!/^\/workspace\/\.gregale-screenshot-[0-9a-f-]{36}\.jpg$/.test(raw || '')) {
+        throw new Error('gregale-browser act: --screenshot must be /workspace/.gregale-screenshot-<uuid>.jpg');
+      }
+      out.screenshot = raw;
+      continue;
+    }
+    if (flag === '--direction') {
+      if (raw !== 'up' && raw !== 'down') {
+        throw new Error('gregale-browser act: --direction must be up or down');
+      }
+      out.direction = raw;
+      continue;
+    }
+    const value = Number(raw);
+    if (!Number.isInteger(value) || value < 1) {
+      throw new Error(`gregale-browser act: ${flag} needs a positive integer`);
+    }
+    if (flag === '--ref') {
+      out.ref = value;
+    } else if (flag === '--max-chars') {
+      out.maxChars = value;
+    } else if (flag === '--timeout') {
+      out.timeout = value;
+    } else if (flag === '--ms') {
+      out.ms = value;
+    } else if (flag === '--tab') {
+      out.tab = value;
+    } else {
+      throw new Error(`gregale-browser act: unknown flag ${flag}`);
+    }
+  }
+  const url = () => out.value && /^https?:\/\//i.test(out.value);
+  const need = {
+    navigate: url,
+    click: () => out.ref,
+    type: () => out.ref && out.value !== undefined,
+    press: () => out.key,
+    scroll: () => out.direction,
+    back: () => true,
+    snapshot: () => true,
+    select: () => out.ref && out.values.length > 0,
+    hover: () => out.ref,
+    wait: () => {
+      switch (out.waitFor) {
+        case 'text':
+        case 'url_contains':
+          return out.value !== undefined && out.value !== '';
+        case 'ref_gone':
+          return out.ref;
+        case 'ms':
+          return out.ms && out.ms <= out.timeout * 1000;
+        case 'load':
+          return true;
+        default:
+          return false;
+      }
+    },
+    upload: () => out.ref && out.values.length > 0 && out.values.every(uploadPath),
+    tab_open: url,
+    tab_switch: () => out.tab,
+    tab_close: () => out.tab,
+  };
+  if (!need[kind]()) {
+    throw new Error(`gregale-browser act ${kind}: missing its argument (navigate, tab_open: -- <url>; click, hover: --ref; ` +
+      'type: --ref and -- <text>; select: --ref and -- <values>; upload: --ref and -- <paths under /workspace>; press: --key; ' +
+      'scroll: --direction; wait: --for and its value; tab_switch, tab_close: --tab)');
+  }
+  return out;
+}
+
+// uploadPath reports whether p is a file upload may hand a page: a clean
+// path under /workspace, as vmmd validated it.
+export function uploadPath(p) {
+  return typeof p === 'string' && p.startsWith('/workspace/') && !p.split('/').some((s) => s === '..' || s === '.') &&
+    !p.includes('//') && !p.endsWith('/') && !/[\0\r\n]/.test(p);
+}
+
+// SNAPSHOT is the page script that stamps refs on the visible interactive
+// elements and reads them with the page's text. Its arguments are numbers
+// act validated; nothing a caller typed is evaluated.
+export function snapshotScript(maxChars, limit = ACT_ELEMENTS_MAX) {
+  return `(() => {
+  const maxChars = ${Number(maxChars)}, limit = ${Number(limit)};
+  for (const el of document.querySelectorAll('[data-gregale-ref]')) el.removeAttribute('data-gregale-ref');
+  const sel = 'a[href],button,input:not([type=hidden]),select,textarea,summary,[contenteditable=""],[contenteditable=true],' +
+    '[role=button],[role=link],[role=checkbox],[role=radio],[role=tab],[role=menuitem],[role=option],[role=switch],' +
+    '[role=textbox],[role=combobox],[role=searchbox]';
+  const clean = (v) => String(v || '').replace(/\\s+/g, ' ').trim().slice(0, 100);
+  const roleOf = (el) => {
+    const tag = el.tagName.toLowerCase();
+    if (tag === 'a') return 'link';
+    if (tag === 'select') return 'combobox';
+    if (tag === 'textarea') return 'textbox';
+    if (tag === 'input') {
+      const t = (el.getAttribute('type') || 'text').toLowerCase();
+      if (t === 'checkbox' || t === 'radio') return t;
+      if (t === 'submit' || t === 'button' || t === 'reset' || t === 'image') return 'button';
+      return t === 'search' ? 'searchbox' : 'textbox';
+    }
+    if (el.isContentEditable) return 'textbox';
+    return tag === 'summary' ? 'button' : tag;
+  };
+  const elements = [];
+  let more = false;
+  for (const el of document.querySelectorAll(sel)) {
+    const box = el.getBoundingClientRect();
+    const style = getComputedStyle(el);
+    if (box.width === 0 || box.height === 0 || style.visibility === 'hidden' || style.display === 'none' || el.disabled) continue;
+    if (elements.length >= limit) { more = true; break; }
+    const ref = elements.length + 1;
+    el.setAttribute('data-gregale-ref', String(ref));
+    const role = el.getAttribute('role') || roleOf(el);
+    const label = el.labels && el.labels[0] ? el.labels[0].innerText : '';
+    const name = clean(el.getAttribute('aria-label') || label || el.getAttribute('placeholder') || el.innerText ||
+      (el.type === 'submit' || el.type === 'button' ? el.value : '') || el.getAttribute('title') || el.getAttribute('alt'));
+    const e = { ref, role, name };
+    if ((role === 'textbox' || role === 'searchbox' || role === 'combobox') && el.type !== 'password' && 'value' in el) {
+      e.value = clean(el.value);
+    }
+    if (role === 'checkbox' || role === 'radio') e.checked = !!el.checked;
+    elements.push(e);
+  }
+  const all = Array.from(document.body ? document.body.innerText : '');
+  return { url: location.href, title: document.title.slice(0, 1024), elements, more_elements: more,
+    text: all.slice(0, maxChars).join(''), truncated: all.length > maxChars };
+})()`;
+}
+
+// refScript finds a ref's element, scrolls it into view and returns its
+// centre, or null when the ref is not on the page.
+export function refScript(ref) {
+  return `(() => {
+  const el = document.querySelector('[data-gregale-ref="${Number(ref)}"]');
+  if (!el) return null;
+  el.scrollIntoView({ block: 'center', inline: 'center' });
+  const box = el.getBoundingClientRect();
+  return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+})()`;
+}
+
+// clearScript focuses a ref's element and clears what it holds, so type
+// replaces it.
+function clearScript(ref) {
+  return `(() => {
+  const el = document.querySelector('[data-gregale-ref="${Number(ref)}"]');
+  if (!el) return false;
+  el.focus();
+  if ('value' in el && typeof el.select === 'function') { el.select(); }
+  else if (el.isContentEditable) { document.getSelection().selectAllChildren(el); }
+  return true;
+})()`;
+}
+
+async function cdpJSON(port, method, path) {
+  return new Promise((resolve, reject) => {
+    const req = http.request({ host: '127.0.0.1', port, method, path }, (res) => {
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => {
+        try {
+          resolve(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+        } catch {
+          reject(new Error(`the browser answered ${path} with no JSON`));
+        }
+      });
+    });
+    req.on('error', reject);
+    req.end();
+  });
+}
+
+// stateDir holds what act keeps between actions: the session's tabs.
+// It is /run/gregale-browser where this uid can make it, else a directory
+// in /tmp: a guest without a writable /run, or a tenant uid on a read-only
+// rootfs, still keeps state, and every invocation in the guest settles on
+// the same place because the choice depends only on the filesystem.
+let resolvedStateDir = '';
+export function stateDir() {
+  if (process.env.GREGALE_BROWSER_STATE) {
+    return process.env.GREGALE_BROWSER_STATE;
+  }
+  if (!resolvedStateDir) {
+    resolvedStateDir = '/run/gregale-browser';
+    try {
+      mkdirSync(resolvedStateDir, { recursive: true, mode: 0o700 });
+      accessSync(resolvedStateDir, fsConstants.W_OK);
+    } catch {
+      resolvedStateDir = '/tmp/gregale-browser-state';
+    }
+  }
+  return resolvedStateDir;
+}
+
+// readTabs reads the session's tabs: their target IDs in the order they
+// opened, and the active one (ADR-20261128180713 §3).
+export function readTabs(dir = stateDir()) {
+  try {
+    const s = JSON.parse(readFileSync(join(dir, 'tabs.json'), 'utf8'));
+    return { order: Array.isArray(s.order) ? s.order.filter((id) => typeof id === 'string') : [], active: typeof s.active === 'string' ? s.active : '' };
+  } catch {
+    return { order: [], active: '' };
+  }
+}
+
+function writeTabs(s, dir = stateDir()) {
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const tmp = join(dir, `tabs.json.${process.pid}`);
+  writeFileSync(tmp, JSON.stringify({ order: s.order, active: s.active }), { mode: 0o600 });
+  renameSync(tmp, join(dir, 'tabs.json'));
+}
+
+// reconcileTabs folds the browser's page targets into the kept tabs: tabs
+// that closed leave, pages the session did not open itself (a link with
+// target=_blank, window.open) join and the newest becomes active, and
+// pages past max are returned to close. pages lists targets newest first,
+// as Chromium's /json/list does.
+export function reconcileTabs(kept, pages, max = TABS_MAX) {
+  const live = new Set(pages.map((p) => p.id));
+  const order = kept.order.filter((id) => live.has(id));
+  const fresh = pages.map((p) => p.id).filter((id) => !order.includes(id)).reverse();
+  let active = live.has(kept.active) ? kept.active : '';
+  const close = [];
+  for (const id of fresh) {
+    if (order.length >= max) {
+      close.push(id);
+      continue;
+    }
+    order.push(id);
+    active = id;
+  }
+  if (!active && order.length > 0) {
+    active = order[order.length - 1];
+  }
+  return { order, active, close };
+}
+
+// tabsView is the snapshot's tabs, numbered from 1 in the order they
+// opened.
+export function tabsView(state, pages) {
+  const byID = new Map(pages.map((p) => [p.id, p]));
+  return state.order.map((id, i) => ({ tab: i + 1, url: byID.get(id)?.url || '', title: Array.from(byID.get(id)?.title || '').slice(0, 200).join(''),
+    active: id === state.active }));
+}
+
+async function pageTargets(port) {
+  return (await cdpJSON(port, 'GET', '/json/list')).filter((t) => t.type === 'page');
+}
+
+// syncTabs reads the browser's pages, folds them into the kept tabs,
+// closes popups past TABS_MAX, opens a blank tab when none is left, and
+// keeps the result.
+async function syncTabs(port) {
+  let pages = await pageTargets(port);
+  const state = reconcileTabs(readTabs(), pages);
+  for (const id of state.close) {
+    await cdpJSON(port, 'GET', `/json/close/${id}`).catch(() => {});
+  }
+  if (state.order.length === 0) {
+    const t = await cdpJSON(port, 'PUT', '/json/new?about:blank');
+    state.order.push(t.id);
+    state.active = t.id;
+    pages = [t, ...pages];
+  }
+  writeTabs(state);
+  return { state, pages: pages.filter((p) => !state.close.includes(p.id)), blocked: state.close.length };
+}
+
+async function connect(target) {
+  const ws = new WebSocket(target.webSocketDebuggerUrl);
+  await new Promise((resolve, reject) => {
+    ws.addEventListener('open', resolve, { once: true });
+    ws.addEventListener('error', () => reject(new Error('the browser refused the page connection')), { once: true });
+  });
+  return ws;
+}
+
+// SELECT_FN sets a <select>'s chosen options by value or visible label. It
+// runs on the element with the values as call arguments: data, never
+// script.
+const SELECT_FN = `function (values) {
+  if (!(this instanceof HTMLSelectElement)) return 'ref is not a select';
+  const want = new Set(values.map((v) => String(v).trim()));
+  let n = 0;
+  for (const o of this.options) {
+    const on = want.has(o.value) || want.has(o.label.trim()) || want.has(o.text.trim());
+    o.selected = on && (this.multiple || n === 0);
+    if (on) n++;
+  }
+  if (n === 0) return 'no option of the select matches';
+  this.dispatchEvent(new Event('input', { bubbles: true }));
+  this.dispatchEvent(new Event('change', { bubbles: true }));
+  return '';
+}`;
+
+const FILE_INPUT_FN = `function () { return this instanceof HTMLInputElement && this.type === 'file' ? (this.multiple ? 'multiple' : 'single') : ''; }`;
+const HAS_TEXT_FN = `function (t) { return (this.body ? this.body.innerText : '').includes(t); }`;
+const URL_HAS_FN = `function (t) { return this.location.href.includes(t); }`;
+
+// actOn takes one action on the session's active tab and returns its
+// snapshot. Refs belong to the last snapshot, so an unknown ref fails
+// rather than acting elsewhere.
+export async function actOn(port, args) {
+  const deadline = Date.now() + args.timeout * 1000;
+  let { state, pages } = await syncTabs(port);
+  let blocked = 0;
+  switch (args.kind) {
+    case 'tab_open': {
+      if (state.order.length >= TABS_MAX) {
+        throw new Error(`the session has its ${TABS_MAX} tabs; close one first`);
+      }
+      const t = await cdpJSON(port, 'PUT', '/json/new?about:blank');
+      state.order.push(t.id);
+      state.active = t.id;
+      pages = [t, ...pages];
+      writeTabs(state);
+      break;
+    }
+    case 'tab_switch':
+    case 'tab_close': {
+      const id = state.order[args.tab - 1];
+      if (!id) {
+        throw new Error(`tab ${args.tab} is not open; take a snapshot and use one of its tabs`);
+      }
+      if (args.kind === 'tab_switch') {
+        state.active = id;
+      } else {
+        await cdpJSON(port, 'GET', `/json/close/${id}`).catch(() => {});
+        const at = state.order.indexOf(id);
+        state.order.splice(at, 1);
+        pages = pages.filter((p) => p.id !== id);
+        if (state.active === id) {
+          state.active = state.order[Math.min(at, state.order.length - 1)] || '';
+        }
+      }
+      writeTabs(state);
+      ({ state, pages } = await syncTabs(port));
+      break;
+    }
+    default:
+      break;
+  }
+  let target = pages.find((p) => p.id === state.active);
+  await cdpJSON(port, 'GET', `/json/activate/${target.id}`).catch(() => {});
+  let ws = await connect(target);
+  let cdp = cdpSession(ws);
+  try {
+    let status = 0;
+    let loading = false;
+    let loaded;
+    let load = new Promise((r) => (loaded = r));
+    const listen = (c) => {
+      c.on('Page.frameStartedLoading', () => {
+        loading = true;
+      });
+      c.on('Page.loadEventFired', () => {
+        loading = false;
+        loaded();
+        load = new Promise((r) => (loaded = r));
+      });
+      c.on('Network.responseReceived', (p) => {
+        if (p.type === 'Document') {
+          status = p.response.status;
+        }
+      });
+    };
+    const enable = async (c) => {
+      await c.send('Page.enable');
+      await c.send('Network.enable');
+      await c.send('Page.setDownloadBehavior', { behavior: 'deny' }).catch(() => {});
+    };
+    listen(cdp);
+    await enable(cdp);
+    const left = () => Math.max(0, deadline - Date.now() - 2000);
+    // settle waits for a load the action started, or briefly for one to
+    // start, leaving time to read the page.
+    const settle = async (waitStart) => {
+      await new Promise((r) => setTimeout(r, Math.min(waitStart, left())));
+      if (loading) {
+        await Promise.race([load, new Promise((r) => setTimeout(r, left()))]);
+      }
+    };
+    const evaluate = async (expression) => {
+      const { result, exceptionDetails } = await cdp.send('Runtime.evaluate', { expression, returnByValue: true });
+      if (exceptionDetails) {
+        throw new Error('the page refused the snapshot script');
+      }
+      return result.value;
+    };
+    const refError = () => new Error(`ref ${args.ref} is not on the page; take a snapshot and use one of its refs`);
+    const point = async () => {
+      const at = await evaluate(refScript(args.ref));
+      if (!at) {
+        throw refError();
+      }
+      return at;
+    };
+    // callOn runs fn on an object with values as its arguments.
+    const callOn = async (objectExpression, fn, values = []) => {
+      const { result } = await cdp.send('Runtime.evaluate', { expression: objectExpression });
+      if (!result || !result.objectId) {
+        return undefined;
+      }
+      const r = await cdp.send('Runtime.callFunctionOn', { objectId: result.objectId, functionDeclaration: fn,
+        arguments: values.map((value) => ({ value })), returnByValue: true });
+      if (r.exceptionDetails) {
+        throw new Error('the page refused the action script');
+      }
+      return { objectId: result.objectId, value: r.result.value };
+    };
+    const refObject = `document.querySelector('[data-gregale-ref="${Number(args.ref)}"]')`;
+    const key = async (name) => {
+      const k = ACT_KEYS[name];
+      await cdp.send('Input.dispatchKeyEvent', { type: k.text ? 'keyDown' : 'rawKeyDown', ...k });
+      await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: k.key, code: k.code, windowsVirtualKeyCode: k.windowsVirtualKeyCode });
+    };
+    let waitMet;
+    switch (args.kind) {
+      case 'navigate':
+      case 'tab_open': {
+        const nav = await cdp.send('Page.navigate', { url: args.value });
+        if (nav.errorText) {
+          throw new Error(`could not load ${args.value}: ${nav.errorText}`);
+        }
+        loading = true;
+        await settle(0);
+        break;
+      }
+      case 'click': {
+        const at = await point();
+        for (const type of ['mousePressed', 'mouseReleased']) {
+          await cdp.send('Input.dispatchMouseEvent', { type, x: at.x, y: at.y, button: 'left', clickCount: 1 });
+        }
+        await settle(500);
+        break;
+      }
+      case 'hover': {
+        const at = await point();
+        await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: at.x, y: at.y });
+        await settle(300);
+        break;
+      }
+      case 'type': {
+        await point();
+        if (!(await evaluate(clearScript(args.ref)))) {
+          throw refError();
+        }
+        await cdp.send('Input.insertText', { text: args.value });
+        if (args.submit) {
+          await key('Enter');
+          await settle(500);
+        }
+        break;
+      }
+      case 'select': {
+        await point();
+        const r = await callOn(refObject, SELECT_FN, [args.values]);
+        if (!r) {
+          throw refError();
+        }
+        if (r.value) {
+          throw new Error(`select: ${r.value}`);
+        }
+        await settle(300);
+        break;
+      }
+      case 'upload': {
+        await point();
+        const r = await callOn(refObject, FILE_INPUT_FN);
+        if (!r) {
+          throw refError();
+        }
+        if (!r.value) {
+          throw new Error(`ref ${args.ref} is not a file input`);
+        }
+        if (r.value === 'single' && args.values.length > 1) {
+          throw new Error(`ref ${args.ref} takes one file`);
+        }
+        for (const p of args.values) {
+          if (!existsSync(p)) {
+            throw new Error(`upload: ${p} does not exist; write it into the session's workspace first`);
+          }
+        }
+        await cdp.send('DOM.setFileInputFiles', { files: args.values, objectId: r.objectId });
+        await settle(300);
+        break;
+      }
+      case 'wait': {
+        const until = Date.now() + (args.waitFor === 'ms' ? Math.min(args.ms, left()) : left());
+        const met = async () => {
+          switch (args.waitFor) {
+            case 'text':
+              return !!(await callOn('document', HAS_TEXT_FN, [args.value]))?.value;
+            case 'url_contains':
+              return !!(await callOn('window', URL_HAS_FN, [args.value]))?.value;
+            case 'ref_gone':
+              return !(await evaluate(`!!${refObject}`));
+            case 'load':
+              return !loading && (await evaluate('document.readyState')) === 'complete';
+            default:
+              return false;
+          }
+        };
+        waitMet = args.waitFor === 'ms';
+        while (Date.now() < until) {
+          if (args.waitFor !== 'ms' && (await met().catch(() => false))) {
+            waitMet = true;
+            break;
+          }
+          await new Promise((r) => setTimeout(r, Math.min(250, Math.max(0, until - Date.now()))));
+        }
+        break;
+      }
+      case 'press':
+        await key(args.key);
+        await settle(300);
+        break;
+      case 'scroll':
+        await evaluate(`window.scrollBy(0, ${args.direction === 'up' ? -1 : 1} * Math.round(window.innerHeight * 0.9))`);
+        break;
+      case 'back': {
+        const history = await cdp.send('Page.getNavigationHistory');
+        if (history.currentIndex < 1) {
+          throw new Error('there is no page to go back to');
+        }
+        await cdp.send('Page.navigateToHistoryEntry', { entryId: history.entries[history.currentIndex - 1].id });
+        loading = true;
+        await settle(0);
+        break;
+      }
+      default:
+        break;
+    }
+    // A page the action opened (a link with target=_blank, window.open)
+    // becomes the active tab, and the snapshot reads it.
+    const after = await syncTabs(port);
+    blocked += after.blocked;
+    if (after.state.active !== target.id) {
+      ws.close();
+      target = after.pages.find((p) => p.id === after.state.active);
+      await cdpJSON(port, 'GET', `/json/activate/${target.id}`).catch(() => {});
+      ws = await connect(target);
+      cdp = cdpSession(ws);
+      status = 0;
+      listen(cdp);
+      await enable(cdp);
+      if ((await evaluate('document.readyState')) !== 'complete') {
+        loading = true;
+        await settle(0);
+      }
+    }
+    const snap = await evaluate(snapshotScript(args.maxChars));
+    const page = { url: snap.url, title: snap.title, status, elements: snap.elements, more_elements: snap.more_elements,
+      text: snap.text, truncated: snap.truncated, tabs: tabsView(after.state, after.pages) };
+    if (blocked > 0) {
+      page.popups_blocked = blocked;
+    }
+    if (waitMet !== undefined) {
+      page.wait_met = waitMet;
+    }
+    if (args.screenshot) {
+      const shot = await cdp.send('Page.captureScreenshot', { format: 'jpeg', quality: 70 });
+      const image = Buffer.from(shot.data, 'base64');
+      writeFileSync(args.screenshot, image, { mode: 0o600 });
+      page.screenshot_bytes = image.length;
+    }
+    return page;
+  } finally {
+    ws.close();
+  }
+}
+
+// ---- Live view and takeover (ADR-20261128180713 §1) ----------------------
+//
+// The live view is a page and a WebSocket on LIVE_PORT. Every viewer sees
+// the active tab through CDP Page.startScreencast; a viewer in control mode
+// may take control, and its mouse, wheel, keys and paste then reach the
+// page through CDP Input. While a viewer holds control, act refuses (exit
+// ACT_HUMAN_CONTROL). The gateway names a viewer's mode in
+// Gregale-Preview-Mode after stripping every inbound gregale-* header; a
+// request without it (inside the sandbox, or a token minted before modes)
+// is control.
+
+export const LIVE_PORT = Number(process.env.GREGALE_BROWSER_LIVE_PORT || RELAY_PORT + 1);
+// ACT_HUMAN_CONTROL is act's exit code while a person holds control.
+export const ACT_HUMAN_CONTROL = 75;
+const LIVE_CONTROL_GRACE_MS = Number(process.env.GREGALE_BROWSER_CONTROL_GRACE_MS || 60_000);
+const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
+const LIVE_MESSAGE_MAX = 64 << 10;
+
+// liveArgs reads start's live view flags: --live-viewers N, --live-fps N.
+export function liveArgs(argv) {
+  const out = { viewers: 5, fps: 10 };
+  for (let i = 0; i < argv.length; i += 2) {
+    const n = Number(argv[i + 1]);
+    if (!Number.isInteger(n) || n < 0 || n > 60) {
+      throw new Error(`gregale-browser: ${argv[i]} needs an integer 0-60`);
+    }
+    if (argv[i] === '--live-viewers') {
+      out.viewers = n;
+    } else if (argv[i] === '--live-fps') {
+      out.fps = Math.max(1, n);
+    } else {
+      throw new Error(`gregale-browser: unknown flag ${argv[i]}`);
+    }
+  }
+  return out;
+}
+
+// controlFile is where the live view records who holds control, for act.
+function controlFile(dir = stateDir()) {
+  return join(dir, 'control.json');
+}
+
+// liveMode is a live view connection's mode from the Gregale-Preview-Mode
+// header the gateway sets from the preview token, or null without it. A
+// web page cannot set that header on a WebSocket handshake, so a page the
+// session's browser loads gets nothing from 127.0.0.1; anything but
+// control is view.
+export function liveMode(headers) {
+  const mode = headers['gregale-preview-mode'];
+  if (typeof mode !== 'string' || mode === '') {
+    return null;
+  }
+  return mode === 'control' ? 'control' : 'view';
+}
+
+// mayTakeControl reports whether a control-mode viewer may take control:
+// nobody holds it, the viewer does, or its holder left (until is set) and
+// the grace keeps it only from the agent. A person who reloads the live
+// page reconnects as a new viewer and takes it straight back.
+export function mayTakeControl(control, viewerID) {
+  return !control || control.holder === viewerID || !!control.until;
+}
+
+// heldControl reports whether a person holds control: a holder recorded by
+// a live view server that is still running, inside its grace after the
+// holder left.
+export function heldControl(dir = stateDir(), now = Date.now(), alive = pidAlive) {
+  let c;
+  try {
+    c = JSON.parse(readFileSync(controlFile(dir), 'utf8'));
+  } catch {
+    return false;
+  }
+  if (!c || !c.holder || !alive(c.pid)) {
+    return false;
+  }
+  return !c.until || now < c.until;
+}
+
+function pidAlive(pid) {
+  if (!Number.isInteger(pid) || pid < 1) {
+    return false;
+  }
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return err.code === 'EPERM';
+  }
+}
+
+function writeControl(c, dir = stateDir()) {
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  if (!c) {
+    rmSync(controlFile(dir), { force: true });
+    return;
+  }
+  const tmp = `${controlFile(dir)}.${process.pid}`;
+  writeFileSync(tmp, JSON.stringify({ ...c, pid: process.pid }), { mode: 0o600 });
+  renameSync(tmp, controlFile(dir));
+}
+
+// wsAccept is the Sec-WebSocket-Accept for a key (RFC 6455 §4.2.2).
+export function wsAccept(key) {
+  return createHash('sha1').update(key + WS_GUID).digest('base64');
+}
+
+// wsFrame encodes one unmasked server frame.
+export function wsFrame(opcode, payload) {
+  const body = Buffer.isBuffer(payload) ? payload : Buffer.from(payload, 'utf8');
+  let head;
+  if (body.length < 126) {
+    head = Buffer.from([0x80 | opcode, body.length]);
+  } else if (body.length < 65536) {
+    head = Buffer.alloc(4);
+    head[0] = 0x80 | opcode;
+    head[1] = 126;
+    head.writeUInt16BE(body.length, 2);
+  } else {
+    head = Buffer.alloc(10);
+    head[0] = 0x80 | opcode;
+    head[1] = 127;
+    head.writeBigUInt64BE(BigInt(body.length), 2);
+  }
+  return Buffer.concat([head, body]);
+}
+
+// wsReader parses masked client frames from a byte stream and calls
+// onMessage(opcode, payload) for each whole message. A frame over max, an
+// unmasked one or a fragmented one is an error.
+export function wsReader(onMessage, max = LIVE_MESSAGE_MAX) {
+  let buf = Buffer.alloc(0);
+  return (chunk) => {
+    buf = Buffer.concat([buf, chunk]);
+    for (;;) {
+      if (buf.length < 2) {
+        return;
+      }
+      const fin = (buf[0] & 0x80) !== 0;
+      const opcode = buf[0] & 0x0f;
+      const masked = (buf[1] & 0x80) !== 0;
+      let len = buf[1] & 0x7f;
+      let at = 2;
+      if (len === 126) {
+        if (buf.length < 4) {
+          return;
+        }
+        len = buf.readUInt16BE(2);
+        at = 4;
+      } else if (len === 127) {
+        if (buf.length < 10) {
+          return;
+        }
+        const big = buf.readBigUInt64BE(2);
+        if (big > BigInt(max)) {
+          throw new Error('live view: message too large');
+        }
+        len = Number(big);
+        at = 10;
+      }
+      if (!fin || !masked) {
+        throw new Error('live view: clients send whole, masked frames');
+      }
+      if (len > max) {
+        throw new Error('live view: message too large');
+      }
+      if (buf.length < at + 4 + len) {
+        return;
+      }
+      const mask = buf.subarray(at, at + 4);
+      const payload = Buffer.from(buf.subarray(at + 4, at + 4 + len));
+      for (let i = 0; i < payload.length; i++) {
+        payload[i] ^= mask[i & 3];
+      }
+      buf = buf.subarray(at + 4 + len);
+      onMessage(opcode, payload);
+    }
+  };
+}
+
+// LIVE_KEYS are the non-text keys a viewer may press, with their CDP codes.
+const LIVE_KEYS = {
+  ...Object.fromEntries(Object.entries(ACT_KEYS).map(([k, v]) => [k, v.windowsVirtualKeyCode])),
+  Delete: 46, Shift: 16, Control: 17, Alt: 18, Meta: 91, Space: 32,
+};
+
+// liveInput turns one viewer message into the CDP commands that act it out
+// on the page, or null for a message that is not input. Only these shapes
+// pass; numbers are clamped to the viewport.
+export function liveInput(msg, viewport = { width: 1280, height: 800 }) {
+  const num = (v, lo, hi) => (Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : lo);
+  const x = num(msg.x, 0, viewport.width);
+  const y = num(msg.y, 0, viewport.height);
+  const modifiers = num(msg.modifiers, 0, 15) | 0;
+  switch (msg.type) {
+    case 'mouse': {
+      const type = { down: 'mousePressed', up: 'mouseReleased', move: 'mouseMoved' }[msg.event];
+      if (!type) {
+        return null;
+      }
+      const button = ['left', 'middle', 'right'].includes(msg.button) ? msg.button : 'left';
+      return [['Input.dispatchMouseEvent', { type, x, y, modifiers, button: type === 'mouseMoved' ? 'none' : button,
+        clickCount: type === 'mouseMoved' ? 0 : num(msg.clicks, 1, 3) | 0 }]];
+    }
+    case 'wheel':
+      return [['Input.dispatchMouseEvent', { type: 'mouseWheel', x, y, modifiers, deltaX: num(msg.dx, -5000, 5000), deltaY: num(msg.dy, -5000, 5000) }]];
+    case 'key': {
+      if (msg.event !== 'down' && msg.event !== 'up') {
+        return null;
+      }
+      const text = typeof msg.text === 'string' && Array.from(msg.text).length === 1 ? msg.text : '';
+      const key = typeof msg.key === 'string' ? msg.key.slice(0, 32) : '';
+      const code = typeof msg.code === 'string' ? msg.code.slice(0, 32) : '';
+      const vk = LIVE_KEYS[key] || (text ? text.toUpperCase().charCodeAt(0) : 0);
+      if (!text && !LIVE_KEYS[key]) {
+        return null;
+      }
+      if (msg.event === 'up') {
+        return [['Input.dispatchKeyEvent', { type: 'keyUp', key, code, modifiers, windowsVirtualKeyCode: vk }]];
+      }
+      const enter = key === 'Enter' ? '\r' : '';
+      return [['Input.dispatchKeyEvent', { type: text || enter ? 'keyDown' : 'rawKeyDown', key, code, modifiers, windowsVirtualKeyCode: vk,
+        text: text || enter || undefined }]];
+    }
+    case 'paste': {
+      const text = typeof msg.text === 'string' ? Array.from(msg.text).slice(0, 8192).join('') : '';
+      return text ? [['Input.insertText', { text }]] : null;
+    }
+    default:
+      return null;
+  }
+}
+
+// liveServer serves the live view on LIVE_PORT until the process ends.
+export function liveServer(port, { viewers: maxViewers, fps }) {
+  const viewers = new Map();
+  let nextID = 0;
+  let control = null; // { holder, since, until? }
+  let releaseTimer;
+  let cast = null; // { target, ws, cdp, viewport }
+  let lastFrame = 0;
+  let tabsSeen = '';
+
+  const send = (v, obj) => {
+    if (!v.socket.destroyed) {
+      v.socket.write(wsFrame(0x1, JSON.stringify(obj)));
+    }
+  };
+  const announce = () => {
+    for (const v of viewers.values()) {
+      send(v, { type: 'control', mode: v.mode, holder: control ? (control.holder === v.id ? 'you' : 'someone') : null });
+    }
+  };
+  const setControl = (c) => {
+    clearTimeout(releaseTimer);
+    const had = !!control;
+    control = c;
+    writeControl(c);
+    if (had && !c) {
+      // A person handing back is when a login has just happened: the
+      // session's profile is saved on it (ADR-20261128180713 §2).
+      try {
+        mkdirSync(stateDir(), { recursive: true, mode: 0o700 });
+        writeFileSync(join(stateDir(), 'handback'), String(Date.now()), { mode: 0o600 });
+      } catch {
+        // The marker is a hint.
+      }
+    }
+    announce();
+  };
+
+  const stopCast = () => {
+    if (cast) {
+      cast.ws.close();
+      cast = null;
+    }
+  };
+  // follow keeps the screencast on the active tab while anyone watches.
+  const follow = async () => {
+    if (viewers.size === 0) {
+      stopCast();
+      return;
+    }
+    let synced;
+    try {
+      synced = await syncTabs(CDP_PORT);
+    } catch {
+      return;
+    }
+    const tabs = tabsView(synced.state, synced.pages);
+    const key = JSON.stringify(tabs);
+    if (key !== tabsSeen) {
+      tabsSeen = key;
+      for (const v of viewers.values()) {
+        send(v, { type: 'tabs', tabs });
+      }
+    }
+    const active = synced.pages.find((p) => p.id === synced.state.active);
+    if (!active || (cast && cast.target === active.id)) {
+      return;
+    }
+    stopCast();
+    const ws = await connect(active).catch(() => null);
+    if (!ws) {
+      return;
+    }
+    const cdp = cdpSession(ws);
+    cast = { target: active.id, ws, cdp, viewport: { width: 1280, height: 800 } };
+    const mine = cast;
+    cdp.on('Page.screencastFrame', (p) => {
+      if (cast !== mine) {
+        return;
+      }
+      const m = p.metadata || {};
+      mine.viewport = { width: m.deviceWidth || 1280, height: m.deviceHeight || 800 };
+      const now = Date.now();
+      const wait = Math.max(0, lastFrame + 1000 / fps - now);
+      // Acknowledging late is how the screencast is throttled to fps.
+      setTimeout(() => cdp.send('Page.screencastFrameAck', { sessionId: p.sessionId }).catch(() => {}), wait);
+      lastFrame = now + wait;
+      for (const v of viewers.values()) {
+        send(v, { type: 'frame', data: p.data, width: mine.viewport.width, height: mine.viewport.height });
+      }
+    });
+    ws.addEventListener('close', () => {
+      if (cast === mine) {
+        cast = null;
+      }
+    });
+    await cdp.send('Page.enable').catch(() => {});
+    await cdp.send('Page.startScreencast', { format: 'jpeg', quality: 60, maxWidth: 1280, maxHeight: 800, everyNthFrame: 1 }).catch(() => {});
+  };
+  const followTimer = setInterval(() => follow().catch(() => {}), 1000);
+  followTimer.unref();
+
+  const onMessage = (v, msg) => {
+    switch (msg.type) {
+      case 'take':
+        if (v.mode !== 'control') {
+          return;
+        }
+        if (mayTakeControl(control, v.id)) {
+          setControl({ holder: v.id, since: Date.now() });
+        }
+        return;
+      case 'release':
+        if (control && control.holder === v.id) {
+          setControl(null);
+        }
+        return;
+      case 'tab': {
+        if (!control || control.holder !== v.id) {
+          return;
+        }
+        const s = readTabs();
+        const id = s.order[Number(msg.tab) - 1];
+        if (id) {
+          writeTabs({ order: s.order, active: id });
+          cdpJSON(CDP_PORT, 'GET', `/json/activate/${id}`).catch(() => {});
+          follow().catch(() => {});
+        }
+        return;
+      }
+      default: {
+        if (!control || control.holder !== v.id || !cast) {
+          return;
+        }
+        const cmds = liveInput(msg, cast.viewport);
+        for (const [method, params] of cmds || []) {
+          cast.cdp.send(method, params).catch(() => {});
+        }
+      }
+    }
+  };
+
+  const server = http.createServer((req, res) => {
+    if (req.method !== 'GET' || (req.url !== '/' && !req.url.startsWith('/?'))) {
+      res.writeHead(404, { 'content-type': 'text/plain' });
+      res.end('not found\n');
+      return;
+    }
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff',
+      'x-frame-options': 'DENY', 'referrer-policy': 'no-referrer',
+      'content-security-policy': "default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'" });
+    res.end(LIVE_PAGE);
+  });
+  server.on('upgrade', (req, socket) => {
+    const key = req.headers['sec-websocket-key'];
+    if (req.url !== '/ws' || typeof key !== 'string' || (req.headers.upgrade || '').toLowerCase() !== 'websocket') {
+      socket.end('HTTP/1.1 400 Bad Request\r\n\r\n');
+      return;
+    }
+    if (viewers.size >= maxViewers) {
+      socket.end('HTTP/1.1 429 Too Many Requests\r\ncontent-type: text/plain\r\n\r\nthe session has its most live viewers\n');
+      return;
+    }
+    const mode = liveMode(req.headers);
+    if (!mode) {
+      // Not through the gateway: a page the session's own browser loaded
+      // must neither watch nor control (ADR-20261128180713 §1).
+      socket.end('HTTP/1.1 403 Forbidden\r\ncontent-type: text/plain\r\n\r\nthe live view is reached through its preview link\n');
+      return;
+    }
+    socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${wsAccept(key)}\r\n\r\n`);
+    const v = { id: ++nextID, socket, mode };
+    viewers.set(v.id, v);
+    const read = wsReader((opcode, payload) => {
+      if (opcode === 0x8) {
+        socket.end(wsFrame(0x8, Buffer.alloc(0)));
+        return;
+      }
+      if (opcode === 0x9) {
+        socket.write(wsFrame(0xa, payload));
+        return;
+      }
+      if (opcode !== 0x1) {
+        return;
+      }
+      let msg;
+      try {
+        msg = JSON.parse(payload.toString('utf8'));
+      } catch {
+        return;
+      }
+      if (msg && typeof msg === 'object') {
+        onMessage(v, msg);
+      }
+    });
+    socket.on('data', (chunk) => {
+      try {
+        read(chunk);
+      } catch {
+        socket.destroy();
+      }
+    });
+    const gone = () => {
+      if (!viewers.delete(v.id)) {
+        return;
+      }
+      if (control && control.holder === v.id) {
+        // The holder keeps control for the grace, so a reload does not
+        // hand the page back to the agent mid-login.
+        control = { ...control, until: Date.now() + LIVE_CONTROL_GRACE_MS };
+        writeControl(control);
+        releaseTimer = setTimeout(() => setControl(null), LIVE_CONTROL_GRACE_MS);
+        releaseTimer.unref();
+      }
+      if (viewers.size === 0) {
+        stopCast();
+      }
+    };
+    socket.on('close', gone);
+    socket.on('error', gone);
+    send(v, { type: 'hello', mode });
+    tabsSeen = '';
+    announce();
+    follow().catch(() => {});
+  });
+  writeControl(null);
+  server.listen(port, '127.0.0.1');
+  return server;
+}
+
+const LIVE_PAGE = `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Live browser</title>
+<style>
+:root{--bg:#f6f6f4;--fg:#1d1d1b;--muted:#6b6b66;--line:#dcdcd6;--accent:#1f5fbf;--warn:#a15c00}
+@media (prefers-color-scheme:dark){:root{--bg:#161615;--fg:#ececea;--muted:#9a9a94;--line:#33332f;--accent:#7aa7ff;--warn:#f0b35a}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.4 system-ui,sans-serif}
+header{display:flex;gap:12px;align-items:center;padding:8px 16px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+#url{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted)}
+#status{font-weight:600}#status.you{color:var(--accent)}#status.someone{color:var(--warn)}
+button{font:inherit;padding:6px 12px;border:1px solid var(--line);border-radius:6px;background:transparent;color:var(--fg);cursor:pointer}
+button[hidden]{display:none}#tabs{display:flex;gap:6px;padding:6px 16px;overflow-x:auto;border-bottom:1px solid var(--line)}
+#tabs button{max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px}#tabs button.active{border-color:var(--accent)}
+main{padding:16px;display:flex;justify-content:center}#screen{max-width:100%;border:1px solid var(--line);background:#fff;outline:none}
+#screen.control{cursor:default;box-shadow:0 0 0 2px var(--accent)}#note{padding:0 16px;color:var(--muted)}
+</style></head><body>
+<header><span id="status">Connecting…</span><span id="url"></span>
+<button id="take" hidden>Take control</button><button id="release" hidden>Hand back</button></header>
+<nav id="tabs"></nav><p id="note"></p>
+<main><img id="screen" alt="The session's browser" tabindex="0" width="1280" height="800"></main>
+<script>
+const $=(id)=>document.getElementById(id);const screen=$('screen');let ws,mode='view',holder=null,size={width:1280,height:800};
+const status=()=>{const you=holder==='you';$('status').textContent=you?'You have control':holder==='someone'?'Someone else has control':'Watching';
+$('status').className=holder||'';$('take').hidden=mode!=='control'||you;$('release').hidden=!you;screen.className=you?'control':'';
+$('note').textContent=you?'Your clicks and keys go to the page. The agent's actions are refused until you hand back.':mode==='control'?'Take control to log in or fix something; the agent's actions are refused while you hold it.':'This link only watches.';};
+const sendj=(m)=>ws&&ws.readyState===1&&ws.send(JSON.stringify(m));
+const at=(e)=>{const r=screen.getBoundingClientRect();return{x:(e.clientX-r.left)*size.width/r.width,y:(e.clientY-r.top)*size.height/r.height};};
+const mods=(e)=>(e.altKey?1:0)|(e.ctrlKey?2:0)|(e.metaKey?4:0)|(e.shiftKey?8:0);
+const btn=(e)=>['left','middle','right'][e.button]||'left';
+function open(){ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/ws');
+ws.onmessage=(ev)=>{const m=JSON.parse(ev.data);if(m.type==='hello'){mode=m.mode;}else if(m.type==='control'){mode=m.mode;holder=m.holder;}
+else if(m.type==='frame'){screen.src='data:image/jpeg;base64,'+m.data;size={width:m.width,height:m.height};}
+else if(m.type==='tabs'){const n=$('tabs');n.replaceChildren(...m.tabs.map((t)=>{const b=document.createElement('button');b.textContent=t.title||t.url||('Tab '+t.tab);
+b.title=t.url;if(t.active){b.className='active';$('url').textContent=t.url;}b.onclick=()=>sendj({type:'tab',tab:t.tab});return b;}));}status();};
+ws.onclose=()=>{$('status').textContent='Disconnected; reconnecting…';setTimeout(open,2000);};}
+$('take').onclick=()=>sendj({type:'take'});$('release').onclick=()=>sendj({type:'release'});
+screen.addEventListener('mousedown',(e)=>{e.preventDefault();screen.focus();sendj({type:'mouse',event:'down',...at(e),button:btn(e),clicks:e.detail||1,modifiers:mods(e)});});
+screen.addEventListener('mouseup',(e)=>sendj({type:'mouse',event:'up',...at(e),button:btn(e),clicks:e.detail||1,modifiers:mods(e)}));
+let lastMove=0;screen.addEventListener('mousemove',(e)=>{const n=Date.now();if(n-lastMove>50){lastMove=n;sendj({type:'mouse',event:'move',...at(e),modifiers:mods(e)});}});
+screen.addEventListener('wheel',(e)=>{e.preventDefault();sendj({type:'wheel',...at(e),dx:e.deltaX,dy:e.deltaY,modifiers:mods(e)});},{passive:false});
+screen.addEventListener('contextmenu',(e)=>e.preventDefault());
+const key=(ev)=>(e)=>{if(holder!=='you')return;if((e.metaKey||e.ctrlKey)&&e.key==='v')return;e.preventDefault();
+sendj({type:'key',event:ev,key:e.key===' '?'Space':e.key,code:e.code,text:e.key.length===1?e.key:'',modifiers:mods(e)});};
+screen.addEventListener('keydown',key('down'));screen.addEventListener('keyup',key('up'));
+document.addEventListener('paste',(e)=>{if(holder!=='you')return;e.preventDefault();sendj({type:'paste',text:e.clipboardData.getData('text')});});
+open();status();
+</script></body></html>
+`;
+
+// actMain runs a browser action on the session's running Chromium. A
+// failure prints its reason on stdout, which is what the action returns,
+// and exits 1.
+async function actMain(argv) {
+  let timer;
+  let code = 0;
+  try {
+    const args = actArgs(argv);
+    if (!(await waitFor(CDP_PORT, 2))) {
+      throw new Error('the session browser is not running');
+    }
+    if (heldControl()) {
+      console.log('a person is controlling this browser in its live view; take a snapshot after they hand back');
+      process.exit(ACT_HUMAN_CONTROL);
+    }
+    const late = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`gregale-browser act ${args.kind}: no answer within ${args.timeout} s`)), args.timeout * 1000);
+    });
+    const page = await Promise.race([actOn(CDP_PORT, args), late]);
+    process.stdout.write(JSON.stringify(page) + '\n');
+  } catch (err) {
+    console.log(err.message);
+    code = 1;
+  } finally {
+    clearTimeout(timer);
+  }
+  process.exit(code);
+}
+
+// PROFILE_SKIP are what a saved profile leaves out (ADR-20261128180713 §2):
+// caches anywhere in it, and Chromium's locks.
+export const PROFILE_SKIP = new Set(['Cache', 'Code Cache', 'GPUCache', 'ShaderCache', 'GrShaderCache', 'GraphiteDawnCache', 'DawnCache',
+  'DawnGraphiteCache', 'DawnWebGPUCache', 'Crashpad', 'component_crx_cache', 'SingletonLock', 'SingletonSocket', 'SingletonCookie',
+  'BrowserMetrics', 'Crash Reports']);
+export const PROFILE_COOKIES = 'gregale-cookies.json';
+
+// profileArea is the staging area vmmd archives a profile from and unpacks
+// one into (sandboxproto.AreaBrowserProfile).
+function profileArea() {
+  return process.env.GREGALE_BROWSER_PROFILE_AREA || '/run/faas/browser-profile';
+}
+
+// copyProfile copies a profile directory without PROFILE_SKIP and without
+// anything but files and directories. It counts the copy's file bytes, its
+// files, and its entries (files and directories under to), which the load
+// bounds.
+export function copyProfile(from, to) {
+  mkdirSync(to, { recursive: true, mode: 0o700 });
+  let bytes = 0;
+  let files = 0;
+  let entries = 0;
+  for (const entry of gone(() => readdirSync(from, { withFileTypes: true })) || []) {
+    if (PROFILE_SKIP.has(entry.name)) {
+      continue;
+    }
+    const src = join(from, entry.name);
+    const dst = join(to, entry.name);
+    if (entry.isDirectory()) {
+      const sub = copyProfile(src, dst);
+      bytes += sub.bytes;
+      files += sub.files;
+      entries += sub.entries + 1;
+    } else if (entry.isFile()) {
+      const size = gone(() => {
+        cpSync(src, dst);
+        return statSync(dst).size;
+      });
+      if (size === undefined) {
+        continue;
+      }
+      bytes += size;
+      files++;
+      entries++;
+    }
+  }
+  return { bytes, files, entries };
+}
+
+// gone runs fn, answering undefined when what it reads vanished: Chromium
+// keeps writing a running profile (journals, leveldb logs, temp files), and
+// a file it removed mid-copy is simply not in the copy.
+function gone(fn) {
+  try {
+    return fn();
+  } catch (err) {
+    if (err && err.code === 'ENOENT') {
+      return undefined;
+    }
+    throw err;
+  }
+}
+
+// browserCDP runs fn on a CDP session with the browser target.
+async function browserCDP(fn) {
+  const version = await cdpJSON(CDP_PORT, 'GET', '/json/version');
+  const ws = await connect(version);
+  try {
+    return await fn(cdpSession(ws));
+  } finally {
+    ws.close();
+  }
+}
+
+// profileSave writes the profile to the area's save/: its files, which
+// Chromium keeps writing, and its cookies as CDP reads them, session
+// cookies too, so a login is in the copy whatever Chromium flushed.
+async function profileSave() {
+  const out = join(profileArea(), 'save');
+  rmSync(out, { recursive: true, force: true });
+  const cookies = await browserCDP(async (cdp) => (await cdp.send('Storage.getCookies', {})).cookies || []);
+  const copied = copyProfile(profileDir(), out);
+  const cookieJSON = JSON.stringify(cookies);
+  writeFileSync(join(out, PROFILE_COOKIES), cookieJSON, { mode: 0o600 });
+  process.stdout.write(JSON.stringify({ bytes: copied.bytes + Buffer.byteLength(cookieJSON), files: copied.files + 1,
+    entries: copied.entries + 1, cookies: cookies.length }) + '\n');
+}
+
+// reloadProfile stops Chromium, replaces its profile with the area's load/,
+// starts it again and sets the saved cookies. It answers the status
+// profile-load prints.
+async function reloadProfile(chromium, run) {
+  const load = join(profileArea(), 'load');
+  const exited = new Promise((r) => chromium.on('exit', r));
+  chromium.kill('SIGTERM');
+  const killer = setTimeout(() => chromium.kill('SIGKILL'), 10_000);
+  await exited;
+  clearTimeout(killer);
+  rmSync(profileDir(), { recursive: true, force: true });
+  rmSync(join(stateDir(), 'tabs.json'), { force: true });
+  let cookies = [];
+  if (existsSync(load)) {
+    copyProfile(load, profileDir());
+    try {
+      cookies = JSON.parse(readFileSync(join(load, PROFILE_COOKIES), 'utf8'));
+    } catch {
+      cookies = [];
+    }
+    rmSync(join(profileDir(), PROFILE_COOKIES), { force: true });
+    rmSync(load, { recursive: true, force: true });
+  }
+  run();
+  if (!(await waitFor(CDP_PORT, 30))) {
+    return { ok: false, error: 'Chromium did not answer on its DevTools port within 30 s of the profile load' };
+  }
+  if (Array.isArray(cookies) && cookies.length > 0) {
+    try {
+      await browserCDP((cdp) => cdp.send('Storage.setCookies', { cookies }));
+    } catch (err) {
+      return { ok: false, error: `the saved cookies were not set: ${err.message}` };
+    }
+  }
+  return { ok: true, cookies: Array.isArray(cookies) ? cookies.length : 0 };
+}
+
+// profileLoad asks the running browser to restart on the area's load/ and
+// waits for it.
+async function profileLoad() {
+  const dir = stateDir();
+  const done = join(dir, 'reloaded');
+  rmSync(done, { force: true });
+  const pid = Number(readFileSync(join(dir, 'browser.pid'), 'utf8'));
+  process.kill(pid, 'SIGUSR2');
+  const deadline = Date.now() + 60_000;
+  while (Date.now() < deadline) {
+    if (existsSync(done)) {
+      const status = JSON.parse(readFileSync(done, 'utf8'));
+      rmSync(done, { force: true });
+      process.stdout.write(JSON.stringify(status) + '\n');
+      process.exit(status.ok ? 0 : 1);
+    }
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  console.log('gregale-browser: the profile load did not finish within 60 s');
+  process.exit(1);
+}
+
+// profileHandback prints whether a person handed back control in the live
+// view since the last call, and clears it: vmmd then saves the profile (a
+// login likely just happened).
+function profileHandback() {
+  const marker = join(stateDir(), 'handback');
+  const handed = existsSync(marker);
+  rmSync(marker, { force: true });
+  process.stdout.write(JSON.stringify({ handback: handed }) + '\n');
+}
+
+async function main(argv) {
+  if (argv[0] === 'act') {
+    await actMain(argv.slice(1));
+    return;
+  }
+  if (argv[0] === 'fetch') {
+    await fetchMain(argv.slice(1));
+    return;
+  }
+  if (argv[0] === '--wait') {
+    const seconds = Number(argv[1] || 30);
+    process.exit((await waitFor(RELAY_PORT, seconds)) ? 0 : 1);
+  }
+  if (argv[0] === '--prewarm') {
+    await prewarm();
+    return;
+  }
+  if (argv[0] === 'profile-save') {
+    await profileSave();
+    return;
+  }
+  if (argv[0] === 'profile-save-clear') {
+    rmSync(join(profileArea(), 'save'), { recursive: true, force: true });
+    return;
+  }
+  if (argv[0] === 'profile-load') {
+    await profileLoad();
+    return;
+  }
+  if (argv[0] === 'profile-handback') {
+    profileHandback();
+    return;
+  }
+  const dash = argv.indexOf('--');
+  await start(dash >= 0 ? argv.slice(dash + 1) : [], liveArgs(dash >= 0 ? argv.slice(0, dash) : argv));
+}
+
+if (import.meta.url === `file://${process.argv[1]}` || process.argv[1]?.endsWith('/gregale-browser')) {
+  main(process.argv.slice(2)).catch((err) => {
+    console.error(err.message);
+    process.exit(1);
+  });
+}

@@ -44,38 +44,39 @@ type testManifest struct {
 }
 
 type testScenario struct {
-	SuspendResume    *testSuspendResumeSpec    `yaml:"suspend_resume,omitempty" json:"suspend_resume,omitempty"`
-	ManagedWork      *rehearsalwork.Plan       `yaml:"managed_work,omitempty" json:"managed_work,omitempty"`
-	ObjectsFixture   *testObjectSpec           `yaml:"objects_fixture,omitempty" json:"objects_fixture,omitempty"`
-	PostgresFixture  *testPostgresSpec         `yaml:"postgres_fixture,omitempty" json:"postgres_fixture,omitempty"`
-	CommandExecution *testCommandExecutionSpec `yaml:"command_execution,omitempty" json:"command_execution,omitempty"`
-	Actions          *testActionSpec           `yaml:"actions,omitempty" json:"actions,omitempty"`
-	Behavior         *testBehaviorSpec         `yaml:"behavior,omitempty" json:"behavior,omitempty"`
-	Resilience       *testResilienceSpec       `yaml:"resilience,omitempty"`
-	Project          string                    `yaml:"project"`
-	Source           string                    `yaml:"source"`
-	FromBranch       *testBranchSource         `yaml:"from_branch,omitempty" json:"from_branch,omitempty"`
-	Secrets          map[string]string         `yaml:"secrets"`
-	Consumers        []testConsumer            `yaml:"consumers"`
-	ConsumerAuthMode string                    `yaml:"consumer_auth_mode"`
-	Simulation       []string                  `yaml:"simulation"`
-	Services         map[string]testService    `yaml:"services"`
-	Trigger          []string                  `yaml:"trigger"`
-	Command          []string                  `yaml:"command"`
-	GRPC             *testGRPCConfig           `yaml:"grpc,omitempty" json:"grpc,omitempty"`
-	Requests         []testHTTPRequest         `yaml:"requests"`
-	Checks           []testHTTPRequest         `yaml:"checks"`
-	Steps            []testScenarioStep        `yaml:"steps,omitempty"`
-	Setup            [][]string                `yaml:"setup"`
-	Cleanup          [][]string                `yaml:"cleanup"`
-	Postgres         bool                      `yaml:"postgres"`
-	Buckets          []testBucket              `yaml:"buckets"`
-	WaitFor          testWaitFor               `yaml:"wait_for"`
-	Timeout          string                    `yaml:"timeout"`
-	Load             *testLoadSpec             `yaml:"load"`
-	Local            *testLocalAppSpec         `yaml:"local"`
-	TCPPorts         []int                     `yaml:"tcp_ports,omitempty"`
-	Chaos            *testChaosSpec            `yaml:"chaos,omitempty"`
+	efficiencyIdleGap time.Duration
+	SuspendResume     *testSuspendResumeSpec    `yaml:"suspend_resume,omitempty" json:"suspend_resume,omitempty"`
+	ManagedWork       *rehearsalwork.Plan       `yaml:"managed_work,omitempty" json:"managed_work,omitempty"`
+	ObjectsFixture    *testObjectSpec           `yaml:"objects_fixture,omitempty" json:"objects_fixture,omitempty"`
+	PostgresFixture   *testPostgresSpec         `yaml:"postgres_fixture,omitempty" json:"postgres_fixture,omitempty"`
+	CommandExecution  *testCommandExecutionSpec `yaml:"command_execution,omitempty" json:"command_execution,omitempty"`
+	Actions           *testActionSpec           `yaml:"actions,omitempty" json:"actions,omitempty"`
+	Behavior          *testBehaviorSpec         `yaml:"behavior,omitempty" json:"behavior,omitempty"`
+	Resilience        *testResilienceSpec       `yaml:"resilience,omitempty"`
+	Project           string                    `yaml:"project"`
+	Source            string                    `yaml:"source"`
+	FromBranch        *testBranchSource         `yaml:"from_branch,omitempty" json:"from_branch,omitempty"`
+	Secrets           map[string]string         `yaml:"secrets"`
+	Consumers         []testConsumer            `yaml:"consumers"`
+	ConsumerAuthMode  string                    `yaml:"consumer_auth_mode"`
+	Simulation        []string                  `yaml:"simulation"`
+	Services          map[string]testService    `yaml:"services"`
+	Trigger           []string                  `yaml:"trigger"`
+	Command           []string                  `yaml:"command"`
+	GRPC              *testGRPCConfig           `yaml:"grpc,omitempty" json:"grpc,omitempty"`
+	Requests          []testHTTPRequest         `yaml:"requests"`
+	Checks            []testHTTPRequest         `yaml:"checks"`
+	Steps             []testScenarioStep        `yaml:"steps,omitempty"`
+	Setup             [][]string                `yaml:"setup"`
+	Cleanup           [][]string                `yaml:"cleanup"`
+	Postgres          bool                      `yaml:"postgres"`
+	Buckets           []testBucket              `yaml:"buckets"`
+	WaitFor           testWaitFor               `yaml:"wait_for"`
+	Timeout           string                    `yaml:"timeout"`
+	Load              *testLoadSpec             `yaml:"load"`
+	Local             *testLocalAppSpec         `yaml:"local"`
+	TCPPorts          []int                     `yaml:"tcp_ports,omitempty"`
+	Chaos             *testChaosSpec            `yaml:"chaos,omitempty"`
 }
 
 type testScenarioStep struct {
@@ -208,6 +209,7 @@ type testServiceHotEvidence struct {
 }
 
 type testRunReceipt struct {
+	Efficiency             []testEfficiencySample             `json:"efficiency,omitempty"`
 	SuspendResume          *rehearsalresume.Evidence          `json:"suspend_resume,omitempty"`
 	ColdWake               map[string]testServiceWakeEvidence `json:"cold_wake,omitempty"`
 	Commands               []testContainedCommandReceipt      `json:"commands,omitempty"`
@@ -639,7 +641,7 @@ func cmdTestWithChaos(args []string, chaosOverride *testChaosSpec) int {
 			return printErr("Not logged in", err)
 		}
 	} else if *engine == "simulated" && len(scenario.Simulation) == 0 {
-		return printErr("No simulation", fmt.Errorf("scenario %q has no simulation command", *scenarioName))
+		return printErr("No simulation", errNoSimulationCommand(*scenarioName))
 	} else if *engine == "local" {
 		if err := validateLocalTestScenario(scenario); err != nil {
 			return printErr("Invalid local scenario", err)
@@ -1947,6 +1949,10 @@ func runTestProfile(parent context.Context, client *Client, name string, scenari
 	if receipt.Error == "" && receipt.CleanupError == "" {
 		receipt.Status = "passed"
 	}
+	if scenario.efficiencyIdleGap > 0 && receipt.Status == "passed" {
+		advancePhase("efficiency")
+		receipt.Efficiency = runTestEfficiency(ctx, client, scenario, receipt, proxy.URL)
+	}
 	advancePhase("cleanup")
 	return
 }
@@ -2592,7 +2598,7 @@ func testCommandBaseEnv() []string {
 	clean := make([]string, 0, len(base))
 	for _, entry := range base {
 		key, _, _ := strings.Cut(entry, "=")
-		if key != "FAAS_TOKEN" && !strings.HasPrefix(key, "GREGALE_TEST_") {
+		if key != tokenEnvVar && key != legacyTokenEnvVar && !strings.HasPrefix(key, "GREGALE_TEST_") {
 			clean = append(clean, entry)
 		}
 	}
@@ -2812,4 +2818,14 @@ func writeTestReport(path string, receipts []testRunReceipt) error {
 		return err
 	}
 	return nil
+}
+
+// errNoSimulationCommand says what --engine simulated needs and what to run
+// instead: the bare "has no simulation command" left users guessing which key
+// to add (microservices-demo feedback 2026-11-16).
+func errNoSimulationCommand(scenario string) error {
+	return fmt.Errorf("scenario %q has no simulation command; --engine simulated runs the scenario's `simulation:` command "+
+		"(for example `simulation: [node, --test, test/checkout.simulated.test.mjs]` in gregale-test.yaml), "+
+		"or run it against a real deployment with --engine real-vm or a local server with --engine local --base-url URL; "+
+		"see "+docsSiteURL+"/scenario-tests", scenario)
 }

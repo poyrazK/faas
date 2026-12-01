@@ -1,6 +1,7 @@
 package apidserver
 
 import (
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,6 +15,8 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/stagealerts"
+	"github.com/onebox-faas/faas/pkg/apid/stageworkflows"
 	"github.com/onebox-faas/faas/pkg/logsanitize"
 	"github.com/onebox-faas/faas/pkg/state"
 	"github.com/onebox-faas/faas/pkg/workflowstart"
@@ -192,6 +195,22 @@ func (s *server) createWorkflowRunWithTenant(w http.ResponseWriter, r *http.Requ
 	if !ok {
 		return
 	}
+	// ?environment starts the run on that stage's live deployment, with the
+	// stage's own stored workflows (ADR-20261104120000), once operators turn
+	// stage stored workflows on.
+	scope := ""
+	if requested := strings.TrimSpace(r.URL.Query().Get("environment")); requested != "" && !state.IsProductionScope(requested) {
+		envID, prob := stagealerts.Environment(r.Context(), s.store, app, requested)
+		if prob == nil {
+			prob = stageworkflows.Check(stageworkflows.Request{Requested: envID, StageReady: true, Write: true,
+				Open: s.runtimeBool(runtimeConfigStageStoredWorkflows, false)})
+		}
+		if prob != nil {
+			api.WriteProblem(w, prob)
+			return
+		}
+		scope = requested
+	}
 
 	keyHeader := r.Header.Get("Idempotency-Key")
 	idempotencyKey := strings.TrimSpace(keyHeader)
@@ -246,7 +265,7 @@ func (s *server) createWorkflowRunWithTenant(w http.ResponseWriter, r *http.Requ
 	// (ADR-20261113120824 §3).
 	result, err := workflowstart.Start(r.Context(), s.store, workflowstart.Request{
 		Plan: acct.Plan, App: app, Workflow: workflowName, Input: inputRaw,
-		IdempotencyKey: idempotencyKey, TenantID: tenantID, RuntimeDisabled: !s.workflowRuntimeEnabled,
+		IdempotencyKey: idempotencyKey, TenantID: tenantID, RuntimeDisabled: !s.workflowRuntimeEnabled, Scope: scope,
 	})
 	if err != nil {
 		s.log.Error("create workflow run failed", "app_id", app.ID, "err", err)
@@ -261,6 +280,48 @@ func (s *server) createWorkflowRunWithTenant(w http.ResponseWriter, r *http.Requ
 		w.Header().Set("Idempotent-Replayed", "true")
 	}
 	writeJSON(w, http.StatusCreated, workflowRunResponse(result.Run))
+}
+
+// lookupWorkflowRunStart reads an accepted pipeline-tool run by its original start key.
+func (s *server) lookupWorkflowRunStart(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	w.Header().Set("Cache-Control", "no-store")
+	app, ok := s.loadApp(w, r, acct, r.PathValue("slug"))
+	if !ok {
+		return
+	}
+	keys := r.Header.Values("Idempotency-Key")
+	if len(keys) != 1 {
+		api.WriteProblem(w, api.ErrValidation("a single pipeline tool Idempotency-Key is required"))
+		return
+	}
+	digest, prefixed := strings.CutPrefix(keys[0], "pipeline-tool:")
+	if _, err := hex.DecodeString(digest); !prefixed || len(digest) != 64 || digest != strings.ToLower(digest) || err != nil {
+		api.WriteProblem(w, api.ErrValidation("expected a pipeline tool Idempotency-Key"))
+		return
+	}
+	name := r.PathValue("name")
+	if len(name) == 0 || len(name) > 128 {
+		api.WriteProblem(w, api.ErrValidation("invalid workflow name"))
+		return
+	}
+	if app.PlatformTenantRequired {
+		api.WriteProblem(w, api.ErrWorkflowRunNotFound())
+		return
+	}
+	store, ok := s.store.(state.WorkflowRunStartLookup)
+	if !ok {
+		api.WriteProblem(w, api.ErrCapacity("workflow start lookup unavailable"))
+		return
+	}
+	id, err := store.LookupWorkflowRunIDByStartKey(r.Context(), app.ID, name, keys[0])
+	switch {
+	case errors.Is(err, state.ErrWorkflowRunNotFound):
+		api.WriteProblem(w, api.ErrWorkflowRunNotFound())
+	case err != nil:
+		api.WriteProblem(w, api.ErrCapacity("failed to look up workflow start"))
+	default:
+		writeJSON(w, http.StatusOK, api.WorkflowRunStartLookupResponse{RunID: id})
+	}
 }
 
 // listWorkflowRuns handles GET /v1/apps/{slug}/workflows/runs

@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/capgrant"
 	"github.com/onebox-faas/faas/pkg/frameworkprofile"
 	"github.com/onebox-faas/faas/pkg/markers"
 )
@@ -101,9 +102,21 @@ type Workload struct {
 	Name string // service name; deterministic sort key
 	// AppSlug is control-plane allocation metadata, never a repository declaration.
 	// Name remains the identity used by dependencies, configuration and reconcile.
-	AppSlug    string `json:"-"`
-	RootDir    string // build context relative to repo root; "" = root
-	Dockerfile string // explicit path if declared (relative to RootDir)
+	AppSlug string `json:"-"`
+	// SlugPrefix names a new app <prefix><Name> (Compose
+	// x-gregale-slug-prefix, or `deploy --project --prefix`); an existing
+	// member keeps its slug. reconcile.AllocateAppSlugs applies it.
+	SlugPrefix string `json:"-"`
+	// StartupDeadlineS is the time-to-ready the repository asks for
+	// (Compose x-gregale-startup-deadline, or healthcheck start_period plus
+	// retries × interval); 0 keeps the default. Apply caps it at the plan's
+	// maximum.
+	StartupDeadlineS int `json:"-"`
+	// PublicAuthMode is Compose x-gregale-public-auth (open or bearer); ""
+	// keeps the plan default for a new app and the app's setting otherwise.
+	PublicAuthMode string `json:"-"`
+	RootDir        string // build context relative to repo root; "" = root
+	Dockerfile     string // explicit path if declared (relative to RootDir)
 	// DockerfileBuild carries a source-built Compose service's build.args
 	// and build.target (ADR-20261019142544). Nil builds the final stage with
 	// every ARG at its default.
@@ -168,6 +181,9 @@ type Workload struct {
 	// ServiceBindingTransport selects the canonical URL scheme injected for
 	// internal service bindings. Empty preserves the established HTTP contract.
 	ServiceBindingTransport ServiceBindingTransport
+	// Uses are the gregale.yaml `uses:` grants of the service
+	// (ADR-20261122191423); nil when the service declares none.
+	Uses *capgrant.Uses
 	// ServiceReliability is caller-owned timeout and retry policy for declared
 	// depends_on targets.
 	ServiceReliability map[string]api.ServiceReliabilityPolicy
@@ -192,6 +208,12 @@ type Workload struct {
 	// setting and the platform default for a new one.
 	Streaming *bool `json:",omitempty"`
 	WakeAhead *bool `json:",omitempty"`
+	// Access is who may call the service's public URL, declared in
+	// gregale.yaml (project.services.<name>.access) or Compose
+	// (x-gregale-access): "public" (anyone) or "key" (a Gregale API key).
+	// Empty declares nothing: a new app takes the plan default and an
+	// existing one keeps its setting (ADR-20261124090000).
+	Access string `json:",omitempty"`
 	// RenamedFrom is the service's previous name (Compose
 	// x-gregale-renamed-from). A deploy updates that name's app in place
 	// instead of removing it and creating a new one (ADR-20261029090000).

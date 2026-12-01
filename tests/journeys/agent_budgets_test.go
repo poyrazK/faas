@@ -41,20 +41,28 @@ func (j *hostedMCPJourney) budgetKey(t *testing.T) {
 	j.root.Cleanup(func() { j.tg.run(j.root, time.Minute, "key", "delete", id) })
 	j.budgetKeyID = id
 	budget := object(t, j.tg.ok(t, time.Minute, "mcp", "connection", "budget", id, "--set", "0").stdout)
-	if field(budget, "monthly_cents") != float64(0) {
+	if !isZeroNum(budget, "monthly_cents") {
 		t.Fatalf("budget after --set 0 = %s", compact(budget))
 	}
 }
 
-// probeFloor reads the probe app's min_instances through the admin key.
+// probeFloor reads the probe app's min_instances through the admin key. The
+// API omits a zero floor (min_instances is omitempty), the state of a
+// scale-to-zero app, so a missing field is 0.
 func (j *hostedMCPJourney) probeFloor(t *testing.T) int {
 	t.Helper()
 	got := jsonBody(t, j.tg.apiCall(http.MethodGet, "/v1/apps/"+j.probe, nil, j.adminKey(t)))
-	n, ok := got["min_instances"].(float64)
-	if !ok {
-		t.Fatalf("GET /v1/apps/%s has no min_instances: %s", j.probe, compact(got))
+	raw, present := got["min_instances"]
+	if !present {
+		return 0
 	}
-	return int(n)
+	// jsonBody decodes numbers as json.Number.
+	n, ok := raw.(json.Number)
+	floor, err := n.Int64()
+	if !ok || err != nil {
+		t.Fatalf("GET /v1/apps/%s has a non-numeric min_instances: %s", j.probe, compact(got))
+	}
+	return int(floor)
 }
 
 // raiseFloor sends the agent's PATCH adding one warm instance to the probe,
@@ -87,7 +95,7 @@ func (j *hostedMCPJourney) budgetPreviewPricesFloor(t *testing.T) {
 	}
 	out := jsonBody(t, r)
 	if field(out, "preview") != true || field(out, "charged") != true || num(out, "added_cents") <= 0 ||
-		field(out, "needs_approval") != true || str(out, "approval_category") != "budget" || field(out, "budget_cents") != float64(0) {
+		field(out, "needs_approval") != true || str(out, "approval_category") != "budget" || !isZeroNum(out, "budget_cents") {
 		t.Fatalf("budget preview = %s; want a charged cost past a zero budget, needing a budget approval", compact(out))
 	}
 	if got := j.probeFloor(t); got != floor {
@@ -128,7 +136,7 @@ func (j *hostedMCPJourney) budgetToolReports(t *testing.T) {
 	}
 	result := session.call(t, "tools/call", map[string]any{"name": "gregale_agent_budget", "arguments": map[string]any{}})
 	sc, _ := result["structuredContent"].(map[string]any)
-	if field(result, "isError") == true || sc == nil || field(sc, "monthly_cents") != float64(0) || field(sc, "spent_cents") != float64(0) {
+	if field(result, "isError") == true || sc == nil || !isZeroNum(sc, "monthly_cents") || !isZeroNum(sc, "spent_cents") {
 		t.Fatalf("gregale_agent_budget = %s; want a zero budget, nothing spent", compact(result))
 	}
 }
@@ -141,7 +149,7 @@ func (j *hostedMCPJourney) connectionStatusShowsBudget(t *testing.T) {
 	}
 	out := object(t, j.tg.ok(t, time.Minute, "mcp", "connection", "status", j.budgetKeyID).stdout)
 	items := asList(out["items"])
-	if len(items) != 1 || field(items[0], "budget.monthly_cents") != float64(0) {
+	if len(items) != 1 || !isZeroNum(items[0], "budget.monthly_cents") {
 		t.Fatalf("mcp connection status = %s; want the key with a zero budget", compact(out))
 	}
 	if j.budgetApprovalID == "" {

@@ -956,7 +956,7 @@ func (q *Queries) OperatorAlertWorkloadBuckets(ctx context.Context, db DBTX, arg
 
 const operatorAppTaskSnapshot = `-- name: OperatorAppTaskSnapshot :many
 WITH evidence AS (
- SELECT task.id, task.account_id, task.app_id, task.deployment_id, task.kind, task.command, task.command_shell, task.deployment_scope, task.artifact_key, task.image_digest, task.status, task.timeout_seconds, task.max_output_bytes, task.lease_token, task.lease_owner, task.lease_expires_at, task.cancel_requested_at, task.stdout_tail, task.stderr_tail, task.output_truncated, task.exit_code, task.failure_code, task.failure_message, task.started_at, task.finished_at, task.created_at, task.updated_at, task.cron_id, task.scheduled_for, task.retry_max, task.retry_backoff_seconds, task.attempt_count, task.retry_at, task.failure_rules, task.occurrence_id, task.start_deadline_at, task.work_decision, task.outcome_code, task.exclusive_operation_id, task.exclusive_generation, task.binding_verification, task.capacity_wait_started_at, app.status AS app_status,
+ SELECT task.id, task.account_id, task.app_id, task.deployment_id, task.kind, task.command, task.command_shell, task.deployment_scope, task.artifact_key, task.image_digest, task.status, task.timeout_seconds, task.max_output_bytes, task.lease_token, task.lease_owner, task.lease_expires_at, task.cancel_requested_at, task.stdout_tail, task.stderr_tail, task.output_truncated, task.exit_code, task.failure_code, task.failure_message, task.started_at, task.finished_at, task.created_at, task.updated_at, task.cron_id, task.scheduled_for, task.retry_max, task.retry_backoff_seconds, task.attempt_count, task.retry_at, task.failure_rules, task.occurrence_id, task.start_deadline_at, task.work_decision, task.outcome_code, task.exclusive_operation_id, task.exclusive_generation, task.binding_verification, task.capacity_wait_started_at, task.run_limit, app.status AS app_status,
   app.managed_postgres_admission_cutover_id IS NOT NULL AS admission_held,
   (task.exclusive_operation_id IS NULL OR EXISTS (
    SELECT 1 FROM exclusive_work_operations operation
@@ -966,11 +966,15 @@ WITH evidence AS (
     AND operation.lease_expires_at>$1::timestamptz
     AND operation.attempt_deadline>$1)) AS exclusive_current,
   EXISTS (SELECT 1 FROM schedule_occurrences occurrence
-   WHERE occurrence.id=task.occurrence_id AND occurrence.started_at IS NOT NULL) AS occurrence_started
+   WHERE occurrence.id=task.occurrence_id AND occurrence.started_at IS NOT NULL) AS occurrence_started,
+  -- ADR-230: queued past the account's concurrency cap, by design.
+  (task.status='queued' AND task.run_limit IS NOT NULL AND (SELECT count(*) FROM app_tasks active
+   WHERE active.account_id=task.account_id AND active.kind='manual' AND active.run_limit IS NOT NULL
+   AND active.status IN ('restoring','running'))>=task.run_limit) AS plan_limit_wait
  FROM app_tasks task JOIN apps app ON app.id=task.app_id
  WHERE task.status NOT IN ('succeeded','failed','timed_out','cancelled')
 ), classified AS (
- SELECT id, account_id, app_id, deployment_id, kind, command, command_shell, deployment_scope, artifact_key, image_digest, status, timeout_seconds, max_output_bytes, lease_token, lease_owner, lease_expires_at, cancel_requested_at, stdout_tail, stderr_tail, output_truncated, exit_code, failure_code, failure_message, started_at, finished_at, created_at, updated_at, cron_id, scheduled_for, retry_max, retry_backoff_seconds, attempt_count, retry_at, failure_rules, occurrence_id, start_deadline_at, work_decision, outcome_code, exclusive_operation_id, exclusive_generation, binding_verification, capacity_wait_started_at, app_status, admission_held, exclusive_current, occurrence_started, CASE
+ SELECT id, account_id, app_id, deployment_id, kind, command, command_shell, deployment_scope, artifact_key, image_digest, status, timeout_seconds, max_output_bytes, lease_token, lease_owner, lease_expires_at, cancel_requested_at, stdout_tail, stderr_tail, output_truncated, exit_code, failure_code, failure_message, started_at, finished_at, created_at, updated_at, cron_id, scheduled_for, retry_max, retry_backoff_seconds, attempt_count, retry_at, failure_rules, occurrence_id, start_deadline_at, work_decision, outcome_code, exclusive_operation_id, exclusive_generation, binding_verification, capacity_wait_started_at, run_limit, app_status, admission_held, exclusive_current, occurrence_started, plan_limit_wait, CASE
   WHEN NOT isfinite(created_at) OR created_at<='epoch' OR created_at>$1
    OR NOT isfinite(updated_at) OR updated_at<created_at OR updated_at>$1
    OR finished_at IS NOT NULL
@@ -983,7 +987,7 @@ WITH evidence AS (
     OR started_at IS NOT NULL THEN 'unknown'
    WHEN cancel_requested_at IS NOT NULL THEN 'cancellation_pending'
    WHEN start_deadline_at<$1 AND NOT occurrence_started THEN 'deadline_overdue'
-   WHEN admission_held OR NOT exclusive_current OR app_status='deleted' THEN 'held'
+   WHEN admission_held OR NOT exclusive_current OR app_status='deleted' OR plan_limit_wait THEN 'held'
    WHEN retry_at>$1 THEN 'retry_wait'
    ELSE 'queued' END
   WHEN status NOT IN ('restoring','running') OR lease_token IS NULL OR lease_owner IS NULL
@@ -1550,6 +1554,102 @@ func (q *Queries) OperatorOverviewActivity(ctx context.Context, db DBTX, auditSi
 	return i, err
 }
 
+const operatorOverviewCodingAgents = `-- name: OperatorOverviewCodingAgents :many
+WITH recent AS (
+    SELECT l.data->>'actor_agent' AS agent,
+           count(DISTINCT l.data->>'deployment_id')::bigint AS deploys
+    FROM audit_log l
+    WHERE l.received_at >= $1::timestamptz
+      AND l.received_at <= $2::timestamptz
+      AND l.kind IN ('app.deployed', 'deploy.local_tarball', 'deploy.source_ref', 'upload.session_committed')
+      AND l.data ? 'actor_agent'
+    GROUP BY 1
+), cohort AS MATERIALIZED (
+    SELECT id, created_at, plan
+    FROM accounts
+    WHERE created_at >= $3::timestamptz
+      AND created_at <= $2::timestamptz
+), cohort_agents AS (
+    SELECT DISTINCT l.data->>'actor_agent' AS agent, c.id AS account_id, c.created_at, c.plan
+    FROM cohort c
+    JOIN audit_log l ON l.account_id = c.id
+    WHERE l.received_at >= c.created_at
+      AND l.received_at <= $2::timestamptz
+      AND l.kind IN ('app.deployed', 'deploy.local_tarball', 'deploy.source_ref', 'upload.session_committed')
+      AND l.data ? 'actor_agent'
+), cohort_outcomes AS (
+    SELECT ca.agent, ca.plan,
+           EXISTS (
+               SELECT 1 FROM apps a JOIN instances i ON i.app_id = a.id
+               WHERE a.account_id = ca.account_id
+                 AND i.last_request_at >= ca.created_at
+                 AND i.last_request_at <= $2::timestamptz
+           ) AS served
+    FROM cohort_agents ca
+), accounts_by_agent AS (
+    SELECT agent,
+           count(*)::bigint AS new_accounts,
+           count(*) FILTER (WHERE served)::bigint AS new_accounts_serving,
+           count(*) FILTER (WHERE plan <> 'free')::bigint AS new_accounts_paid
+    FROM cohort_outcomes
+    GROUP BY agent
+)
+SELECT coalesce(r.agent, a.agent)::text AS agent,
+       coalesce(r.deploys, 0)::bigint AS deploys,
+       coalesce(a.new_accounts, 0)::bigint AS new_accounts,
+       coalesce(a.new_accounts_serving, 0)::bigint AS new_accounts_serving,
+       coalesce(a.new_accounts_paid, 0)::bigint AS new_accounts_paid
+FROM recent r
+FULL JOIN accounts_by_agent a ON a.agent = r.agent
+ORDER BY 3 DESC, 2 DESC, 1
+`
+
+type OperatorOverviewCodingAgentsParams struct {
+	AuditSince  pgtype.Timestamptz
+	ObservedAt  pgtype.Timestamptz
+	CohortSince pgtype.Timestamptz
+}
+
+type OperatorOverviewCodingAgentsRow struct {
+	Agent              string
+	Deploys            int64
+	NewAccounts        int64
+	NewAccountsServing int64
+	NewAccountsPaid    int64
+}
+
+// Deploys and new accounts by the coding agent the Gregale CLI reported
+// (ADR-20261112223000 amendment 1: audit_log.data->>'actor_agent'). Deploys
+// read the audit window through audit_log_received_at_idx; new accounts start
+// from the beta funnel cohort and reach their audit rows through
+// audit_log_account_idx, so neither scans the whole log. A deployment emits
+// one of these kinds; DISTINCT deployment_id keeps a repeat from counting twice.
+func (q *Queries) OperatorOverviewCodingAgents(ctx context.Context, db DBTX, arg OperatorOverviewCodingAgentsParams) ([]OperatorOverviewCodingAgentsRow, error) {
+	rows, err := db.Query(ctx, operatorOverviewCodingAgents, arg.AuditSince, arg.ObservedAt, arg.CohortSince)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []OperatorOverviewCodingAgentsRow{}
+	for rows.Next() {
+		var i OperatorOverviewCodingAgentsRow
+		if err := rows.Scan(
+			&i.Agent,
+			&i.Deploys,
+			&i.NewAccounts,
+			&i.NewAccountsServing,
+			&i.NewAccountsPaid,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const operatorOverviewFailures = `-- name: OperatorOverviewFailures :many
 WITH counts AS (
     SELECT kind, count(*)::bigint AS hits FROM events
@@ -1668,6 +1768,7 @@ func (q *Queries) OperatorOverviewFunnel(ctx context.Context, db DBTX, arg Opera
 }
 
 const operatorOverviewNodes = `-- name: OperatorOverviewNodes :many
+
 SELECT name, active, last_heartbeat_at FROM compute_nodes ORDER BY name, id
 `
 
@@ -1677,6 +1778,7 @@ type OperatorOverviewNodesRow struct {
 	LastHeartbeatAt pgtype.Timestamptz
 }
 
+// new_accounts, deploys, agent
 func (q *Queries) OperatorOverviewNodes(ctx context.Context, db DBTX) ([]OperatorOverviewNodesRow, error) {
 	rows, err := db.Query(ctx, operatorOverviewNodes)
 	if err != nil {

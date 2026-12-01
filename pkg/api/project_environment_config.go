@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"regexp"
 	"strings"
 
 	"github.com/onebox-faas/faas/pkg/lazyregexp"
@@ -76,6 +77,16 @@ func NormalizeProjectEnvironmentConfig(raw []byte) (json.RawMessage, string, err
 	return json.RawMessage(canonical), hex.EncodeToString(sum[:]), nil
 }
 
+// projectConfigEnvKeyRe is the ADR-1136 grammar for document keys that
+// become environment variables.
+var projectConfigEnvKeyRe = regexp.MustCompile(`^[A-Z][A-Z0-9_]*$`)
+
+// ProjectEnvironmentConfigEnvKey reports whether a configuration document
+// key becomes an environment variable (ADR-1136).
+func ProjectEnvironmentConfigEnvKey(key string) bool {
+	return len(key) <= MaxSecretKeyLen && projectConfigEnvKeyRe.MatchString(key)
+}
+
 // ProjectEnvironmentConfigEnv returns the configuration entries delivered to a
 // project environment's services as environment variables (ADR-1136):
 // top-level keys that are valid variable names whose value is a JSON string,
@@ -92,7 +103,13 @@ func ProjectEnvironmentConfigEnv(values json.RawMessage) (map[string]string, err
 		return nil, fmt.Errorf("configuration must be a JSON object: %w", err)
 	}
 	for key, raw := range object {
-		if ValidateEnvKey(key) != nil {
+		// ADR-1136 keeps the uppercase grammar on purpose: it is how a
+		// document says which entries are env (LOG_LEVEL) and which stay
+		// document-only (region). App env vars accept mixed case; this
+		// delivery rule, and the snapshot trigger mirroring it, do not.
+		// (Sealed keys became mixed case in ADR-20261128195037; this rule
+		// stays uppercase so existing documents keep their meaning.)
+		if len(key) > MaxSecretKeyLen || !projectConfigEnvKeyRe.MatchString(key) {
 			continue
 		}
 		raw = bytes.TrimSpace(raw)

@@ -38,6 +38,10 @@ type Config struct {
 	Pools map[string][]string `json:"pools,omitempty"`
 }
 
+// BackendVersioningUnsupported is BackendConfig.Versioning for a backend
+// whose buckets are never versioned through Gregale.
+const BackendVersioningUnsupported = "unsupported"
+
 type BackendConfig struct {
 	ObjectLock       ObjectLockConfig `json:"object_lock,omitempty"`
 	Encryption       EncryptionConfig `json:"encryption,omitempty"`
@@ -48,22 +52,35 @@ type BackendConfig struct {
 	Region           string           `json:"region"`
 	// Namespace identifies the upstream account/cluster. Changing it, the
 	// endpoint or S3 region fences existing buckets instead of misrouting data.
-	Namespace                    string   `json:"namespace"`
-	Endpoint                     string   `json:"endpoint"`
-	S3Region                     string   `json:"s3_region"`
-	PathStyle                    bool     `json:"path_style"`
-	OwnedNodeReceipts            bool     `json:"owned_node_receipts,omitempty"`
-	OwnedNodeSettlements         bool     `json:"owned_node_settlements,omitempty"`
-	OwnedNodeUsageCounters       bool     `json:"owned_node_usage_counters,omitempty"`
-	AccessKeyEnv                 string   `json:"access_key_env"`
-	SecretKeyEnv                 string   `json:"secret_key_env"`
-	SessionTokenEnv              string   `json:"session_token_env,omitempty"`
-	GCSLocation                  string   `json:"gcs_location,omitempty"`
-	GCSStorageClass              string   `json:"gcs_storage_class,omitempty"`
-	GCSServiceAccount            string   `json:"gcs_service_account,omitempty"`
-	GCSImpersonateServiceAccount bool     `json:"gcs_impersonate_service_account,omitempty"`
-	AllowedOrigins               []string `json:"allowed_origins,omitempty"`
-	AllowHTTP                    bool     `json:"allow_http,omitempty"`
+	Namespace                       string   `json:"namespace"`
+	Endpoint                        string   `json:"endpoint"`
+	S3Region                        string   `json:"s3_region"`
+	PathStyle                       bool     `json:"path_style"`
+	ConditionalMultipart            bool     `json:"conditional_multipart,omitempty"`
+	MultipartChecksumSHA256         bool     `json:"multipart_checksum_sha256,omitempty"`
+	SignedPutChecksumSHA256         bool     `json:"signed_put_checksum_sha256,omitempty"`
+	VerifiedDownloadSHA256          bool     `json:"verified_download_sha256,omitempty"`
+	VerifiedMultipartDownloadSHA256 bool     `json:"verified_multipart_download_sha256,omitempty"`
+	ResumableVerifiedDownloads      bool     `json:"resumable_verified_downloads,omitempty"`
+	OwnedNodeReceipts               bool     `json:"owned_node_receipts,omitempty"`
+	OwnedNodeSettlements            bool     `json:"owned_node_settlements,omitempty"`
+	OwnedNodeUsageCounters          bool     `json:"owned_node_usage_counters,omitempty"`
+	AccessKeyEnv                    string   `json:"access_key_env"`
+	SecretKeyEnv                    string   `json:"secret_key_env"`
+	SessionTokenEnv                 string   `json:"session_token_env,omitempty"`
+	GCSLocation                     string   `json:"gcs_location,omitempty"`
+	GCSStorageClass                 string   `json:"gcs_storage_class,omitempty"`
+	GCSServiceAccount               string   `json:"gcs_service_account,omitempty"`
+	GCSImpersonateServiceAccount    bool     `json:"gcs_impersonate_service_account,omitempty"`
+	AllowedOrigins                  []string `json:"allowed_origins,omitempty"`
+	AllowHTTP                       bool     `json:"allow_http,omitempty"`
+	// Versioning "unsupported" declares an S3 backend whose buckets Gregale
+	// never versions, but which returns version IDs anyway (OVH answers every
+	// PUT and listing with one on unversioned buckets). The adapter then reads
+	// those IDs as the "null" version, refuses to enable versioning, and the
+	// provider's versioning status stays the guard against an out-of-band
+	// change (ADR-20261121150000). Empty trusts the provider's version IDs.
+	Versioning string `json:"versioning,omitempty"`
 	// MaxBuckets caps the live buckets placed on this backend; 0 is no
 	// ceiling. Set it below the provider's per-account bucket quota.
 	MaxBuckets int64 `json:"max_buckets,omitempty"`
@@ -139,10 +156,10 @@ func NewRegistry(c Config, getenv func(string) string, factories map[string]Fact
 		return nil, errors.New("object storage: invalid single PUT or multipart part limit")
 	}
 	if c.PublicEndpoint == "" {
-		c.PublicEndpoint = "https://s3.gregale.dev"
+		c.PublicEndpoint = api.DefaultObjectStoragePublicEndpoint
 	}
 	if c.PublicRegion == "" {
-		c.PublicRegion = "us-east-1"
+		c.PublicRegion = api.DefaultObjectStoragePublicRegion
 	}
 	if c.MaxBucketsPerApp < 1 || c.MaxBucketsPerApp > api.MaxObjectBucketsPerApp || c.MaxUploadBytes < 1 || c.MaxUploadBytes > api.MaxObjectUploadBytes {
 		return nil, errors.New("object storage: invalid bucket or upload limit")
@@ -191,6 +208,15 @@ func NewRegistry(c Config, getenv func(string) string, factories map[string]Fact
 	for _, b := range c.Backends {
 		if b.MaxBuckets < 0 || b.MaxBuckets > api.MaxObjectStorageBackendBuckets {
 			return nil, fmt.Errorf("object storage: backend %s has an invalid max_buckets", b.ID)
+		}
+		switch b.Versioning {
+		case "":
+		case BackendVersioningUnsupported:
+			if b.Driver != "s3" || b.ObjectLock.Enabled {
+				return nil, fmt.Errorf("object storage: backend %s: versioning %q requires an S3 backend without Object Lock", b.ID, b.Versioning)
+			}
+		default:
+			return nil, fmt.Errorf("object storage: backend %s has an invalid versioning mode %q", b.ID, b.Versioning)
 		}
 		if b.OwnedNodeUsageCounters && !b.OwnedNodeReceipts {
 			return nil, errors.New("object storage: owned node usage counters require owned node receipts")
@@ -307,7 +333,32 @@ func NewRegistry(c Config, getenv func(string) string, factories map[string]Fact
 		if b.ObjectLock.Enabled && !SupportsNativeObjectLock(p) {
 			return nil, fmt.Errorf("object storage: backend %s lacks its declared Object Lock contract", b.ID)
 		}
-		r.backends[b.ID] = Backend{ObjectLock: b.ObjectLock, Encryption: cloneEncryptionConfig(b.Encryption), AllowedOrigins: append([]string(nil), b.AllowedOrigins...), ID: b.ID, Region: b.Region, Namespace: b.Namespace, Fingerprint: fingerprint(b), Provider: p, UsageReportsPath: b.UsageReportsPath, Usage: b.Usage, MaxBuckets: b.MaxBuckets, GatewayCredential: gatewayCredential}
+		if _, creator := p.(ObjectLockBucketCreator); b.ObjectLock.CreationOnly && !creator {
+			return nil, fmt.Errorf("object storage: backend %s cannot create Object Lock buckets", b.ID)
+		}
+		if b.ConditionalMultipart {
+			if _, ok := p.(ConditionalMultipartCompleter); !ok {
+				return nil, fmt.Errorf("object storage: backend %s lacks conditional multipart completion", b.ID)
+			}
+		}
+		if b.MultipartChecksumSHA256 && !supportsManagedMultipartSHA256(p) {
+			return nil, fmt.Errorf("object storage: backend %s lacks SHA-256 multipart verification", b.ID)
+		}
+		if _, nativeSHA256 := p.(*S3); b.SignedPutChecksumSHA256 && !nativeSHA256 {
+			return nil, fmt.Errorf("object storage: backend %s lacks SHA-256 signed PUT verification", b.ID)
+		}
+		if _, nativeChecksumRead := p.(ObjectChecksumReadPresigner); b.VerifiedDownloadSHA256 && !nativeChecksumRead {
+			return nil, fmt.Errorf("object storage: backend %s lacks checksummed reads", b.ID)
+		}
+		if b.VerifiedMultipartDownloadSHA256 {
+			if _, ok := p.(ObjectAttributesProvider); !ok || !b.VerifiedDownloadSHA256 {
+				return nil, fmt.Errorf("object storage: backend %s needs verified reads and object attributes for multipart downloads", b.ID)
+			}
+		}
+		if b.ResumableVerifiedDownloads && !b.VerifiedMultipartDownloadSHA256 {
+			return nil, fmt.Errorf("object storage: backend %s needs multipart verification for resumable downloads", b.ID)
+		}
+		r.backends[b.ID] = Backend{ConditionalMultipart: b.ConditionalMultipart, MultipartChecksumSHA256: b.MultipartChecksumSHA256, SignedPutChecksumSHA256: b.SignedPutChecksumSHA256, VerifiedDownloadSHA256: b.VerifiedDownloadSHA256, VerifiedMultipartDownloadSHA256: b.VerifiedMultipartDownloadSHA256, ResumableVerifiedDownloads: b.ResumableVerifiedDownloads, ObjectLock: b.ObjectLock, Encryption: cloneEncryptionConfig(b.Encryption), AllowedOrigins: append([]string(nil), b.AllowedOrigins...), ID: b.ID, Region: b.Region, Namespace: b.Namespace, Fingerprint: fingerprint(b), Provider: p, UsageReportsPath: b.UsageReportsPath, Usage: b.Usage, MaxBuckets: b.MaxBuckets, GatewayCredential: gatewayCredential}
 		configs[b.ID] = b
 	}
 	for region, id := range c.Defaults {

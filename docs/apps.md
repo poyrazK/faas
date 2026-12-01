@@ -101,13 +101,35 @@ gregale app scale my-api --plan --env staging --size medium
 The preview reads current app settings and the account plan, then shows the
 changed values, relevant resource limits, plan-gated settings and known
 compatibility issues. `--environment` previews the desired settings of that
-environment. The command changes no settings. Remove `--plan` to apply the same
-flags immediately, or use `--out` to save a reusable plan and `--apply` with
+environment. The command changes no settings. Rerun with just the setting flags
+to apply immediately, or use `--out` to save a reusable plan and `--apply` with
 `--confirm` to apply the reviewed settings without retyping them. The saved plan
 records the app's scale-settings fingerprint or the environment's workload
 revision; applying it is refused if the settings changed since the preview.
 Gregale's API checks permissions and validates the request when applied, so a
 preview does not reserve capacity.
+
+When you raise the replica limit, the scale preview can estimate the extra
+connection demand on managed PostgreSQL databases in that environment.
+
+```bash
+gregale app scale checkout --env staging --plan --max-concurrency 10 --json
+```
+
+For a managed Data API pool, the preview uses cached reports when the serving
+replicas agree on the cap for the exact database binding. JSON includes the
+source, deployment, binding, and pool evidence expiry. When those reports
+are missing, expired, or conflicting, the pool cap remains `unknown`.
+
+`--postgres-pool-max` supplies an explicit assumption from 1 to 1000. Use the
+total connection cap per replica for each database. If the cap differs by database,
+use the [standalone capacity preview](postgres.md#preview-rollout-connection-capacity)
+for each one. The preview multiplies the replica increase by the pool cap. It
+compares that demand with the current database-wide budget and reports
+`within_budget`, `over_budget`, or `unknown`. The estimate of additional
+connections can be available while the database-wide budget is `unknown`.
+The check leaves sleeping databases idle and is advisory. Saved
+plans and their `--out --json` output omit the advisory findings.
 
 When the current or proposed settings keep instances warm, the preview estimates
 their 30-day GB-hour usage before and after the change. This covers only the
@@ -260,6 +282,50 @@ Older servers reject the dedicated route. The legacy slug route remains
 bodyless-compatible; its optional `expected_app_id` fence is not a substitute
 for the dedicated route in a mixed-version fleet.
 
+### Purge a deleted app to reuse its name
+
+A deleted app keeps its slug for its seven-day restore window, so a redeploy
+under the same names (for example the same `docker-compose.yml` under a new
+project after `gregale app delete`) is refused. Restoring helps only when the
+app was a member of the project you deploy to; an app from a deleted or
+other project comes back outside it and still collides. To free the name now:
+
+```bash
+gregale app purge api --yes
+```
+
+`POST /v1/deleted-apps/{id}/purge` (empty body, deploy-write/MFA) ends that
+exact app's restore window and removes it and its stored artifacts at once.
+It cannot be undone. `200` with `purged: true` means the slug is free for
+your account; it stays reserved against other accounts for 90 days. A purge
+still held by something else answers `202` with `pending_reason`: the window
+is closed and the grace sweep finishes the purge once the reason clears. An
+app with live object storage buckets is refused with `409 app_not_purgeable`
+before anything changes; restore it and delete its buckets first.
+
+### When the name you ask for is taken
+
+App names are unique across Gregale. When `gregale deploy` asks for a name
+another account holds, or one the platform does not offer (brand and
+look-alike login names), it creates your app under the name with a short
+suffix instead, such as `shop-x7k2q`, and says so:
+
+```text
+Note: the name shop belongs to another account, so this app is shop-x7k2q (https://shop-x7k2q.gregale.app). Pass --name to choose a different name.
+```
+
+The suffix depends only on your account (or organization) and the name, so
+the next deploy of the same name updates the same app. If you deleted that
+app, its name stays held for the restore window and the deploy takes the
+next suffix instead; restore the app (`gregale app restore`) to keep using
+the old one. Pass `--name` to pick another name. A deploy whose `gregale.yaml` names the app keeps failing
+instead, because its routes and bindings would point at the wrong app.
+
+The API and `gregale app rename` do not add a suffix: creating or renaming
+to a name another account holds answers `409` (`app_rename_failed` for a
+rename), and a name the platform does not offer answers `409
+app_name_unavailable`.
+
 ## Open a shell in a fresh app VM
 
 `gregale app exec` runs a one-off command in a fresh VM built from the app's
@@ -281,6 +347,11 @@ Gregale stores who started the session, the command and the exit code, never
 the terminal output.
 
 Interactive sessions are in preview and may not be enabled for your account.
+They are listed separately from app tasks as `interactive-app-sessions`, and
+`gregale feature list` shows whether they are available. `app exec -i`/`-t`,
+`app cp`, `app port-forward` and `postgres connect` need them; plain
+`app exec -- <command>` needs only `app-tasks`, so while sessions are
+unavailable `app exec -it` is refused with a pointer to the plain form.
 A deployment whose guest predates interactive sessions reports
 `interactive_unsupported`;
 redeploy it and retry. Attaching to an already-running serving instance is not
@@ -304,3 +375,75 @@ into a VM is not offered because the VM is discarded when the session ends.
 app's network, with its egress policy, private networks and service names, so
 you can reach internal services and managed databases from your laptop. All
 local connections share one session; stop it with Ctrl-C.
+
+### Run one command as several tasks
+
+`--count N` submits the command as N tasks (2 to 100), each in its own VM.
+`{index}` (0 to N-1) and `{count}` in the command are replaced per task, so
+each one can take its own shard:
+
+```sh
+gregale app exec my-api --count 4 -- bin/backfill --shard {index}/{count}
+gregale app exec my-api --count 4 --detach -- bin/backfill --shard {index}/{count}
+```
+
+The CLI waits for all of them, prints each task's output under an `[index]`
+header, and exits 0 only when every task succeeded, otherwise with the first
+failing task's exit code. Ctrl-C cancels the unfinished ones. Each task counts
+toward the account's task limits (see the end of [Task history](#task-history)):
+tasks past the number that may run at once wait queued and start as earlier
+ones finish. If a submission also finds the queue full, the CLI stops, lists
+the tasks it already started and exits non-zero, so choose a `--count` that
+fits your plan.
+
+### Task history
+
+Every `app exec`, release command and command cron leaves a task record with
+its status, exit code and the tail of its output. Read them back, for example
+after `app exec --detach`:
+
+```sh
+gregale app tasks my-api                         # newest first
+gregale app tasks my-api --offset 20             # older page
+gregale app tasks show my-api <task-id>          # status, exit code, output tail
+gregale app tasks show my-api <task-id> --follow # wait for a detached task, then print its result
+gregale app tasks cancel my-api <task-id>        # stop a queued or running task
+gregale app tasks retry my-api <task-id>         # run a finished task's command again
+```
+
+`retry` submits the same command, shell mode, timeout and output limit as a
+new task on the app's current live deployment, so it picks up the latest
+release and configuration. It works on finished `app exec` tasks; start an
+interactive session again with `app exec -it`.
+
+`--follow` reports each status change and, once the task finishes, prints
+its output and exits with the task's exit code, like an attached
+`app exec`. The output arrives when the command ends, not line by line.
+Ctrl-C stops following; the task keeps running.
+
+The app's dashboard page links to the same history under **View task
+history**. Only the tail of the output is kept, up to the task's
+`--max-output-bytes`; interactive sessions record the command and exit code,
+never the terminal output.
+
+Finished `app exec` and command-cron tasks are deleted, with their output,
+after 7 days on Free, 30 on Hobby, 90 on Pro and 180 on Scale. Release
+commands and `bindings verify` results are kept, since a deployment's
+history refers to them.
+
+Each task runs in its own VM of the app's size, so an account can run only
+so many at once: 2 on Free, 4 on Hobby, 10 on Pro and 25 on Scale, counted
+across all its apps. `app exec`, interactive sessions, `app cp` and
+`app port-forward` count; release commands, command crons and
+`bindings verify` probes do not.
+
+Past that number, a batch `app exec` (without `-i`/`-t`) waits with status
+`queued` and starts by itself when one of the account's running tasks
+finishes, oldest first. A queued task holds no VM and is not billed until it
+starts. Up to 10 more can wait on Free, 25 on Hobby, 100 on Pro and 250 on
+Scale. Interactive sessions, `app cp` and `app port-forward` never wait:
+someone is attached to them, so at the limit they are refused instead.
+
+A task over its limit is refused with `429 plan_limit_app_tasks`, which names
+the limit and how many tasks are running or queued; wait for one to finish or
+cancel one with `gregale app tasks cancel`.
