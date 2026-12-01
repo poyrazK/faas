@@ -25,22 +25,18 @@ type runtimeGroupSecret struct {
 // withSecretGroupValues merges linked secret group values into the inherited
 // project secrets, lowest precedence first: groups linked to the project
 // environment, then the project environment's own secrets, then groups linked
-// to the app and scope (ADR-20261130214124 §4). Any variable wins over a group
-// value, so keys the app or its project environment set as variables stay
-// out, and keys the app sets as secrets stay out as for project secrets. The
-// result is sorted by key.
+// to the app and scope (ADR-20261130214124 §4). As for project secrets, keys
+// the app sets itself as variables or secrets stay out, and a group value is
+// delivered above an inherited project configuration variable. The result is
+// sorted by key.
 func withSecretGroupValues(snapshot RuntimeAppValuesSnapshot, project []ProjectEnvironmentSecret, groups []runtimeGroupSecret) []ProjectEnvironmentSecret {
 	if len(groups) == 0 {
 		return project
 	}
-	variables := make(map[string]bool, len(snapshot.Inherited))
-	for _, row := range snapshot.Inherited {
-		variables[row.Key] = true
-	}
 	merged := make(map[string]ProjectEnvironmentSecret, len(project)+len(groups))
 	layer := func(name string) {
 		for _, row := range groups {
-			if row.Layer != name || variables[row.Secret.Key] {
+			if row.Layer != name {
 				continue
 			}
 			secret := row.Secret

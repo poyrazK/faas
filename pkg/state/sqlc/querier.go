@@ -4091,8 +4091,8 @@ type Querier interface {
 	LinearOAuthRefreshFinish(ctx context.Context, db DBTX, arg LinearOAuthRefreshFinishParams) (IssueTrackerLinearConnection, error)
 	LinearOAuthSetStatus(ctx context.Context, db DBTX, arg LinearOAuthSetStatusParams) (IssueTrackerLinearConnection, error)
 	LinkProjectBindingVerificationMember(ctx context.Context, db DBTX, arg LinkProjectBindingVerificationMemberParams) (int64, error)
-	// Metadata of the group values an app's deployment in scope receives, as
-	// ReadRuntimeAppValuesForDeployment's group_secrets column selects them.
+	// Metadata of the group values linked to a project environment and to an app
+	// scope, without ciphertext.
 	LinkedSecretGroupValues(ctx context.Context, db DBTX, arg LinkedSecretGroupValuesParams) ([]LinkedSecretGroupValuesRow, error)
 	// The named agent clients of the account's usable keys.
 	ListAPIKeyAgentClients(ctx context.Context, db DBTX, accountID pgtype.UUID) ([]ListAPIKeyAgentClientsRow, error)

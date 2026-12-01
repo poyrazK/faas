@@ -18,7 +18,8 @@ func TestMemSecretGroupLinks(t *testing.T) {
 
 // Linked groups reach a deployment beside its project environment secrets:
 // environment groups lose to the project environment's own secrets, app
-// groups win over both, and any variable or app secret wins over a group.
+// groups win over both, and the app's own variables and secrets win over a
+// group.
 // Within one layer no group outranks another, so a second group giving a
 // target the same key is refused.
 func testSecretGroupLinks(t *testing.T, store secretGroupLinkTestStore) {

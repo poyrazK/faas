@@ -48061,6 +48061,168 @@ paths:
         '409': { $ref: '#/components/responses/Conflict' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
 
+  /v1/secret-groups/{name}/links:
+    parameters:
+      - name: name
+        in: path
+        required: true
+        description: Name of the group whose links are listed or added.
+        schema: { type: string, pattern: '^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$' }
+    get:
+      tags: [secrets]
+      operationId: listSecretGroupLinks
+      summary: List where a secret group is linked.
+      description: The project environments and app scopes that receive the group's keys.
+      responses:
+        '200':
+          description: The group's links and the per-group link limit.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SecretGroupLinksResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+    post:
+      tags: [secrets]
+      operationId: linkSecretGroup
+      summary: Link a secret group to a project environment or an app scope.
+      description: |
+        Every service of the project environment, or the app in the scope,
+        receives the group's keys from its next start. Environment links rank
+        below the environment's own secrets, app links above them, and any
+        variable or app secret wins. A key another group already gives the
+        same target at the same level is refused with
+        secret_group_key_conflict. Linking an existing link returns it.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateSecretGroupLinkRequest' }
+      responses:
+        '200':
+          description: The group was already linked there; the existing link.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SecretGroupLink' }
+        '201':
+          description: The new group link.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SecretGroupLink' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '403': { $ref: '#/components/responses/PlanLimitSecretGroupLinks' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /v1/secret-groups/{name}/links/{link}:
+    parameters:
+      - name: name
+        in: path
+        required: true
+        description: Name of the group to unlink.
+        schema: { type: string, pattern: '^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$' }
+      - name: link
+        in: path
+        required: true
+        description: ID of the group link to remove.
+        schema: { type: string }
+    delete:
+      tags: [secrets]
+      operationId: unlinkSecretGroup
+      summary: Remove one link of a secret group.
+      description: The group's keys stop reaching that target from its next start.
+      responses:
+        '204': { description: The group link was removed. }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /v1/orgs/{organization}/secret-groups/{name}/links:
+    parameters:
+      - $ref: '#/components/parameters/OrgProjectOrganization'
+      - name: name
+        in: path
+        required: true
+        description: Name of the organization group whose links are listed or added.
+        schema: { type: string, pattern: '^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$' }
+    get:
+      tags: [secrets]
+      operationId: listOrgSecretGroupLinks
+      summary: List where a secret group of an organization is linked.
+      description: The project environments and app scopes that receive the organization group's keys.
+      responses:
+        '200':
+          description: The organization group's links and the per-group link limit.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SecretGroupLinksResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+    post:
+      tags: [secrets]
+      operationId: linkOrgSecretGroup
+      summary: Link a secret group of an organization to a project environment or an app scope.
+      description: |
+        Every service of the project environment, or the app in the scope,
+        receives the organization group's keys from its next start. Environment links rank
+        below the environment's own secrets, app links above them, and any
+        variable or app secret wins. A key another organization group already gives the
+        same target at the same level is refused with
+        secret_group_key_conflict. Linking an existing link returns it.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateSecretGroupLinkRequest' }
+      responses:
+        '200':
+          description: The organization group was already linked there; the existing link.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SecretGroupLink' }
+        '201':
+          description: The new organization group link.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SecretGroupLink' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '403': { $ref: '#/components/responses/PlanLimitSecretGroupLinks' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /v1/orgs/{organization}/secret-groups/{name}/links/{link}:
+    parameters:
+      - $ref: '#/components/parameters/OrgProjectOrganization'
+      - name: name
+        in: path
+        required: true
+        description: Name of the organization group to unlink.
+        schema: { type: string, pattern: '^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$' }
+      - name: link
+        in: path
+        required: true
+        description: ID of the organization group link to remove.
+        schema: { type: string }
+    delete:
+      tags: [secrets]
+      operationId: unlinkOrgSecretGroup
+      summary: Remove one link of a secret group of an organization.
+      description: The organization group's keys stop reaching that target from its next start.
+      responses:
+        '204': { description: The organization group link was removed. }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
   /v1/projects/{slug}/environments/{environment}/releases:
     parameters:
       - name: slug
@@ -129769,6 +129931,39 @@ components:
           items: { $ref: '#/components/schemas/SecretGroupValue' }
         key_limit: { type: integer, description: "The plan's SecretGroupKeyCountMax." }
 
+    SecretGroupLink:
+      description: One place a secret group's keys reach.
+      type: object
+      required: [id, target, created_at]
+      properties:
+        id: { type: string }
+        target: { type: string, enum: [environment, app] }
+        project: { type: string, description: Project slug of an environment link. }
+        environment: { type: string, description: Project environment slug of an environment link. }
+        app: { type: string, description: App slug of an app link. }
+        scope: { type: string, description: Deployment scope of an app link. }
+        created_at: { type: string, format: date-time }
+
+    CreateSecretGroupLinkRequest:
+      description: Either project and environment, or app with an optional scope (default "default").
+      type: object
+      properties:
+        project: { type: string, description: Slug of the project whose environment receives the keys. }
+        environment: { type: string, description: Slug of that project environment. }
+        app: { type: string, description: Slug of the app that receives the keys. }
+        scope: { type: string, description: The app's deployment scope; default "default". }
+
+    SecretGroupLinksResponse:
+      description: One secret group's links.
+      type: object
+      required: [group, links, limit]
+      properties:
+        group: { type: string }
+        links:
+          type: array
+          items: { $ref: '#/components/schemas/SecretGroupLink' }
+        limit: { type: integer, description: The SecretGroupLinkCountMax limit. }
+
     SetSecretGroupValueRequest:
       description: The plaintext group value to seal under the owner. Never returned.
       type: object
@@ -162271,6 +162466,12 @@ components:
 
     PlanLimitSecretGroupKeys:
       description: 'code: plan_limit_secret_group_keys'
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+
+    PlanLimitSecretGroupLinks:
+      description: 'code: plan_limit_secret_group_links'
       content:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }

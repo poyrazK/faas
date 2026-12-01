@@ -1,8 +1,8 @@
 // Package secretgroups is apid's surface for secret groups (ADR-20261130214124):
 // named sets of sealed values an owner (personal account or organization)
-// shares across projects and apps. This slice creates, lists, reads and
-// deletes groups and writes their values; values are write-only and every
-// response carries metadata only.
+// shares across projects and apps. It creates, lists, reads and deletes
+// groups, writes their values and links them to project environments and app
+// scopes; values are write-only and every response carries metadata only.
 //
 // adr: 20261130214124
 package secretgroups
@@ -136,8 +136,8 @@ func (s Service) Get(w http.ResponseWriter, r *http.Request, acct state.Account)
 	})
 }
 
-// Delete removes a group and its values. Links arrive in a later slice; until
-// then no app reads a group, so nothing refuses the delete.
+// Delete removes a group and its values. A group that still has links is
+// refused, so no app loses keys it reads unannounced.
 func (s Service) Delete(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	owner := ownerOf(r, acct)
 	groups, ok := s.store(w)
@@ -314,7 +314,12 @@ func (s Service) valueToAPI(owner Owner, value state.SecretGroupValue) api.Secre
 }
 
 func writeStoreProblem(w http.ResponseWriter, err error, name, key string) {
+	var conflict *state.SecretGroupKeyConflict
 	switch {
+	case errors.As(err, &conflict):
+		api.WriteProblem(w, api.ErrSecretGroupKeyConflict(conflict.Key, conflict.OtherGroup))
+	case errors.Is(err, state.ErrSecretGroupLinked):
+		api.WriteProblem(w, api.ErrSecretGroupLinked(name))
 	case errors.Is(err, state.ErrNotFound) && key != "":
 		api.WriteProblem(w, api.NewProblem(http.StatusNotFound, api.CodeNotFound,
 			"Secret group key not found", "no key "+key+" exists in secret group "+name))

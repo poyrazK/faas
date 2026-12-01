@@ -254,22 +254,21 @@ func (q *Queries) InsertSecretGroupLink(ctx context.Context, db DBTX, arg Insert
 
 const linkedSecretGroupValues = `-- name: LinkedSecretGroupValues :many
 SELECT l.target_kind AS layer, g.name AS group_name, v.key, v.secret_version, v.value_hash
-FROM apps a
-JOIN secret_group_links l ON l.account_id = a.account_id
-JOIN secret_groups g ON g.id = l.group_id AND g.account_id = a.account_id
-JOIN secret_group_values v ON v.group_id = g.id AND v.account_id = a.account_id
-WHERE a.id = $1::uuid AND a.account_id = $2::uuid AND (
-    (l.target_kind = 'environment' AND a.project_id IS NOT NULL AND coalesce(a.preview_of_slug, '') = ''
-        AND l.project_id = a.project_id
-        AND l.environment_slug = CASE WHEN $3::text = 'default' THEN 'production' ELSE $3::text END)
-    OR (l.target_kind = 'app' AND l.app_id = a.id AND l.scope = $3::text))
+FROM secret_group_links l
+JOIN secret_groups g ON g.id = l.group_id AND g.account_id = l.account_id
+JOIN secret_group_values v ON v.group_id = g.id AND v.account_id = l.account_id
+WHERE l.account_id = $1::uuid AND (
+    (l.target_kind = 'environment' AND l.project_id = $2::uuid AND l.environment_slug = $3::text)
+    OR (l.target_kind = 'app' AND l.app_id = $4::uuid AND l.scope = $5::text))
 ORDER BY l.target_kind, v.key, g.name
 `
 
 type LinkedSecretGroupValuesParams struct {
-	AppID     pgtype.UUID
-	AccountID pgtype.UUID
-	Scope     string
+	AccountID       pgtype.UUID
+	ProjectID       pgtype.UUID
+	EnvironmentSlug pgtype.Text
+	AppID           pgtype.UUID
+	Scope           pgtype.Text
 }
 
 type LinkedSecretGroupValuesRow struct {
@@ -280,10 +279,16 @@ type LinkedSecretGroupValuesRow struct {
 	ValueHash     string
 }
 
-// Metadata of the group values an app's deployment in scope receives, as
-// ReadRuntimeAppValuesForDeployment's group_secrets column selects them.
+// Metadata of the group values linked to a project environment and to an app
+// scope, without ciphertext.
 func (q *Queries) LinkedSecretGroupValues(ctx context.Context, db DBTX, arg LinkedSecretGroupValuesParams) ([]LinkedSecretGroupValuesRow, error) {
-	rows, err := db.Query(ctx, linkedSecretGroupValues, arg.AppID, arg.AccountID, arg.Scope)
+	rows, err := db.Query(ctx, linkedSecretGroupValues,
+		arg.AccountID,
+		arg.ProjectID,
+		arg.EnvironmentSlug,
+		arg.AppID,
+		arg.Scope,
+	)
 	if err != nil {
 		return nil, err
 	}

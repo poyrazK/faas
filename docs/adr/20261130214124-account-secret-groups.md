@@ -31,9 +31,13 @@ A secret group is a named set of sealed key/value pairs owned by a personal
 account or an organization: the same owner as the apps and projects it can be
 linked into. The name is unique per owner and follows the slug rule
 (`^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$`). A group can be linked only into the
-owner's own projects and apps. Moving a project or app to another owner is
-refused while it is linked to a group of the old owner; the refusal lists the
-links to remove.
+owner's own projects and apps: a personal group reaches only projects and apps
+with no organization or a personal one, and an organization's group only
+resources that organization owns, so an app of a legacy organization that
+still sits in a member's namespace is not a personal group's target. Moving a
+project or app to another owner will be refused while it is linked to a group
+of the old owner, with the refusal listing the links to remove; main has no
+such move yet, so the rule lands with the move itself.
 
 The owner is a resource namespace, the `account_id` apps and projects carry
 and runtime envelopes are bound to (ADR-20261023173624): the personal account,
@@ -63,7 +67,14 @@ A link attaches a group to one target:
   environment inherits the group's keys, as with ADR-1139 project secrets,
   including services added later; `default` deployments read `production`;
 - an **app and scope** (`--app A --env S`): that app's deployments in scope
-  `S` inherit them. This is how apps outside a project use a group.
+  `S` inherit them. This is how apps outside a project use a group. The scope
+  matches exactly (`default` is its own scope here), and a PR preview, which
+  never inherits its project environment, still reads its own app links.
+
+An environment link needs the environment to exist and leaves with it on every
+deletion path, so a later environment of the same slug starts unlinked; app
+links leave with the app. Linking a target already linked returns the existing
+link.
 
 Two groups linked to the same target may not provide the same key: the second
 link, or a key added later to either group, is refused with `409
@@ -134,7 +145,9 @@ values, as it does not open project environment secrets.
 
 - API: `/v1/secret-groups` (create, list), `/v1/secret-groups/{name}` (get
   with its keys, delete), `/{name}/values/{key}` (PUT set, DELETE unset),
-  `/{name}/values/{key}/rotate` (POST), `/{name}/links` (link, unlink, list).
+  `/{name}/values/{key}/rotate` (POST), `/{name}/links` (GET list, POST link
+  with `project`+`environment` or `app`+`scope`), `/{name}/links/{id}` (DELETE
+  unlink).
   Organization groups use the same paths under
   `/v1/orgs/{organization}/secret-groups` (§1); reads need
   `org.read_project`.
@@ -144,10 +157,12 @@ values, as it does not open project environment secrets.
   joins the CLI tree's compound-word list (ADR-20261026145832).
 - Permissions: API keys need `secrets:write`. In an organization a
   new action `org.manage_secret_groups` (owners and admins) gates creating,
-  deleting and writing values; linking additionally needs the permission to
-  change the target (`org.manage_project_secrets` for a project environment,
-  the app's secret-write permission for an app), so a developer cannot pull a
-  group into an app they cannot configure.
+  deleting, writing values and linking. Only owners and admins hold it, and
+  they already change every project's and app's secrets, so a developer cannot
+  pull a group into an app they cannot configure. Should the action ever reach
+  a narrower role, linking must also check the target's permission
+  (`org.manage_project_secrets` for a project environment, the app's
+  secret-write permission for an app).
 - Limits (new rows in `pkg/api/limits.go`): groups per owner
   `SecretGroupCountMax` Free 2 · Hobby 10 · Pro 50 · Scale 200; keys per group
   `SecretGroupKeyCountMax` = the plan's `ProjectSecretCountMax`; links per group

@@ -57,6 +57,9 @@ func (s *server) registerSecretGroupRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /v1/secret-groups/{name}/values/{key}", write(svc.SetValue))
 	mux.HandleFunc("POST /v1/secret-groups/{name}/values/{key}/rotate", write(svc.RotateValue))
 	mux.HandleFunc("DELETE /v1/secret-groups/{name}/values/{key}", write(svc.DeleteValue))
+	mux.HandleFunc("GET /v1/secret-groups/{name}/links", read(svc.Links))
+	mux.HandleFunc("POST /v1/secret-groups/{name}/links", write(svc.Link))
+	mux.HandleFunc("DELETE /v1/secret-groups/{name}/links/{link}", write(svc.Unlink))
 	mux.HandleFunc("GET /v1/orgs/{organization}/secret-groups", read(svc.List))
 	mux.HandleFunc("POST /v1/orgs/{organization}/secret-groups", write(svc.Create))
 	mux.HandleFunc("GET /v1/orgs/{organization}/secret-groups/{name}", read(svc.Get))
@@ -64,6 +67,9 @@ func (s *server) registerSecretGroupRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /v1/orgs/{organization}/secret-groups/{name}/values/{key}", write(svc.SetValue))
 	mux.HandleFunc("POST /v1/orgs/{organization}/secret-groups/{name}/values/{key}/rotate", write(svc.RotateValue))
 	mux.HandleFunc("DELETE /v1/orgs/{organization}/secret-groups/{name}/values/{key}", write(svc.DeleteValue))
+	mux.HandleFunc("GET /v1/orgs/{organization}/secret-groups/{name}/links", read(svc.Links))
+	mux.HandleFunc("POST /v1/orgs/{organization}/secret-groups/{name}/links", write(svc.Link))
+	mux.HandleFunc("DELETE /v1/orgs/{organization}/secret-groups/{name}/links/{link}", write(svc.Unlink))
 }
 
 func (s *server) secretGroupAccess(next accountHandler) accountHandler {
