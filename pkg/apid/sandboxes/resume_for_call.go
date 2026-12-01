@@ -71,12 +71,18 @@ func (h *Handler) resumeFor(ctx context.Context, acct state.Account, sandboxID s
 		if !h.Persistent {
 			return CallState{}, ErrResumeOff
 		}
+		// A plan without persistent sessions is refused on every ask, ahead
+		// of the throttle, so each waiting call learns why at once.
+		if !acct.Plan.Valid() || api.SandboxPersistentMax[acct.Plan.PlanIndex()] == 0 {
+			return CallState{}, ErrResumePlan
+		}
 		// The gateway asks every 500 ms while a call waits. A request
 		// already pending is left to agentd, and a session asked for within
 		// implicitResumeEvery and back to paused without one had its resume
 		// refused: neither is asked again, so a refusal is not retried in a
-		// loop nor audited per poll.
-		if sb.ResumeRequestedAt != nil || !h.implicitResumes.allow(sb.ID, h.now()) {
+		// loop nor audited per poll. Only a request written counts as asked,
+		// so a failed write is tried again on the next poll.
+		if sb.ResumeRequestedAt != nil || h.implicitResumes.recent(sb.ID, h.now()) {
 			return CallState{State: sb.State}, nil
 		}
 		resumed, err := h.Store.ResumeSandbox(ctx, acct.ID, sandboxID)
@@ -94,6 +100,7 @@ func (h *Handler) resumeFor(ctx context.Context, acct state.Account, sandboxID s
 		if err != nil {
 			return CallState{}, err
 		}
+		h.implicitResumes.record(sb.ID, h.now())
 		if sb.ResumeRequestedAt == nil && h.Audit != nil {
 			h.Audit(ctx, "sandbox.resume_requested", sb.AccountID, map[string]any{"sandbox_id": sb.ID, "tenant_id": sb.TenantID,
 				"preset": sb.Preset, "implicit": true})
@@ -151,15 +158,20 @@ type resumeThrottle struct {
 // throttlePruneAt bounds the map; past it, entries older than the window go.
 const throttlePruneAt = 4096
 
-// allow reports whether id may be asked for now, and records the ask.
-func (t *resumeThrottle) allow(id string, now time.Time) bool {
+// recent reports whether id's resume was requested within the window.
+func (t *resumeThrottle) recent(id string, now time.Time) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	at, ok := t.asked[id]
+	return ok && now.Sub(at) < implicitResumeEvery
+}
+
+// record notes a resume request written for id now.
+func (t *resumeThrottle) record(id string, now time.Time) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.asked == nil {
 		t.asked = map[string]time.Time{}
-	}
-	if at, ok := t.asked[id]; ok && now.Sub(at) < implicitResumeEvery {
-		return false
 	}
 	if len(t.asked) >= throttlePruneAt {
 		for k, at := range t.asked {
@@ -169,5 +181,4 @@ func (t *resumeThrottle) allow(id string, now time.Time) bool {
 		}
 	}
 	t.asked[id] = now
-	return true
 }

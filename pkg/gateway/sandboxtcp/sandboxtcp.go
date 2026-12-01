@@ -167,6 +167,12 @@ func (t *Targets) ResolveTarget(ctx context.Context, route tcpd.Route) (gateway.
 	if _, exposed := r.Ports[route.GuestPort]; !exposed || r.NodeID == "" || r.InstanceID == "" {
 		return gateway.Target{}, fmt.Errorf("%w: sandbox port %d is not exposed", ingressroute.ErrRefused, route.GuestPort)
 	}
+	// A plan downgraded to one without public TCP ports keeps none open.
+	// Ports over a smaller non-zero cap stay until released: which to keep
+	// is not this gateway's choice.
+	if plan := api.Plan(r.Plan); !plan.Valid() || api.SandboxTCPPublicPortsMax[plan.PlanIndex()] == 0 {
+		return gateway.Target{}, fmt.Errorf("%w: the account's plan has no public sandbox TCP ports", ingressroute.ErrRefused)
+	}
 	// The route may come from a snapshot older than the port's release, and
 	// a released number can go to another session at once: admit only while
 	// this session's port still holds the public port the client reached.

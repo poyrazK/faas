@@ -103,6 +103,36 @@ func TestResumeForCallDoesNotLoopOnARefusedResume(t *testing.T) {
 	}
 }
 
+// A resume write that failed is not counted as asked: the next poll writes
+// it. A plan without persistent sessions is refused on every ask, not only
+// the first.
+func TestResumeForCallRetriesAFailedWriteAndRefusesEveryAskOnFree(t *testing.T) {
+	f := newFixture(t)
+	sb, s := persistentSession(t, f)
+	now := f.now
+	s.State, s.PausedAt = agentstore.SandboxPaused, &now
+	f.store.resumeErr = errors.New("postgres blip")
+	if _, err := f.h.ResumeForCall(context.Background(), pro(), sb.ID); err == nil {
+		t.Fatal("the failed write answered no error")
+	}
+	f.store.resumeErr = nil
+	f.now = f.now.Add(500 * time.Millisecond)
+	if _, err := f.h.ResumeForCall(context.Background(), pro(), sb.ID); err != nil || s.ResumeRequestedAt == nil {
+		t.Fatalf("next poll: %v, requested %v", err, s.ResumeRequestedAt)
+	}
+
+	g := newFixture(t)
+	gsb, gs := persistentSession(t, g)
+	gs.State, gs.PausedAt = agentstore.SandboxPaused, &now
+	free := state.Account{ID: account, Plan: api.PlanFree}
+	for i := range 3 {
+		g.now = g.now.Add(500 * time.Millisecond)
+		if _, err := g.h.ResumeForCall(context.Background(), free, gsb.ID); !errors.Is(err, sandboxes.ErrResumePlan) {
+			t.Fatalf("ask %d on Free = %v, want ErrResumePlan", i, err)
+		}
+	}
+}
+
 func TestResumeForCallRefusals(t *testing.T) {
 	for name, tc := range map[string]struct {
 		setup func(f *fixture, s *agentstore.Sandbox)

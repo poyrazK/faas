@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
 from typing import Any, Callable, Dict, List, Optional
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import urlsplit
 
 from .api import Api, ApiError, Transport, to_sandbox_error
 from .code import CodeInterpreter, Context, Execution
@@ -519,7 +519,10 @@ class Sandbox:
         if rel is None or rel == ".":
             raise UnsupportedException(f"{call}({path})", f"links reach one file inside {WORKSPACE}; copy the file there first")
         link = self._conn.control("POST", "/file-links", json_body={"path": rel, "op": op, "expires_in_s": expires_in_s})
-        return urljoin(self._conn.api.api_base + "/", link["url"])
+        # apid answers an absolute path; it goes under the API base as data
+        # calls do, so a base with a path prefix (a proxy) keeps it.
+        url = link["url"]
+        return self._conn.api.api_base.rstrip("/") + url if url.startswith("/") else url
 
     def _list_ports(self) -> List[Dict[str, Any]]:
         try:

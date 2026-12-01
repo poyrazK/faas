@@ -731,7 +731,10 @@ export class GregaleSandboxSession implements SandboxSession<GregaleSandboxSessi
       `/v1/sandboxes/${this.sandboxId}/file-links`,
       { json: { path: rel, op: options.op, expires_in_s: options.expiresInS } },
     );
-    return { url: new URL(view.url, `${this.#api.apiBase}/`).toString(), path: view.path, op: view.op, expiresAt: view.expires_at };
+    // apid answers an absolute path; it goes under the API base as data calls
+    // do, so a base with a path prefix (a proxy) keeps it.
+    const url = view.url.startsWith('/') ? `${this.#api.apiBase.replace(/\/+$/, '')}${view.url}` : view.url;
+    return { url, path: view.path, op: view.op, expiresAt: view.expires_at };
   }
 
   /**

@@ -48,8 +48,8 @@ type Route struct {
 	AccountID string
 	Plan      api.Plan
 	Live      bool
-	// Paused: the session is paused, pausing or resuming, so it runs on no
-	// VM until something resumes it.
+	// Paused: the session is paused or pausing, so it runs on no VM until
+	// something resumes it. A resuming session is not paused.
 	Paused     bool
 	NodeID     string
 	InstanceID string
@@ -169,6 +169,12 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			WithLimit(int64(api.SandboxPreviewRequestsPerSec[idx]), int64(api.SandboxPreviewRequestsPerSec[idx])+1).WithDocs(api.PlansDocsURL))
 		return
 	}
+	if token == "" && route.Paused {
+		// A pausing session may still name its VM; a public request is
+		// not sent there to miss and re-read the route.
+		writePaused(w, id)
+		return
+	}
 	if route.NodeID == "" || route.InstanceID == "" {
 		var ok bool
 		if route, ok = h.waitPlaced(w, r, id, token, route); !ok {
@@ -189,6 +195,14 @@ func (h *Handler) missed(w http.ResponseWriter, r *http.Request) {
 	t, _ := r.Context().Value(targetKey{}).(target)
 	h.forget(t.sandboxID)
 	bodyless := r.ContentLength == 0 && (r.Body == nil || r.Body == http.NoBody)
+	if t.token == "" {
+		// A public port: a session pausing is answered as paused, not with
+		// an immediate retry that would only miss again.
+		if route, found, err := h.route(r.Context(), t.sandboxID); err == nil && found && route.Paused {
+			writePaused(w, t.sandboxID)
+			return
+		}
+	}
 	if t.token == "" || t.retried || !bodyless || h.Resumer == nil {
 		w.Header().Set("Retry-After", "0")
 		api.WriteProblem(w, api.NewProblem(http.StatusServiceUnavailable, api.CodeSandboxNotReady, "Sandbox moved",
@@ -222,10 +236,7 @@ func (h *Handler) forget(id string) {
 // SandboxPreviewConnsPerSession, so a burst cannot park unbounded requests.
 func (h *Handler) waitPlaced(w http.ResponseWriter, r *http.Request, id, token string, route Route) (Route, bool) {
 	if token == "" && route.Paused {
-		// A public port never resumes a session, so retrying cannot help.
-		api.WriteProblem(w, api.NewProblem(http.StatusServiceUnavailable, api.CodeSandboxNotReady, "Sandbox paused",
-			"the session is paused, and a public port does not resume it; resume it with POST /v1/sandboxes/"+id+
-				"/resume, or open one of its private ports' previews"))
+		writePaused(w, id)
 		return route, false
 	}
 	if token == "" || h.Resumer == nil {
@@ -476,6 +487,14 @@ func (h *Handler) releaseConn(id string) {
 	if s, ok := h.session[id]; ok && s.conns > 0 {
 		s.conns--
 	}
+}
+
+// writePaused answers a public port of a paused session. A public port never
+// resumes a session, so there is no Retry-After: retrying cannot help.
+func writePaused(w http.ResponseWriter, id string) {
+	api.WriteProblem(w, api.NewProblem(http.StatusServiceUnavailable, api.CodeSandboxNotReady, "Sandbox paused",
+		"the session is paused, and a public port does not resume it; resume it with POST /v1/sandboxes/"+id+
+			"/resume, or open one of its private ports' previews"))
 }
 
 func writeUnavailable(w http.ResponseWriter, detail string) {

@@ -99,7 +99,7 @@ func TestPublicPortCarriesToGuest(t *testing.T) {
 	public := freePort(t)
 	store := &fakeStore{
 		listeners: []agentstore.SandboxTCPListener{{SandboxID: sandboxID, AccountID: "acct", Port: 5432, PublicPort: public}},
-		route: agentstore.SandboxPreviewRoute{AccountID: "acct", State: agentstore.SandboxReady, NodeID: "node-1", InstanceID: "inst-1",
+		route: agentstore.SandboxPreviewRoute{AccountID: "acct", Plan: string(api.PlanPro), State: agentstore.SandboxReady, NodeID: "node-1", InstanceID: "inst-1",
 			Ports: map[int]string{5432: agentstore.SandboxPortPrivate}, TCPPorts: map[int]int{5432: public}},
 	}
 	var dials atomic.Int32
@@ -220,7 +220,7 @@ func TestResolveServesTheSnapshot(t *testing.T) {
 
 func TestTargetsRefuse(t *testing.T) {
 	route := tcpd.Route{AppID: sandboxID, GuestPort: 5432, PublicPort: 50001, ListenerName: "port-5432", Protocol: "tcp"}
-	live := agentstore.SandboxPreviewRoute{State: agentstore.SandboxReady, NodeID: "n", InstanceID: "i", Ports: map[int]string{5432: "public"},
+	live := agentstore.SandboxPreviewRoute{Plan: string(api.PlanPro), State: agentstore.SandboxReady, NodeID: "n", InstanceID: "i", Ports: map[int]string{5432: "public"},
 		TCPPorts: map[int]int{5432: 50001}}
 	for _, tc := range []struct {
 		name  string
@@ -235,8 +235,11 @@ func TestTargetsRefuse(t *testing.T) {
 		// Exposed again without tcp: the preview stays, the public port went
 		// back to the pool and may be another session's now.
 		{"public port released", agentstore.SandboxPreviewRoute{State: agentstore.SandboxReady, NodeID: "n", InstanceID: "i", Ports: live.Ports}, nil},
-		{"public port changed", agentstore.SandboxPreviewRoute{State: agentstore.SandboxReady, NodeID: "n", InstanceID: "i", Ports: live.Ports,
+		{"public port changed", agentstore.SandboxPreviewRoute{Plan: live.Plan, State: agentstore.SandboxReady, NodeID: "n", InstanceID: "i", Ports: live.Ports,
 			TCPPorts: map[int]int{5432: 50002}}, nil},
+		// Downgraded to a plan with no public TCP ports: none stays open.
+		{"plan without public TCP", agentstore.SandboxPreviewRoute{Plan: string(api.PlanFree), State: agentstore.SandboxReady, NodeID: "n", InstanceID: "i",
+			Ports: live.Ports, TCPPorts: live.TCPPorts}, nil},
 	} {
 		targets := &sandboxtcp.Targets{Store: &fakeStore{route: tc.route, routeErr: tc.err}}
 		if _, err := targets.ResolveTarget(context.Background(), route); !errors.Is(err, ingressroute.ErrRefused) {

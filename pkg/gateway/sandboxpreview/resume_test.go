@@ -114,6 +114,18 @@ func TestPreviewThatMissesItsVMResumes(t *testing.T) {
 	if rec.Code != http.StatusServiceUnavailable || rec.Header().Get("Retry-After") != "0" || pub.asks() != 0 {
 		t.Fatalf("missed public preview = %d Retry-After %q, %d asks", rec.Code, rec.Header().Get("Retry-After"), pub.asks())
 	}
+
+	// A public request that misses a session now pausing is answered as
+	// paused, with no Retry-After: 0 to retry into.
+	p := newFixture(t)
+	moved(p)
+	p.routes.mu.Lock()
+	p.routes.route.Paused = true
+	p.routes.mu.Unlock()
+	rec = p.do(t, host(8080, sandboxID), "/")
+	if rec.Code != http.StatusServiceUnavailable || rec.Header().Get("Retry-After") != "" || !strings.Contains(rec.Body.String(), "paused") {
+		t.Fatalf("missed public preview of a pausing session = %d Retry-After %q: %s", rec.Code, rec.Header().Get("Retry-After"), rec.Body.String())
+	}
 }
 
 func TestPublicPreviewNeverResumes(t *testing.T) {

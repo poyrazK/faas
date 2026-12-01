@@ -451,7 +451,9 @@ export class Sandbox {
       throw new UnsupportedError(`${call}(${path})`, `links reach one file inside ${WORKSPACE}; copy the file there first`);
     }
     const link = await this.#conn.control<{ url: string }>('POST', '/file-links', { json: { path: rel, op, expires_in_s: expiresInS } });
-    return new URL(link.url, `${this.#conn.api.apiBase}/`).toString();
+    // apid answers an absolute path; it goes under the API base as data calls
+    // do, so a base with a path prefix (a proxy) keeps it.
+    return link.url.startsWith('/') ? `${this.#conn.api.apiBase.replace(/\/+$/, '')}${link.url}` : link.url;
   }
 
   async #listPorts(): Promise<PortView[]> {
