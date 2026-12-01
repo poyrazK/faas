@@ -382,7 +382,24 @@ func parseInboundFlows(data []byte, hostIndex map[string]string) map[string]int6
 		}
 		if id, ok := hostIndex[flow.dst]; ok {
 			counts[id]++
+			continue
 		}
+		// A peer that reached the instance through a NAT in the host
+		// namespace (a published port, another app via the node address)
+		// leaves the instance only in the reply tuple: the reply's source
+		// is the instance and the flow was not the instance's own.
+		srcs := extractAllAddrs(line, "src=")
+		if len(srcs) < 2 {
+			continue
+		}
+		replyID, ok := hostIndex[srcs[1]]
+		if !ok {
+			continue
+		}
+		if origID, own := hostIndex[flow.src]; own && origID == replyID {
+			continue
+		}
+		counts[replyID]++
 	}
 	return counts
 }

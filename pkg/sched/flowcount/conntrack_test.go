@@ -100,6 +100,15 @@ func TestParseInboundFlows_CountsOnlyPeerOpenedFlows(t *testing.T) {
 	if len(counts) != 1 || counts["inst-C"] != 1 {
 		t.Fatalf("inbound counts = %v, want only inst-C=1", counts)
 	}
+	// A client reaching inst-B through a host DNAT (node 203.0.113.5:8080 ->
+	// 10.100.0.7:3000) leaves inst-B only in the reply tuple; inst-A's own
+	// SNATed outbound flow (reply dst is the node) is not inbound.
+	nat := `tcp      6 300 ESTABLISHED src=198.51.100.9 dst=203.0.113.5 sport=50000 dport=8080 [ASSURED] src=10.100.0.7 dst=198.51.100.9 sport=3000 dport=50000
+tcp      6 300 ESTABLISHED src=10.100.0.5 dst=140.82.112.3 sport=40000 dport=443 [ASSURED] src=140.82.112.3 dst=203.0.113.5 sport=443 dport=40000
+`
+	if got := parseInboundFlows([]byte(nat), idx); len(got) != 1 || got["inst-B"] != 1 {
+		t.Fatalf("NAT inbound counts = %v, want only inst-B=1", got)
+	}
 	if got := parseInboundFlows(nil, idx); len(got) != 0 {
 		t.Fatalf("empty input counts = %v, want none", got)
 	}
