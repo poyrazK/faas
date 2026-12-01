@@ -82,7 +82,11 @@ managed effect delivery and a dedicated operation timeline are subsequent work.
 
 ## Transaction contract
 
-Install `pkg/commit/schema.sql` explicitly in the customer database. Insert the
+Install `pkg/commit/schema.sql` explicitly in the customer database. For an
+existing outbox, run
+[`pkg/commit/schema_polling_upgrade.sql`](../pkg/commit/schema_polling_upgrade.sql)
+as the database owner in psql with autocommit enabled. It adds indexes for
+unaccepted rows, blocked events, and accepted-row cleanup. Insert the
 business write and `commit.Insert(ctx, tx, event)` using the same PostgreSQL
 transaction. The application owns commit/rollback. `created_at` records insertion
 time, not commit time. The platform relay observes only committed events.
@@ -99,8 +103,9 @@ New receipt payloads are limited to 64 KiB of PostgreSQL JSON text in UTF-8.
 These limits cover operation and publication sources. Postgres Changes uses
 its own queue admission contract. The relay blocks new oversized rows with
 `payload_too_large` before fetching their payload. If a receipt predates the
-payload limit, the relay can recover the exact checkpoint using a separate
-read bounded by the retained payload size.
+payload limit, the relay can recover the checkpoint using a separate read
+bounded by the retained payload size. PostgreSQL JSONB-equivalent numbers
+with different trailing zeros still identify the same event.
 
 At the count limit, new rows remain pending and the source reports
 `receipt_capacity`. Relay retries back off from five seconds up to one minute,
@@ -772,6 +777,8 @@ bound database. Missing, released and accepted rows require no replay. The
 request preserves the event ID and is fenced by generation. Each source can
 queue up to 128 pending requests. When the API reports `commit_replay_capacity`,
 wait for pending requests to drain before submitting more.
+The relay holds the current source lease lock while releasing the customer row.
+Pause and credential rotation serialize with this bounded database step.
 The relay budgets at most two seconds of each source pass for replay and
 reserves five seconds of the poll deadline for delivery. A failed replay stays
 pending and is eligible again after a five-second delay, on a later source poll.

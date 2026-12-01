@@ -53,7 +53,7 @@ type Store interface {
 	RecordCommitRelayPoll(context.Context, state.CommitRelaySource, string, *int64, *int64, *time.Time, time.Duration, state.CommitRelayPollObservation) error
 	RecordCommitBlockedEvents(context.Context, state.CommitRelaySource, []state.CommitBlockedEvent) error
 	PendingCommitReplays(context.Context, string, string) ([]state.CommitReplay, error)
-	RecordCommitReplayAttempt(context.Context, state.CommitRelaySource, state.CommitReplay, time.Duration) error
+	ApplyCommitReplayAttempt(context.Context, state.CommitRelaySource, state.CommitReplay, time.Duration, func(context.Context) error) (bool, error)
 	// AcceptCommitChange enqueues a changes source's captured row change into
 	// its app's named queue (ADR-20261112140000), in its row's order when
 	// work is set (ADR-20261112193306).
@@ -198,7 +198,7 @@ func sourceBackoff(src state.CommitRelaySource, status string, timedOut, transpo
 
 // processReplays gives replay a share of the source deadline. A failed request
 // stays pending while the remaining requests and the normal delivery pass run.
-func (m *Manager) processReplays(ctx context.Context, relay *commitwork.Relay, src state.CommitRelaySource) (pending bool) {
+func (m *Manager) processReplays(ctx context.Context, relay *commitwork.Relay, src state.CommitRelaySource, allowed func() bool) (pending bool) {
 	budget := relayReplayBudget
 	if deadline, ok := ctx.Deadline(); ok {
 		budget = min(budget, time.Until(deadline)-relayDeliveryReserve)
@@ -216,17 +216,18 @@ func (m *Manager) processReplays(ctx context.Context, relay *commitwork.Relay, s
 		if replayCtx.Err() != nil {
 			return true
 		}
-		attemptCtx, cancelAttempt := context.WithTimeout(replayCtx, relayReplayStep)
-		_, attemptErr := relay.ReplayBlocked(attemptCtx, request.EventID)
-		cancelAttempt()
-		var delay time.Duration
-		if attemptErr != nil {
-			delay, pending = relayReplayRetry, true
-		}
-		recordCtx, cancelRecord := context.WithTimeout(replayCtx, relayReplayStep)
-		err := m.Store.RecordCommitReplayAttempt(recordCtx, src, request, delay)
-		cancelRecord()
-		pending = pending || err != nil
+		stepCtx, cancelStep := context.WithTimeout(replayCtx, 2*relayReplayStep)
+		retry, err := m.Store.ApplyCommitReplayAttempt(stepCtx, src, request, relayReplayRetry, func(ctx context.Context) error {
+			if !allowed() {
+				return state.ErrCommitRelayInactive
+			}
+			attemptCtx, cancelAttempt := context.WithTimeout(ctx, relayReplayStep)
+			defer cancelAttempt()
+			_, err := relay.ReplayBlocked(attemptCtx, request.EventID)
+			return err
+		})
+		cancelStep()
+		pending = pending || retry || err != nil
 	}
 	return pending
 }
@@ -287,6 +288,9 @@ func (m *Manager) tickSource(ctx context.Context, src state.CommitRelaySource, c
 		if budgetExpired {
 			return relayPollResult{deferToGeneral: true}
 		}
+		if errors.Is(err, commitwork.ErrConnectionAuthentication) {
+			return relayPollResult{status: "credential_unavailable"}
+		}
 		return relayPollResult{status: "database_unavailable", transportUnavailable: errors.Is(err, commitwork.ErrConnectionTransport)}
 	}
 	defer pool.Close()
@@ -305,7 +309,7 @@ func (m *Manager) tickSource(ctx context.Context, src state.CommitRelaySource, c
 	}
 	relay := commitwork.Relay{ContractVersion: src.ContractVersion, SourceID: src.ID, Pool: pool,
 		Acceptor: &acceptor{store: m.Store, source: src}, PayloadLimit: payloadLimit}
-	replayPending := m.processReplays(ctx, &relay, src)
+	replayPending := m.processReplays(ctx, &relay, src, allowed)
 	count, err := relay.Tick(ctx)
 	if !allowed() {
 		return relayPollResult{status: "capability_paused", accepted: count}
@@ -383,7 +387,7 @@ func (m *Manager) tickSource(ctx context.Context, src state.CommitRelaySource, c
 	if err := m.Store.RecordCommitBlockedEvents(ctx, src, items); err != nil {
 		return relayPollResult{accepted: count, status: "blocked_status_pending"}
 	}
-	backlog, backlogErr := relay.Backlog(ctx, cutoff)
+	backlog, backlogErr := relay.ObserveBacklog(ctx, cutoff)
 	if realtimeBacklog != nil {
 		backlog.Pending += realtimeBacklog.Pending
 		backlog.Blocked += realtimeBacklog.Blocked

@@ -118,6 +118,133 @@ func (e *changesEnv) makeDue(t *testing.T) {
 	}
 }
 
+func TestChangesReceiptCheckpointSurvivesPlanDowngrade(t *testing.T) {
+	t.Setenv(pgtest.UseTemplateDatabase, "1")
+	e := newChangesEnv(t, true)
+	ctx := t.Context()
+	if _, err := e.customer.Exec(ctx, `INSERT INTO public.orders(id,status) VALUES(1,repeat('x',100000))`); err != nil {
+		t.Fatal(err)
+	}
+	var eventID string
+	if err := e.customer.QueryRow(ctx, `SELECT event_id::text FROM public.gregale_outbox`).Scan(&eventID); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.manager.Tick(ctx); err != nil {
+		t.Fatal(err)
+	}
+	prior, err := e.store.CommitReceiptByEvent(ctx, e.account.ID, e.source.ID, eventID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.customer.Exec(ctx, `UPDATE public.gregale_outbox SET accepted_at=NULL,receipt_id=NULL,invocation_id=NULL,
+ next_attempt_at='-infinity' WHERE event_id=$1::uuid`, eventID); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.store.UpdateAccountPlan(ctx, e.account.ID, api.PlanHobby); err != nil {
+		t.Fatal(err)
+	}
+	// An independent follow-up capture on the same ordering key must move too.
+	if _, err := e.customer.Exec(ctx, `INSERT INTO public.gregale_outbox(event_id,event_type,payload,group_key)
+ SELECT gen_random_uuid(),event_type,jsonb_set(payload,'{after,status}','"small"'),group_key
+ FROM public.gregale_outbox WHERE event_id=$1::uuid`, eventID); err != nil {
+		t.Fatal(err)
+	}
+	e.makeDue(t)
+	if err := e.manager.Tick(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var receipt string
+	if err := e.customer.QueryRow(ctx, `SELECT coalesce(receipt_id::text,'') FROM public.gregale_outbox
+ WHERE event_id=$1::uuid`, eventID).Scan(&receipt); err != nil || receipt != prior.ID {
+		t.Fatalf("lost checkpoint recovered receipt %s, want %s: %v", receipt, prior.ID, err)
+	}
+	if got := e.pending(t); got != 0 {
+		t.Fatalf("%d rows still pending after receipt recovery", got)
+	}
+}
+
+func TestChangesConfigurationActivatesOnlyAfterInstallation(t *testing.T) {
+	t.Setenv(pgtest.UseTemplateDatabase, "1")
+	e := newChangesEnv(t, true)
+	ctx := t.Context()
+	e.makeDue(t)
+	leased, err := e.store.ClaimCommitRelaySources(ctx, 1, state.CommitRelaySourceLease)
+	if err != nil || len(leased) != 1 {
+		t.Fatalf("claim source: %v %v", leased, err)
+	}
+	cfg := leased[0].Changes
+	cfg.QueueName = "new-queue"
+	cfg.ManagedDatabaseID = uuid.NewString()
+	driverErr := errors.New("fixture installation failed")
+	if err := e.store.ConfigureCommitChangesSource(ctx, e.account.ID, e.app.ID, e.source.Name, cfg,
+		func(_ context.Context, source string, preserveLogin bool) ([]byte, error) {
+			if source != e.source.ID || preserveLogin {
+				t.Fatalf("install received source %s, preserveLogin=%t", source, preserveLogin)
+			}
+			return nil, driverErr
+		}); !errors.Is(err, driverErr) {
+		t.Fatalf("configure with failed installation: %v", err)
+	}
+	_, unchanged, err := e.store.CommitChangesSourceForApp(ctx, e.account.ID, e.app.ID)
+	if err != nil || unchanged.QueueName != leased[0].Changes.QueueName || unchanged.ManagedDatabaseID != "" || !unchanged.Connected {
+		t.Fatalf("failed installation changed active config: %+v (%v)", unchanged, err)
+	}
+	if current, err := e.store.CommitRelaySourceCurrent(ctx, leased[0]); err != nil || !current {
+		t.Fatalf("failed installation invalidated the old poll: %t %v", current, err)
+	}
+	replacement := []byte("sealed fixture credential")
+	if err := e.store.ConfigureCommitChangesSource(ctx, e.account.ID, e.app.ID, e.source.Name, cfg,
+		func(_ context.Context, _ string, _ bool) ([]byte, error) { return replacement, nil }); err != nil {
+		t.Fatal(err)
+	}
+	_, active, err := e.store.CommitChangesSourceForApp(ctx, e.account.ID, e.app.ID)
+	if err != nil || active.QueueName != cfg.QueueName || active.ManagedDatabaseID != cfg.ManagedDatabaseID || !active.Connected {
+		t.Fatalf("successful install did not activate new config: %+v (%v)", active, err)
+	}
+	if current, err := e.store.CommitRelaySourceCurrent(ctx, leased[0]); err != nil || current {
+		t.Fatalf("old poll survived successful activation: %t %v", current, err)
+	}
+	cfg.QueueName = "same-database-new-queue"
+	if err := e.store.ConfigureCommitChangesSource(ctx, e.account.ID, e.app.ID, e.source.Name, cfg,
+		func(_ context.Context, _ string, preserveLogin bool) ([]byte, error) {
+			if !preserveLogin {
+				t.Fatal("same database reconfiguration unexpectedly rotated a working login")
+			}
+			return nil, nil
+		}); err != nil {
+		t.Fatal(err)
+	}
+	next, err := e.store.ClaimCommitRelaySources(ctx, 1, state.CommitRelaySourceLease)
+	if err != nil || len(next) != 1 || string(next[0].SealedConnection) != string(replacement) || next[0].Changes.QueueName != cfg.QueueName {
+		t.Fatalf("same-database activation did not preserve the sealed connection: %d polls (%v)", len(next), err)
+	}
+	freshApp, err := e.store.CreateApp(ctx, state.App{AccountID: e.account.ID, Slug: "orders-worker-" + uuid.NewString()[:8], RAMMB: 512, Status: state.AppActive})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var firstID string
+	if err := e.store.ConfigureCommitChangesSource(ctx, e.account.ID, freshApp.ID, freshApp.Slug, cfg,
+		func(_ context.Context, source string, _ bool) ([]byte, error) {
+			firstID = source
+			return nil, driverErr
+		}); !errors.Is(err, driverErr) {
+		t.Fatalf("configure first install: %v", err)
+	}
+	reserved, configured, err := e.store.CommitChangesSourceForApp(ctx, e.account.ID, freshApp.ID)
+	if err != nil || reserved.ID != firstID || reserved.Enabled || configured.Connected {
+		t.Fatalf("failed first activation did not keep an inactive source ID: %+v (%v)", reserved, err)
+	}
+	if err := e.store.ConfigureCommitChangesSource(ctx, e.account.ID, freshApp.ID, freshApp.Slug, cfg,
+		func(_ context.Context, source string, preserveLogin bool) ([]byte, error) {
+			if source != firstID || preserveLogin {
+				t.Fatalf("retry got source %s, want %s with a replacement login", source, firstID)
+			}
+			return replacement, nil
+		}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestCommitRelayReservedConnectionDefersToGeneralWorker(t *testing.T) {
 	e := newChangesEnv(t, true)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)

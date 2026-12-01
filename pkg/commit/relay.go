@@ -274,12 +274,25 @@ func (r *Relay) retainedPayload(ctx context.Context, id, token string, source an
 	if err != nil {
 		return nil, err
 	}
-	if size <= r.PayloadLimit {
+	if size == 0 {
 		return nil, tooLarge
 	}
 	var data json.RawMessage
-	err = r.Pool.QueryRow(ctx, `SELECT CASE WHEN octet_length(convert_to(payload::text,'UTF8')) <= $3 THEN payload END
- FROM public.gregale_outbox WHERE event_id=$1::uuid AND lease_token=$2::uuid AND accepted_at IS NULL
+	// PostgreSQL JSONB equality ignores numeric scale, but JSONB's text output
+	// preserves it. For longer historical retries, reduce numeric tokens in
+	// the customer database. Quoted JSON strings pass through unchanged.
+	err = r.Pool.QueryRow(ctx, `SELECT CASE WHEN octet_length(convert_to(raw,'UTF8')) <= $3 THEN payload
+ ELSE (
+   SELECT CASE WHEN octet_length(convert_to(normalized,'UTF8')) <= $3 THEN normalized::jsonb END
+   FROM (
+     SELECT string_agg(CASE WHEN parts[2] IS NULL THEN parts[1] ELSE trim_scale(parts[2]::numeric)::text END,
+                       '' ORDER BY position) AS normalized
+     FROM regexp_matches(raw,$token$("(?:[^"\\]|\\.)*"|(-?[0-9]+(?:[.][0-9]+)?)|[^"0-9-]+)$token$,'g')
+       WITH ORDINALITY AS tokens(parts,position)
+   ) AS compact
+ ) END
+ FROM public.gregale_outbox CROSS JOIN LATERAL (SELECT payload::text AS raw) AS json_text
+ WHERE event_id=$1::uuid AND lease_token=$2::uuid AND accepted_at IS NULL
  AND ($4::uuid IS NULL OR EXISTS(SELECT 1 FROM public.gregale_commit_binding WHERE singleton AND source_id=$4::uuid))`, id, token, size, source).Scan(&data)
 	if err == nil && data == nil {
 		return nil, tooLarge

@@ -98,7 +98,7 @@ func changesFixture(t *testing.T) (*pgxpool.Pool, string) {
 func install(t *testing.T, pool *pgxpool.Pool, in ChangesInstall) (ChangesInstallResult, error) {
 	t.Helper()
 	ctx := t.Context()
-	if in.RelayPassword == "" {
+	if in.RelayPassword == "" && !in.PreserveRelayPassword {
 		pw, err := NewRelayPassword()
 		if err != nil {
 			t.Fatal(err)
@@ -304,9 +304,18 @@ func TestPostgresChangesReconcileAndRefusals(t *testing.T) {
 		t.Fatalf("triggers=%d err=%v", triggers, err)
 	}
 	// A feed moved to another table leaves nothing behind on the old one.
+	// A reconfiguration with a working login reuses that login's password.
+	var verifier string
+	if err := pool.QueryRow(ctx, `SELECT rolpassword FROM pg_authid WHERE rolname=$1`, res.RelayRole).Scan(&verifier); err != nil {
+		t.Fatal(err)
+	}
 	moved := []ChangeFeed{{Name: "orders", Table: "public.invoices", Columns: []string{"id", "amount"}}}
-	if res, err = install(t, pool, ChangesInstall{SourceID: source, Feeds: moved}); err != nil || len(res.Removed) != 1 {
+	if res, err = install(t, pool, ChangesInstall{SourceID: source, Feeds: moved, PreserveRelayPassword: true}); err != nil || len(res.Removed) != 1 {
 		t.Fatalf("move: removed=%v err=%v", res.Removed, err)
+	}
+	var unchanged bool
+	if err := pool.QueryRow(ctx, `SELECT rolpassword=$2 FROM pg_authid WHERE rolname=$1`, res.RelayRole, verifier).Scan(&unchanged); err != nil || !unchanged {
+		t.Fatalf("reconfigured relay password unchanged=%t: %v", unchanged, err)
 	}
 	// One database feeds exactly one source.
 	if _, err := install(t, pool, ChangesInstall{SourceID: uuid.NewString(), Feeds: moved}); !errors.Is(err, ErrDatabaseBound) {

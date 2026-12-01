@@ -85,24 +85,29 @@ func (s *server) applyPostgresChanges(ctx context.Context, store state.CommitCha
 	if err != nil {
 		return api.ErrCapacity("encode feeds")
 	}
-	src, err := store.UpsertCommitChangesSource(ctx, acct.ID, app.ID, postgresChangesSourceName(app), state.CommitChangesConfig{
+	var install state.CommitChangesInstall
+	if database.ID != "" {
+		install = func(ctx context.Context, sourceID string, preserveLogin bool) ([]byte, error) {
+			blob, problem := s.installManagedPostgresChanges(ctx, acct, database, sourceID, req.Feeds, preserveLogin)
+			if problem != nil {
+				return nil, problem
+			}
+			return blob, nil
+		}
+	}
+	err = store.ConfigureCommitChangesSource(ctx, acct.ID, app.ID, postgresChangesSourceName(app), state.CommitChangesConfig{
 		QueueName: req.QueueName, Feeds: feeds, ManagedDatabaseID: database.ID,
 		PollIntervalMS: int(req.PollInterval().Milliseconds()),
-	})
+	}, install)
+	var problem *api.Problem
 	switch {
+	case errors.As(err, &problem):
+		return problem
 	case errors.Is(err, state.ErrConflict):
 		return api.NewProblem(http.StatusConflict, "postgres_changes_conflict", "Postgres changes conflict",
 			"this app already has a different Commit source; remove it first")
 	case err != nil:
 		return api.ErrCapacity("save postgres changes")
-	}
-	if !src.Enabled {
-		if _, err := store.SetCommitSourceEnabled(ctx, acct.ID, src.ID, true); err != nil {
-			return api.ErrCapacity("resume postgres changes")
-		}
-	}
-	if database.ID != "" {
-		return s.installManagedPostgresChanges(ctx, store, acct, database, src.ID, req.Feeds)
 	}
 	return nil
 }
@@ -177,61 +182,73 @@ func (s *server) postgresChangesDatabase(ctx context.Context, acct state.Account
 	return ctx, database, nil
 }
 
-// installManagedPostgresChanges installs capture as the customer schema owner
-// and seals the least-privilege relay login it creates. The owner credential
-// never leaves the provider's pipeline session.
-func (s *server) installManagedPostgresChanges(ctx context.Context, store state.CommitChangesStore, acct state.Account, database managedpostgres.Database, sourceID string, feeds []api.PostgresChangeFeed) *api.Problem {
-	password, err := commitwork.NewRelayPassword()
-	if err != nil {
-		return api.ErrCapacity("generate relay credential")
+// installManagedPostgresChanges installs capture as the customer schema owner.
+// Seal any replacement login before committing the customer transaction.
+func (s *server) installManagedPostgresChanges(ctx context.Context, acct state.Account, database managedpostgres.Database, sourceID string, feeds []api.PostgresChangeFeed, preserveLogin bool) ([]byte, *api.Problem) {
+	var password string
+	if !preserveLogin {
+		var err error
+		password, err = commitwork.NewRelayPassword()
+		if err != nil {
+			return nil, api.ErrCapacity("generate relay credential")
+		}
 	}
-	var relayURL string
+	var blob []byte
 	var installErr error
-	err = s.managedPostgres.WithPipelineSQL(ctx, acct.ID, database.ID, func(conn *pgx.Conn, owner string) error {
+	err := s.managedPostgres.WithPipelineSQL(ctx, acct.ID, database.ID, func(conn *pgx.Conn, owner string) error {
 		tx, err := conn.Begin(ctx)
 		if err != nil {
 			return err
 		}
 		defer func() { _ = tx.Rollback(ctx) }()
-		res, err := commitwork.InstallChanges(ctx, tx, commitwork.ChangesInstall{SourceID: sourceID, Feeds: feeds, RelayPassword: password, SchemaOwner: owner})
+		res, err := commitwork.InstallChanges(ctx, tx, commitwork.ChangesInstall{
+			SourceID: sourceID, Feeds: feeds, RelayPassword: password, PreserveRelayPassword: preserveLogin, SchemaOwner: owner,
+		})
 		if err != nil {
 			installErr = err
 			return err
 		}
-		if err := tx.Commit(ctx); err != nil {
-			return err
+		if !preserveLogin {
+			cfg := conn.Config()
+			relayURL, err := commitwork.ChangesRelayURL(cfg.Host, cfg.Port, cfg.Database, res.RelayRole, password)
+			if err != nil {
+				return err
+			}
+			var problem *api.Problem
+			blob, problem = sealPostgresChangesCredential(sourceID, relayURL)
+			if problem != nil {
+				return problem
+			}
 		}
-		cfg := conn.Config()
-		relayURL, err = commitwork.ChangesRelayURL(cfg.Host, cfg.Port, cfg.Database, res.RelayRole, password)
-		return err
+		return tx.Commit(ctx)
 	})
+	var problem *api.Problem
 	switch {
+	case errors.As(err, &problem):
+		return nil, problem
 	case errors.Is(installErr, commitwork.ErrDatabaseBound):
-		return api.NewProblem(http.StatusConflict, "postgres_changes_database_bound", "Database already bound",
+		return nil, api.NewProblem(http.StatusConflict, "postgres_changes_database_bound", "Database already bound",
 			"this database already feeds another app's Postgres changes or Commit source")
 	case installErr != nil:
 		// The database's own refusal (a missing table, a primary key that
 		// is not allowlisted) is about the customer's schema.
-		return api.NewProblem(http.StatusUnprocessableEntity, "postgres_changes_install_failed", "Install failed", installErr.Error())
+		return nil, api.NewProblem(http.StatusUnprocessableEntity, "postgres_changes_install_failed", "Install failed", installErr.Error())
 	case err != nil:
-		return managedPostgresManifestProblem(err, "could not install Postgres change capture")
+		return nil, managedPostgresManifestProblem(err, "could not install Postgres change capture")
 	}
-	return s.sealPostgresChangesConnection(ctx, store, acct, sourceID, relayURL)
+	return blob, nil
 }
 
-func (s *server) sealPostgresChangesConnection(ctx context.Context, store state.CommitChangesStore, acct state.Account, sourceID, raw string) *api.Problem {
+func sealPostgresChangesCredential(sourceID, raw string) ([]byte, *api.Problem) {
 	recipients, err := commitConnectionRecipients()
 	if err != nil {
-		return api.ErrCapacity("credential encryption unavailable")
+		return nil, api.ErrCapacity("credential encryption unavailable")
 	}
 	blob, err := commitwork.SealConnectionTo(recipients, sourceID, raw)
 	if err != nil {
-		return api.ErrCapacity("seal relay credential")
+		return nil, api.ErrCapacity("seal relay credential")
 	}
-	if err := store.SetCommitSourceConnection(ctx, acct.ID, sourceID, blob); err != nil {
-		return api.ErrCapacity("store relay credential")
-	}
-	return nil
+	return blob, nil
 }
 
 func (s *server) getPostgresChanges(w http.ResponseWriter, r *http.Request, acct state.Account) {
@@ -322,8 +339,13 @@ func (s *server) putPostgresChangesConnection(w http.ResponseWriter, r *http.Req
 		api.WriteProblem(w, api.ErrValidation("connection_url must log in as "+role+", the relay role `gregale postgres-changes install` creates; never send an owner credential"))
 		return
 	}
-	if problem := s.sealPostgresChangesConnection(r.Context(), store, acct, src.ID, req.Connection); problem != nil {
+	blob, problem := sealPostgresChangesCredential(src.ID, req.Connection)
+	if problem != nil {
 		api.WriteProblem(w, problem)
+		return
+	}
+	if err := store.SetCommitSourceConnection(r.Context(), acct.ID, src.ID, blob); err != nil {
+		api.WriteProblem(w, api.ErrCapacity("store relay credential"))
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")

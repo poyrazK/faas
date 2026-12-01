@@ -61,7 +61,10 @@ from the list and deploying again removes its trigger.
 
 With `database`, Gregale installs the outbox and the triggers itself, as the
 database's schema owner, and connects with a login of its own that can only
-read the outbox and mark changes delivered.
+read the outbox and mark changes delivered. Gregale activates a changed queue
+and connection together after the installation succeeds. The previous destination
+keeps its connection if installation fails. A failed first install keeps its
+source ID inactive so a retry can recover a customer-side binding.
 
 ### A database you run
 

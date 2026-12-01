@@ -1,6 +1,7 @@
 package commitmanaged
 
 import (
+	"context"
 	"errors"
 	"slices"
 	"testing"
@@ -149,5 +150,37 @@ func TestCommitReplayFindsExactEventOutsideSnapshot(t *testing.T) {
 	}
 	if pending, err := e.store.PendingCommitReplays(ctx, e.account.ID, e.source.ID); err != nil || len(pending) != 0 {
 		t.Fatalf("replay requests left pending: %v (%v)", pending, err)
+	}
+}
+
+func TestCommitReplayDoesNotMutateAfterSourcePause(t *testing.T) {
+	t.Setenv(pgtest.UseTemplateDatabase, "1")
+	e := newChangesEnv(t, true)
+	ctx := t.Context()
+	e.makeDue(t)
+	leased, err := e.store.ClaimCommitRelaySources(ctx, 1, state.CommitRelaySourceLease)
+	if err != nil || len(leased) != 1 {
+		t.Fatalf("claim source: %v %v", leased, err)
+	}
+	id := uuid.NewString()
+	if err := e.store.RequestCommitReplay(ctx, e.account.ID, e.source.ID, id); err != nil {
+		t.Fatal(err)
+	}
+	requests, err := e.store.PendingCommitReplays(ctx, e.account.ID, e.source.ID)
+	if err != nil || len(requests) != 1 {
+		t.Fatalf("load replay request: %v %v", requests, err)
+	}
+	if _, err := e.store.SetCommitSourceEnabled(ctx, e.account.ID, e.source.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	if pending, err := e.store.ApplyCommitReplayAttempt(ctx, leased[0], requests[0], time.Second, func(_ context.Context) error {
+		t.Fatal("stale poll reached the customer replay")
+		return nil
+	}); !pending || !errors.Is(err, state.ErrCommitRelayInactive) {
+		t.Fatalf("stale replay attempt pending=%t: %v", pending, err)
+	}
+	remaining, err := e.store.PendingCommitReplays(ctx, e.account.ID, e.source.ID)
+	if err != nil || len(remaining) != 1 {
+		t.Fatalf("stale replay lost the queued request: %v %v", remaining, err)
 	}
 }

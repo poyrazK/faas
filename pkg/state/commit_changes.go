@@ -34,10 +34,92 @@ func (c CommitChangesConfig) IsChanges() bool { return c.QueueName != "" }
 // CommitChangesStore is the narrow surface apid uses to manage changes
 // sources; it is deliberately not part of Store.
 type CommitChangesStore interface {
-	UpsertCommitChangesSource(ctx context.Context, account, app, name string, cfg CommitChangesConfig) (CommitSource, error)
+	ConfigureCommitChangesSource(ctx context.Context, account, app, name string, cfg CommitChangesConfig, install CommitChangesInstall) error
 	CommitChangesSourceForApp(ctx context.Context, account, app string) (CommitSource, CommitChangesConfig, error)
 	SetCommitSourceConnection(ctx context.Context, account, id string, blob []byte) error
 	SetCommitSourceEnabled(ctx context.Context, account, id string, enabled bool) (CommitSource, error)
+}
+
+// CommitChangesInstall installs the managed database configuration and returns
+// a sealed replacement credential, or nil when it retains the current login.
+type CommitChangesInstall func(ctx context.Context, sourceID string, preserveLogin bool) ([]byte, error)
+
+const insertCommitChangesSource = `INSERT INTO commit_sources(account_id, app_id, name, queue_name, changes_feeds, managed_database_id, poll_interval_ms, enabled)
+ SELECT $1::uuid, id, $3, $4, $5::jsonb, NULLIF($6, '')::uuid, $7, $8 FROM apps WHERE id = $2::uuid AND account_id = $1::uuid`
+
+func validCommitChangesConfig(cfg CommitChangesConfig) bool {
+	return cfg.IsChanges() && len(cfg.Feeds) > 0 && cfg.PollIntervalMS >= 1000 && cfg.PollIntervalMS <= 600000
+}
+
+// ConfigureCommitChangesSource makes the new destination and credential visible
+// together. The source row remains locked during installation so the relay
+// cannot admit an old claim using an uncommitted or replaced destination.
+func (s *PgStore) ConfigureCommitChangesSource(ctx context.Context, account, app, name string, cfg CommitChangesConfig, install CommitChangesInstall) error {
+	if !validCommitChangesConfig(cfg) || (cfg.ManagedDatabaseID != "") != (install != nil) {
+		return ErrInvalidArgument
+	}
+	if install != nil {
+		// The customer database may have committed its binding even when the
+		// provider response or activation is lost. Retain an inactive source
+		// ID so the next installation can recover that binding.
+		_, err := s.pool.Exec(ctx, insertCommitChangesSource+`
+ ON CONFLICT (account_id, name) DO NOTHING`, account, app, name, cfg.QueueName, []byte(cfg.Feeds),
+			cfg.ManagedDatabaseID, cfg.PollIntervalMS, false)
+		if err != nil {
+			return mapErr(err)
+		}
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	// Lock the logical source even while two requests are creating its first row.
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('commit-changes/' || $1::uuid::text || '/' || $2::text,0))`, account, name); err != nil {
+		return err
+	}
+	var previousDatabase, status string
+	var enabled, connected, sameConfig bool
+	err = tx.QueryRow(ctx, `SELECT COALESCE(managed_database_id::text,''),relay_status,enabled,sealed_connection IS NOT NULL,
+ COALESCE(queue_name=$3 AND changes_feeds=$4::jsonb AND COALESCE(managed_database_id::text,'')=$5 AND poll_interval_ms=$6,false)
+ FROM commit_sources WHERE account_id=$1::uuid AND name=$2 FOR UPDATE`,
+		account, name, cfg.QueueName, []byte(cfg.Feeds), cfg.ManagedDatabaseID, cfg.PollIntervalMS).
+		Scan(&previousDatabase, &status, &enabled, &connected, &sameConfig)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
+	src, err := upsertCommitChangesSource(ctx, tx, account, app, name, cfg)
+	if err != nil {
+		return err
+	}
+	var connection []byte
+	replaceConnection := previousDatabase != cfg.ManagedDatabaseID
+	if install != nil {
+		// Keep a working login on a database already connected to this source.
+		// A rollback after customer-side DDL can then retain the old connection.
+		preserve := enabled && connected && !replaceConnection && status != "credential_unavailable"
+		connection, err = install(ctx, src.ID, preserve)
+		if err != nil {
+			return err
+		}
+		if !preserve && len(connection) == 0 {
+			return ErrInvalidArgument
+		}
+		replaceConnection = len(connection) != 0
+	}
+	if !sameConfig || !enabled || replaceConnection {
+		_, err = tx.Exec(ctx, `UPDATE commit_sources
+ SET enabled=true,sealed_connection=CASE WHEN $3 THEN $4::bytea ELSE sealed_connection END,
+ credential_revision=credential_revision+1,relay_status='unconfigured',
+ relay_next_poll_at='-infinity',relay_poll_backoff_ms=0,relay_poll_token=NULL,
+ last_checked_at=NULL,pending_events=NULL,blocked_events=NULL,oldest_pending_at=NULL,
+ cleanup_eligible_events=NULL,cleanup_observed_at=NULL
+ WHERE account_id=$1::uuid AND id=$2::uuid`, account, src.ID, replaceConnection, connection)
+		if err != nil {
+			return err
+		}
+	}
+	return tx.Commit(ctx)
 }
 
 // UpsertCommitChangesSource creates the app's changes source, or replaces the
@@ -45,22 +127,25 @@ type CommitChangesStore interface {
 // name held by another app or by a non-changes source conflicts, as does a
 // second changes source for the app under another name.
 func (s *PgStore) UpsertCommitChangesSource(ctx context.Context, account, app, name string, cfg CommitChangesConfig) (CommitSource, error) {
-	if !cfg.IsChanges() || len(cfg.Feeds) == 0 || cfg.PollIntervalMS < 1000 || cfg.PollIntervalMS > 600000 {
+	return upsertCommitChangesSource(ctx, s.pool, account, app, name, cfg)
+}
+
+func upsertCommitChangesSource(ctx context.Context, db sqlc.DBTX, account, app, name string, cfg CommitChangesConfig) (CommitSource, error) {
+	if !validCommitChangesConfig(cfg) {
 		return CommitSource{}, ErrInvalidArgument
 	}
 	src := CommitSource{AccountID: account, AppID: app, Name: name, Destination: "operation", ContractVersion: 1}
-	err := s.pool.QueryRow(ctx, `INSERT INTO commit_sources(account_id, app_id, name, queue_name, changes_feeds, managed_database_id, poll_interval_ms)
- SELECT $1::uuid, id, $3, $4, $5::jsonb, NULLIF($6, '')::uuid, $7 FROM apps WHERE id = $2::uuid AND account_id = $1::uuid
+	err := db.QueryRow(ctx, insertCommitChangesSource+`
  ON CONFLICT (account_id, name) DO UPDATE SET queue_name = excluded.queue_name, changes_feeds = excluded.changes_feeds,
    relay_next_poll_at = CASE WHEN commit_sources.poll_interval_ms <> excluded.poll_interval_ms AND commit_sources.relay_poll_token IS NULL
      THEN COALESCE(commit_sources.last_checked_at + (excluded.poll_interval_ms + commit_sources.relay_poll_backoff_ms)*interval '1 millisecond', '-infinity'::timestamptz)
      ELSE commit_sources.relay_next_poll_at END,
    managed_database_id = excluded.managed_database_id, poll_interval_ms = excluded.poll_interval_ms
  WHERE commit_sources.app_id = excluded.app_id AND commit_sources.queue_name IS NOT NULL
- RETURNING id::text, enabled`, account, app, name, cfg.QueueName, []byte(cfg.Feeds), cfg.ManagedDatabaseID, cfg.PollIntervalMS).Scan(&src.ID, &src.Enabled)
+ RETURNING id::text, enabled`, account, app, name, cfg.QueueName, []byte(cfg.Feeds), cfg.ManagedDatabaseID, cfg.PollIntervalMS, true).Scan(&src.ID, &src.Enabled)
 	if errors.Is(err, pgx.ErrNoRows) {
 		var appExists bool
-		if lookupErr := s.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM apps WHERE id = $1::uuid AND account_id = $2::uuid)`, app, account).Scan(&appExists); lookupErr != nil {
+		if lookupErr := db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM apps WHERE id = $1::uuid AND account_id = $2::uuid)`, app, account).Scan(&appExists); lookupErr != nil {
 			return CommitSource{}, lookupErr
 		}
 		if !appExists {

@@ -113,6 +113,8 @@ type ChangesInstall struct {
 	Feeds    []ChangeFeed
 	// RelayPassword becomes the relay login's password (created or rotated).
 	RelayPassword string
+	// PreserveRelayPassword reuses an installed relay login and its credential.
+	PreserveRelayPassword bool
 	// SchemaOwner, when set, is assumed with SET LOCAL ROLE after the relay
 	// login is created, so the outbox and capture functions belong to the
 	// customer schema owner (managed PostgreSQL). BYO installs leave it empty
@@ -146,10 +148,10 @@ func InstallChanges(ctx context.Context, tx pgx.Tx, in ChangesInstall) (ChangesI
 	if err != nil {
 		return ChangesInstallResult{}, err
 	}
-	if len(in.RelayPassword) < 32 {
+	if !in.PreserveRelayPassword && len(in.RelayPassword) < 32 {
 		return ChangesInstallResult{}, errors.New("commit: relay password must be at least 32 characters")
 	}
-	if err := ensureRelayRole(ctx, tx, role, in.RelayPassword); err != nil {
+	if err := ensureRelayRole(ctx, tx, role, in.RelayPassword, in.PreserveRelayPassword); err != nil {
 		return ChangesInstallResult{}, err
 	}
 	if err := assumeSchemaOwner(ctx, tx, in.SchemaOwner); err != nil {
@@ -323,19 +325,25 @@ func RemoveChanges(ctx context.Context, tx pgx.Tx, sourceID, schemaOwner string)
 	return removed, nil
 }
 
-func ensureRelayRole(ctx context.Context, tx pgx.Tx, role, password string) error {
-	verifier, err := scramVerifier(password)
-	if err != nil {
-		return err
-	}
-	var exists, elevated bool
-	err = tx.QueryRow(ctx, `SELECT true, rolsuper OR rolcreaterole OR rolcreatedb OR rolreplication OR rolbypassrls
- FROM pg_catalog.pg_roles WHERE rolname = $1`, role).Scan(&exists, &elevated)
+func ensureRelayRole(ctx context.Context, tx pgx.Tx, role, password string, preserve bool) error {
+	var exists, elevated, canLogin bool
+	err := tx.QueryRow(ctx, `SELECT true, rolsuper OR rolcreaterole OR rolcreatedb OR rolreplication OR rolbypassrls, rolcanlogin
+ FROM pg_catalog.pg_roles WHERE rolname = $1`, role).Scan(&exists, &elevated, &canLogin)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return fmt.Errorf("commit: inspect relay role: %w", err)
 	}
 	if elevated {
 		return ErrRelayRoleUnsafe
+	}
+	if preserve {
+		if !exists || !canLogin {
+			return errors.New("commit: existing relay login unavailable")
+		}
+		return nil
+	}
+	verifier, err := scramVerifier(password)
+	if err != nil {
+		return err
 	}
 	verb := "CREATE ROLE "
 	if exists {

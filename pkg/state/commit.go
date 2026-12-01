@@ -286,19 +286,43 @@ func (s *PgStore) PendingCommitReplays(ctx context.Context, account, source stri
 	return ids, rows.Err()
 }
 
-// RecordCommitReplayAttempt completes a successful or already-applied replay.
-// A positive delay leaves a failed replay pending and schedules its next attempt.
-func (s *PgStore) RecordCommitReplayAttempt(ctx context.Context, src CommitRelaySource, request CommitReplay, retryDelay time.Duration) error {
-	_, err := s.pool.Exec(ctx, `WITH current_source AS (
- SELECT id FROM commit_sources WHERE account_id=$1::uuid AND id=$2::uuid AND enabled
- AND credential_revision=$3 AND relay_poll_token=$4::uuid AND relay_next_poll_at>clock_timestamp() FOR UPDATE
- ) UPDATE commit_replay_requests r
- SET state=CASE WHEN $7::bigint=0 THEN 'completed' ELSE 'pending' END,
- next_attempt_at=CASE WHEN $7::bigint=0 THEN r.next_attempt_at ELSE clock_timestamp()+$7::bigint*interval '1 millisecond' END
- FROM current_source WHERE r.source_id=current_source.id AND r.account_id=$1::uuid
- AND r.event_id=$5::uuid AND r.generation=$6 AND r.state='pending'`,
-		src.AccountID, src.ID, src.CredentialRevision, src.PollToken, request.EventID, request.Generation, retryDelay.Milliseconds())
-	return err
+// ApplyCommitReplayAttempt holds the current source lock across the bounded
+// customer mutation. Pause, rotation and a new request generation serialize
+// with the mutation as well as with the acknowledgement.
+func (s *PgStore) ApplyCommitReplayAttempt(ctx context.Context, src CommitRelaySource, request CommitReplay, retryDelay time.Duration, apply func(context.Context) error) (bool, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return true, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	current, err := lockCurrentCommitRelaySource(ctx, tx, src)
+	if err != nil {
+		return true, err
+	}
+	if !current {
+		return true, ErrCommitRelayInactive
+	}
+	var pending bool
+	err = tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM commit_replay_requests
+ WHERE account_id=$1::uuid AND source_id=$2::uuid AND event_id=$3::uuid AND generation=$4 AND state='pending'
+ AND next_attempt_at<=statement_timestamp())`,
+		src.AccountID, src.ID, request.EventID, request.Generation).Scan(&pending)
+	if err != nil || !pending {
+		return true, err
+	}
+	delay := int64(0)
+	if err := apply(ctx); err != nil {
+		delay = retryDelay.Milliseconds()
+	}
+	_, err = tx.Exec(ctx, `UPDATE commit_replay_requests
+ SET state=CASE WHEN $5::bigint=0 THEN 'completed' ELSE 'pending' END,
+ next_attempt_at=CASE WHEN $5::bigint=0 THEN next_attempt_at ELSE clock_timestamp()+$5::bigint*interval '1 millisecond' END
+ WHERE account_id=$1::uuid AND source_id=$2::uuid AND event_id=$3::uuid AND generation=$4 AND state='pending'`,
+		src.AccountID, src.ID, request.EventID, request.Generation, delay)
+	if err != nil {
+		return true, err
+	}
+	return delay > 0, tx.Commit(ctx)
 }
 
 // ClaimCommitRelaySources moves each due source's next eligible time to its

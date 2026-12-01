@@ -73,6 +73,48 @@ func TestPostgresRelayBoundsNewPayloadsAndRecoversRetainedIdentity(t *testing.T)
 	}
 }
 
+func TestPostgresRelayRecoversEquivalentJSONWithinRetainedSize(t *testing.T) {
+	pool := pgtest.OpenDatabase(t)
+	ctx := t.Context()
+	if _, err := pool.Exec(ctx, Schema); err != nil {
+		t.Fatal(err)
+	}
+	for _, padding := range []int{ReceiptPayloadLimit - 140, ReceiptPayloadLimit + 20} {
+		event := uuid.NewString()
+		var retained int
+		if err := pool.QueryRow(ctx, `WITH original AS (
+ SELECT jsonb_build_object('padding',repeat('x',$1),'scales',jsonb_build_array(1,-2.5,0),
+  'text', $3::text) AS payload
+ ), retry AS (
+ INSERT INTO public.gregale_outbox(event_id,event_type,payload)
+ SELECT $2::uuid,'order.created',jsonb_set(payload,'{scales}','[1.0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000,-2.500000,0.00]'::jsonb) FROM original
+ RETURNING event_id
+ ) SELECT octet_length(payload::text) FROM original,retry`, padding, event, `-20.00 "\" [1.00] café`).Scan(&retained); err != nil {
+			t.Fatal(err)
+		}
+		receipt := Receipt{ID: uuid.NewString(), OperationID: uuid.NewString()}
+		relay := Relay{Pool: pool, PayloadLimit: ReceiptPayloadLimit, Acceptor: retainedPayloadAcceptor{
+			acceptFunc: func(_ context.Context, e Event) (Receipt, error) {
+				var matches bool
+				err := pool.QueryRow(ctx, `SELECT payload=$1::jsonb FROM public.gregale_outbox WHERE event_id=$2::uuid`, e.Data, event).Scan(&matches)
+				if err != nil || !matches || len(e.Data) > retained {
+					t.Fatalf("replayed JSON does not match within the retained size: %t %v, %d vs %d", matches, err, len(e.Data), retained)
+				}
+				return receipt, nil
+			},
+			size: func(id string) int {
+				if id != event {
+					t.Fatalf("unexpected size lookup for %s", id)
+				}
+				return retained
+			},
+		}}
+		if accepted, err := relay.Tick(ctx); err != nil || accepted != 1 {
+			t.Fatalf("scale-equivalent replay accepted %d: %v", accepted, err)
+		}
+	}
+}
+
 func TestPostgresRelayOffersClaimedRowsInDueOrder(t *testing.T) {
 	pool := pgtest.OpenDatabase(t)
 	ctx := t.Context()
@@ -184,6 +226,11 @@ func TestPostgresRelayCommitRollbackAndLostAcceptance(t *testing.T) {
 	backlog, err := recovered.Backlog(ctx)
 	if err != nil || backlog.Accepted != 1 || backlog.Pending != 0 || backlog.Blocked != 0 {
 		t.Fatalf("backlog: %+v %v", backlog, err)
+	}
+	live, err := recovered.ObserveBacklog(ctx, time.Now().Add(time.Second))
+	if err != nil || live.Pending != 0 || live.Blocked != 0 || live.OldestPending != nil ||
+		live.CleanupEligible == nil || *live.CleanupEligible != 1 {
+		t.Fatalf("live backlog observation: %+v %v", live, err)
 	}
 	if n, err := recovered.Cleanup(ctx, time.Now().Add(time.Second), 32); err != nil || n != 1 {
 		t.Fatalf("cleanup: %d %v", n, err)

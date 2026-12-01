@@ -37,6 +37,24 @@ func (r *Relay) Backlog(ctx context.Context, cleanupBefore ...time.Time) (Backlo
 	return b, err
 }
 
+// ObserveBacklog reports the live queue and eligible cleanup without counting
+// all retained acceptances. It reads both observations in one SQL snapshot.
+func (r *Relay) ObserveBacklog(ctx context.Context, cutoff time.Time) (Backlog, error) {
+	var b Backlog
+	if r.Pool == nil {
+		return b, errors.New("commit: customer database unavailable")
+	}
+	var cleanupCount int64
+	err := r.Pool.QueryRow(ctx, `SELECT
+ count(*) FILTER(WHERE blocked_code IS NULL),count(*) FILTER(WHERE blocked_code IS NOT NULL),min(created_at),
+ (SELECT count(*) FROM public.gregale_outbox WHERE accepted_at IS NOT NULL AND accepted_at<$1)
+ FROM public.gregale_outbox WHERE accepted_at IS NULL`, cutoff).Scan(&b.Pending, &b.Blocked, &b.OldestPending, &cleanupCount)
+	if err == nil {
+		b.CleanupEligible = &cleanupCount
+	}
+	return b, err
+}
+
 // ReplayBlocked preserves the event ID and payload. A changed accepted event
 // cannot be republished under the old identity by clearing a block.
 func (r *Relay) ReplayBlocked(ctx context.Context, eventID string) (bool, error) {
