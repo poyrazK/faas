@@ -193,6 +193,10 @@ func (s *server) createAlertRule(w http.ResponseWriter, r *http.Request, acct st
 		api.WriteProblem(w, prob)
 		return
 	}
+	if prob := s.managedCacheAlertProblem(r.Context(), app.ID, app.Slug, req.Metric); prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
 	if prob := api.ValidateCronMissedRunsAlert(req.Metric, req.Comparison, req.Threshold, app.ID, environmentID); prob != nil {
 		api.WriteProblem(w, prob)
 		return
@@ -522,6 +526,12 @@ func (s *server) updateAlertRule(w http.ResponseWriter, r *http.Request, acct st
 	if prob := validateAlertRuleRowUpdate(merged); prob != nil {
 		api.WriteProblem(w, prob)
 		return
+	}
+	if merged.AppID != "" {
+		if prob := s.managedCacheAlertProblem(r.Context(), merged.AppID, r.PathValue("slug"), string(merged.Metric)); prob != nil {
+			api.WriteProblem(w, prob)
+			return
+		}
 	}
 	if prob := alertTriggerUnreachableOnUpdate(row, merged); prob != nil {
 		api.WriteProblem(w, prob)

@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
 )
@@ -144,7 +145,24 @@ func cmdRedisGet(args []string) int {
 	if len(cache.BoundApps) > 0 {
 		_, _ = fmt.Fprintf(osStdout, "Bound to:  %s\n", strings.Join(cache.BoundApps, ", "))
 	}
+	printRedisUsage(cache.Usage)
 	return 0
+}
+
+// printRedisUsage prints the cache's latest usage sample, or says why there
+// is none.
+func printRedisUsage(usage *api.RedisCacheUsage) {
+	if usage == nil {
+		_, _ = fmt.Fprintln(osStdout, "Usage:     no sample yet (taken while an app is connected, at most once a minute)")
+		return
+	}
+	hitRate := "n/a"
+	if lookups := usage.KeyspaceHits + usage.KeyspaceMisses; lookups > 0 {
+		hitRate = fmt.Sprintf("%.1f%%", float64(usage.KeyspaceHits)*100/float64(lookups))
+	}
+	_, _ = fmt.Fprintf(osStdout, "Used:      %s of %s (%.1f%%)\nKeys:      %d\nHit rate:  %s\nEvicted:   %d keys since start\nClients:   %d\nSampled:   %s\n",
+		formatIECBytes(usage.UsedMemoryBytes), formatIECBytes(usage.MaxMemoryBytes), usage.UsedMemoryPct,
+		usage.Keys, hitRate, usage.EvictedKeys, usage.ConnectedClients, usage.SampledAt.Local().Format(time.RFC3339))
 }
 
 func cmdRedisBind(args []string) int {
