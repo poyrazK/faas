@@ -157,6 +157,9 @@ const (
 	// EdgeWAFGraphQLValues releases ADR-831 amendment 26: checks score a
 	// GraphQL request's values, not its query text.
 	EdgeWAFGraphQLValues = "edge_waf_graphql_values"
+	// OrgMultipleOwners releases adding more owners to an organization
+	// (ADR-20261201201442).
+	OrgMultipleOwners = "org_multiple_owners"
 )
 
 // EdgeFeatures are the edge rule features apid refuses to configure and
@@ -744,6 +747,17 @@ var catalog = []Spec{
 		ADR:       "ADR-570",
 		Consumers: []string{"gatewayd-internal"},
 		Default:   Definition{Enabled: true, Default: true},
+	},
+	{
+		Key:   OrgMultipleOwners,
+		Label: "Several organization owners",
+		Description: "Let an organization's owner make another member an owner from a signed-in browser (POST /v1/orgs/{slug}/owners, " +
+			"gregale org owner add). Owners are equal; the last one cannot step down, leave or be removed. Decided per organization. " +
+			"Off, the route answers 404 and organizations keep one owner; owners added while it was on stay owners.",
+		ADR:        "ADR-20261201201442",
+		Consumers:  []string{"apid"},
+		Attributes: []Attribute{AttributeOrg},
+		RetireBy:   "2027-06-30",
 	},
 }
 

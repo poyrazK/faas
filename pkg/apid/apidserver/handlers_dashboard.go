@@ -2743,6 +2743,7 @@ func (s *server) renderOrgDetail(w http.ResponseWriter, r *http.Request, log *sl
 		Org:         dashboardOrgItem(r.Context(), log, s.store, org, callerRole),
 		CallersRole: string(callerRole),
 	}
+	data.MultipleOwners = callerRole == state.OrgRoleOwner && s.multipleOwnersOn(acct.ID, org)
 
 	// Members (best-effort — log + continue on failure).
 	members, err := s.store.ListOrgMembers(r.Context(), org.ID)

@@ -28707,8 +28707,8 @@ func (m *MemStore) AddOrgMember(ctx context.Context, orgID, accountID string, ro
 	return nil
 }
 
-// RemoveOrgMember stamps removed_at and rejects removing the only
-// active owner.
+// RemoveOrgMember stamps removed_at and rejects removing the last
+// active owner (ADR-20261201201442).
 func (m *MemStore) RemoveOrgMember(ctx context.Context, orgID, accountID string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -28720,18 +28720,22 @@ func (m *MemStore) RemoveOrgMember(ctx context.Context, orgID, accountID string)
 	if !ok {
 		return ErrNotFound
 	}
-	if mem.Role == OrgRoleOwner && mem.RemovedAt == nil {
+	if mem.Role == OrgRoleOwner && mem.RemovedAt == nil && m.otherOrgOwnersLocked(orgID, accountID) == 0 {
 		return ErrOrgLastOwner
 	}
 	now := time.Now().UTC()
 	mem.RemovedAt = &now
+	if mem.Role == OrgRoleOwner {
+		// Mirrors org_memberships_removed_role_chk: a removed row is never an owner.
+		mem.Role = OrgRoleAdmin
+	}
 	m.setOrgMembershipLocked(k, mem)
 	m.pauseDepartedMemberIntegrationsLocked(orgID, accountID)
 	return nil
 }
 
-// UpdateOrgMemberRole updates the role and rejects demoting the only
-// active owner.
+// UpdateOrgMemberRole updates the role and rejects demoting the last
+// active owner (ADR-20261201201442).
 func (m *MemStore) UpdateOrgMemberRole(ctx context.Context, orgID, accountID string, role OrgRole) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -28743,7 +28747,7 @@ func (m *MemStore) UpdateOrgMemberRole(ctx context.Context, orgID, accountID str
 	if !ok {
 		return ErrNotFound
 	}
-	if mem.Role == OrgRoleOwner && role != OrgRoleOwner && mem.RemovedAt == nil {
+	if mem.Role == OrgRoleOwner && role != OrgRoleOwner && mem.RemovedAt == nil && m.otherOrgOwnersLocked(orgID, accountID) == 0 {
 		return ErrOrgLastOwner
 	}
 	mem.Role = role

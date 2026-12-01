@@ -309,8 +309,9 @@ func (s *server) changeOrgMemberRole(w http.ResponseWriter, r *http.Request, acc
 }
 
 // removeOrgMember stamps removed_at on the membership row. The
-// exactly-one-owner invariant lives in pkg/state::RemoveOrgMember's
-// tx — the handler maps the sentinel to ErrOrgLastOwner.
+// last-owner rule lives in pkg/state::RemoveOrgMember's tx — the handler
+// maps the sentinel to ErrOrgLastOwner. Removing an owner passes
+// ownerTargetChecks first (ADR-20261201201442).
 //
 // Mounted at DELETE /v1/orgs/{slug}/members/{user_id}.
 func (s *server) removeOrgMember(w http.ResponseWriter, r *http.Request, acct state.Account) {
@@ -371,9 +372,9 @@ func (s *server) removeOrgMember(w http.ResponseWriter, r *http.Request, acct st
 // leaveOrg lets the caller end their own membership. DELETE on
 // /members/{user_id} refuses self-removal because an admin removing
 // themselves by accident locks them out; leaving is a separate, explicit
-// verb any role may use. The owner must transfer ownership first (the
-// exactly-one-owner invariant), nobody leaves their personal org, and
-// the billing contact must be replaced first, as with removal.
+// verb any role may use. The last owner must add an owner or transfer
+// ownership first, nobody leaves their personal org, and the billing
+// contact must be replaced first, as with removal.
 //
 // Mounted at POST /v1/orgs/{slug}/leave.
 func (s *server) leaveOrg(w http.ResponseWriter, r *http.Request, acct state.Account) {
@@ -412,10 +413,8 @@ func (s *server) leaveOrgRefusal(ctx context.Context, mem *state.OrgMembership) 
 		return api.NewProblem(http.StatusForbidden, api.CodeForbidden,
 			"Organization key cannot leave", "an organization's API key acts for the organization; leave with your own sign-in or personal key")
 	}
-	if mem.Role == state.OrgRoleOwner {
-		return api.NewProblem(http.StatusConflict, api.CodeOrgLastOwner,
-			"Owner cannot leave", "transfer ownership to another member before leaving")
-	}
+	// An owner leaves when another owner remains; the store refuses the last
+	// one with org_last_owner (ADR-20261201201442).
 	org, err := s.store.OrgByID(ctx, mem.OrgID)
 	if err != nil {
 		return api.ErrCapacity("could not read the org; try again")
