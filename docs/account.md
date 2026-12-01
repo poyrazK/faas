@@ -343,7 +343,8 @@ deal with them, and the page names each one:
   personal account holds only its owner's apps.
 
 There is no undo window. To undo a move, move the project or app back; the
-same checks apply. Both organizations' activity feeds record the move.
+same checks apply. Both organizations' activity feeds record the move, and
+the owners of both organizations get an email about it.
 
 ### Require two-factor authentication
 

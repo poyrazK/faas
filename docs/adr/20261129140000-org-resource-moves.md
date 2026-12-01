@@ -101,7 +101,8 @@ resources.
    first sends the move with `dry_run`, which runs every check in the move's
    transaction and rolls it back, and lists the apps and databases that
    would move. `from_org` may be omitted: an app is found by its slug, a
-   project in the caller's personal account. Owner mails follow.
+   project in the caller's personal account. Both organizations' owners and
+   the actor get the organization security notice mail for the move.
 5. Flag on.
 
 ## Answered questions (owner, 2026-11-30)
