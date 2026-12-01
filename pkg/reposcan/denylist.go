@@ -86,6 +86,14 @@ func imageBase(image string) string {
 	return image
 }
 
+// IsDatastoreImage reports whether image is on the datastore denylist, so a
+// Compose service running it stays a managed requirement rather than a
+// deployable workload.
+func IsDatastoreImage(image string) bool {
+	_, ok := denylistKind(image)
+	return ok
+}
+
 // denylistKind returns (envHint, true) if the image matches the
 // datastore denylist; ("", false) otherwise. The bool lets callers
 // distinguish a denylist miss from an empty-string entry (the map

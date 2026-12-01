@@ -803,6 +803,18 @@ var methodRouteMap = map[string]string{
 	"POST /v1/orgs/{organization}/projects":                             "ApplyOrgProjectPlan",
 	"DELETE /v1/orgs/{organization}/projects/{slug}/exclusions/{slug2}": "DeleteOrgProjectDeploymentScopeExclusion",
 
+	// Compose --local-images staged uploads (ADR-20261130140000): literal
+	// hyphen. One client method serves both forms; projectRoute adds the
+	// organization when the context names one.
+	"POST /v1/projects/_image-uploads":                       "StartProjectImageUpload",
+	"GET /v1/projects/_image-uploads":                        "GetProjectImageUpload",
+	"PATCH /v1/projects/_image-uploads":                      "AppendProjectImageUpload",
+	"DELETE /v1/projects/_image-uploads":                     "CancelProjectImageUpload",
+	"POST /v1/orgs/{organization}/projects/_image-uploads":   "StartProjectImageUpload",
+	"GET /v1/orgs/{organization}/projects/_image-uploads":    "GetProjectImageUpload",
+	"PATCH /v1/orgs/{organization}/projects/_image-uploads":  "AppendProjectImageUpload",
+	"DELETE /v1/orgs/{organization}/projects/_image-uploads": "CancelProjectImageUpload",
+
 	// Reviewed organization billing, project and PostgreSQL routes (ADRs 1348–1350).
 	"GET /v1/orgs/{slug}/billing/status":                                                                 "GetOrgBillingStatus",
 	"GET /v1/orgs/{slug}/usage":                                                                          "GetOrgUsage",
