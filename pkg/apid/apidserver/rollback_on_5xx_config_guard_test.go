@@ -28,7 +28,7 @@ func TestRollbackOn5xxLeavesAConfigChangeToItsGuard(t *testing.T) {
 	app, _ := (*e.Store()).AppBySlug(ctx, "r85-app")
 	release, err := (*e.Store()).CreateDeployment(ctx, state.Deployment{
 		AppID: app.ID, ImageDigest: "sha256:" + apidserver.Repeat("e", 64), Kind: state.DeploymentKindImage,
-		Status: state.DeployBuilding, CreatedAt: time.Now().UTC().Add(-time.Minute), RollbackOn5xx: true,
+		Status: state.DeployBuilding, CreatedAt: previous.CreatedAt.Add(time.Millisecond), RollbackOn5xx: true,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -77,7 +77,7 @@ func TestRollbackOn5xxJudgesTheCodeAfterARestoredGuard(t *testing.T) {
 	app, _ := (*e.Store()).AppBySlug(ctx, "r85-restored")
 	release, err := (*e.Store()).CreateDeployment(ctx, state.Deployment{
 		AppID: app.ID, ImageDigest: "sha256:" + apidserver.Repeat("f", 64), Kind: state.DeploymentKindImage,
-		Status: state.DeployBuilding, CreatedAt: time.Now().UTC().Add(-time.Minute), RollbackOn5xx: true,
+		Status: state.DeployBuilding, CreatedAt: previous.CreatedAt.Add(time.Millisecond), RollbackOn5xx: true,
 	})
 	if err != nil {
 		t.Fatal(err)
