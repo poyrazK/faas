@@ -41,7 +41,11 @@ type webhookProvider struct {
 	name            string
 	secret          string
 	signatureHeader string
-	sign            func(secret, eventID string, body []byte) webhookDelivery
+	// bodyOnly providers (GitHub, Shopify) sign only the body, so their
+	// delivery id is unsigned: Gregale deduplicates on event type and body,
+	// and hands the delivery id to the app as X-Gregale-Webhook-Delivery-Id.
+	bodyOnly bool
+	sign     func(secret, eventID string, body []byte) webhookDelivery
 }
 
 func hmacSHA256(key, msg []byte) []byte {
@@ -69,6 +73,7 @@ func webhookProviders(t *testing.T) []webhookProvider {
 		},
 		{
 			name:            "github",
+			bodyOnly:        true,
 			secret:          plain,
 			signatureHeader: "X-Hub-Signature-256",
 			sign: func(secret, eventID string, body []byte) webhookDelivery {
@@ -80,6 +85,7 @@ func webhookProviders(t *testing.T) []webhookProvider {
 		},
 		{
 			name:            "shopify",
+			bodyOnly:        true,
 			secret:          plain,
 			signatureHeader: "X-Shopify-Hmac-Sha256",
 			sign: func(secret, eventID string, body []byte) webhookDelivery {
@@ -175,8 +181,19 @@ func TestInboundWebhookProviders(t *testing.T) {
 				t.Fatalf("redelivered %s event = %s, want 202 duplicate with receipt %s", p.name, r.String(), receipt)
 			}
 		})
+		if p.bodyOnly {
+			s.check(p.name+"_replay_under_new_id_duplicate", func(t *testing.T) {
+				// The delivery id is not signed; anyone who saw this delivery
+				// could resend it under a fresh one. Same body, same event.
+				r := postDelivery(endpoint, p.sign(p.secret, eventID+"-replayed", body))
+				doc := jsonBody(t, r)
+				if r.status != http.StatusAccepted || field(doc, "duplicate") != true || str(doc, "receipt_id") != receipt {
+					t.Fatalf("%s replay under a new delivery id = %s, want 202 duplicate with receipt %s", p.name, r.String(), receipt)
+				}
+			})
+		}
 		s.check(p.name+"_reaches_handler_once", func(t *testing.T) {
-			line := "e2e-webhook source=inbound_webhook provider=" + p.name + " event=" + eventID
+			line := "e2e-webhook source=inbound_webhook provider=" + p.name + " delivery=" + eventID + " "
 			var count int
 			eventually(t, p.name+" delivery in `gregale logs`", 5*time.Minute, 5*time.Second, func() (bool, string) {
 				res := tg.run(t, time.Minute, "logs", recv, "--grep", eventID, "--since", "30m")

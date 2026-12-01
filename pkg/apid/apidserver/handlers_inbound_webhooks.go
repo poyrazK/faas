@@ -351,6 +351,9 @@ func (s *server) receiveInboundWebhookDelivery(w http.ResponseWriter, r *http.Re
 		api.WriteProblem(w, problem)
 		return
 	}
+	// Only a verified GitHub or Shopify delivery sets the delivery id the app
+	// receives; never pass on one the sender wrote.
+	r.Header.Del(api.InboundWebhookDeliveryIDHeader)
 	providerEventID, eventType, problem := verifyInboundWebhook(r.Context(), endpoint, r.Header, body, time.Now().UTC())
 	if problem != nil && problem.Status >= http.StatusInternalServerError {
 		// The cause stays out of the customer's response; operators need it.
@@ -518,6 +521,9 @@ func verifyProviderInboundWebhook(provider state.InboundWebhookProvider, headers
 	var reqErr *inboundverify.RequestError
 	switch {
 	case err == nil:
+		if event.DeliveryID != "" {
+			headers.Set(api.InboundWebhookDeliveryIDHeader, event.DeliveryID)
+		}
 		return event.ID, event.Type, nil
 	case errors.As(err, &reqErr):
 		return "", "", api.NewProblem(http.StatusBadRequest, api.CodeInboundWebhookBadSignature, "Invalid webhook delivery", reqErr.Detail)
@@ -584,6 +590,9 @@ func (s *server) acceptInboundWebhook(w http.ResponseWriter, r *http.Request, en
 		"content-type": r.Header.Get("Content-Type"), "x-gregale-webhook-endpoint-id": endpoint.ID,
 		"x-gregale-webhook-event-id": providerEventID, "x-gregale-webhook-event-type": eventType,
 		"x-gregale-webhook-provider": string(endpoint.Provider), "x-gregale-webhook-body-sha256": hex.EncodeToString(bodyDigest[:]),
+	}
+	if deliveryID := r.Header.Get(api.InboundWebhookDeliveryIDHeader); deliveryID != "" {
+		deliveryHeaders[strings.ToLower(api.InboundWebhookDeliveryIDHeader)] = deliveryID
 	}
 	if sandboxRevision != "" {
 		deliveryHeaders[api.RevisionHeader] = sandboxRevision

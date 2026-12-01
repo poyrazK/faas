@@ -794,6 +794,14 @@ func (s *server) updateTrigger(w http.ResponseWriter, r *http.Request, acct stat
 			"schedule/path patches are only valid for kind=cron triggers"))
 		return
 	}
+	// A cron trigger's schedule is the cron's: hold it to the plan's
+	// frequency cap as cron create and update do (ADR-20261130160000).
+	if req.Schedule != nil {
+		if problem := s.cronFrequencyProblem(r.Context(), app, acct.Plan, *req.Schedule); problem != nil {
+			api.WriteProblem(w, problem)
+			return
+		}
+	}
 	if req.RetryPolicy != nil && t.Kind == string(api.TriggerKindCron) {
 		api.WriteProblem(w, api.NewProblem(http.StatusBadRequest, api.CodeValidation, "Bad request",
 			"retry_policy is only valid for non-cron triggers"))

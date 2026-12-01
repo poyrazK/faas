@@ -142,7 +142,7 @@ func devBridgeWebhookReplayHeaders(original state.Invocation, receipt devbridge.
 	var source map[string]string
 	_ = json.Unmarshal(original.Headers, &source)
 	headers := make(http.Header)
-	for _, key := range []string{"content-type", "x-gregale-webhook-endpoint-id", "x-gregale-webhook-event-id", "x-gregale-webhook-provider"} {
+	for _, key := range []string{"content-type", "x-gregale-webhook-endpoint-id", "x-gregale-webhook-event-id", "x-gregale-webhook-delivery-id", "x-gregale-webhook-provider"} {
 		if value := source[key]; value != "" {
 			headers.Set(key, value)
 		}

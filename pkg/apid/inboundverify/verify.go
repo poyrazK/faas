@@ -41,6 +41,22 @@ const (
 type Event struct {
 	ID   string
 	Type string
+	// DeliveryID is the provider's own delivery id when it is not ID:
+	// GitHub and Shopify sign only the body, so ID is PayloadEventID.
+	DeliveryID string
+}
+
+// PayloadEventID is the event id of a delivery whose provider signs only the
+// body (GitHub, Shopify). Their delivery id header is not signed, so anyone
+// who saw one delivery could resend it under a fresh id and have it run
+// again; keying on what the signature covers, and the type, makes that a
+// duplicate. A provider's own redelivery of the same event is one too.
+func PayloadEventID(eventType string, body []byte) string {
+	sum := sha256.New()
+	_, _ = sum.Write([]byte(eventType))
+	_, _ = sum.Write([]byte{'\n'})
+	_, _ = sum.Write(body)
+	return "sha256:" + hex.EncodeToString(sum.Sum(nil))
 }
 
 // ErrBadSignature reports a delivery none of the secrets signed.
@@ -201,7 +217,7 @@ func verifyGitHub(headers http.Header, body []byte, secrets []string) (Event, er
 	if !api.ValidInboundWebhookEventType(eventType) {
 		return Event{}, requestError("the X-GitHub-Event header is required")
 	}
-	return Event{ID: id, Type: eventType}, nil
+	return Event{ID: PayloadEventID(eventType, body), Type: eventType, DeliveryID: id}, nil
 }
 
 func verifyShopify(headers http.Header, body []byte, secrets []string) (Event, error) {
@@ -221,7 +237,7 @@ func verifyShopify(headers http.Header, body []byte, secrets []string) (Event, e
 	if !api.ValidInboundWebhookEventType(eventType) {
 		return Event{}, requestError("the X-Shopify-Topic header is required")
 	}
-	return Event{ID: id, Type: eventType}, nil
+	return Event{ID: PayloadEventID(eventType, body), Type: eventType, DeliveryID: id}, nil
 }
 
 // anyKeyMatches reports whether any secret, used as raw HMAC key bytes,

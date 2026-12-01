@@ -39,7 +39,10 @@ func TestInboundWebhookProvidersVerifyAndDeduplicate(t *testing.T) {
 
 	cases := []struct {
 		provider, secret, eventID, wantType string
-		sign                                func(secret string) http.Header
+		// deliveryHeader is the unsigned delivery id header of a provider
+		// that signs only the body; empty for Standard Webhooks.
+		deliveryHeader, deliveryID string
+		sign                       func(secret string) http.Header
 	}{
 		{
 			provider: "standard_webhooks", secret: standardSecret, eventID: "msg_std_1", wantType: "invoice.paid",
@@ -56,7 +59,8 @@ func TestInboundWebhookProvidersVerifyAndDeduplicate(t *testing.T) {
 			},
 		},
 		{
-			provider: "github", secret: "github-webhook-secret", eventID: "f0c5a0e2-gh-1", wantType: "pull_request.opened",
+			provider: "github", secret: "github-webhook-secret", eventID: inboundverify.PayloadEventID("pull_request.opened", body), wantType: "pull_request.opened",
+			deliveryHeader: "X-GitHub-Delivery", deliveryID: "f0c5a0e2-gh-1",
 			sign: func(secret string) http.Header {
 				h := http.Header{}
 				h.Set("X-GitHub-Delivery", "f0c5a0e2-gh-1")
@@ -66,7 +70,8 @@ func TestInboundWebhookProvidersVerifyAndDeduplicate(t *testing.T) {
 			},
 		},
 		{
-			provider: "shopify", secret: "shopify-client-secret", eventID: "shop-webhook-1", wantType: "orders.create",
+			provider: "shopify", secret: "shopify-client-secret", eventID: inboundverify.PayloadEventID("orders.create", body), wantType: "orders.create",
+			deliveryHeader: "X-Shopify-Webhook-Id", deliveryID: "shop-webhook-1",
 			sign: func(secret string) http.Header {
 				h := http.Header{}
 				h.Set("X-Shopify-Webhook-Id", "shop-webhook-1")
@@ -109,13 +114,25 @@ func TestInboundWebhookProvidersVerifyAndDeduplicate(t *testing.T) {
 			var headers map[string]string
 			if err := json.Unmarshal(invocation.Headers, &headers); err != nil ||
 				headers["x-gregale-webhook-event-id"] != c.eventID || headers["x-gregale-webhook-event-type"] != c.wantType ||
-				headers["x-gregale-webhook-provider"] != c.provider {
+				headers["x-gregale-webhook-provider"] != c.provider || headers["x-gregale-webhook-delivery-id"] != c.deliveryID {
 				t.Fatalf("stored event metadata = %#v (%v), want id %s type %s", headers, err, c.eventID, c.wantType)
 			}
 			retry := postProviderWebhook(t, e, endpoint.EndpointURL, body, c.sign(c.secret))
 			var retryReceipt api.InboundWebhookReceiptResponse
 			if retry.Code != http.StatusAccepted || json.Unmarshal(retry.Body.Bytes(), &retryReceipt) != nil || !retryReceipt.Duplicate || retryReceipt.ReceiptID != receipt.ReceiptID {
 				t.Fatalf("retry = %d %s, want a duplicate of %s", retry.Code, retry.Body.String(), receipt.ReceiptID)
+			}
+			if c.deliveryHeader == "" {
+				return
+			}
+			// The delivery id is not signed: a resend of the same signed body
+			// under a fresh id is still the same event.
+			replayHeaders := c.sign(c.secret)
+			replayHeaders.Set(c.deliveryHeader, "replayed-under-a-new-id")
+			replay := postProviderWebhook(t, e, endpoint.EndpointURL, body, replayHeaders)
+			var replayReceipt api.InboundWebhookReceiptResponse
+			if replay.Code != http.StatusAccepted || json.Unmarshal(replay.Body.Bytes(), &replayReceipt) != nil || !replayReceipt.Duplicate || replayReceipt.ReceiptID != receipt.ReceiptID {
+				t.Fatalf("replay under a new delivery id = %d %s, want a duplicate of %s", replay.Code, replay.Body.String(), receipt.ReceiptID)
 			}
 		})
 	}

@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { createHttpTransport } from '../src/http-transport.js';
+import { eventPublicationTransport } from '../src/event-publication.js';
 import { createGregaleFetch, currentGregaleAsyncHop, GREGALE_ASYNC_HOP_HEADER, withGregaleRequestContext } from '../src/index.js';
 
 function recordingTransport() {
@@ -57,4 +58,17 @@ test('managed service calls forward the hop; external calls do not', async () =>
     await fetchImpl('https://payments.example.test/', { method: 'POST', body: '{}' });
   });
   assert.deepEqual(seen, [['mailer.internal', '7'], ['payments.example.test', null]]);
+});
+
+test('a typed event publication made while handling a delivery forwards its hop', async () => {
+  const seen: Array<string | null> = [];
+  const fetcher = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+    seen.push(new Headers(init?.headers).get(GREGALE_ASYNC_HOP_HEADER));
+    return new Response('{}', { status: 202 });
+  }) as typeof fetch;
+  const scope = { base_url: 'https://api.gregale.test' } as Parameters<typeof eventPublicationTransport>[0];
+  const send = eventPublicationTransport(scope, 'tok', fetcher);
+  await withGregaleRequestContext({ [GREGALE_ASYNC_HOP_HEADER]: '4' }, () => send('app', '{}', false, { timeoutMs: 5000 }));
+  await send('app', '{}', false, { timeoutMs: 5000 });
+  assert.deepEqual(seen, ['4', null]);
 });

@@ -29,6 +29,11 @@ const (
 	InboundWebhookEventTypeHeader       = "X-Gregale-Event-Type"
 	InboundWebhookTimestampHeader       = "X-Gregale-Timestamp"
 	InboundWebhookSignatureHeader       = "X-Gregale-Signature"
+	// InboundWebhookDeliveryIDHeader carries a GitHub or Shopify delivery's
+	// own id (X-GitHub-Delivery, X-Shopify-Webhook-Id) to the app. Those
+	// providers sign only the body, so Gregale deduplicates on the body and
+	// event type, not on this id.
+	InboundWebhookDeliveryIDHeader = "X-Gregale-Webhook-Delivery-Id"
 )
 
 // AllowedInboundWebhookProviders are the senders an inbound webhook endpoint

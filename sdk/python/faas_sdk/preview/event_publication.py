@@ -63,6 +63,13 @@ class _EventTransport:
     async def send(self, slug: str, body: str, *, verify: bool = False, timeout: float) -> _HTTPResult:
         from urllib.parse import quote
 
+        from ..release_context import GREGALE_ASYNC_HOP_HEADER, current_gregale_async_hop
+
+        # An event published while handling an async delivery is one hop past
+        # it, so Gregale can stop a handler that publishes the event it handles.
+        hop = current_gregale_async_hop()
+        hop_headers = {GREGALE_ASYNC_HOP_HEADER: hop} if hop is not None else {}
+
         async def run(check: Callable[[], None], remaining: Callable[[], float]) -> _HTTPResult:
             try:
                 path = (
@@ -74,6 +81,7 @@ class _EventTransport:
                         "authorization": "Bearer " + self.token,
                         "content-type": "application/json",
                         "accept": "application/json",
+                        **hop_headers,
                     },
                     follow_redirects=False,
                     **self.args,
