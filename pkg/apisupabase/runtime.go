@@ -14,7 +14,7 @@ const productionKey = "SUPABASE_URL"
 
 var (
 	ErrProductionUnproven = errors.New("cannot prove the serving Supabase production project")
-	ErrStaleBinding       = errors.New("Supabase preview binding no longer matches production; rebind the preview")
+	ErrStaleBinding       = errors.New("stale Supabase preview binding; rebind the preview")
 )
 
 type RuntimeReader interface {
