@@ -996,6 +996,9 @@ func (d *Drain) acquireLongDispatch(inv state.Invocation) (func(), bool) {
 // deliverClaimed wakes the app, delivers a claimed invocation and records
 // its outcome. timeout is how long the invocation may run (ADR-1180).
 func (d *Drain) deliverClaimed(ctx context.Context, inv state.Invocation, timeout time.Duration) {
+	if d.deadLetterAsyncLoop(ctx, inv) {
+		return
+	}
 	claimCtx, stopClaim := d.operationClaimContext(ctx, inv)
 	defer stopClaim()
 	if timeout > api.AsyncInvocationTimeoutFloor {

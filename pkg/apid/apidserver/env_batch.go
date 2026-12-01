@@ -29,7 +29,12 @@ func (s *server) envBatchHandler() httpkit.AccountHandler {
 		Guard: func(r *http.Request, app state.App, scope string) bool {
 			return configGuardRequested(r) && s.configGuardHasTraffic(r.Context(), app.ID, scope)
 		},
-		Check: s.envBatchKindCheck,
+		Check: func(r *http.Request, app state.App, scope string, request api.EnvBatchRequest) *api.Problem {
+			if problem := s.checkSupabasePreviewBinding(r, app, scope, request); problem != nil {
+				return problem
+			}
+			return s.envBatchKindCheck(r, app, scope, request)
+		},
 		After: s.afterEnvBatch,
 	})
 }

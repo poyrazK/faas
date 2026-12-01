@@ -21,11 +21,28 @@ GREGALE_REQUEST_DEADLINE_HEADER = "X-Gregale-Request-Deadline"
 # then (ADR-20261102082606).
 GREGALE_DEADLINE_MS_HEADER = "X-Faas-Deadline-Ms"
 _DEADLINE_MS_MAX = 24 * 60 * 60 * 1000
+# How many async enqueues led to the delivery being handled. Gregale sets it on
+# each async delivery; the SDK forwards it on the API calls a handler makes, so
+# work enqueued from a handler counts one hop more and a loop between functions
+# is dead-lettered at the hop limit.
+GREGALE_ASYNC_HOP_HEADER = "X-Gregale-Async-Hop"
 
 _release_context: ContextVar[str | None] = ContextVar("faas_sdk_gregale_release", default=None)
 _deadline_context: ContextVar[str | None] = ContextVar("faas_sdk_gregale_deadline", default=None)
 # time.monotonic() at which the current request runs out.
 _deadline_at_context: ContextVar[float | None] = ContextVar("faas_sdk_gregale_deadline_at", default=None)
+_async_hop_context: ContextVar[str | None] = ContextVar("faas_sdk_gregale_async_hop", default=None)
+
+
+def _clean_async_hop(values: list[str]) -> str | None:
+    """A positive integer hop, or None; Gregale treats anything else as absent."""
+    hop = values[0].strip() if len(values) == 1 else ""
+    return hop if re.fullmatch(r"[1-9]\d{0,8}", hop) else None
+
+
+def current_gregale_async_hop() -> str | None:
+    """The async hop of the delivery being handled, if Gregale sent one."""
+    return _async_hop_context.get()
 
 
 def _parse_deadline_ms(value: str | None) -> int | None:
@@ -63,15 +80,17 @@ def current_gregale_request_deadline() -> str | None:
 
 @contextmanager
 def with_gregale_request_context(headers):
-    """Capture Gregale release and deadline headers for a synchronous handler."""
+    """Capture Gregale release, deadline and async hop headers for a synchronous handler."""
     inbound = httpx.Headers(headers)
     values = inbound.get_list(GREGALE_REQUEST_DEADLINE_HEADER)
     token = _deadline_context.set(_clean_deadline(values[0]) if len(values) == 1 else None)
     at_token = _deadline_at_context.set(_deadline_at_from(inbound.get_list(GREGALE_DEADLINE_MS_HEADER)))
+    hop_token = _async_hop_context.set(_clean_async_hop(inbound.get_list(GREGALE_ASYNC_HOP_HEADER)))
     try:
         with with_gregale_release(inbound.get(GREGALE_RELEASE_HEADER)):
             yield
     finally:
+        _async_hop_context.reset(hop_token)
         _deadline_at_context.reset(at_token)
         _deadline_context.reset(token)
 
@@ -139,12 +158,18 @@ class GregaleReleaseMiddleware:
             if scope.get("type") == "http"
             else None
         )
+        hop_token = _async_hop_context.set(
+            _clean_async_hop(_values_from_asgi_headers(headers, GREGALE_ASYNC_HOP_HEADER))
+            if scope.get("type") == "http"
+            else None
+        )
         try:
             await self.app(scope, receive, send)
         finally:
             _release_context.reset(token)
             _deadline_context.reset(deadline_token)
             _deadline_at_context.reset(at_token)
+            _async_hop_context.reset(hop_token)
 
 
 def _is_managed_service(request: httpx.Request) -> bool:
@@ -164,6 +189,12 @@ def _apply_release_context(request: httpx.Request) -> None:
         request.headers.pop(GREGALE_RELEASE_HEADER, None)
     else:
         request.headers[GREGALE_RELEASE_HEADER] = release
+
+    # A send() to another function is enqueued by the gateway, which counts it
+    # one hop past the delivery being handled. An explicit header wins.
+    hop = current_gregale_async_hop()
+    if hop is not None and GREGALE_ASYNC_HOP_HEADER not in request.headers:
+        request.headers[GREGALE_ASYNC_HOP_HEADER] = hop
 
     deadline = current_gregale_request_deadline() or _clean_deadline(
         request.headers.get(GREGALE_REQUEST_DEADLINE_HEADER)

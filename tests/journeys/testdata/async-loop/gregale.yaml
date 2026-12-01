@@ -1,0 +1,10 @@
+# Two functions that send() to each other forever, for TestAsyncLoopGuard.
+# Each forwards the X-Gregale-Async-Hop of the delivery it handles, as the
+# SDK does, so Gregale dead-letters the chain at the hop limit.
+functions:
+  - name: ping
+    root: ping
+    runtime: node24
+  - name: pong
+    root: pong
+    runtime: node24
