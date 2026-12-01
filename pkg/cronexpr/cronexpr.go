@@ -6,6 +6,7 @@ package cronexpr
 import (
 	"errors"
 	"fmt"
+	"math/bits"
 	"strings"
 	"time"
 
@@ -270,6 +271,23 @@ func dayMatches(s *cron.SpecSchedule, t time.Time) bool {
 func sameWallMinute(a, b time.Time) bool {
 	return a.Year() == b.Year() && a.Month() == b.Month() && a.Day() == b.Day() &&
 		a.Hour() == b.Hour() && a.Minute() == b.Minute()
+}
+
+// RunsPerHour returns the most times raw can fire within one wall-clock hour:
+// the number of minutes its minute field selects. A plan's
+// CronMaxRunsPerHour (pkg/api/limits.go) compares against it; 1 means the
+// schedule runs at most hourly.
+func RunsPerHour(raw string) (int, error) {
+	parsed, err := parser.Parse(raw)
+	if err != nil {
+		return 0, errors.Join(ErrInvalidSchedule, err)
+	}
+	spec, ok := parsed.(*cron.SpecSchedule)
+	if !ok {
+		return 0, fmt.Errorf("%w: %q is not a five-field schedule", ErrInvalidSchedule, raw)
+	}
+	const minutes = uint64(1)<<60 - 1 // bits 0..59; bit 63 marks a '*' field
+	return bits.OnesCount64(spec.Minute & minutes), nil
 }
 
 func Validate(raw string) error {

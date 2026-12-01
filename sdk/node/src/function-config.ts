@@ -19,7 +19,7 @@ export interface FunctionBucketEventConfig {
 /** An inbound webhook endpoint delivering to the function. */
 export interface FunctionWebhookConfig {
   name: string;
-  provider: 'stripe' | 'generic';
+  provider: 'stripe' | 'generic' | 'standard_webhooks' | 'github' | 'shopify';
   /** Environment variable holding the signing secret when you deploy. */
   signingSecretEnv: string;
   deliveryPath?: string;

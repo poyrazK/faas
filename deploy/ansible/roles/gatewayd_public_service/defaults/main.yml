@@ -3,6 +3,10 @@
 # host firewall is opened for the same listener range and the operator has
 # verified the staging workload path.
 faas_tcpd_enabled: false
+# Sandbox sessions' public TCP ports (ADR-20261027090013 item 17). Needs
+# faas_tcpd_enabled and the nftables role's faas_sandbox_tcpd_enabled,
+# which opens and reserves 50000-59999.
+faas_sandbox_tcpd_enabled: false
 faas_tcpd_bind_host: 0.0.0.0
 faas_tcpd_max_bytes: ''
 faas_tcpd_max_connections: ''

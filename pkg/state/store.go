@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/chaos"
+	"github.com/onebox-faas/faas/pkg/cronexpr"
 	"github.com/onebox-faas/faas/pkg/netns"
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
 	"github.com/onebox-faas/faas/pkg/workpolicy"
@@ -578,7 +579,10 @@ type QuotaError struct {
 	Plan       api.Plan       // authoritative plan for organization app admission; empty for legacy errors
 	Limit      int            // caps at the time of the call
 	Observed   int            // count(*) observed inside the same critical section
-	NotAllowed bool           // true when the plan tier forbids the entity entirely (e.g. Free cron)
+	NotAllowed bool           // true when the plan tier forbids the entity entirely
+	// TooFrequent marks a crons error for a schedule that fires more often
+	// than Limits.CronMaxRunsPerHour; Limit and Observed are runs per hour.
+	TooFrequent bool
 }
 
 func (e *QuotaError) Error() string {
@@ -592,6 +596,9 @@ func (e *QuotaError) Error() string {
 	case QuotaErrorKindCrons:
 		if e.NotAllowed {
 			return "state: crons not allowed on this plan"
+		}
+		if e.TooFrequent {
+			return fmt.Sprintf("state: cron runs too often for the plan (limit=%d/hour, observed=%d/hour)", e.Limit, e.Observed)
 		}
 		return fmt.Sprintf("state: cron quota exceeded (limit=%d, observed=%d)", e.Limit, e.Observed)
 	case QuotaErrorKindOpenAPIImports:
@@ -687,7 +694,54 @@ const (
 	CronQuotaScopeApp CronQuotaScope = "app"
 	// CronQuotaScopeAccount is set when limits.CronLimitPerAccount was reached.
 	CronQuotaScopeAccount CronQuotaScope = "account"
+	// CronQuotaScopeFrequency is set when a schedule fires more often than
+	// limits.CronMaxRunsPerHour allows; Limit and Observed are runs per hour.
+	CronQuotaScopeFrequency CronQuotaScope = api.CronQuotaScopeFrequency
 )
+
+// CheckCronFrequency returns a *CronQuotaError (Scope frequency) when
+// schedule may fire more often in an hour than limits allow. An unparseable
+// schedule passes: schedule validation reports it with its own error.
+func CheckCronFrequency(limits api.Limits, schedule string) error {
+	if limits.CronMaxRunsPerHour <= 0 {
+		return nil
+	}
+	if runs, err := cronexpr.RunsPerHour(schedule); err == nil && runs > limits.CronMaxRunsPerHour {
+		return &CronQuotaError{Scope: CronQuotaScopeFrequency, Limit: limits.CronMaxRunsPerHour, Observed: runs}
+	}
+	return nil
+}
+
+// CronFrequencyProblem is CheckCronFrequency as the 402 the API returns, or
+// nil when the schedule is within the plan.
+func CronFrequencyProblem(plan api.Plan, limits api.Limits, schedule string) *api.Problem {
+	var quota *CronQuotaError
+	if errors.As(CheckCronFrequency(limits, schedule), &quota) {
+		return api.ErrPlanCronTooFrequent(plan, quota.Limit, quota.Observed)
+	}
+	return nil
+}
+
+// checkProjectCronFrequency refuses a project cron that fires more often than
+// the plan allows, as a QuotaError so project apply maps it like its counts.
+func checkProjectCronFrequency(limits api.Limits, schedule string) error {
+	var quota *CronQuotaError
+	if errors.As(CheckCronFrequency(limits, schedule), &quota) {
+		return &QuotaError{Kind: QuotaErrorKindCrons, Limit: quota.Limit, Observed: quota.Observed, TooFrequent: true}
+	}
+	return nil
+}
+
+// checkDeploymentCronFrequency applies CheckCronFrequency to every cron a
+// deployment would stage.
+func checkDeploymentCronFrequency(limits api.Limits, crons []api.DeploymentCronConfig) error {
+	for _, c := range crons {
+		if err := CheckCronFrequency(limits, c.Schedule); err != nil {
+			return err
+		}
+	}
+	return nil
+}
 
 // CronQuotaError is returned by CreateCronIfUnderQuota when either
 // cap (per-app or per-account) is reached. Distinct from QuotaError

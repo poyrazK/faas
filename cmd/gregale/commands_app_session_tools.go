@@ -117,7 +117,12 @@ func (s *appTaskStreamSession) Wait(ctx context.Context) (api.AppTaskAttachTermi
 // openAppTaskStreamSession admits a non-tty interactive task running command
 // and attaches to it.
 func openAppTaskStreamSession(ctx context.Context, client *api.Client, slug string, command []string, waitTimeout time.Duration) (*appTaskStreamSession, func(), error) {
-	request := api.CreateAppTaskRequest{Command: command, Interactive: true}
+	return openAppTaskStreamSessionRequest(ctx, client, slug, api.CreateAppTaskRequest{Command: command, Interactive: true}, waitTimeout)
+}
+
+// openAppTaskStreamSessionRequest is openAppTaskStreamSession for a full
+// interactive request, such as one with its own timeout.
+func openAppTaskStreamSessionRequest(ctx context.Context, client *api.Client, slug string, request api.CreateAppTaskRequest, waitTimeout time.Duration) (*appTaskStreamSession, func(), error) {
 	if _, problem := request.Resolve(); problem != nil {
 		return nil, nil, problem
 	}

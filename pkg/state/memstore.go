@@ -618,7 +618,9 @@ type MemStore struct {
 	appOwnerHome              map[string]string
 	managedValkeyCaches       sync.Map               // app id -> ManagedValkeyCache (ADR-20261116192126)
 	managedValkeyLocks        sync.Map               // lock key -> *sync.Mutex (AcquireManagedValkeyLock)
-	managedValkeyCacheGrants  sync.Map               // cache app id + "\x00" + app id -> account id (ADR-20261124174500)
+	managedValkeySamples      managedValkeySampleLog // cache usage samples (ManagedValkeyStatsStore)
+	managedValkeyCacheGrants  sync.Map               // cache app id + "\x00" + app id -> ManagedValkeyCacheGrant (ADR-20261124174500)
+	managedValkeyGrantMu      sync.Mutex             // serialises grant upserts that keep a source
 	appSlugHolds              map[string]appSlugHold // mirrors app_slug_holds (H80)
 	scenarioTestMembers       map[string]ScenarioTestMember
 	scenarioPostgres          map[string]rehearsalpg.Resource
@@ -4908,6 +4910,11 @@ func (m *MemStore) ApplyProjectPlan(
 				NotAllowed: true,
 			}
 		}
+		for _, cron := range crons {
+			if err := checkProjectCronFrequency(limits, cron.Schedule); err != nil {
+				return Project{}, nil, nil, err
+			}
+		}
 		// The allowance is the project's billing subject's (ADR-202610171904).
 		observedCrons := m.quotaSubjectCronsLocked(m.billingSubjectLocked(project.AccountID, project.OrgID))
 		if observedCrons+len(crons) > limits.CronLimitPerAccount {
@@ -5188,6 +5195,9 @@ func (m *MemStore) ApplyProjectReconcile(
 		desiredPerWorkload := make(map[string]int)
 		for _, cron := range desiredCrons {
 			desiredPerWorkload[cron.WorkloadName]++
+			if err := checkProjectCronFrequency(limits, cron.Schedule); err != nil {
+				return ProjectReconcileResult{}, err
+			}
 			if limits.CronLimitPerApp > 0 && desiredPerWorkload[cron.WorkloadName] > limits.CronLimitPerApp {
 				return ProjectReconcileResult{}, &QuotaError{Kind: QuotaErrorKindCrons, Limit: limits.CronLimitPerApp, Observed: desiredPerWorkload[cron.WorkloadName]}
 			}
@@ -14477,6 +14487,9 @@ func (m *MemStore) CreateCronIfUnderQuota(ctx context.Context, appID, schedule, 
 // CreateCronIfUnderQuotaWithOptions is the option-aware customer-facing
 // variant of CreateCronIfUnderQuota.
 func (m *MemStore) CreateCronIfUnderQuotaWithOptions(_ context.Context, appID, schedule, path string, enabled bool, limits api.Limits, opts CronOptions) (Cron, error) {
+	if err := CheckCronFrequency(limits, schedule); err != nil {
+		return Cron{}, err
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	app, ok := m.apps[appID]

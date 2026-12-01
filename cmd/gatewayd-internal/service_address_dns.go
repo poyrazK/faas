@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net"
 	"net/netip"
@@ -9,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	vmmdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/vmmd/v1"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/gateway"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -26,7 +28,9 @@ const (
 // newServiceAddressLookup decides which service address DNS hands a caller
 // (ADR-576). It answers only when all of these hold, and otherwise leaves the
 // tenant-bridge answer in place:
-//   - the source address maps to one live instance on this node;
+//   - the source address maps to one live instance on this node, or, when no
+//     serving row claims it, booting names the booting instance vmmd owns it
+//     for (the service proxy's booting caller, ADR-20261026150000);
 //   - that instance was created at or after the node's readiness stamp, so
 //     its namespace admits the service block;
 //   - the name resolves, with the HTTP mesh's preview and scenario scoping,
@@ -36,7 +40,7 @@ const (
 // instances die, and a cached source-keyed answer could hand one caller
 // another's target. Only the name resolution is cached, per caller app, for
 // the DNS TTL; refusals are cached like answers.
-func newServiceAddressLookup(store state.Store, nodeName string, log *slog.Logger) gateway.ServiceAddressLookup {
+func newServiceAddressLookup(store state.Store, nodeName string, booting bootingServiceAddressCallerLookup, log *slog.Logger) gateway.ServiceAddressLookup {
 	resolve := newServiceProxyResolver(store)
 	cache := &serviceAddressCache{now: time.Now, entries: make(map[serviceAddressCacheKey]serviceAddressCacheEntry)}
 	return func(ctx context.Context, remoteAddr, service string) (netip.Addr, bool) {
@@ -45,6 +49,15 @@ func newServiceAddressLookup(store state.Store, nodeName string, log *slog.Logge
 			host = parsed
 		}
 		caller, err := store.ServiceAddressCallerByHostIP(ctx, nodeName, host)
+		if errors.Is(err, state.ErrNotFound) && booting != nil {
+			// A cold boot runs the app before its row carries a host address;
+			// without this, a client the app opens at startup gets the bridge
+			// answer and the bridge resets its port.
+			var ok bool
+			if caller, ok = booting(ctx, host); ok {
+				err = nil
+			}
+		}
 		if err != nil || !caller.ServiceAddressCapable() {
 			return netip.Addr{}, false
 		}
@@ -56,6 +69,58 @@ func newServiceAddressLookup(store state.Store, nodeName string, log *slog.Logge
 		cache.put(key, addr, ok)
 		return addr, ok
 	}
+}
+
+// bootingServiceAddressCallerLookup names the booting instance behind a
+// source address that no serving row claims.
+type bootingServiceAddressCallerLookup func(ctx context.Context, hostIP string) (state.ServiceAddressCaller, bool)
+
+type bootingServiceAddressStore interface {
+	InstanceByID(context.Context, string) (state.Instance, error)
+	AppByID(context.Context, string) (state.App, error)
+	ComputeNodeServiceAddressReadyAt(context.Context, string) (*time.Time, error)
+}
+
+func newBootingServiceAddressCallerLookup(store bootingServiceAddressStore, clients vmmdClientLookup, localNode *localNodeID) bootingServiceAddressCallerLookup {
+	return func(ctx context.Context, hostIP string) (state.ServiceAddressCaller, bool) {
+		ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		defer cancel()
+		nodeID, err := localNode.Get(ctx)
+		if err != nil {
+			return state.ServiceAddressCaller{}, false
+		}
+		client, closer, ok := clients.ClientFor(ctx, nodeID)
+		if !ok {
+			localNode.Forget()
+			return state.ServiceAddressCaller{}, false
+		}
+		defer func() { _ = closer.Close() }()
+		return bootingServiceAddressCaller(ctx, store, client, nodeID, hostIP)
+	}
+}
+
+// bootingServiceAddressCaller is the service DNS caller for a booting guest.
+// The row's started_at is set when schedd creates it, before vmmd builds the
+// namespace, so the readiness gate stays conservative.
+func bootingServiceAddressCaller(ctx context.Context, store bootingServiceAddressStore, client resolveServiceCallerClient, nodeID, hostIP string) (state.ServiceAddressCaller, bool) {
+	live, err := client.ResolveServiceCaller(ctx, &vmmdpb.ResolveServiceCallerRequest{SourceIp: hostIP})
+	if err != nil {
+		return state.ServiceAddressCaller{}, false
+	}
+	instance, ok, err := bootingInstance(ctx, store, live, nodeID)
+	if err != nil || !ok {
+		return state.ServiceAddressCaller{}, false
+	}
+	app, err := store.AppByID(ctx, instance.AppID)
+	if err != nil || app.Status == state.AppDeleted {
+		return state.ServiceAddressCaller{}, false
+	}
+	readyAt, err := store.ComputeNodeServiceAddressReadyAt(ctx, nodeID)
+	if err != nil {
+		return state.ServiceAddressCaller{}, false
+	}
+	return state.ServiceAddressCaller{AppID: app.ID, AccountID: app.AccountID, DeploymentID: instance.DeploymentID,
+		StartedAt: instance.StartedAt, NodeReadyAt: readyAt}, true
 }
 
 func resolveServiceAddress(ctx context.Context, store state.Store, resolve gateway.ServiceProxyResolver, caller state.ServiceAddressCaller, service string, log *slog.Logger) (netip.Addr, bool) {

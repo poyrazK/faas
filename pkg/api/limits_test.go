@@ -259,7 +259,7 @@ func TestPlanLimitsMatchSpec(t *testing.T) {
 			MaxAsyncResultRetentionSeconds:    86400,
 			// Cron (spec §4.4 paid-only): Free has no crons at all. Handler
 			// returns 402 ErrPlanCronsNotAllowed before the store is touched.
-			CronLimitPerApp: 0, CronLimitPerAccount: 0, AppTaskConcurrency: 2, AppTaskQueueDepth: 10, AppTaskRetentionDays: 7,
+			CronLimitPerApp: 1, CronLimitPerAccount: 1, CronMaxRunsPerHour: 1, AppTaskConcurrency: 2, AppTaskQueueDepth: 10, AppTaskRetentionDays: 7,
 			EventSubscriptionsPerApp: 0, EventSubscriptionsPerAccount: 0,
 			// Issue #475: Free is gated off the reserved eviction tier.
 			// Fail-closed at 0/0 mirrors the cron 0/0 posture above.
@@ -405,7 +405,7 @@ func TestPlanLimitsMatchSpec(t *testing.T) {
 			TrustedSignerCountMax: 4,
 			// Issue #395 / ADR-045: Hobby gets 32 keys / 8 KB per value.
 			EnvVarsMax: 32, EnvValueMaxBytes: 8192,
-			MaxQueueDepth: 10_000, MaxDelayedTasksPerApp: 5, MaxSourceBytesPerInvocation: 64 * 1024, AsyncInvokeAllowed: true,
+			MaxQueueDepth: 10_000, MaxDelayedTasksPerApp: 100, MaxSourceBytesPerInvocation: 64 * 1024, AsyncInvokeAllowed: true,
 			// ADR-20261022105723: 100 MiB of pending queue messages per account, kept 1 day.
 			MaxQueueBacklogBytesPerAccount: 100 << 20, QueueMessageRetentionSeconds: 86_400,
 			// Issue #394: Hobby gets 3 retries before dead-letter — a
@@ -577,7 +577,7 @@ func TestPlanLimitsMatchSpec(t *testing.T) {
 			// Issue #462 / ADR-058: Pro unlocks warm-floor + max-instances
 			// ceiling (was min-instances only at the pre-#462 contract).
 			MinInstancesAllowed: true, CustomMetricsAllowed: true, CustomMetricsPerApp: 50, CustomMetricSeriesPerApp: 500, MaxInstancesAllowed: true,
-			MaxQueueDepth: 100_000, MaxDelayedTasksPerApp: 50, MaxSourceBytesPerInvocation: 256 * 1024, AsyncInvokeAllowed: true,
+			MaxQueueDepth: 100_000, MaxDelayedTasksPerApp: 1000, MaxSourceBytesPerInvocation: 256 * 1024, AsyncInvokeAllowed: true,
 			// ADR-20261022105723: 1 GiB of pending queue messages per account, kept 4 days.
 			MaxQueueBacklogBytesPerAccount: 1 << 30, QueueMessageRetentionSeconds: 4 * 86_400,
 			// Issue #394: Pro gets 10 retries — 5× Hobby's budget.
@@ -1627,7 +1627,7 @@ func TestPlanCronLimits(t *testing.T) {
 		plan                    Plan
 		wantPerApp, wantPerAcct int
 	}{
-		{PlanFree, 0, 0},
+		{PlanFree, 1, 1},
 		{PlanHobby, 5, 10},
 		{PlanPro, 20, 50},
 		{PlanScale, 100, 500},

@@ -330,6 +330,71 @@ closed by a later slice:
   the size the customer chose, would advertise memory the cache can't use.
   Existing caches move to the new VM size on their next `redis update` or
   resize (the handoff recomputes RAM).
+- **Amendment 2 (2026-11-30): usage samples and cache alerts.** Owner asked
+  for usage stats in `redis get` and alerts on memory, evictions and a cache
+  restarting empty. A sampler that opened its own connection would wake
+  parked caches and count as activity, so sampling rides on client sessions:
+  a `redisSession` whose leg is attached, with nothing outstanding and no
+  MULTI, WATCH or subscription, sends one `INFO server memory stats clients
+  keyspace` before forwarding the client's command, at most once a minute per
+  cache per gatewayd-internal, and reads that reply itself
+  (`pkg/gateway/redis_stats.go`). Samples go to
+  `managed_valkey_cache_samples` (7 days), written off the session path; a
+  full queue drops them. A cache nobody uses has no samples and its memory
+  cannot change. Each sample stores the eviction delta against the previous
+  sample of the same Valkey `run_id`, and marks a reset when a new `run_id`
+  appears on a deployment that already had another: a snapshot wake keeps
+  the `run_id`, and a resize or update is a new deployment. `GET
+  /v1/redis/{name}` returns the latest sample as `usage`. Alert metrics
+  `cache_memory_used_pct` (highest sample), `cache_evicted_keys` and
+  `cache_resets` are app-scoped on the cache's app, webhook action only, with
+  route-alert windows; presets `cache_memory_high` (≥ 90% over 15 min) and
+  `cache_reset` (any in 1 h). The cache guard allows the alert rule and
+  preset routes on a cache's app, and those routes accept only the cache
+  metrics there (and the cache metrics only on a cache), so no rule can roll
+  back, demote or promote a cache. The first sample of a run counts no
+  evictions (it has no baseline), an out-of-order insert re-bases the run's
+  next sample, and the memory metric reads only the newest deployment's
+  samples, so a resize clears it at once. The gateway picks where a reply
+  goes only once it starts arriving, so the INFO reply can never reach the
+  client.
+- **Amendment 3 (2026-12-01): caches declared in gregale.yaml.** A cache
+  bound only to an existing app, so a new app that needed Redis took deploy,
+  bind, deploy again, and its first deploy failed its health check. Owner
+  decisions: a `caches:` list in gregale.yaml shaped like `databases:`
+  (`cache`, `env` default `REDIS_URL`, `app`, `create` with `memory`,
+  `eviction_policy`, `idle_timeout`); a missing cache fails the deploy unless
+  its entry has `create:`; `create:` applies only at creation, so an existing
+  cache with other settings is left as it is and the deploy prints the
+  `gregale redis resize` that applies them (a resize moves the cache to a new
+  VM and closes its connections, which a deploy should not do silently); and
+  removing an entry unbinds the cache at the next deploy. A production deploy
+  applies the list after the app exists and before the upload, as it does
+  databases, so the first deployment starts with the URL. To remove only
+  what the manifest added, `managed_valkey_cache_grants` records each
+  binding's variable and source (`cli`, `compose`, `manifest`). A hand
+  binding takes a manifest one over, but a manifest bind never takes a hand
+  or Compose binding over: the row keeps its source, and the deploy leaves
+  such a binding alone (it warns when gregale.yaml asks for another
+  variable). The deploy first creates the missing caches, so a refused
+  create changes no binding; then it unbinds its app's `manifest` bindings
+  that the manifest no longer declares, or declares under another variable,
+  and asks apid to remove the variable too (`DELETE
+  …/bindings/{app}?unset_env=true`), which apid does only while the variable
+  still holds that cache's URL, and before it removes the grant, so a failed
+  unset leaves the binding listed for a retry; then it binds. A bind sets the
+  variable before it records the grant, so a refused bind records nothing.
+  Hand and Compose bindings are never removed by a deploy, and a deploy
+  without a gregale.yaml changes nothing. `gregale add redis` writes the
+  entry (and creates the file when missing), leaving out `create:` when
+  another app's entry already creates the cache, and, when the app exists,
+  creates and binds the cache at once: as a manifest binding in the app's
+  own checkout, as a hand binding otherwise, since another app's deploys
+  never read this gregale.yaml. The CLI sends `source` only for a manifest
+  binding and, against an apid from before this amendment (which refuses
+  unknown fields), binds again without it. The deploy plan shows a `redis:`
+  line. Caches bind the default scope, so environment deploys do not apply
+  the list.
 - **Server commands are blocked with `rename-command`,** not an ACL user,
   because the server is configured on the command line only.
 - **Idle (slice 2, built).** The service TCP proxy runs a RESP-aware session

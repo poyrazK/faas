@@ -4048,6 +4048,11 @@ const (
 	// stopped running or stopped succeeding. An app rule without a cron
 	// filter reports its latest enabled cron.
 	AlertMetricCronMissedRuns AlertMetric = "cron_missed_runs"
+	// Managed cache usage alerts, read from managed_valkey_cache_samples
+	// (ADR-20261116192126 amendment 2).
+	AlertMetricCacheMemoryUsedPct AlertMetric = "cache_memory_used_pct"
+	AlertMetricCacheEvictedKeys   AlertMetric = "cache_evicted_keys"
+	AlertMetricCacheResets        AlertMetric = "cache_resets"
 	// AlertMetricSLOBurnRate is the customer-facing ADR-082 API
 	// availability burn-rate signal. The evaluator combines the 1h
 	// 14.4x and 6h 6x Google SRE windows into one effective value.

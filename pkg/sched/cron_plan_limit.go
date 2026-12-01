@@ -56,6 +56,11 @@ func (g *cronPlanGate) admit(ctx context.Context, app state.App, cron state.Cron
 	if !owner.Active() {
 		return false
 	}
+	// A plan that caps cron frequency (Free, ADR-20261130160000) pauses a
+	// schedule that fires more often, e.g. one written before a downgrade.
+	if limits, ok := api.LimitsFor(owner.Plan); ok && state.CheckCronFrequency(limits, cron.Schedule) != nil {
+		return false
+	}
 	subject := owner.ResourceOwnerID()
 	set, seen := g.eligible[subject]
 	if !seen {

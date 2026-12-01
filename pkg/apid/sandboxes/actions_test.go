@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -26,11 +27,14 @@ type fakeAPIAction struct {
 }
 
 func (f *fakeStore) CreateSandboxAPIAction(_ context.Context, accountID, sessionID, kind string, args agentstore.SandboxActionArgs,
-	key string) (agentstore.SandboxAction, bool, error) {
+	key string, maxActions int) (agentstore.SandboxAction, bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if _, err := f.find(accountID, sessionID); err != nil {
 		return agentstore.SandboxAction{}, false, err
+	}
+	if f.actionErr != nil {
+		return agentstore.SandboxAction{}, false, f.actionErr
 	}
 	seq := 0
 	for _, a := range f.apiActions {
@@ -38,12 +42,15 @@ func (f *fakeStore) CreateSandboxAPIAction(_ context.Context, accountID, session
 			continue
 		}
 		if a.key == key {
-			if a.kind != kind {
+			if a.kind != kind || !reflect.DeepEqual(a.args, args) {
 				return agentstore.SandboxAction{}, false, agentstore.ErrIdempotencyKeyReused
 			}
 			return agentstore.SandboxAction{SessionID: sessionID, Seq: a.seq, Kind: kind}, true, nil
 		}
 		seq = max(seq, a.seq)
+	}
+	if seq >= maxActions {
+		return agentstore.SandboxAction{}, false, agentstore.ErrSandboxActionsFull
 	}
 	f.apiActions = append(f.apiActions, fakeAPIAction{session: sessionID, kind: kind, key: key, args: args, seq: seq + 1})
 	return agentstore.SandboxAction{SessionID: sessionID, Seq: seq + 1, Kind: kind, Args: args}, false, nil
@@ -56,7 +63,7 @@ func (f *fakeStore) ListSandboxActions(_ context.Context, _, sessionID string, b
 	for i := len(f.apiActions) - 1; i >= 0 && len(out) < limit; i-- {
 		a := f.apiActions[i]
 		if a.session == sessionID && (before == 0 || a.seq < before) {
-			out = append(out, agentstore.SandboxActionSummary{Seq: a.seq, Kind: a.kind, Args: a.args, State: agentstore.SandboxActionPending})
+			out = append(out, agentstore.SandboxActionSummary{ID: fmt.Sprintf("act-%s-%d", a.session, a.seq), Seq: a.seq, Kind: a.kind, Args: a.args, State: agentstore.SandboxActionPending})
 		}
 	}
 	return out, nil
@@ -155,10 +162,30 @@ func TestCreateActionRefusals(t *testing.T) {
 func TestCreateActionBoundsActionsPerSession(t *testing.T) {
 	f := actionsFixture(t)
 	limit := api.SandboxBrowserActionsMax[api.PlanPro.PlanIndex()]
-	f.store.threads["sbx-web"] = agentstore.SandboxThread{Actions: limit}
+	for i := range limit {
+		f.store.apiActions = append(f.store.apiActions, fakeAPIAction{session: "sbx-web", kind: "snapshot", key: fmt.Sprint("seed-", i), seq: i + 1})
+	}
 	if w, _ := f.act(t, "sbx-web", `{"kind":"snapshot"}`, ""); w.Code != http.StatusTooManyRequests && w.Code != http.StatusForbidden &&
 		w.Code != http.StatusPaymentRequired {
 		t.Fatalf("an action past SandboxBrowserActionsMax = %d %s", w.Code, w.Body.String())
+	}
+}
+
+func TestCreateActionKeyReusedWithOtherArgs(t *testing.T) {
+	f := actionsFixture(t)
+	f.act(t, "sbx-web", `{"kind":"navigate","url":"https://example.com/a"}`, "k-1")
+	w, _ := f.act(t, "sbx-web", `{"kind":"navigate","url":"https://example.com/b"}`, "k-1")
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "another action") || len(f.store.apiActions) != 1 {
+		t.Fatalf("a reused key with other args = %d %s, %d actions", w.Code, w.Body.String(), len(f.store.apiActions))
+	}
+}
+
+func TestCreateActionBusyIsRetryable(t *testing.T) {
+	f := actionsFixture(t)
+	f.store.actionErr = agentstore.ErrSandboxActionBusy
+	w, _ := f.act(t, "sbx-web", `{"kind":"snapshot"}`, "")
+	if w.Code != http.StatusServiceUnavailable || w.Header().Get("Retry-After") == "" {
+		t.Fatalf("a busy session = %d %s (Retry-After %q)", w.Code, w.Body.String(), w.Header().Get("Retry-After"))
 	}
 }
 

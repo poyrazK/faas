@@ -12,6 +12,7 @@ elsewhere its calls answer 404 no such API route.
 # ruff: noqa: F401
 from .. import (
     DEFAULT_WEBHOOK_TIMESTAMP_TOLERANCE,
+    GREGALE_ASYNC_HOP_HEADER,
     GREGALE_DEADLINE_MS_HEADER,
     GREGALE_RELEASE_HEADER,
     GREGALE_REQUEST_DEADLINE_HEADER,
@@ -48,6 +49,7 @@ from .. import (
     __version__,
     aiter_sse,
     as_faas_error,
+    current_gregale_async_hop,
     current_gregale_release,
     current_gregale_request_deadline,
     current_idempotency_key,
