@@ -40,7 +40,7 @@ class PostgresChangesResponse:
     blocked_events: int | Unset = UNSET
     oldest_pending_at: datetime.datetime | Unset = UNSET
     capture_id: UUID | Unset = UNSET
-    """Marker of the active self-managed capture."""
+    """Marker of the active capture."""
     pending_install: PostgresChangesPendingInstall | Unset = UNSET
     """Self-managed capture staged for installation in the customer database."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)

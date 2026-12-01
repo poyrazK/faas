@@ -60,7 +60,12 @@ func (s *server) putPostgresChanges(w http.ResponseWriter, r *http.Request, acct
 	if !decodeJSONLimit(w, r, &req, postgresChangesBodyLimit) {
 		return
 	}
-	if problem := s.applyPostgresChanges(r.Context(), store, acct, app, req, ""); problem != nil {
+	deployment, problem := postgresChangesDeploymentQuery(r)
+	if problem != nil {
+		api.WriteProblem(w, problem)
+		return
+	}
+	if problem := s.applyPostgresChanges(r.Context(), store, acct, app, req, deployment, false); problem != nil {
 		api.WriteProblem(w, problem)
 		return
 	}
@@ -71,7 +76,7 @@ func (s *server) putPostgresChanges(w http.ResponseWriter, r *http.Request, acct
 // managed database, installs capture. The PUT route and source deploys
 // (GitHub pushes, source refs) share it, so a pushed gregale.yaml applies the
 // block like `gregale deploy` does (async assessment 2026-11-28).
-func (s *server) applyPostgresChanges(ctx context.Context, store state.CommitChangesStore, acct state.Account, app state.App, req api.PutPostgresChangesRequest, deploymentID string) *api.Problem {
+func (s *server) applyPostgresChanges(ctx context.Context, store state.CommitChangesStore, acct state.Account, app state.App, req api.PutPostgresChangesRequest, deploymentID string, pendingOnly bool) *api.Problem {
 	if err := req.Validate(); err != nil {
 		return api.ErrValidation(err.Error())
 	}
@@ -88,8 +93,8 @@ func (s *server) applyPostgresChanges(ctx context.Context, store state.CommitCha
 	}
 	var install state.CommitChangesInstall
 	if database.ID != "" {
-		install = func(ctx context.Context, sourceID string, preserveLogin bool) ([]byte, error) {
-			blob, problem := s.installManagedPostgresChanges(ctx, acct, database, sourceID, req.Feeds, preserveLogin, req.RestoreSourceID != "")
+		install = func(ctx context.Context, sourceID string, preserveLogin bool, captureID string) ([]byte, error) {
+			blob, problem := s.installManagedPostgresChanges(ctx, acct, database, sourceID, req.Feeds, preserveLogin, req.RestoreSourceID != "", captureID)
 			if problem != nil {
 				return nil, problem
 			}
@@ -98,15 +103,15 @@ func (s *server) applyPostgresChanges(ctx context.Context, store state.CommitCha
 	}
 	err = store.ConfigureCommitChangesSource(ctx, acct.ID, app.ID, postgresChangesSourceName(app), state.CommitChangesConfig{
 		QueueName: req.QueueName, Feeds: feeds, ManagedDatabaseID: database.ID,
-		PollIntervalMS: int(req.PollInterval().Milliseconds()), RestoreSourceID: req.RestoreSourceID, DeploymentID: deploymentID,
+		PollIntervalMS: int(req.PollInterval().Milliseconds()), RestoreSourceID: req.RestoreSourceID,
+		DeploymentID: deploymentID, RequirePendingDeployment: pendingOnly,
 	}, install)
 	var problem *api.Problem
 	switch {
 	case errors.As(err, &problem):
 		return problem
 	case errors.Is(err, state.ErrCommitChangesDeploymentStale):
-		return api.NewProblem(http.StatusConflict, "postgres_changes_deployment_stale", "Deployment is no longer current",
-			"apply Postgres Changes through the current production deployment")
+		return postgresChangesStaleDeploymentProblem()
 	case errors.Is(err, state.ErrCommitChangesDatabaseReplacement):
 		return api.NewProblem(http.StatusConflict, "postgres_changes_database_replacement", "Postgres Changes database is fixed",
 			"create a source on another app for the new database and drain the original database first")
@@ -176,7 +181,7 @@ func (s *server) postgresChangesDatabase(ctx context.Context, acct state.Account
 
 // installManagedPostgresChanges installs capture as the customer schema owner.
 // Seal any replacement login before committing the customer transaction.
-func (s *server) installManagedPostgresChanges(ctx context.Context, acct state.Account, database managedpostgres.Database, sourceID string, feeds []api.PostgresChangeFeed, preserveLogin, restore bool) ([]byte, *api.Problem) {
+func (s *server) installManagedPostgresChanges(ctx context.Context, acct state.Account, database managedpostgres.Database, sourceID string, feeds []api.PostgresChangeFeed, preserveLogin, restore bool, captureID string) ([]byte, *api.Problem) {
 	var password string
 	if !preserveLogin {
 		var err error
@@ -194,7 +199,7 @@ func (s *server) installManagedPostgresChanges(ctx context.Context, acct state.A
 		}
 		defer func() { _ = tx.Rollback(ctx) }()
 		res, err := commitwork.InstallChanges(ctx, tx, commitwork.ChangesInstall{
-			SourceID: sourceID, Feeds: feeds, RelayPassword: password, PreserveRelayPassword: preserveLogin, SchemaOwner: owner, RequireBoundSource: restore,
+			SourceID: sourceID, Feeds: feeds, RelayPassword: password, PreserveRelayPassword: preserveLogin, SchemaOwner: owner, RequireBoundSource: restore, CaptureID: captureID,
 		})
 		if err != nil {
 			installErr = err
@@ -369,6 +374,10 @@ func (s *server) putPostgresChangesConnection(w http.ResponseWriter, r *http.Req
 	} else {
 		err = store.SetCommitSourceConnection(r.Context(), acct.ID, src.ID, blob)
 	}
+	if errors.Is(err, state.ErrCommitChangesDeploymentStale) {
+		api.WriteProblem(w, postgresChangesStaleDeploymentProblem())
+		return
+	}
 	if errors.Is(err, state.ErrConflict) || errors.Is(err, state.ErrNotFound) {
 		api.WriteProblem(w, api.NewProblem(http.StatusConflict, "postgres_changes_install_changed", "Postgres Changes installation changed",
 			"read the pending installation and retry with a current Gregale CLI"))
@@ -394,7 +403,37 @@ func (s *server) deletePostgresChanges(w http.ResponseWriter, r *http.Request, a
 	if !ok {
 		return
 	}
-	err := store.UninstallCommitChangesSource(r.Context(), acct.ID, app.ID, func(ctx context.Context, source, database string) error {
+	deployment, problem := postgresChangesDeploymentQuery(r)
+	if problem != nil {
+		api.WriteProblem(w, problem)
+		return
+	}
+	if problem := s.removePostgresChanges(r.Context(), store, acct, app, deployment, false); problem != nil {
+		api.WriteProblem(w, problem)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func postgresChangesDeploymentQuery(r *http.Request) (string, *api.Problem) {
+	deployment := r.URL.Query().Get("deployment_id")
+	if deployment != "" {
+		id, err := uuid.Parse(deployment)
+		if err != nil || id == uuid.Nil {
+			return "", api.ErrValidation("deployment_id must be a nonzero UUID")
+		}
+		return id.String(), nil
+	}
+	return "", nil
+}
+
+func postgresChangesStaleDeploymentProblem() *api.Problem {
+	return api.NewProblem(http.StatusConflict, "postgres_changes_deployment_stale", "Deployment is no longer current",
+		"apply Postgres Changes through the current production deployment")
+}
+
+func (s *server) removePostgresChanges(ctx context.Context, store state.CommitChangesStore, acct state.Account, app state.App, deployment string, pendingOnly bool) *api.Problem {
+	remove := func(ctx context.Context, source, database string) error {
 		if s.managedPostgres == nil {
 			return api.ErrCapacity("paused, but managed Postgres is unavailable; retry uninstall")
 		}
@@ -423,14 +462,22 @@ func (s *server) deletePostgresChanges(w http.ResponseWriter, r *http.Request, a
 			return managedPostgresManifestProblem(err, "paused, but could not remove capture from the database; retry")
 		}
 		return nil
-	})
+	}
+	var err error
+	if deployment == "" {
+		err = store.UninstallCommitChangesSource(ctx, acct.ID, app.ID, remove)
+	} else {
+		err = store.ReconcileMissingCommitChanges(ctx, acct.ID, app.ID, deployment, pendingOnly, remove)
+	}
 	var problem *api.Problem
 	switch {
 	case errors.As(err, &problem):
-		api.WriteProblem(w, problem)
+		return problem
+	case errors.Is(err, state.ErrCommitChangesDeploymentStale):
+		return postgresChangesStaleDeploymentProblem()
 	case err != nil:
-		api.WriteProblem(w, api.ErrCapacity("uninstall postgres changes"))
+		return api.ErrCapacity("uninstall postgres changes")
 	default:
-		w.WriteHeader(http.StatusNoContent)
+		return nil
 	}
 }

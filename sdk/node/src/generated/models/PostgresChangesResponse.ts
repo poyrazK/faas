@@ -32,7 +32,7 @@ export type PostgresChangesResponse = {
   blocked_events?: number;
   oldest_pending_at?: string;
   /**
-   * Marker of the active self-managed capture.
+   * Marker of the active capture.
    */
   capture_id?: string;
   pending_install?: PostgresChangesPendingInstall;

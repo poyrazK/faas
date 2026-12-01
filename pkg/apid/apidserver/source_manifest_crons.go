@@ -7,6 +7,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/deploystaging"
 	"github.com/onebox-faas/faas/pkg/gregalemanifest"
+	"github.com/onebox-faas/faas/pkg/platformflags"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
@@ -47,8 +48,12 @@ func (s *server) stageSourceDeploymentManifest(r *http.Request, acct state.Accou
 	staged, problem := s.applySourceRefManifest(ctx, acct, app, m, rollout.Scope, applyTriggers)
 	staged.cronIntent = intent
 	// Capture feeds the app-wide queue and is only a production concern.
-	if problem == nil && !dark && applyTriggers && m != nil && state.IsProductionScope(rollout.Scope) {
-		staged.postgresChanges, problem = s.stageSourcePostgresChanges(ctx, acct, m.PostgresChanges)
+	if problem == nil && !dark && applyTriggers && state.IsProductionScope(rollout.Scope) &&
+		s.platformFlagEnabled(platformflags.PostgresChanges, acct) && api.MustLimitsFor(acct.Plan).MaxQueueDepth > 0 {
+		_, staged.reconcilePostgresChanges = s.store.(state.CommitChangesStore)
+		if m != nil {
+			staged.postgresChanges, problem = s.stageSourcePostgresChanges(ctx, acct, m.PostgresChanges)
+		}
 	}
 	// A single app's access key (ADR-20261124090000 amendment 1) is
 	// app-wide, so only a production deploy that takes traffic applies it.

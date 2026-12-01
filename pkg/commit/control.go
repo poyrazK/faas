@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 type Backlog struct {
@@ -69,6 +71,31 @@ func (r *Relay) ObserveBacklog(ctx context.Context, cutoff time.Time) (Backlog, 
 		b.CleanupEligible = &cleanupCount
 	}
 	return b, nil
+}
+
+// ObserveRealtimeBacklog bounds each status count independently.
+func ObserveRealtimeBacklog(ctx context.Context, pool interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}) (Backlog, error) {
+	var b Backlog
+	var oldestPending, oldestBlocked *time.Time
+	err := pool.QueryRow(ctx, `SELECT
+ (SELECT count(*) FROM (SELECT 1 FROM public.gregale_realtime_outbox
+   WHERE published_at IS NULL AND blocked_code IS NULL ORDER BY created_at,event_id LIMIT $1) pending),
+ (SELECT count(*) FROM (SELECT 1 FROM public.gregale_realtime_outbox
+   WHERE published_at IS NULL AND blocked_code IS NOT NULL ORDER BY created_at,event_id LIMIT $1) blocked),
+ (SELECT created_at FROM public.gregale_realtime_outbox
+   WHERE published_at IS NULL AND blocked_code IS NULL ORDER BY created_at,event_id LIMIT 1),
+ (SELECT created_at FROM public.gregale_realtime_outbox
+   WHERE published_at IS NULL AND blocked_code IS NOT NULL ORDER BY created_at,event_id LIMIT 1)`, backlogObservationLimit+1).
+		Scan(&b.Pending, &b.Blocked, &oldestPending, &oldestBlocked)
+	b.PendingTruncated = b.Pending > backlogObservationLimit
+	b.BlockedTruncated = b.Blocked > backlogObservationLimit
+	b.OldestPending = oldestPending
+	if oldestBlocked != nil && (oldestPending == nil || oldestBlocked.Before(*oldestPending)) {
+		b.OldestPending = oldestBlocked
+	}
+	return b, err
 }
 
 // ReplayBlocked preserves the event ID and payload. A changed accepted event

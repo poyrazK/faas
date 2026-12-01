@@ -58,10 +58,17 @@ Postgres Changes is app-wide. A production deploy applies the block after its
 queue bindings. Environment and workload-only deploys leave live capture
 settings in place. A source-ref deploy must still be current when it applies
 capture, before its build enters the queue. Removing a feed from the production
-manifest and deploying again removes its trigger. Capture uses UTC for
+manifest and deploying again removes its trigger. Removing the whole block
+retires capture declared by this production deployment workflow. Gregale removes
+managed database triggers and pauses self-managed delivery. Use the current CLI
+with the database owner connection to remove self-managed triggers. Existing
+capture takes on manifest ownership the next time a production deployment
+declares it. Capture uses UTC for
 timestamps with a time zone. Reapplying capture normalizes numeric and
 timestamp primary-key ordering keys on pending outbox rows while preserving
-their event IDs and payloads.
+their event IDs and payloads. Changes that move a primary key keep the
+same ordering group for the lifetime of that row. Reapply the installation to
+enable indexed ordering groups on an existing customer outbox.
 
 ### Managed databases
 
@@ -69,8 +76,10 @@ With `database`, Gregale installs the outbox and the triggers itself, as the
 database's schema owner, and connects with a login of its own that can only
 read the outbox and mark changes delivered. Gregale activates a changed queue
 and connection together after the installation succeeds. The previous destination
-keeps its connection if installation fails. A failed first install keeps its
-source ID inactive so a retry can recover a customer-side binding.
+keeps its connection if the customer transaction rolls back. If customer capture
+commits and activation fails, the relay waits for matching capture markers.
+Retry the same declaration to complete activation. A failed first install keeps
+its source ID inactive so a retry can recover a customer-side binding.
 
 ### A database you run
 

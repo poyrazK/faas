@@ -12,6 +12,102 @@ CREATE INDEX IF NOT EXISTS gregale_outbox_group_pending
     ON public.gregale_outbox(group_key, created_at, event_id)
     WHERE accepted_at IS NULL AND group_key IS NOT NULL;
 
+ALTER TABLE public.gregale_outbox ADD COLUMN IF NOT EXISTS changes_lane_fixed boolean NOT NULL DEFAULT false;
+CREATE INDEX IF NOT EXISTS gregale_outbox_ungrouped_due
+    ON public.gregale_outbox(next_attempt_at,created_at,event_id)
+    WHERE accepted_at IS NULL AND blocked_code IS NULL AND group_key IS NULL;
+CREATE TABLE IF NOT EXISTS public.gregale_changes_row_lanes (
+    feed text NOT NULL,
+    target oid NOT NULL,
+    row_key text NOT NULL,
+    lane text NOT NULL,
+    PRIMARY KEY (feed,target,row_key)
+);
+CREATE TABLE IF NOT EXISTS public.gregale_changes_heads (
+    group_key text PRIMARY KEY,
+    event_id uuid,
+    created_at timestamptz,
+    next_attempt_at timestamptz,
+    ready_at timestamptz,
+    blocked boolean NOT NULL DEFAULT false
+);
+CREATE INDEX IF NOT EXISTS gregale_changes_heads_due
+    ON public.gregale_changes_heads(ready_at,created_at,event_id) WHERE NOT blocked;
+
+-- Serialize changes to each materialized head. Reload the outbox after taking
+-- that lane's lock so a concurrent insert or checkpoint cannot hide its head.
+CREATE OR REPLACE FUNCTION public.gregale_changes_refresh_head(lane text) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $head$
+DECLARE
+    head record;
+BEGIN
+    IF lane IS NULL THEN RETURN; END IF;
+    LOOP
+        PERFORM 1 FROM public.gregale_changes_heads WHERE group_key=lane FOR UPDATE;
+        EXIT WHEN FOUND;
+        INSERT INTO public.gregale_changes_heads(group_key) VALUES(lane) ON CONFLICT DO NOTHING;
+        EXIT WHEN FOUND;
+    END LOOP;
+    SELECT event_id,created_at,next_attempt_at,lease_until,blocked_code INTO head
+      FROM public.gregale_outbox WHERE group_key=lane AND accepted_at IS NULL ORDER BY created_at,event_id LIMIT 1;
+    IF NOT FOUND THEN
+        DELETE FROM public.gregale_changes_heads WHERE group_key=lane;
+    ELSE
+        UPDATE public.gregale_changes_heads SET event_id=head.event_id,created_at=head.created_at,
+               next_attempt_at=head.next_attempt_at,ready_at=greatest(head.next_attempt_at,head.lease_until),
+               blocked=head.blocked_code IS NOT NULL
+         WHERE group_key=lane
+           AND (event_id,created_at,next_attempt_at,ready_at,blocked) IS DISTINCT FROM
+               (head.event_id,head.created_at,head.next_attempt_at,greatest(head.next_attempt_at,head.lease_until),
+                head.blocked_code IS NOT NULL);
+    END IF;
+END;
+$head$;
+REVOKE ALL ON FUNCTION public.gregale_changes_refresh_head(text) FROM PUBLIC;
+
+CREATE OR REPLACE FUNCTION public.gregale_changes_sync_head() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $head$
+BEGIN
+    IF TG_OP = 'TRUNCATE' THEN
+        TRUNCATE public.gregale_changes_heads;
+    ELSIF TG_OP = 'INSERT' THEN
+        IF NEW.accepted_at IS NULL THEN PERFORM public.gregale_changes_refresh_head(NEW.group_key); END IF;
+    ELSIF TG_OP = 'DELETE' THEN
+        IF OLD.accepted_at IS NULL THEN PERFORM public.gregale_changes_refresh_head(OLD.group_key); END IF;
+    ELSE
+        IF OLD.group_key IS DISTINCT FROM NEW.group_key AND OLD.accepted_at IS NULL THEN
+            PERFORM public.gregale_changes_refresh_head(OLD.group_key);
+        END IF;
+        IF OLD.accepted_at IS NULL OR NEW.accepted_at IS NULL THEN
+            PERFORM public.gregale_changes_refresh_head(NEW.group_key);
+        END IF;
+    END IF;
+    RETURN NULL;
+END;
+$head$;
+REVOKE ALL ON FUNCTION public.gregale_changes_sync_head() FROM PUBLIC;
+
+DO $head$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_trigger WHERE tgrelid='public.gregale_outbox'::regclass
+                    AND tgname='gregale_outbox_sync_changes_head' AND NOT tgisinternal) THEN
+        INSERT INTO public.gregale_changes_heads(group_key,event_id,created_at,next_attempt_at,ready_at,blocked)
+        SELECT DISTINCT ON (group_key) group_key,event_id,created_at,next_attempt_at,
+               greatest(next_attempt_at,lease_until),blocked_code IS NOT NULL
+          FROM public.gregale_outbox WHERE accepted_at IS NULL AND group_key IS NOT NULL
+         ORDER BY group_key,created_at,event_id;
+        CREATE TRIGGER gregale_outbox_sync_changes_head
+        AFTER INSERT OR DELETE OR UPDATE OF group_key,accepted_at,lease_until,next_attempt_at,blocked_code
+        ON public.gregale_outbox FOR EACH ROW EXECUTE FUNCTION public.gregale_changes_sync_head();
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_trigger WHERE tgrelid='public.gregale_outbox'::regclass
+                    AND tgname='gregale_outbox_truncate_changes_heads' AND NOT tgisinternal) THEN
+        CREATE TRIGGER gregale_outbox_truncate_changes_heads AFTER TRUNCATE ON public.gregale_outbox
+        FOR EACH STATEMENT EXECUTE FUNCTION public.gregale_changes_sync_head();
+    END IF;
+END;
+$head$;
+
 -- Normalize numeric primary-key values before deriving the lane. PostgreSQL
 -- can preserve scale in JSON text even when the database keys compare equal.
 DO $upgrade$
@@ -54,7 +150,7 @@ BEGIN
     WITH candidates AS MATERIALIZED (
         SELECT event_id, public.gregale_changes_group_key(payload ->> 'feed', payload -> 'key') AS normalized
         FROM public.gregale_outbox
-        WHERE accepted_at IS NULL AND group_key IS NOT NULL
+        WHERE accepted_at IS NULL AND group_key IS NOT NULL AND NOT changes_lane_fixed
           AND pg_catalog.jsonb_typeof(payload -> 'key') = 'object'
           AND (payload ->> 'feed') ~ '^[a-z][a-z0-9_]{0,39}$'
           AND (payload ->> 'operation') IN ('insert','update','delete')
@@ -83,6 +179,9 @@ DECLARE
     selected_before jsonb;
     selected_after jsonb;
     row_key jsonb;
+    old_key jsonb;
+    key_lane text;
+    old_lane text;
     missing jsonb;
     payload jsonb;
     change_group text;
@@ -100,8 +199,28 @@ BEGIN
     IF TG_OP = 'UPDATE' AND selected_before IS NOT DISTINCT FROM selected_after THEN
         RETURN NULL;
     END IF;
-    SELECT pg_catalog.jsonb_object_agg(k, present -> k) INTO row_key
-      FROM pg_catalog.jsonb_array_elements_text(cfg -> 'keyColumns') AS c(k);
+    SELECT pg_catalog.jsonb_object_agg(k, present -> k),pg_catalog.jsonb_object_agg(k, before_row -> k)
+      INTO row_key,old_key FROM pg_catalog.jsonb_array_elements_text(cfg -> 'keyColumns') AS c(k);
+    key_lane := public.gregale_changes_group_key(cfg ->> 'name', row_key);
+    change_group := key_lane;
+    IF TG_OP = 'INSERT' THEN
+        DELETE FROM public.gregale_changes_row_lanes WHERE feed=cfg->>'name' AND target=TG_RELID AND gregale_changes_row_lanes.row_key=key_lane;
+    ELSE
+        old_lane := public.gregale_changes_group_key(cfg ->> 'name', old_key);
+        SELECT lane INTO change_group FROM public.gregale_changes_row_lanes
+         WHERE feed=cfg->>'name' AND target=TG_RELID AND gregale_changes_row_lanes.row_key=old_lane;
+        change_group := COALESCE(change_group, old_lane);
+        IF TG_OP = 'DELETE' OR key_lane <> old_lane THEN
+            DELETE FROM public.gregale_changes_row_lanes
+             WHERE feed=cfg->>'name' AND target=TG_RELID AND gregale_changes_row_lanes.row_key=old_lane;
+        END IF;
+        IF TG_OP = 'UPDATE' AND key_lane <> old_lane THEN
+            INSERT INTO public.gregale_changes_row_lanes(feed,target,row_key,lane)
+            VALUES(cfg->>'name',TG_RELID,key_lane,change_group)
+            ON CONFLICT ON CONSTRAINT gregale_changes_row_lanes_pkey DO UPDATE SET lane=excluded.lane;
+        END IF;
+    END IF;
+    IF cfg ? 'operations' AND NOT (cfg->'operations' ? op) THEN RETURN NULL; END IF;
     payload := pg_catalog.jsonb_build_object(
         'feed', cfg ->> 'name',
         'table', cfg ->> 'table',
@@ -112,9 +231,8 @@ BEGIN
     IF missing IS NOT NULL THEN
         payload := payload || pg_catalog.jsonb_build_object('missing_columns', missing);
     END IF;
-    change_group := public.gregale_changes_group_key(cfg ->> 'name', row_key);
-    INSERT INTO public.gregale_outbox(event_id, event_type, payload, group_key)
-    VALUES (pg_catalog.gen_random_uuid(), 'database.' || (cfg ->> 'name') || '.' || op, payload, change_group);
+    INSERT INTO public.gregale_outbox(event_id, event_type, payload, group_key, changes_lane_fixed)
+    VALUES (pg_catalog.gen_random_uuid(), 'database.' || (cfg ->> 'name') || '.' || op, payload, change_group,true);
     RETURN NULL;
 END;
 $$;
@@ -153,7 +271,6 @@ DECLARE
     keys jsonb;
     zone_keys text[];
     col text;
-    events text;
     table_schema name;
     table_name name;
 BEGIN
@@ -193,21 +310,18 @@ BEGIN
             RAISE EXCEPTION 'Gregale changes feed column missing or not allowlisted: %', col;
         END IF;
     END LOOP;
-    -- Built only from the validated vocabulary above.
-    SELECT pg_catalog.string_agg(pg_catalog.upper(v), ' OR ' ORDER BY v) INTO events
-      FROM (SELECT DISTINCT o #>> '{}' AS v FROM pg_catalog.jsonb_array_elements(ops) AS e(o)) AS d;
     EXECUTE pg_catalog.format('DROP TRIGGER IF EXISTS %I ON %I.%I', 'gregale_changes_' || feed, table_schema, table_name);
     EXECUTE pg_catalog.format(
-        'CREATE TRIGGER %I AFTER %s ON %I.%I FOR EACH ROW EXECUTE FUNCTION public.gregale_changes_capture(%L)',
-        'gregale_changes_' || feed, events, table_schema, table_name,
+        'CREATE TRIGGER %I AFTER INSERT OR UPDATE OR DELETE ON %I.%I FOR EACH ROW EXECUTE FUNCTION public.gregale_changes_capture(%L)',
+        'gregale_changes_' || feed, table_schema, table_name,
         pg_catalog.jsonb_build_object('name', feed,
             'table', pg_catalog.format('%I.%I', table_schema, table_name),
-            'columns', cols, 'keyColumns', keys)::text);
+            'columns', cols, 'keyColumns', keys, 'operations', ops)::text);
     IF zone_keys IS NOT NULL THEN
         WITH candidates AS MATERIALIZED (
             SELECT event_id, public.gregale_changes_group_key(feed,
                 public.gregale_changes_key_utc(payload -> 'key', zone_keys)) AS normalized
-            FROM public.gregale_outbox WHERE accepted_at IS NULL AND group_key IS NOT NULL
+            FROM public.gregale_outbox WHERE accepted_at IS NULL AND group_key IS NOT NULL AND NOT changes_lane_fixed
               AND (payload ->> 'feed') = feed
               AND (payload ->> 'table') = pg_catalog.format('%I.%I', table_schema, table_name)
               AND pg_catalog.jsonb_typeof(payload -> 'key') = 'object'

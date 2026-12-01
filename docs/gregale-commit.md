@@ -101,8 +101,10 @@ operation/result retention; deleting the source/account deletes its identity his
 
 The ordinary Commit pilot defaults to 10,000 retained receipts per account.
 New receipt payloads are limited to 64 KiB of PostgreSQL JSON text in UTF-8.
-These limits cover operation and publication sources. Postgres Changes uses
-its own queue admission contract. The relay blocks new oversized rows with
+These limits cover operation and publication sources. Postgres Changes
+separately allows up to 1,000,000 retained receipts and 1 GiB of retained
+JSON payload per account. The relay keeps new changes pending at either cap
+and can still recover existing receipts. The relay blocks new oversized rows with
 `payload_too_large` before fetching their payload. If a receipt predates the
 payload limit, the relay can recover the checkpoint using a separate read
 bounded by the retained payload size. PostgreSQL JSONB-equivalent numbers
@@ -322,7 +324,9 @@ Source info includes the latest relay health, observation timestamp, pending and
 blocked counts, and oldest pending insertion time. The scheduler samples up to
 1,025 rows per count and leaves a total unknown when it exceeds 1,024 rows
 or the database scan is unavailable. Credential revision fences stale status
-writes.
+writes. Existing Realtime outboxes need the
+[Realtime polling index upgrade](../pkg/commit/realtime_polling_upgrade.sql)
+for backlog health, inspector sampling and delivered-row cleanup.
 
 `doctor` combines the latest scheduler observation with optional local read-only
 TLS, schema, binding and relay-role permission checks. The credential file is

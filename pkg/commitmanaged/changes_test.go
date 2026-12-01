@@ -174,7 +174,7 @@ func TestChangesConfigurationActivatesOnlyAfterInstallation(t *testing.T) {
 	}
 	previous.ManagedDatabaseID = database
 	if err := e.store.ConfigureCommitChangesSource(ctx, e.account.ID, e.app.ID, e.source.Name, previous,
-		func(context.Context, string, bool) ([]byte, error) {
+		func(context.Context, string, bool, string) ([]byte, error) {
 			t.Fatal("replacing an existing external database reached the installer")
 			return nil, nil
 		}); !errors.Is(err, state.ErrCommitChangesDatabaseReplacement) {
@@ -192,7 +192,7 @@ func TestChangesConfigurationActivatesOnlyAfterInstallation(t *testing.T) {
 	cfg.QueueName = "new-queue"
 	switchDatabase := cfg
 	switchDatabase.ManagedDatabaseID = uuid.NewString()
-	shouldNotInstall := func(context.Context, string, bool) ([]byte, error) {
+	shouldNotInstall := func(context.Context, string, bool, string) ([]byte, error) {
 		t.Fatal("replacement database reached installer")
 		return nil, nil
 	}
@@ -205,7 +205,7 @@ func TestChangesConfigurationActivatesOnlyAfterInstallation(t *testing.T) {
 	}
 	driverErr := errors.New("fixture installation failed")
 	if err := e.store.ConfigureCommitChangesSource(ctx, e.account.ID, e.app.ID, e.source.Name, cfg,
-		func(_ context.Context, source string, preserveLogin bool) ([]byte, error) {
+		func(_ context.Context, source string, preserveLogin bool, _ string) ([]byte, error) {
 			if source != e.source.ID || !preserveLogin {
 				t.Fatalf("install received source %s, preserveLogin=%t", source, preserveLogin)
 			}
@@ -222,7 +222,7 @@ func TestChangesConfigurationActivatesOnlyAfterInstallation(t *testing.T) {
 	}
 	replacement := []byte("sealed fixture credential")
 	if err := e.store.ConfigureCommitChangesSource(ctx, e.account.ID, e.app.ID, e.source.Name, cfg,
-		func(_ context.Context, _ string, _ bool) ([]byte, error) { return replacement, nil }); err != nil {
+		func(_ context.Context, _ string, _ bool, _ string) ([]byte, error) { return replacement, nil }); err != nil {
 		t.Fatal(err)
 	}
 	_, active, err := e.store.CommitChangesSourceForApp(ctx, e.account.ID, e.app.ID)
@@ -234,7 +234,7 @@ func TestChangesConfigurationActivatesOnlyAfterInstallation(t *testing.T) {
 	}
 	cfg.QueueName = "same-database-new-queue"
 	if err := e.store.ConfigureCommitChangesSource(ctx, e.account.ID, e.app.ID, e.source.Name, cfg,
-		func(_ context.Context, _ string, preserveLogin bool) ([]byte, error) {
+		func(_ context.Context, _ string, preserveLogin bool, _ string) ([]byte, error) {
 			if !preserveLogin {
 				t.Fatal("same database reconfiguration unexpectedly rotated a working login")
 			}
@@ -252,7 +252,7 @@ func TestChangesConfigurationActivatesOnlyAfterInstallation(t *testing.T) {
 	}
 	var firstID string
 	if err := e.store.ConfigureCommitChangesSource(ctx, e.account.ID, freshApp.ID, freshApp.Slug, cfg,
-		func(_ context.Context, source string, _ bool) ([]byte, error) {
+		func(_ context.Context, source string, _ bool, _ string) ([]byte, error) {
 			firstID = source
 			return nil, driverErr
 		}); !errors.Is(err, driverErr) {
@@ -267,7 +267,7 @@ func TestChangesConfigurationActivatesOnlyAfterInstallation(t *testing.T) {
 		t.Fatalf("replacing a reservation before successful activation: %v", err)
 	}
 	if err := e.store.ConfigureCommitChangesSource(ctx, e.account.ID, freshApp.ID, freshApp.Slug, cfg,
-		func(_ context.Context, source string, preserveLogin bool) ([]byte, error) {
+		func(_ context.Context, source string, preserveLogin bool, _ string) ([]byte, error) {
 			if source != firstID || preserveLogin {
 				t.Fatalf("retry got source %s, want %s with a replacement login", source, firstID)
 			}
@@ -332,7 +332,7 @@ func TestChangesUninstallFencesConcurrentInstall(t *testing.T) {
 	waitCtx, stop := context.WithTimeout(ctx, 200*time.Millisecond)
 	installerCalled := false
 	err = e.store.ConfigureCommitChangesSource(waitCtx, e.account.ID, e.app.ID, e.source.Name, cfg,
-		func(context.Context, string, bool) ([]byte, error) {
+		func(context.Context, string, bool, string) ([]byte, error) {
 			installerCalled = true
 			return []byte("new sealed connection"), nil
 		})
@@ -345,7 +345,9 @@ func TestChangesUninstallFencesConcurrentInstall(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := e.store.ConfigureCommitChangesSource(ctx, e.account.ID, e.app.ID, e.source.Name, cfg,
-		func(context.Context, string, bool) ([]byte, error) { return []byte("new sealed connection"), nil }); err != nil {
+		func(context.Context, string, bool, string) ([]byte, error) {
+			return []byte("new sealed connection"), nil
+		}); err != nil {
 		t.Fatal(err)
 	}
 	if source, err := e.store.CommitSourceByID(ctx, e.account.ID, e.source.ID); err != nil || !source.Enabled {
@@ -377,7 +379,7 @@ func TestManagedChangesRestoreReplacesUnboundReservation(t *testing.T) {
 	if err := json.Unmarshal(cfg.Feeds, &feeds); err != nil {
 		t.Fatal(err)
 	}
-	apply := func(ctx context.Context, source string, _ bool) ([]byte, error) {
+	apply := func(ctx context.Context, source string, _ bool, _ string) ([]byte, error) {
 		tx, err := e.customer.Begin(ctx)
 		if err != nil {
 			return nil, err
@@ -405,7 +407,7 @@ func TestManagedChangesRestoreReplacesUnboundReservation(t *testing.T) {
 	cfg.RestoreSourceID = e.source.ID
 	driverErr := errors.New("fixture installer failed")
 	if err := e.store.ConfigureCommitChangesSource(ctx, e.account.ID, app.ID, name, cfg,
-		func(context.Context, string, bool) ([]byte, error) { return nil, driverErr }); !errors.Is(err, driverErr) {
+		func(context.Context, string, bool, string) ([]byte, error) { return nil, driverErr }); !errors.Is(err, driverErr) {
 		t.Fatalf("failed restore: %v", err)
 	}
 	stillReserved, _, err := e.store.CommitChangesSourceForApp(ctx, e.account.ID, app.ID)
@@ -491,6 +493,22 @@ func TestChangesRejectsStaleProductionDeployment(t *testing.T) {
 	_, staged, err := e.store.CommitChangesSourceForApp(ctx, e.account.ID, e.app.ID)
 	if err != nil || staged.PendingInstall == nil || staged.PendingInstall.QueueName != cfg.QueueName {
 		t.Fatalf("current deployment did not stage capture: %+v %v", staged, err)
+	}
+	latest, err := e.store.CreateDeployment(ctx, state.Deployment{
+		AppID: e.app.ID, Kind: state.DeploymentKindTarball, Status: state.DeployPending, Scope: "production",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.store.CompleteCommitChangesInstall(ctx, e.account.ID, e.source.ID, staged.PendingInstall.CaptureID, nil); !errors.Is(err, state.ErrCommitChangesDeploymentStale) {
+		t.Fatalf("superseded local installation activated: %v", err)
+	}
+	if err := e.store.ReconcileMissingCommitChanges(ctx, e.account.ID, e.app.ID, latest.ID, false, nil); err != nil {
+		t.Fatal(err)
+	}
+	source, cfgAfter, err := e.store.CommitChangesSourceForApp(ctx, e.account.ID, e.app.ID)
+	if err != nil || source.Enabled || cfgAfter.PendingInstall != nil {
+		t.Fatalf("omitted manifest capture survived: %+v %+v %v", source, cfgAfter, err)
 	}
 }
 

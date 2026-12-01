@@ -26,9 +26,9 @@ import (
 const postgresChangesUsage = "usage: gregale postgres-changes <apply|status|install|uninstall> [--app <slug>] [--path <dir>] [--connection-url-env <VAR>]"
 
 type postgresChangesClient interface {
-	PutPostgresChanges(context.Context, string, api.PutPostgresChangesRequest) (api.PostgresChangesResponse, error)
+	PutPostgresChanges(context.Context, string, api.PutPostgresChangesRequest, ...string) (api.PostgresChangesResponse, error)
 	GetPostgresChanges(context.Context, string) (api.PostgresChangesResponse, error)
-	DeletePostgresChanges(context.Context, string) error
+	DeletePostgresChanges(context.Context, string, ...string) error
 	CompletePostgresChangesInstall(context.Context, string, string, string) error
 }
 
@@ -107,26 +107,37 @@ func cmdPostgresChanges(args []string) int {
 // deployManifestPostgresChanges applies the manifest's postgres_changes block
 // after queue bindings. An account the feature is not released to gets a
 // warning, not a failed deploy.
-func deployManifestPostgresChanges(ctx context.Context, client postgresChangesClient, slug, cwd string) error {
+func deployManifestPostgresChanges(ctx context.Context, client postgresChangesClient, slug, cwd string, deployment ...string) error {
 	if cwd == "" {
 		return nil
 	}
 	m, ok, err := gregalemanifest.Load(cwd)
-	if err != nil || !ok || m == nil || m.PostgresChanges == nil {
+	if err != nil {
+		return err
+	}
+	if !ok || m == nil || m.PostgresChanges == nil {
+		if len(deployment) == 0 || deployment[0] == "" {
+			return nil
+		}
+		err := client.DeletePostgresChanges(ctx, slug, deployment[0])
+		var apiErr *api.APIError
+		if errors.As(err, &apiErr) && apiErr.Problem.Code == "postgres_changes_unavailable" {
+			return nil
+		}
 		return err
 	}
 	if err := m.Validate(); err != nil {
 		return err
 	}
-	return applyPostgresChanges(ctx, client, slug, m.PostgresChanges, "", false)
+	return applyPostgresChanges(ctx, client, slug, m.PostgresChanges, "", false, deployment...)
 }
 
-func applyPostgresChanges(ctx context.Context, client postgresChangesClient, slug string, spec *gregalemanifest.PostgresChangesSpec, urlEnv string, explicit bool) error {
+func applyPostgresChanges(ctx context.Context, client postgresChangesClient, slug string, spec *gregalemanifest.PostgresChangesSpec, urlEnv string, explicit bool, deployment ...string) error {
 	req, err := spec.Request()
 	if err != nil {
 		return err
 	}
-	out, err := client.PutPostgresChanges(ctx, slug, req)
+	out, err := client.PutPostgresChanges(ctx, slug, req, deployment...)
 	var apiErr *api.APIError
 	if errors.As(err, &apiErr) && apiErr.Problem.Code == "postgres_changes_unavailable" && !explicit {
 		PrintWarn(os.Stderr, "postgres_changes skipped: Postgres change workers are not released to this account yet")

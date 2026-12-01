@@ -307,7 +307,7 @@ func (m *Manager) tickSource(ctx context.Context, src state.CommitRelaySource, c
 		return qualificationPollFailure(err, "schema_unqualified")
 	}
 	var captureID *string
-	if src.Changes.IsChanges() && src.Changes.ManagedDatabaseID == "" {
+	if src.Changes.IsChanges() {
 		captureID = &src.Changes.CaptureID
 	}
 	if err := commitwork.QualifySource(ctx, pool, src.ID, captureID); err != nil {
@@ -378,7 +378,7 @@ func (m *Manager) tickSource(ctx context.Context, src state.CommitRelaySource, c
 		}
 	}
 	rows, blockedErr := pool.Query(ctx, `SELECT event_id::text,left(event_type,256),
-	 CASE WHEN blocked_code IN ('invalid_event','invalid_routing','identity_conflict','destination_unqualified','payload_too_large','acceptance_rejected','event_schema_rejected') THEN blocked_code ELSE 'blocked' END,created_at
+	 CASE WHEN blocked_code IN ('invalid_event','invalid_routing','identity_conflict','destination_unqualified','payload_too_large','acceptance_rejected','event_schema_rejected','invalid_group_key','work_policy_reserved') THEN blocked_code ELSE 'blocked' END,created_at
  FROM public.gregale_outbox WHERE accepted_at IS NULL AND blocked_code IS NOT NULL ORDER BY created_at,event_id LIMIT 32`)
 	if blockedErr != nil {
 		return relayPollResult{accepted: count, status: "blocked_scan_pending"}
@@ -402,6 +402,8 @@ func (m *Manager) tickSource(ctx context.Context, src state.CommitRelaySource, c
 	}
 	backlog, backlogErr := relay.ObserveBacklog(ctx, cutoff)
 	if realtimeBacklog != nil {
+		backlog.PendingTruncated = backlog.PendingTruncated || realtimeBacklog.PendingTruncated
+		backlog.BlockedTruncated = backlog.BlockedTruncated || realtimeBacklog.BlockedTruncated
 		backlog.Pending += realtimeBacklog.Pending
 		backlog.Blocked += realtimeBacklog.Blocked
 		if realtimeBacklog.OldestPending != nil && (backlog.OldestPending == nil || realtimeBacklog.OldestPending.Before(*backlog.OldestPending)) {

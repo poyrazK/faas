@@ -19,14 +19,16 @@ type fakePostgresChangesClient struct {
 	connected []string
 }
 
-func (f *fakePostgresChangesClient) PutPostgresChanges(_ context.Context, _ string, req api.PutPostgresChangesRequest) (api.PostgresChangesResponse, error) {
+func (f *fakePostgresChangesClient) PutPostgresChanges(_ context.Context, _ string, req api.PutPostgresChangesRequest, _ ...string) (api.PostgresChangesResponse, error) {
 	f.put = append(f.put, req)
 	return f.response, f.putErr
 }
 func (f *fakePostgresChangesClient) GetPostgresChanges(context.Context, string) (api.PostgresChangesResponse, error) {
 	return f.response, nil
 }
-func (f *fakePostgresChangesClient) DeletePostgresChanges(context.Context, string) error { return nil }
+func (f *fakePostgresChangesClient) DeletePostgresChanges(context.Context, string, ...string) error {
+	return nil
+}
 func (f *fakePostgresChangesClient) CompletePostgresChangesInstall(_ context.Context, _, _ string, raw string) error {
 	f.connected = append(f.connected, raw)
 	return nil

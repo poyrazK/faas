@@ -57205,6 +57205,10 @@ paths:
       description: Declares which table columns are captured and the queue that receives each change. For a managed database Gregale installs capture and connects at once; for a database you run, finish with `gregale postgres-changes install`.
       parameters:
         - $ref: '#/components/parameters/Slug'
+        - name: deployment_id
+          in: query
+          required: false
+          schema: { type: string, format: uuid }
       requestBody:
         required: true
         content:
@@ -57232,12 +57236,18 @@ paths:
       description: Pauses delivery. On a managed database the capture triggers and the relay login are removed; on a database you run, use `gregale postgres-changes uninstall`.
       parameters:
         - $ref: '#/components/parameters/Slug'
+        - name: deployment_id
+          in: query
+          required: false
+          schema: { type: string, format: uuid }
       responses:
         '204':
           description: Capture stopped.
+        '400': { $ref: '#/components/responses/ValidationFailed' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
@@ -100417,7 +100427,7 @@ components:
         pending_events: { type: integer, format: int64 }
         blocked_events: { type: integer, format: int64 }
         oldest_pending_at: { type: string, format: date-time }
-        capture_id: { type: string, format: uuid, description: Marker of the active self-managed capture. }
+        capture_id: { type: string, format: uuid, description: Marker of the active capture. }
         pending_install: { $ref: '#/components/schemas/PostgresChangesPendingInstall' }
     CreateCommitSourceRequest:
       description: Register an immutable database source bound to managed Operations or application-event publication. Event destinations require version 3, no operation policy and no customer selection.

@@ -3600,6 +3600,12 @@ type CommitBlockedEvent struct {
 	ObservedAt  pgtype.Timestamptz
 }
 
+type CommitChangesReceiptUsage struct {
+	AccountID    pgtype.UUID
+	ReceiptCount int64
+	PayloadBytes int64
+}
+
 type CommitReceipt struct {
 	ID                      pgtype.UUID
 	AccountID               pgtype.UUID
@@ -3686,6 +3692,7 @@ type CommitSource struct {
 	RelayConnectObservedAt       pgtype.Timestamptz
 	ChangesPendingInstall        []byte
 	ChangesCaptureID             pgtype.UUID
+	ChangesManifestManaged       bool
 }
 
 // Accounts given a paid plan without a subscription; not billed, held to the plan allowance; written only by apid (ADR-20261111140000).

@@ -4801,7 +4801,7 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 			return savedSession.failure("Could not save accepted deployment", "submission", saveErr)
 		}
 		if productionScope && !*noTriggers && *trafficPercent != 0 {
-			if err := deployManifestPostgresChanges(ctx, client, slug, sourceDir); err != nil {
+			if err := deployManifestPostgresChanges(ctx, client, slug, sourceDir, dep.ID); err != nil {
 				return savedSession.failure("Deployment queued but manifest postgres_changes failed", "configuration", err)
 			}
 		}

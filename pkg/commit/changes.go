@@ -215,7 +215,7 @@ func InstallChanges(ctx context.Context, tx pgx.Tx, in ChangesInstall) (ChangesI
 // use. Managed credential roles and platform default privileges (Supabase's
 // anon and authenticated, a managed database's app logins) grant every table
 // in public; left in place, any of them could read, forge or delete changes.
-var CaptureTables = []string{"gregale_outbox", "gregale_commit_binding"}
+var CaptureTables = []string{"gregale_outbox", "gregale_commit_binding", "gregale_changes_heads", "gregale_changes_row_lanes"}
 
 // restrictCaptureTables revokes every grant on the capture tables except the
 // relay's, then proves no other role can touch them. Superusers and members
@@ -357,7 +357,7 @@ func RemoveChanges(ctx context.Context, tx pgx.Tx, sourceID, schemaOwner string)
 	}
 	if exists {
 		r := pgx.Identifier{role}.Sanitize()
-		for _, table := range []string{"public.gregale_outbox", "public.gregale_commit_binding"} {
+		for _, table := range []string{"public.gregale_outbox", "public.gregale_commit_binding", "public.gregale_changes_heads"} {
 			var present bool
 			if err := tx.QueryRow(ctx, `SELECT to_regclass($1) IS NOT NULL`, table).Scan(&present); err != nil {
 				return nil, err
@@ -511,6 +511,7 @@ func grantRelay(ctx context.Context, tx pgx.Tx, role string) error {
 		"GRANT UPDATE (" + strings.Join(cols, ", ") + ") ON public.gregale_outbox TO " + r,
 		"REVOKE ALL ON public.gregale_commit_binding FROM " + r,
 		"GRANT SELECT ON public.gregale_commit_binding TO " + r,
+		"GRANT SELECT ON public.gregale_changes_heads TO " + r,
 	}
 	if !usage {
 		stmts = append([]string{"GRANT USAGE ON SCHEMA public TO " + r}, stmts...)

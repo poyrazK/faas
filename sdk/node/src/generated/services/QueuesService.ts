@@ -346,18 +346,23 @@ export class QueuesService {
   public static putPostgresChanges({
     slug,
     requestBody,
+    deploymentId,
   }: {
     /**
      * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
      */
     slug: string,
     requestBody: PutPostgresChangesRequest,
+    deploymentId?: string,
   }): CancelablePromise<PostgresChangesResponse> {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'PUT',
       url: '/v1/apps/{slug}/postgres-changes',
       path: {
         'slug': slug,
+      },
+      query: {
+        'deployment_id': deploymentId,
       },
       body: requestBody,
       mediaType: 'application/json',
@@ -391,11 +396,13 @@ export class QueuesService {
    */
   public static deletePostgresChanges({
     slug,
+    deploymentId,
   }: {
     /**
      * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
      */
     slug: string,
+    deploymentId?: string,
   }): CancelablePromise<void> {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'DELETE',
@@ -403,10 +410,15 @@ export class QueuesService {
       path: {
         'slug': slug,
       },
+      query: {
+        'deployment_id': deploymentId,
+      },
       errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
         401: `code: unauthorized`,
         403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
         404: `code: not_found`,
+        409: `code: conflict`,
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and

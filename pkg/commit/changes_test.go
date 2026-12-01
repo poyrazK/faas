@@ -445,6 +445,39 @@ func TestPostgresChangesTimestampKeyUsesOneLaneAcrossZones(t *testing.T) {
 	}
 }
 
+func TestPostgresChangesKeepsOrderingLaneAcrossPrimaryKeyChanges(t *testing.T) {
+	pool, _ := changesFixture(t)
+	ctx := t.Context()
+	source := uuid.NewString()
+	in := ChangesInstall{SourceID: source, Feeds: []ChangeFeed{
+		{Name: "orders", Table: "public.orders", Columns: []string{"id", "status"}},
+	}}
+	if _, err := install(t, pool, in); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO public.orders(id,status,total) VALUES(1,'created',10);
+ UPDATE public.gregale_outbox SET next_attempt_at=now()+interval '1 day';
+ UPDATE public.orders SET id=2,status='moved' WHERE id=1;
+ UPDATE public.orders SET status='paid' WHERE id=2;
+ DELETE FROM public.orders WHERE id=2;
+ INSERT INTO public.orders(id,status,total) VALUES(3,'unrelated',10)`); err != nil {
+		t.Fatal(err)
+	}
+	var groups int
+	if err := pool.QueryRow(ctx, `SELECT count(DISTINCT group_key) FROM public.gregale_outbox WHERE payload->'key'->>'id' IN ('1','2')`).Scan(&groups); err != nil || groups != 1 {
+		t.Fatalf("moved row has %d lanes, error %v", groups, err)
+	}
+	relay := Relay{Pool: pool, SourceID: source, Acceptor: acceptFunc(func(_ context.Context, event Event) (Receipt, error) {
+		if event.GroupKey != `orders:{"id": 3}` {
+			t.Errorf("delivered blocked lane %s", event.GroupKey)
+		}
+		return Receipt{ID: uuid.NewString(), OperationID: uuid.NewString()}, nil
+	})}
+	if n, err := relay.Tick(ctx); n != 1 || err != nil {
+		t.Fatalf("unrelated deliveries: %d, %v", n, err)
+	}
+}
+
 func TestPostgresChangesUnqualifiedTableAndRemove(t *testing.T) {
 	pool, writer := changesFixture(t)
 	ctx := t.Context()

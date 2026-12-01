@@ -4550,6 +4550,15 @@
     "kind": "operational"
   },
   {
+    "table": "commit_changes_receipt_usage",
+    "columns": [
+      "account_id",
+      "payload_bytes",
+      "receipt_count"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "commit_receipt_account_usage",
     "columns": [
       "account_id",
@@ -4627,6 +4636,7 @@
       "blocked_events",
       "changes_capture_id",
       "changes_feeds",
+      "changes_manifest_managed",
       "changes_pending_install",
       "cleanup_eligible_events",
       "cleanup_observed_at",

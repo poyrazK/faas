@@ -69,7 +69,8 @@ type sourceRefManifestStaged struct {
 	appliedLifecycle      state.AppManifest
 	// postgresChanges is the validated gregale.yaml postgres_changes block,
 	// installed by handleSourceRefDeploy only after its deployment is queued.
-	postgresChanges *api.PutPostgresChangesRequest
+	postgresChanges          *api.PutPostgresChangesRequest
+	reconcilePostgresChanges bool
 	// accessRestore is the app's access before the deploy applied its
 	// gregale.yaml access key (ADR-20261124090000 amendment 1).
 	accessRestore *sourceAccessRestore

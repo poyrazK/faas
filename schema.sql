@@ -7513,6 +7513,31 @@ $$;
 
 
 --
+-- Name: commit_changes_receipt_capacity(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.commit_changes_receipt_capacity() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+BEGIN
+ IF TG_OP = 'INSERT' THEN
+  INSERT INTO public.commit_changes_receipt_usage AS usage(account_id,receipt_count,payload_bytes)
+   SELECT account_id,count(*),sum(octet_length(convert_to(payload::text,'UTF8'))) FROM inserted WHERE NOT counts_toward_commit_limit GROUP BY account_id ORDER BY account_id
+   ON CONFLICT(account_id) DO UPDATE SET receipt_count=usage.receipt_count+excluded.receipt_count,
+     payload_bytes=usage.payload_bytes+excluded.payload_bytes;
+ ELSE
+  UPDATE public.commit_changes_receipt_usage usage SET receipt_count=usage.receipt_count-deleted.n,payload_bytes=usage.payload_bytes-deleted.bytes
+  FROM (SELECT account_id,count(*) AS n,sum(octet_length(convert_to(payload::text,'UTF8'))) AS bytes
+        FROM removed WHERE NOT counts_toward_commit_limit GROUP BY account_id) deleted
+  WHERE usage.account_id=deleted.account_id;
+ END IF;
+ RETURN NULL;
+END;
+$$;
+
+
+--
 -- Name: commit_classify_receipt_capacity(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -38688,6 +38713,19 @@ CREATE TABLE public.commit_blocked_events (
 
 
 --
+-- Name: commit_changes_receipt_usage; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.commit_changes_receipt_usage (
+    account_id uuid NOT NULL,
+    receipt_count bigint NOT NULL,
+    payload_bytes bigint NOT NULL,
+    CONSTRAINT commit_changes_receipt_usage_payload_bytes_check CHECK ((payload_bytes >= 0)),
+    CONSTRAINT commit_changes_receipt_usage_receipt_count_check CHECK ((receipt_count >= 0))
+);
+
+
+--
 -- Name: commit_receipt_account_usage; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -38811,6 +38849,7 @@ CREATE TABLE public.commit_sources (
     relay_connect_observed_at timestamp with time zone,
     changes_pending_install jsonb,
     changes_capture_id uuid,
+    changes_manifest_managed boolean DEFAULT false NOT NULL,
     CONSTRAINT commit_source_operation_policy_name CHECK (((operation_policy IS NULL) OR (operation_policy ~ '^[a-z][a-z0-9-]{0,62}$'::text))),
     CONSTRAINT commit_sources_contract_version_check CHECK ((((destination = 'operation'::text) AND (contract_version = ANY (ARRAY[1, 2])) AND ((NOT allow_tenant_selection) OR (contract_version = 2))) OR ((destination = 'event'::text) AND (contract_version = 3) AND (NOT allow_tenant_selection) AND (operation_policy IS NULL)))),
     CONSTRAINT commit_sources_destination_check CHECK ((destination = ANY (ARRAY['operation'::text, 'event'::text]))),
@@ -71243,6 +71282,14 @@ ALTER TABLE ONLY public.commit_blocked_events
 
 
 --
+-- Name: commit_changes_receipt_usage commit_changes_receipt_usage_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.commit_changes_receipt_usage
+    ADD CONSTRAINT commit_changes_receipt_usage_pkey PRIMARY KEY (account_id);
+
+
+--
 -- Name: commit_receipt_account_usage commit_receipt_account_usage_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -99655,6 +99702,20 @@ CREATE TRIGGER commit_account_receipt_capacity_remove AFTER DELETE ON public.com
 
 
 --
+-- Name: commit_receipts commit_changes_receipt_capacity_add; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER commit_changes_receipt_capacity_add AFTER INSERT ON public.commit_receipts REFERENCING NEW TABLE AS inserted FOR EACH STATEMENT EXECUTE FUNCTION public.commit_changes_receipt_capacity();
+
+
+--
+-- Name: commit_receipts commit_changes_receipt_capacity_remove; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER commit_changes_receipt_capacity_remove AFTER DELETE ON public.commit_receipts REFERENCING OLD TABLE AS removed FOR EACH STATEMENT EXECUTE FUNCTION public.commit_changes_receipt_capacity();
+
+
+--
 -- Name: commit_receipts commit_classify_receipt_capacity; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -108997,6 +109058,14 @@ ALTER TABLE ONLY public.project_environment_clone_postgres_snapshot_restores
 
 ALTER TABLE ONLY public.commit_blocked_events
     ADD CONSTRAINT commit_blocked_events_account_id_source_id_fkey FOREIGN KEY (account_id, source_id) REFERENCES public.commit_sources(account_id, id) ON DELETE CASCADE;
+
+
+--
+-- Name: commit_changes_receipt_usage commit_changes_receipt_usage_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.commit_changes_receipt_usage
+    ADD CONSTRAINT commit_changes_receipt_usage_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
 
 
 --

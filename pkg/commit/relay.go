@@ -141,15 +141,31 @@ func (r *Relay) tickRound(ctx context.Context, batch int, lease, delay time.Dura
 		groupKey = "COALESCE(o.group_key,'')"
 	}
 	token := uuid.NewString()
-	rows, err := r.Pool.Query(ctx, `WITH candidates AS (
- SELECT event_id FROM public.gregale_outbox
- WHERE accepted_at IS NULL AND blocked_code IS NULL
- AND ($4::uuid IS NULL OR EXISTS(SELECT 1 FROM public.gregale_commit_binding b WHERE singleton AND source_id=$4::uuid
-  AND ($6::text IS NULL OR COALESCE(to_jsonb(b)->>'changes_capture_id','')=$6)))
+	binding := `($4::uuid IS NULL OR EXISTS(SELECT 1 FROM public.gregale_commit_binding b WHERE singleton AND source_id=$4::uuid
+  AND ($6::text IS NULL OR COALESCE(to_jsonb(b)->>'changes_capture_id','')=$6)))`
+	candidates := `SELECT event_id FROM public.gregale_outbox
+ WHERE accepted_at IS NULL AND blocked_code IS NULL AND ` + binding + `
  AND next_attempt_at <= statement_timestamp()
- AND (lease_until IS NULL OR lease_until <= statement_timestamp())`+headOnly+`
- ORDER BY next_attempt_at,created_at,event_id FOR UPDATE SKIP LOCKED LIMIT $1
- ), claimed AS (
+ AND (lease_until IS NULL OR lease_until <= statement_timestamp())` + headOnly + `
+ ORDER BY next_attempt_at,created_at,event_id FOR UPDATE SKIP LOCKED LIMIT $1`
+	if columns.groupHeads {
+		// The heads index skips blocked and leased lanes without walking their
+		// tails. Legacy outboxes keep the original query until reinstalled.
+		candidates = `SELECT o.event_id FROM (
+ (SELECT event_id,next_attempt_at,created_at FROM public.gregale_outbox
+  WHERE accepted_at IS NULL AND blocked_code IS NULL AND group_key IS NULL
+    AND next_attempt_at<=statement_timestamp() AND (lease_until IS NULL OR lease_until<=statement_timestamp())
+  ORDER BY next_attempt_at,created_at,event_id LIMIT $1)
+ UNION ALL
+ (SELECT event_id,next_attempt_at,created_at FROM public.gregale_changes_heads
+  WHERE NOT blocked AND ready_at<=statement_timestamp()
+  ORDER BY ready_at,created_at,event_id LIMIT $1)
+ ) eligible JOIN public.gregale_outbox o ON o.event_id=eligible.event_id
+ WHERE ` + binding + ` AND o.accepted_at IS NULL AND o.blocked_code IS NULL
+ AND o.next_attempt_at<=statement_timestamp() AND (o.lease_until IS NULL OR o.lease_until<=statement_timestamp())
+ ORDER BY eligible.next_attempt_at,eligible.created_at,eligible.event_id FOR UPDATE OF o SKIP LOCKED LIMIT $1`
+	}
+	rows, err := r.Pool.Query(ctx, `WITH candidates AS (`+candidates+` ), claimed AS (
  UPDATE public.gregale_outbox o SET lease_token=$2::uuid,
  lease_until=clock_timestamp()+($3::bigint * interval '1 millisecond'), attempts=attempts+1
  FROM candidates c WHERE o.event_id=c.event_id
@@ -305,7 +321,7 @@ func (r *Relay) retainedPayload(ctx context.Context, id, token string, source an
 }
 
 type outboxColumns struct {
-	routing, schemaVersion, groupKey bool
+	routing, schemaVersion, groupKey, groupHeads bool
 }
 
 // Optional columns distinguish old installs and the routing, publication and
@@ -313,9 +329,10 @@ type outboxColumns struct {
 func readOutboxColumns(ctx context.Context, pool *pgxpool.Pool) (outboxColumns, error) {
 	var columns outboxColumns
 	err := pool.QueryRow(ctx, `SELECT count(*) FILTER(WHERE attname='routing')>0,
- count(*) FILTER(WHERE attname='schema_version')>0,count(*) FILTER(WHERE attname='group_key')>0
+ count(*) FILTER(WHERE attname='schema_version')>0,COALESCE(bool_or(attname='group_key'),false),
+ COALESCE(has_table_privilege(to_regclass('public.gregale_changes_heads'),'SELECT'),false)
  FROM pg_catalog.pg_attribute WHERE attrelid='public.gregale_outbox'::regclass AND NOT attisdropped`).
-		Scan(&columns.routing, &columns.schemaVersion, &columns.groupKey)
+		Scan(&columns.routing, &columns.schemaVersion, &columns.groupKey, &columns.groupHeads)
 	if err != nil {
 		return outboxColumns{}, fmt.Errorf("commit: read outbox columns: %w", err)
 	}
