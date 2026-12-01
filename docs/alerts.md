@@ -555,6 +555,22 @@ The `boot_failing` preset fires at 3 failed boots in 15 minutes; the
 `job_failures` preset fires on any failed run within 60 minutes. Both wait 60
 minutes before firing again.
 
+## Managed cache alerts
+
+`cache_memory_used_pct`, `cache_evicted_keys` and `cache_resets` watch a
+[managed Redis cache](redis.md#usage-and-alerts). Set them on the cache's
+name as the app:
+
+```bash
+gregale alert preset enable cache_memory_high --app sessions --channel OPS_SLACK_ID
+```
+
+They read the usage samples taken while an app is connected to the cache, so
+a cache with no connected app does not fire. They accept the webhook action
+only and windows `5m`, `15m`, `1h`, `6h` and `24h`. The `cache_memory_high`
+preset fires when memory use reaches 90% of the limit within 15 minutes; the
+`cache_reset` preset fires when the cache came back empty within an hour.
+
 ## AI budget alerts
 
 `ai_budget_alerts` counts the AI budget thresholds crossed within the window

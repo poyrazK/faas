@@ -205,3 +205,36 @@ func TestFrameLimits(t *testing.T) {
 		t.Fatalf("writing an oversized frame: %v", err)
 	}
 }
+
+// A guest refuses a request carrying a field it does not know, before any
+// handler runs. Host-only fields rely on it: a guest older than Area refuses
+// a browser profile's archive request instead of unpacking it into the
+// workspace (ADR-20261128180713 §2), so Serve must keep decoding strictly.
+func TestServeRefusesUnknownFields(t *testing.T) {
+	ran := make(chan struct{}, 1)
+	host := serve(t, func(context.Context, sandboxproto.Request, *sandboxproto.Call) (any, error) {
+		ran <- struct{}{}
+		return sandboxproto.ArchiveResult{}, nil
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	c := sandboxproto.NewConn(host)
+	req := map[string]any{"op": sandboxproto.OpArchiveExtract, "path": "load", "max_bytes": 1 << 20, "max_entries": 10,
+		"area_from_a_newer_host": "browser_profile"}
+	if err := c.WriteJSON(ctx, sandboxproto.FrameRequest, req); err != nil {
+		t.Fatal(err)
+	}
+	frameType, body, err := c.Read(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var refusal sandboxproto.ErrorFrame
+	if frameType != sandboxproto.FrameError || json.Unmarshal(body, &refusal) != nil || refusal.Code != sandboxproto.CodeInvalidRequest {
+		t.Fatalf("frame %d %s, want an invalid_request error", frameType, body)
+	}
+	select {
+	case <-ran:
+		t.Fatal("the handler ran a request with an unknown field")
+	default:
+	}
+}

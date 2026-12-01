@@ -942,6 +942,19 @@ func (s *Service) GetEdgeRule(w http.ResponseWriter, r *http.Request, acct state
 		httpkit.NotFound(w, "no such edge rule")
 		return
 	}
+	// The ETag (ADR-961) lets a read-modify-write client send If-Match. It
+	// is read before the row it is returned with: a mutation after the
+	// version read moves the version on, so an If-Match from this response
+	// refuses it rather than overwrite it.
+	if etag := s.edgeRuleSetETag(r.Context(), row.AppID); etag != "" {
+		fresh, err := s.Host.Store().GetEdgeRuleByID(r.Context(), id)
+		if err != nil || fresh.AccountID != acct.ID {
+			httpkit.NotFound(w, "no such edge rule")
+			return
+		}
+		row = fresh
+		w.Header().Set("ETag", etag)
+	}
 	httpkit.WriteJSON(w, http.StatusOK, s.RuleResponse(acct, row))
 }
 
