@@ -27,7 +27,7 @@ var (
 
 // defaultDataAPIAuthApp picks the Auth app whose tokens a new Data API
 // verifies when `data-api create` names neither --auth nor an external
-// issuer (ADR-20261129120000). An Auth app is an app holding a live
+// issuer (ADR-20261129120500). An Auth app is an app holding a live
 // managed PostgreSQL binding with access "auth". The Auth app on the API's
 // own database wins; otherwise the account must have exactly one. Several
 // candidates are an error that lists them, never a guess.

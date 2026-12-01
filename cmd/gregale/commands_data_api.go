@@ -18,7 +18,7 @@ import (
 )
 
 // dataAPIEverydayUsage lists the verbs `gregale data-api` shows; the rest
-// live under `data-api advanced` (ADR-20261129120000).
+// live under `data-api advanced` (ADR-20261129120500).
 const dataAPIEverydayUsage = "usage: gregale data-api <create|deploy|delete|configure|status|health|diagnostics|usage|types|sync|policy|search|server-key|live|storage|hooks|dev|onboard|integrate|advanced>"
 
 // dataAPIAdvancedVerbs run under `data-api advanced`. Their earlier
@@ -236,7 +236,7 @@ func cmdDataAPICreateContextWithReceipt(ctx context.Context, args []string, hook
 		return printErr("Invalid flags", errors.New("--auth replaces --issuer, --jwks-url and --audience; pass one or the other"))
 	}
 	// With application Auth on and no verifier named, the API verifies the
-	// account's Gregale Auth app (ADR-20261129120000). Partial issuer flags
+	// account's Gregale Auth app (ADR-20261129120500). Partial issuer flags
 	// stay a usage error rather than silently switching to Auth.
 	defaultAuth := applicationAuthCLI() && *authApp == "" && *issuer == "" && *jwks == "" && *audience == "" && !*resume
 	if fs.NArg() != 1 || !api.ValidAppSlug(fs.Arg(0)) || *database == "" || (!*readOnly && *schema != "api") || (*readOnly && *schema != "public") || api.ValidateScope(*scope) != nil || (*authApp == "" && !explicitIssuer && !defaultAuth) {
@@ -250,7 +250,7 @@ func cmdDataAPICreateContextWithReceipt(ctx context.Context, args []string, hook
 		return printErr("Invalid --public-rpc", fmt.Errorf("list at most %d unique schema.function names", api.DataAPIPublicRPCMaxFunctions))
 	}
 	// One app serves the API and runs migrations as its release task unless
-	// the schema is owned elsewhere (ADR-20261129120000).
+	// the schema is owned elsewhere (ADR-20261129120500).
 	singleApp, err := dataAPICreateSingleApp(fs, *migrations, *separateMigrations, *readOnly)
 	if err != nil {
 		return printErr("Invalid flags", err)

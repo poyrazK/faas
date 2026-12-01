@@ -2,7 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-11-29
-- Related: ADR-20261129120000 (Data API easy start path), ADR-650
+- Related: ADR-20261129120500 (Data API easy start path), ADR-650
   (schema-generated Data API), ADR-20261021180534 (server-key limits),
   ADR-20261117215858 (MCP PostgreSQL queries), ADR-1190 (application Auth),
   ADR-20261026140223 (RLS required), ADR-900 (allowlisted RPC)

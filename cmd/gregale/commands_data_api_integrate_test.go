@@ -110,7 +110,7 @@ func TestDataAPIIntegrateRejectsInvalidInputsWithoutChangingProject(t *testing.T
 		t.Fatal(err)
 	}
 	for _, args := range [][]string{
-		// --directory alone is valid: the SDK version defaults (ADR-20261129120000).
+		// --directory alone is valid: the SDK version defaults (ADR-20261129120500).
 		{}, {"--directory", root, "--sdk-version", "latest"},
 		{"--directory", root, "--sdk-version", "0.1.0", "--bundle", "missing.json"},
 		{"--directory", root, "--bundle", "missing.json"},

@@ -12,7 +12,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
-// ADR-20261129120000: --separate-migrations, --read-only and --migrations
+// ADR-20261129120500: --separate-migrations, --read-only and --migrations
 // are exclusive where they contradict each other.
 func TestDataAPICreateRejectsContradictoryMigrationFlags(t *testing.T) {
 	resetJSONOut(t)

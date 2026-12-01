@@ -1,4 +1,4 @@
-# ADR-20261129120000: Data API easy start path
+# ADR-20261129120500: Data API easy start path
 
 - Status: Accepted
 - Date: 2026-11-29

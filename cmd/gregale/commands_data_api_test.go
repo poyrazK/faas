@@ -48,7 +48,7 @@ func TestDataAPICreateDeploysRuntimeAfterScopedConfiguration(t *testing.T) {
 		separate   bool
 		bindings   string
 	}{
-		// New APIs are single-app (ADR-20261129120000): the serving login
+		// New APIs are single-app (ADR-20261129120500): the serving login
 		// plus the release-only migration credential.
 		{name: "create", bindings: "data_api:DATABASE_URL,migration:MIGRATION_DATABASE_URL"},
 		{name: "separate-migrations", separate: true, bindings: "data_api:DATABASE_URL"},
@@ -196,7 +196,7 @@ func TestDataAPIRefreshUsesFreshLifecycle(t *testing.T) {
 	}
 }
 
-// ADR-20261129120000: qualification and recovery verbs run under
+// ADR-20261129120500: qualification and recovery verbs run under
 // `data-api advanced`, and their earlier names keep working.
 func TestDataAPIAdvancedVerbsKeepTheirEarlierNames(t *testing.T) {
 	for _, args := range [][]string{{"advanced", "refresh", "notes"}, {"refresh", "notes"}} {

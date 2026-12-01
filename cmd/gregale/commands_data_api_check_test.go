@@ -297,7 +297,7 @@ func TestDataAPICheckHelpAndInvalidTargets(t *testing.T) {
 	if !ok {
 		t.Fatal("data-api metadata missing")
 	}
-	// check lives under `data-api advanced` (ADR-20261129120000).
+	// check lives under `data-api advanced` (ADR-20261129120500).
 	if !dataAPIAdvancedHasSub(command, "check") {
 		t.Fatal("check metadata missing")
 	}

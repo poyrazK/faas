@@ -1,4 +1,4 @@
-// adr: 20261129120000 — starter row-level security policies as reviewed migrations.
+// adr: 20261129120500 — starter row-level security policies as reviewed migrations.
 package main
 
 import (

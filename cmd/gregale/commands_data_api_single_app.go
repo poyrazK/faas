@@ -29,7 +29,7 @@ const (
 const dataAPIDefaultMigrationsDir = "migrations"
 
 // dataAPICreateSingleApp decides whether create attaches the release-only
-// migration credential to the API app (ADR-20261129120000). New APIs are
+// migration credential to the API app (ADR-20261129120500). New APIs are
 // single-app unless --separate-migrations or --read-only (whose public
 // schema is owned elsewhere) says otherwise. --resume keeps the model the
 // API was created with: only an explicit --migrations adds the credential.

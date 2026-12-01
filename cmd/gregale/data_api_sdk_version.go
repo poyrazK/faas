@@ -2,7 +2,7 @@ package main
 
 // dataAPISDKVersion is the published @gregale/data version this CLI installs
 // when onboard or integrate gets neither --bundle nor --sdk-version
-// (ADR-20261129120000). It must equal sdk/data/package.json's version;
+// (ADR-20261129120500). It must equal sdk/data/package.json's version;
 // TestDataAPISDKVersionMatchesPackage keeps them in step.
 const dataAPISDKVersion = "0.1.1"
 
