@@ -138,6 +138,9 @@ func (s *Server) loadBrowserProfile(ctx context.Context, runner sandboxTaskRunne
 		MaxBytes: p.GetMaxBytes(), MaxEntries: api.SandboxArchiveEntriesMax}
 	if err := uploadArchive(ctx, conn, req, archive); err != nil {
 		s.log.Warn("sandbox: unpack browser profile failed", "instance", wake.Instance, "err", err)
+		if guestPredatesArea(err) {
+			return unavailable("this session's VM image is too old to load browser profiles; start a new session")
+		}
 		return unavailable(fmt.Sprintf("the browser profile could not be unpacked: %s", hydrateCause(err)))
 	}
 	res, err := runner.RunSandboxTask(ctx, wake.Instance, wake.SandboxID, []string{sandboxBrowserCmd, "profile-load"},
@@ -147,6 +150,15 @@ func (s *Server) loadBrowserProfile(ctx context.Context, runner sandboxTaskRunne
 		return unavailable("the browser did not start on the profile")
 	}
 	return nil
+}
+
+// guestPredatesArea reports a guest refusing a request as invalid. vmmd
+// builds the profile request itself, so a refusal means guest-init predates
+// Request.Area: it decodes requests strictly (sandboxproto.DecodeStrict) and
+// refuses the field instead of unpacking the profile into the workspace.
+func guestPredatesArea(err error) bool {
+	var refused *sandboxproto.GuestError
+	return errors.As(err, &refused) && refused.Code == sandboxproto.CodeInvalidRequest
 }
 
 // browserProfileCopy is what profile-save prints about its copy.
