@@ -24,7 +24,7 @@ Gregale Flags (inventory row 154, internal behind `customer_flags`) has
 runtime SDK, a customer rule served to one verified customer (API key),
 an `app.plan` attribute rule, a kill delivered by the gateway's
 `X-Faas-Flag-Kills` header and undone, and the lifecycle report. It skips
-while Flags are off for the account and needs `sdk/node/dist/flags.js` built.
+while Flags are off for the account.
 Not covered: gateway-verified attributes (`gregale.country`,
 `gregale.ua_family`), variants and progression plans.
 

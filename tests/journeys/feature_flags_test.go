@@ -2,7 +2,6 @@ package journeys
 
 import (
 	"encoding/json"
-	"errors"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -22,7 +21,7 @@ import (
 //   - owner and expiry show in the lifecycle report.
 //
 // It skips while the target has Flags off (platform flag customer_flags,
-// ADR-1700) and when sdk/node/dist/flags.js has not been built.
+// ADR-1700).
 func TestFeatureFlagsJourney(t *testing.T) {
 	tg := needs(t, tierFull, true)
 	t.Parallel()
@@ -31,12 +30,6 @@ func TestFeatureFlagsJourney(t *testing.T) {
 	// are on for this account.
 	if res := tg.run(t, time.Minute, "flag", "list", "--project", project); res.exit != 0 && strings.Contains(res.problem(), "Flags unavailable") {
 		t.Skip("Flags are off for this account on this target (customer_flags)")
-	}
-	sdk, err := os.ReadFile(filepath.Join("..", "..", "sdk", "node", "dist", "flags.js"))
-	if errors.Is(err, os.ErrNotExist) {
-		t.Skip("sdk/node/dist/flags.js is not built; run npm run build in sdk/node")
-	} else if err != nil {
-		t.Fatalf("read the Node Flags SDK: %v", err)
 	}
 	web := tg.app(t, "flweb")
 	t.Cleanup(func() {
@@ -53,9 +46,8 @@ func TestFeatureFlagsJourney(t *testing.T) {
 	s := newStory(t)
 
 	s.step("deploy_project", func(t *testing.T) {
-		dir := flagsWebSource(t, sdk)
-		compose := "services:\n  " + web + ":\n    build: ./web\n    ports: [\"8080:8080\"]\n" +
-			"    environment:\n      GREGALE_API_URL: " + tg.api + "\n"
+		dir := flagsWebSource(t, tg.api)
+		compose := "services:\n  " + web + ":\n    build: ./web\n    ports: [\"8080:8080\"]\n"
 		if err := os.WriteFile(filepath.Join(dir, "compose.yaml"), []byte(compose), 0o644); err != nil {
 			t.Fatalf("write compose.yaml: %v", err)
 		}
@@ -69,10 +61,17 @@ func TestFeatureFlagsJourney(t *testing.T) {
 		}
 		// Customers call the app with their own API keys; the gateway turns
 		// a key into a verified customer identity.
-		tg.ok(t, time.Minute, "app", web, "--no-require-authn", "--consumer-auth-mode", "required", "--platform-tenant-required")
+		tg.ok(t, time.Minute, "app", web, "--no-require-authn")
 		eventually(t, "the app serves", 3*time.Minute, 3*time.Second, func() (bool, string) {
 			r := get(base + "/healthz")
 			return r.status == 200, r.String()
+		})
+		// Once keys are required, a request without one is refused at the
+		// gateway: that refusal shows the setting is live.
+		tg.ok(t, time.Minute, "app", web, "--consumer-auth-mode", "required", "--platform-tenant-required")
+		eventually(t, "the gateway requires a consumer key", 3*time.Minute, 3*time.Second, func() (bool, string) {
+			r := get(base + "/healthz")
+			return r.status == 401 && strings.Contains(string(r.body), "consumer_key_required"), r.String()
 		})
 	})
 
@@ -109,7 +108,7 @@ func TestFeatureFlagsJourney(t *testing.T) {
 			t.Fatalf("plan=free = %s; want false", d)
 		}
 		res := tg.ok(t, time.Minute, "flag", "inspect", "--project", project, "--key", "journey-plan",
-			"--customer", customers["other"].tenantID, "--attr", "plan=pro")
+			"--customer-id", customers["other"].tenantID, "--attr", "plan=pro")
 		if doc := object(t, res.stdout); field(doc, "value") != true {
 			t.Fatalf("inspect with plan=pro = %s; want value true", compact(doc))
 		}
@@ -173,7 +172,7 @@ func (tg *target) attrCustomer(t *testing.T, app, name string) attrCustomer {
 		t.Fatalf("customer %s: tenant=%s consumer=%s; want ids", name, compact(tenant), compact(consumer))
 	}
 	tg.ok(t, time.Minute, "api", "tenant", "consumer", "link", "--id", tenantID, "--consumer-id", consumerID)
-	key := str(object(t, tg.ok(t, time.Minute, "api", "consumer", "key", "create", app, consumerID, "--name", "flags-journey", "--scopes", "read").stdout), "key")
+	key := str(object(t, tg.ok(t, time.Minute, "api", "consumer", "key", "create", app, consumerID, "--name", "flags-journey-"+name, "--scopes", "read").stdout), "key")
 	if key == "" {
 		t.Fatalf("customer %s: consumer key create returned no key", name)
 	}
@@ -210,13 +209,14 @@ func (tg *target) flagCheck(c attrCustomer, base, flag, plan string) flagDecisio
 	return d
 }
 
-// flagsWebSource copies the flags-web fixture into a project directory and
-// vendors the built Node Flags SDK beside it.
-func flagsWebSource(t *testing.T, sdk []byte) string {
+// flagsWebSource copies the flags-web fixture into a project directory with
+// the Node Flags SDK source beside it. Node runs the .mts file directly; a
+// vendor/ directory would be left out of the upload.
+func flagsWebSource(t *testing.T, apiURL string) string {
 	t.Helper()
 	dir := t.TempDir()
 	web := filepath.Join(dir, "web")
-	if err := os.MkdirAll(filepath.Join(web, "vendor"), 0o755); err != nil {
+	if err := os.MkdirAll(web, 0o755); err != nil {
 		t.Fatalf("create flags source: %v", err)
 	}
 	for _, name := range []string{"package.json", "server.js"} {
@@ -228,8 +228,13 @@ func flagsWebSource(t *testing.T, sdk []byte) string {
 			t.Fatalf("write flags fixture: %v", err)
 		}
 	}
-	if err := os.WriteFile(filepath.Join(web, "vendor", "flags.js"), sdk, 0o644); err != nil {
-		t.Fatalf("vendor the Flags SDK: %v", err)
+	copySDKFile(t, filepath.Join("..", "..", "sdk", "node", "src", "flags.ts"), filepath.Join(web, "gregale-flags.mts"))
+	config, err := json.Marshal(map[string]string{"apiURL": apiURL})
+	if err != nil {
+		t.Fatalf("encode flags config: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(web, "config.json"), config, 0o644); err != nil {
+		t.Fatalf("write flags config: %v", err)
 	}
 	return dir
 }

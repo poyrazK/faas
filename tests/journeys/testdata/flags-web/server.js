@@ -11,9 +11,13 @@
 // refresh.
 
 import http from "node:http";
-import { GregaleFlags } from "./vendor/flags.js";
+import { existsSync, readFileSync } from "node:fs";
+import { GregaleFlags } from "./gregale-flags.mts";
 
-const apiURL = process.env.GREGALE_API_URL;
+// The journey writes the API URL into config.json beside this file.
+const configURL = new URL("./config.json", import.meta.url);
+const config = existsSync(configURL) ? JSON.parse(readFileSync(configURL, "utf8")) : {};
+const apiURL = config.apiURL || process.env.GREGALE_API_URL;
 const flags = apiURL ? new GregaleFlags({ apiURL }) : null;
 if (flags) {
   await flags.start().catch((error) => console.error("flags start failed:", error?.message ?? error));
@@ -33,7 +37,7 @@ const server = http.createServer(async (req, res) => {
     return send(res, 404, { error: "not found" });
   }
   if (!flags) {
-    return send(res, 500, { error: "GREGALE_API_URL is not set" });
+    return send(res, 500, { error: "no API URL: config.json apiURL or GREGALE_API_URL" });
   }
   const key = url.searchParams.get("flag") ?? "";
   const plan = url.searchParams.get("plan");
