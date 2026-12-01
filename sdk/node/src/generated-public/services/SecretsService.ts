@@ -1237,7 +1237,7 @@ export class SecretsService {
      */
     key: string,
     /**
-     * Also destroy every retained earlier value of the key, so undo can no longer restore it.
+     * Also destroy every retained earlier value of the organization group key, so undo can no longer restore it.
      */
     purgeHistory?: boolean,
   }): CancelablePromise<void> {
@@ -1750,12 +1750,12 @@ export class SecretsService {
   }
   /**
    * List the retained earlier values of a key of a secret group of an organization.
-   * The key's current metadata and its earlier values, newest first:
+   * The organization group key's current metadata and its earlier values, newest first:
    * metadata only, never a value. Earlier values are kept for 30 days, at
    * most 10 per key; unsetting the key with `purge_history=true` or
    * deleting the group destroys them.
    *
-   * @returns SecretGroupValueVersionsResponse The key's current metadata and retained earlier values.
+   * @returns SecretGroupValueVersionsResponse The organization group key's current metadata and retained earlier values.
    * @throws ApiError
    */
   public static listOrgSecretGroupValueVersions({
@@ -1800,13 +1800,13 @@ export class SecretsService {
   }
   /**
    * Restore the previous value of a key of a secret group of an organization.
-   * Copies back the newest retained value that differs from the current
+   * For an organization group, copies back the newest retained value that differs from the current
    * one (or, for an unset key, the value it had), so every app the group
    * reaches reads it at its next boot. The replaced value is retained in
    * turn, so undoing again goes back again. 404
    * `secret_version_not_retained` when nothing earlier is retained.
    *
-   * @returns SecretGroupValueUndoResponse The key's metadata after the restore, and the version restored.
+   * @returns SecretGroupValueUndoResponse The organization group key's metadata after the restore, and the version restored.
    * @throws ApiError
    */
   public static undoOrgSecretGroupValue({

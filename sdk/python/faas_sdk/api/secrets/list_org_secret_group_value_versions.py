@@ -83,7 +83,7 @@ def sync_detailed(
 ) -> Response[Problem | SecretGroupValueVersionsResponse]:
     """List the retained earlier values of a key of a secret group of an organization.
 
-     The key's current metadata and its earlier values, newest first:
+     The organization group key's current metadata and its earlier values, newest first:
     metadata only, never a value. Earlier values are kept for 30 days, at
     most 10 per key; unsetting the key with `purge_history=true` or
     deleting the group destroys them.
@@ -123,7 +123,7 @@ def sync(
 ) -> Problem | SecretGroupValueVersionsResponse | None:
     """List the retained earlier values of a key of a secret group of an organization.
 
-     The key's current metadata and its earlier values, newest first:
+     The organization group key's current metadata and its earlier values, newest first:
     metadata only, never a value. Earlier values are kept for 30 days, at
     most 10 per key; unsetting the key with `purge_history=true` or
     deleting the group destroys them.
@@ -158,7 +158,7 @@ async def asyncio_detailed(
 ) -> Response[Problem | SecretGroupValueVersionsResponse]:
     """List the retained earlier values of a key of a secret group of an organization.
 
-     The key's current metadata and its earlier values, newest first:
+     The organization group key's current metadata and its earlier values, newest first:
     metadata only, never a value. Earlier values are kept for 30 days, at
     most 10 per key; unsetting the key with `purge_history=true` or
     deleting the group destroys them.
@@ -196,7 +196,7 @@ async def asyncio(
 ) -> Problem | SecretGroupValueVersionsResponse | None:
     """List the retained earlier values of a key of a secret group of an organization.
 
-     The key's current metadata and its earlier values, newest first:
+     The organization group key's current metadata and its earlier values, newest first:
     metadata only, never a value. Earlier values are kept for 30 days, at
     most 10 per key; unsetting the key with `purge_history=true` or
     deleting the group destroys them.
