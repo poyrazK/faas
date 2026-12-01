@@ -28,7 +28,7 @@ class EdgeRuleRecipeSuggestionsResponse:
     suggestions: list[EdgeRuleRecipeSuggestion]
     """Ranked suggestions, at most five."""
     waf_promotions: list[EdgeWAFPromotion] | Unset = UNSET
-    """WAF rules whose false-positive review is clean, offered a switch to block (ADR-20261020105000 amendment 2).
+    """WAF rules whose false-positive review is clean, offered a switch to block.
     Absent when there is none or WAF blocking is not available to the account."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 

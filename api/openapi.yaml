@@ -133709,7 +133709,7 @@ components:
           items: { $ref: '#/components/schemas/EdgeRuleRecipeSuggestion' }
         waf_promotions:
           type: array
-          description: WAF rules whose false-positive review is clean, offered a switch to block (ADR-20261020105000 amendment 2). Absent when there is none or WAF blocking is not available to the account.
+          description: WAF rules whose false-positive review is clean, offered a switch to block. Absent when there is none or WAF blocking is not available to the account.
           items: { $ref: '#/components/schemas/EdgeWAFPromotion' }
 
     EdgeWAFPromotion:

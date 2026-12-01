@@ -21,7 +21,7 @@ export type EdgeRuleRecipeSuggestionsResponse = {
    */
   suggestions: Array<EdgeRuleRecipeSuggestion>;
   /**
-   * WAF rules whose false-positive review is clean, offered a switch to block (ADR-20261020105000 amendment 2). Absent when there is none or WAF blocking is not available to the account.
+   * WAF rules whose false-positive review is clean, offered a switch to block. Absent when there is none or WAF blocking is not available to the account.
    */
   waf_promotions?: Array<EdgeWAFPromotion>;
 };
