@@ -148,8 +148,18 @@ func (s *server) changeTimelineSources(acct state.Account, app state.App, since,
 			if err != nil {
 				return nil, err
 			}
-			audited, err := s.auditChangeEvents(ctx, acct, app, since, app.OrgID != "")
-			return append(events, audited...), err
+			// The audit rows add to org activity; an unreadable audit trail
+			// must not hide the activity already read (code review of r91).
+			audited, err := s.auditChangeEvents(ctx, acct, app, since, until, app.OrgID != "")
+			if err != nil {
+				if s.log != nil {
+					s.log.WarnContext(ctx, "change timeline audit read failed", "app_id", app.ID, "err", err)
+				}
+				if len(events) == 0 {
+					return nil, err
+				}
+			}
+			return append(events, audited...), nil
 		}},
 	}
 }
@@ -332,12 +342,12 @@ var auditChangeSummaries = map[string]string{
 	"config.rollback":            "Configuration rolled back%s",
 }
 
-func (s *server) auditChangeEvents(ctx context.Context, acct state.Account, app state.App, since time.Time, orgActivity bool) ([]api.AppChangeEvent, error) {
+func (s *server) auditChangeEvents(ctx context.Context, acct state.Account, app state.App, since, until time.Time, orgActivity bool) ([]api.AppChangeEvent, error) {
 	lister, ok := s.store.(state.CustomerEventLister)
 	if !ok {
 		return nil, nil
 	}
-	rows, err := lister.ListCustomerEvents(ctx, state.CustomerEventFilter{AccountID: acct.ID, AppID: app.ID, Since: since, Limit: state.CustomerEventLimitMax})
+	rows, err := lister.ListCustomerEvents(ctx, state.CustomerEventFilter{AccountID: acct.ID, AppID: app.ID, Since: since, Until: until, Limit: state.CustomerEventLimitMax})
 	if err != nil {
 		return nil, err
 	}

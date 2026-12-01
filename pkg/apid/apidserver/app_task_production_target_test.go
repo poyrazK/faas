@@ -51,4 +51,27 @@ func TestAppTaskRunsInTheProductionDeployment(t *testing.T) {
 	if _, problem = e.s.selectAppTaskDeployment(ctx, app, api.ResolvedCreateAppTaskRequest{Environment: "preview"}); problem == nil || problem.Status != 409 {
 		t.Fatalf("environment with no deployment = %v; want 409", problem)
 	}
+
+	// A project app whose only live deployment is staging is refused rather
+	// than run there; an app outside a project keeps its newest live one.
+	stagingOnlyID := mustSeedApp(t, e, "r89-staging-only")
+	stagingOnly, err := e.store.AppBySlug(ctx, "r89-staging-only")
+	if err != nil {
+		t.Fatal(err)
+	}
+	onlyStaging, err := e.store.CreateDeployment(ctx, state.Deployment{AppID: stagingOnlyID, Kind: state.DeploymentKindImage, Scope: "staging",
+		ImageDigest: "sha256:" + strings.Repeat("c", 64), Status: state.DeployBuilding})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.store.MarkDeploymentLive(ctx, onlyStaging.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got, problem := e.s.selectAppTaskDeployment(ctx, stagingOnly, api.ResolvedCreateAppTaskRequest{}); problem != nil || got.ID != onlyStaging.ID {
+		t.Fatalf("standalone app task deployment = %s, %v; want %s", got.ID, problem, onlyStaging.ID)
+	}
+	stagingOnly.ProjectID = "project"
+	if _, problem := e.s.selectAppTaskDeployment(ctx, stagingOnly, api.ResolvedCreateAppTaskRequest{}); problem == nil || problem.Status != 409 || !strings.Contains(problem.Detail, "--env") {
+		t.Fatalf("project app without production = %v; want 409 naming --env", problem)
+	}
 }

@@ -57,12 +57,13 @@ var safeSuffixes = []string{
 // safePrefixes are surfaces an agent key does not drive: workload runtime
 // callbacks, sign-in, inbound hooks, telemetry ingest, tenant self-service,
 // data-plane workers with their own credentials, support and sandboxes run
-// for partners or the agent's own code.
+// for partners or the agent's own code. /v1/sales/ is not here: payouts,
+// credits and codes move money, so its writes ask by default.
 var safePrefixes = []string{
 	"/v1/runtime/", "/v1/auth/", "/v1/anonymous/", "/v1/hooks/", "/v1/otel/",
 	"/v1/consumer-signup/", "/v1/platform-tenant-self/", "/v1/workload/",
 	"/v1/realtime/workers/", "/v1/realtime/publishers/",
-	"/v1/support/", "/v1/sales/", "/v1/referrals/",
+	"/v1/support/", "/v1/referrals/",
 	"/v1/api-sandbox-runs/", "/v1/api-sandboxes/",
 	"/v1/tool-invocations/", "/v1/delegated-tool-invocations/",
 	"/v1/executions", "/v1/execution-",

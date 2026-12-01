@@ -179,7 +179,8 @@ func cmdPostgresAttach(args []string) int {
 	// Prod hunt r95: migration credentials reach only the release task, so
 	// defaulting them to DATABASE_URL left that key pending forever for the
 	// running app. A migration binding gets its own key unless --env names one.
-	if *access == "migration" && !flagWasSet(fs, "env") && !flagWasSet(fs, "environment-key") {
+	migrationKeyDefaulted := *access == "migration" && !flagWasSet(fs, "env") && !flagWasSet(fs, "environment-key")
+	if migrationKeyDefaulted {
 		*environmentKey = postgresMigrationEnvKey
 	}
 	if fs.NArg() != 2 || strings.TrimSpace(fs.Arg(0)) == "" || strings.TrimSpace(fs.Arg(1)) == "" ||
@@ -207,6 +208,11 @@ func cmdPostgresAttach(args []string) int {
 		return printErr("Could not attach managed PostgreSQL database", err)
 	}
 	announcePostgresEgress(app)
+	if migrationKeyDefaulted {
+		// Code review of r95: say which key the release task reads, since
+		// the default differs from the DATABASE_URL other bindings use.
+		_, _ = fmt.Fprintf(osStderr, "Migration binding key: %s (the release task reads it; pass --env to name another).\n", postgresMigrationEnvKey)
+	}
 	if jsonOutput {
 		return jsonOut(writeJSON(binding))
 	}

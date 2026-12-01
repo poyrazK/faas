@@ -68,10 +68,16 @@ func (s *server) selectAppTaskDeployment(ctx context.Context, app state.App, res
 	}
 	// Prod hunt r89: the newest live deployment of a project app could be
 	// its staging stage, so `app exec` ran there instead of in production.
-	// A task runs where production traffic is served; an app with no
-	// serving production lane keeps the newest live deployment.
+	// A task runs where production traffic is served. Only an app outside a
+	// project, which has no environments, falls back to its newest live
+	// deployment; a project app without a serving production lane is
+	// refused rather than run in another environment.
 	deployment, err := state.ResolveProductionDeployment(ctx, s.store, app.ID)
 	if errors.Is(err, state.ErrNotFound) || errors.Is(err, state.ErrConflict) {
+		if app.ProjectID != "" {
+			return state.Deployment{}, api.NewProblem(http.StatusConflict, api.CodeConflict, "App task deployment unavailable",
+				fmt.Sprintf("app %s has no live deployment serving production; pass --env to run in another environment", app.Slug))
+		}
 		deployment, err = s.store.LiveDeployment(ctx, app.ID)
 	}
 	if errors.Is(err, state.ErrNotFound) {

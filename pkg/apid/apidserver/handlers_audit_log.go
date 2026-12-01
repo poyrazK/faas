@@ -109,9 +109,29 @@ func (s *server) listAuditLog(w http.ResponseWriter, r *http.Request, acct state
 		return
 	}
 	if auditAppScopedOnly(r) {
-		rows = appScopedAuditLog(rows)
+		writeAppScopedAuditLogResponse(w, rows, limit)
+		return
 	}
 	writeListAuditLogResponse(w, rows, limit)
+}
+
+// writeAppScopedAuditLogResponse filters an over-read page to app-scoped
+// rows. When the filter left no more than a page but the over-read was full,
+// older app rows may sit past it, so the cursor points after the last row
+// read rather than ending the listing (code review of r90).
+func writeAppScopedAuditLogResponse(w http.ResponseWriter, raw []state.AuditLog, limit int) {
+	rows := appScopedAuditLog(raw)
+	if len(rows) > limit || len(raw) < listAuditLogOverRead || len(raw) == 0 {
+		writeListAuditLogResponse(w, rows, limit)
+		return
+	}
+	out := make([]api.AuditLogEntry, 0, listAuditLogLimitMax)
+	for _, row := range rows {
+		out = append(out, auditLogEntry(row))
+	}
+	last := raw[len(raw)-1]
+	writeJSON(w, http.StatusOK, api.ListAuditLogResponse{Entries: out, Limit: limit,
+		NextBefore: cursor.Encode(cursor.Key{CreatedAt: last.ReceivedAt, ID: last.ID.String()})})
 }
 
 // listAuditLogAll handles GET /v1/audit-log/all. Operator-only:

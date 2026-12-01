@@ -20244,7 +20244,13 @@ func (m *MemStore) ListCustomerEvents(_ context.Context, filter CustomerEventFil
 		if !filter.Since.IsZero() && event.At.Before(filter.Since) {
 			continue
 		}
+		if !filter.Until.IsZero() && !event.At.Before(filter.Until) {
+			continue
+		}
 		if filter.AppID != "" && appID != filter.AppID {
+			continue
+		}
+		if filter.AppScopedOnly && (strings.HasPrefix(event.Kind, "auth.") || !eventDataHasAppIDKey(event.Data)) {
 			continue
 		}
 		out = append(out, event)
@@ -31418,4 +31424,12 @@ func (m *MemStore) holdSlugLocked(slug, accountID string) {
 		m.appSlugHolds = map[string]appSlugHold{}
 	}
 	m.appSlugHolds[slug] = appSlugHold{accountID: accountID, until: time.Now().Add(api.AppSlugHoldDuration)}
+}
+
+// eventDataHasAppIDKey reports whether an event's data names an app.
+func eventDataHasAppIDKey(raw json.RawMessage) bool {
+	var data struct {
+		AppID string `json:"app_id"`
+	}
+	return json.Unmarshal(raw, &data) == nil && data.AppID != ""
 }

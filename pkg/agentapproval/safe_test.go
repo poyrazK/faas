@@ -1,6 +1,8 @@
 package agentapproval
 
 import (
+	"regexp"
+	"strings"
 	"testing"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -58,6 +60,47 @@ func TestSafeListNamesSpecOperations(t *testing.T) {
 		}
 		if _, ok := production[pattern]; ok || credentials[pattern] || billing[pattern] || destructivePosts[pattern] {
 			t.Errorf("%s is both safe and gated", pattern)
+		}
+	}
+}
+
+// Code review of r84: Safe's prefixes passed routes that mint credentials or
+// grants, expose a hostname or move money. Every such route under a safe
+// prefix is gated, and a new one fails here until it is classified.
+func TestSafePrefixesDoNotPassCredentialsGrantsOrMoney(t *testing.T) {
+	for _, pattern := range []string{
+		"POST /v1/platform-tenant-self/credentials/apply",
+		"POST /v1/platform-tenant-self/consumers/apply",
+		"POST /v1/execution-files/{id}/agent-grants",
+		"POST /v1/executions/{id}/artifact-grants",
+		"POST /v1/platform-tenant-self/hostnames",
+		"POST /v1/sales/customers/{account}/payouts",
+		"POST /v1/sales/payouts/{payout}/void",
+		"PUT /v1/sales/customers/{account}/credit",
+		"POST /v1/sales/codes",
+	} {
+		if _, ok := Classify(pattern); !ok {
+			t.Errorf("Classify(%q) passed ungated", pattern)
+		}
+	}
+	risky := regexp.MustCompile(`grant|credential|token|/keys|payout|credit|hostname|domain|secret`)
+	for _, op := range specMutations(t) {
+		method, path, _ := strings.Cut(op, " ")
+		// Workload and runtime callbacks carry the workload's own identity,
+		// and sign-in issues the caller's own session; no agent key drives them.
+		if method == "DELETE" || !risky.MatchString(path) || strings.HasPrefix(path, "/v1/workload/") ||
+			strings.HasPrefix(path, "/v1/runtime/") || strings.HasPrefix(path, "/v1/auth/") {
+			continue
+		}
+		under := false
+		for _, prefix := range safePrefixes {
+			under = under || strings.HasPrefix(path, prefix)
+		}
+		if !under {
+			continue
+		}
+		if _, ok := Classify(op); !ok {
+			t.Errorf("%s sits under a safe prefix and passes ungated; classify it", op)
 		}
 	}
 }

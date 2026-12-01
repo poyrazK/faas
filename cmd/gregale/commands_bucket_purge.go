@@ -45,7 +45,8 @@ func cmdBucketEmpty(args []string) int {
 		if !jsonOutput {
 			_, _ = fmt.Fprintf(osStderr, "%d object(s) would be deleted. Repeat with --yes to delete them.\n", matched)
 		}
-		return 1
+		// Code review: a dry run that counted is a success.
+		return 0
 	}
 	if !jsonOutput {
 		_, _ = fmt.Fprintf(osStdout, "Deleted %d object(s)\n", deleted)

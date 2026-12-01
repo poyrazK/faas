@@ -137,6 +137,7 @@ func (s *server) listAuditEvents(w http.ResponseWriter, r *http.Request, acct st
 	filter := state.CustomerEventFilter{
 		AccountID: acct.ID, IncludeAnonymous: includeAnonymous,
 		KindPrefix: prefix, AppID: appIDFilter, Since: since, Limit: limit,
+		AppScopedOnly: auditAppScopedOnly(r),
 	}
 	var rows []state.Event
 	var err error

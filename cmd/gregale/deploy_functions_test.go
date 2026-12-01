@@ -540,11 +540,22 @@ func TestReconcileFunctionWebhooks(t *testing.T) {
 	if err := reconcileFunctionWebhooks(context.Background(), client, &out, "shop-pay", missing, func(string) string { return "" }); err == nil || !strings.Contains(err.Error(), "set NEW_SECRET") {
 		t.Fatalf("missing secret error = %v", err)
 	}
-	// Prod hunt r91: a redeploy with a new signing secret applies it.
+	// Code review of r91: a plain redeploy keeps the stored secret, so a
+	// rotation made with `webhook inbound update` survives it.
 	rotated := []gregalemanifest.FunctionWebhook{{Name: "stripe", Provider: "stripe", SigningSecretEnv: "STRIPE_SECRET", DeliveryPath: "/old"}}
 	out.Reset()
 	if err := reconcileFunctionWebhooks(context.Background(), client, &out, "shop-pay", rotated, func(k string) string {
-		return map[string]string{"STRIPE_SECRET": "whsec_new"}[k]
+		return map[string]string{"STRIPE_SECRET": "whsec_old"}[k]
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(client.updatedSecrets) != 0 || !strings.Contains(out.String(), "signing secret kept; set GREGALE_APPLY_WEBHOOK_SECRETS=1") {
+		t.Fatalf("plain redeploy secret updates = %v, output:\n%s", client.updatedSecrets, out.String())
+	}
+	// Prod hunt r91: a redeploy asked to apply a new signing secret applies it.
+	out.Reset()
+	if err := reconcileFunctionWebhooks(context.Background(), client, &out, "shop-pay", rotated, func(k string) string {
+		return map[string]string{"STRIPE_SECRET": "whsec_new", "GREGALE_APPLY_WEBHOOK_SECRETS": "1"}[k]
 	}); err != nil {
 		t.Fatal(err)
 	}
