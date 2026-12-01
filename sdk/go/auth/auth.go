@@ -373,7 +373,18 @@ func (c *Client) key(ctx context.Context, kid string) (*ecdsa.PublicKey, error) 
 }
 
 func (c *Client) refresh(ctx context.Context) error {
-	c.fetch.Lock()
+	if !c.fetch.TryLock() {
+		// Another request is fetching. Once a fetch has failed, answer with
+		// that failure (or the cached keys) rather than queue for up to
+		// fetchTimeout behind an Auth app that is down.
+		c.mu.Lock()
+		lastErr := c.fetchErr
+		c.mu.Unlock()
+		if lastErr != nil {
+			return lastErr
+		}
+		c.fetch.Lock()
+	}
 	defer c.fetch.Unlock()
 	c.mu.Lock()
 	wait := jwksMinRefetch

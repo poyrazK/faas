@@ -155,14 +155,16 @@ export function createVerifier(options: VerifierOptions) {
     return keys
   }
 
-  // refresh fetches the key set at most once every 30 seconds, or every 5
-  // while no key set has been fetched; concurrent callers share one fetch. A
-  // failed refresh keeps cached keys working.
+  // refresh fetches the key set at most once every 30 seconds after the last
+  // fetch ended, or every 5 while no key set has been fetched; concurrent
+  // callers share one fetch. Once a fetch has failed, callers do not wait for
+  // the next one: they get that failure, or the cached keys, at once. A failed
+  // refresh keeps cached keys working.
   function refresh(): Promise<void> {
-    if (now() - attemptAt < (cached ? jwksMinRefetchMs : jwksColdRefetchMs)) return fetching ?? Promise.resolve()
-    attemptAt = now()
+    if (fetching) return lastError ? Promise.resolve() : fetching
+    if (now() - attemptAt < (cached ? jwksMinRefetchMs : jwksColdRefetchMs)) return Promise.resolve()
     fetching = fetchKeys().then(keys => { cached = { keys, fetchedAt: now() }; lastError = null }, err => { lastError = err })
-      .finally(() => { fetching = null })
+      .finally(() => { attemptAt = now(); fetching = null })
     return fetching
   }
 

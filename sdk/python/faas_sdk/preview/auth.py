@@ -446,18 +446,33 @@ class AuthClient:
             if keys is not None:
                 self._keys, self._fetched_at = keys, self._attempt_at
 
+    def _failed(self) -> bool:
+        with self._state:
+            return self._fetch_error is not None
+
     def _refresh(self) -> None:
-        with self._fetch:
+        # While another thread fetches, a caller waits only if no fetch has
+        # failed yet; after a failure it answers with that failure (or the
+        # cached keys) instead of queueing behind an Auth app that is down.
+        if not self._fetch.acquire(blocking=False):
+            if self._failed():
+                return
+            self._fetch.acquire()
+        try:
             if not self._due():
                 return
             try:
                 self._record(_parse_keys(self._get_jwks()), None)
             except AuthError as exc:
                 self._record(None, exc)
+        finally:
+            self._fetch.release()
 
     async def _refresh_async(self) -> None:
         if self._afetch is None:
             self._afetch = asyncio.Lock()
+        if self._afetch.locked() and self._failed():
+            return
         async with self._afetch:
             if not self._due():
                 return

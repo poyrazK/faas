@@ -60,8 +60,12 @@ type authApp struct {
 	keys      []map[string]any
 	jwksHits  atomic.Int32
 	jwksFails atomic.Bool
-	authorize func(w http.ResponseWriter, r *http.Request)
-	server    *httptest.Server
+	// jwksGate, when set, holds each JWKS request until it is closed;
+	// jwksEntered gets a value as each held request arrives.
+	jwksGate    chan struct{}
+	jwksEntered chan struct{}
+	authorize   func(w http.ResponseWriter, r *http.Request)
+	server      *httptest.Server
 }
 
 func newAuthApp(t *testing.T, keys ...signingKey) *authApp {
@@ -71,6 +75,13 @@ func newAuthApp(t *testing.T, keys ...signingKey) *authApp {
 		switch r.URL.Path {
 		case "/auth/v1/.well-known/jwks.json":
 			app.jwksHits.Add(1)
+			app.mu.Lock()
+			gate, entered := app.jwksGate, app.jwksEntered
+			app.mu.Unlock()
+			if gate != nil {
+				entered <- struct{}{}
+				<-gate
+			}
 			if app.jwksFails.Load() {
 				http.Error(w, "down", http.StatusBadGateway)
 				return
@@ -263,6 +274,38 @@ func TestVerifyRetriesAFailedFirstKeyFetchAfterFiveSeconds(t *testing.T) {
 	clk.advance(time.Second)
 	if _, err := c.Verify(ctx, key.sign(t, header(key.kid), userClaims(c, clk))); err != nil {
 		t.Fatal(err)
+	}
+	if hits := app.jwksHits.Load(); hits != 2 {
+		t.Fatalf("JWKS fetched %d times, want 2", hits)
+	}
+}
+
+func TestVerifyDoesNotQueueBehindAKeyFetchAfterAFailure(t *testing.T) {
+	key := newKey(t, "0A1B2C3D")
+	app := newAuthApp(t, key)
+	c, clk := newClient(t, app)
+	ctx := context.Background()
+	token := key.sign(t, header(key.kid), userClaims(c, clk))
+	app.jwksFails.Store(true)
+	if _, err := c.Verify(ctx, token); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("no keys: %v, want ErrUnavailable", err)
+	}
+	clk.advance(jwksColdRefetch)
+	gate, entered := make(chan struct{}), make(chan struct{}, 1)
+	app.mu.Lock()
+	app.jwksGate, app.jwksEntered = gate, entered
+	app.mu.Unlock()
+	done := make(chan error, 1)
+	go func() { _, err := c.Verify(ctx, token); done <- err }()
+	<-entered
+	// The retry hangs; a second request answers with the last failure
+	// instead of waiting for it.
+	if _, err := c.Verify(ctx, token); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("during a hanging retry: %v, want ErrUnavailable", err)
+	}
+	close(gate)
+	if err := <-done; !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("hanging retry: %v, want ErrUnavailable", err)
 	}
 	if hits := app.jwksHits.Load(); hits != 2 {
 		t.Fatalf("JWKS fetched %d times, want 2", hits)

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import json
+import threading
 from datetime import UTC, datetime
 
 import httpx
@@ -79,11 +80,17 @@ class AuthApp:
         self.authorize_status = 200
         self.authorize_body = '{"allowed": true}'
         self.requests: list[httpx.Request] = []
+        # When set, each JWKS request sets jwks_entered and waits for jwks_gate.
+        self.jwks_gate: threading.Event | None = None
+        self.jwks_entered = threading.Event()
 
     def handle(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
         if request.url.path == "/auth/v1/.well-known/jwks.json":
             self.jwks_hits += 1
+            if self.jwks_gate is not None:
+                self.jwks_entered.set()
+                self.jwks_gate.wait(10)
             if self.jwks_status != 200:
                 return httpx.Response(self.jwks_status, text="down")
             return httpx.Response(200, json={"keys": self.keys})
@@ -264,6 +271,36 @@ def test_verify_retries_a_failed_first_key_fetch_after_five_seconds():
     assert app.jwks_hits == 1
     clock.now += 1
     auth.verify(key.sign(user_claims(clock)))
+    assert app.jwks_hits == 2
+
+
+def test_verify_does_not_wait_for_a_key_fetch_after_a_failed_one():
+    key, clock = Key("0A1B2C3D"), Clock()
+    app = AuthApp(key)
+    auth = app.client(clock)
+    token = key.sign(user_claims(clock))
+    app.jwks_status = 502
+    with pytest.raises(AuthUnavailableError):
+        auth.verify(token)
+    clock.now += 5
+    app.jwks_gate = threading.Event()
+    errors: list[Exception] = []
+
+    def hanging() -> None:
+        try:
+            auth.verify(token)
+        except AuthUnavailableError as exc:
+            errors.append(exc)
+
+    thread = threading.Thread(target=hanging)
+    thread.start()
+    assert app.jwks_entered.wait(10)
+    # The retry hangs; a second request answers with the last failure.
+    with pytest.raises(AuthUnavailableError):
+        auth.verify(token)
+    app.jwks_gate.set()
+    thread.join(10)
+    assert len(errors) == 1
     assert app.jwks_hits == 2
 
 

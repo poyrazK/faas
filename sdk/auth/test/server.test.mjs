@@ -30,6 +30,7 @@ function authApp(...keys) {
     app.requests.push({ url: u, init })
     if (u.pathname === '/auth/v1/.well-known/jwks.json') {
       app.jwksHits++
+      if (app.jwksGate) { app.jwksEntered?.(); await app.jwksGate }
       return app.jwksStatus === 200 ? Response.json({ keys: app.keys }) : new Response('down', { status: app.jwksStatus })
     }
     if (u.pathname === '/authz/v1/authorize') return new Response(JSON.stringify(app.authorize[1]), { status: app.authorize[0] })
@@ -138,6 +139,49 @@ test('retries a failed first key fetch after five seconds', async () => {
   const { auth, clock } = verifier(app)
   app.jwksStatus = 502
   await assert.rejects(auth.verify(signToken(key, claimsAt(clock.now))), { status: 503, code: 'auth_unavailable' })
+  app.jwksStatus = 200
+  clock.now += 4_000
+  await assert.rejects(auth.verify(signToken(key, claimsAt(clock.now))), { status: 503, code: 'auth_unavailable' })
+  assert.equal(app.jwksHits, 1)
+  clock.now += 1_000
+  await auth.verify(signToken(key, claimsAt(clock.now)))
+  assert.equal(app.jwksHits, 2)
+})
+
+test('does not wait for a key fetch after a failed one', async () => {
+  const key = newKey('gregale-0a1b2c3d')
+  const app = authApp(key)
+  const { auth, clock } = verifier(app)
+  const token = signToken(key, claimsAt(clock.now))
+  app.jwksStatus = 502
+  await assert.rejects(auth.verify(token), { status: 503, code: 'auth_unavailable' })
+  clock.now += 5_000
+  let release
+  app.jwksGate = new Promise(resolve => { release = resolve })
+  const entered = new Promise(resolve => { app.jwksEntered = resolve })
+  const hanging = auth.verify(token)
+  await entered
+  // The retry hangs; a second request answers with the last failure.
+  await assert.rejects(auth.verify(token), { status: 503, code: 'auth_unavailable' })
+  release()
+  await assert.rejects(hanging, { status: 503, code: 'auth_unavailable' })
+  assert.equal(app.jwksHits, 2)
+})
+
+test('times the five-second retry from the end of the failed fetch', async () => {
+  const key = newKey('gregale-0a1b2c3d')
+  const app = authApp(key)
+  const { auth, clock } = verifier(app)
+  app.jwksStatus = 502
+  let release
+  app.jwksGate = new Promise(resolve => { release = resolve })
+  const entered = new Promise(resolve => { app.jwksEntered = resolve })
+  const slow = auth.verify(signToken(key, claimsAt(clock.now)))
+  await entered
+  clock.now += 10_000 // the fetch times out ten seconds later
+  release()
+  await assert.rejects(slow, { status: 503, code: 'auth_unavailable' })
+  app.jwksGate = null
   app.jwksStatus = 200
   clock.now += 4_000
   await assert.rejects(auth.verify(signToken(key, claimsAt(clock.now))), { status: 503, code: 'auth_unavailable' })
