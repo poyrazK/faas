@@ -38,6 +38,34 @@ image changed meanwhile. Local image deploys are
 being released gradually; an account without them gets "Local image deploys
 unavailable" and can deploy through a registry instead.
 
+### Compose projects from local images
+
+A Compose project deploys from your local Docker with `--local-images`:
+
+```sh
+gregale deploy --local-images                    # in the directory with compose.yaml
+gregale deploy --local-images --only api,web     # a subset of services
+```
+
+The CLI runs `docker compose build` for every selected service with `build:`,
+and also supplies every `image:` service whose tag exists only on this machine
+(it has no registry digest; Podman's `localhost/` digests count as local).
+Docker's containerd image store records a digest for images you build too, so
+there an `image:` tag looks pulled and Gregale pulls it from its registry;
+give such a service `build:` instead. Registry images are pulled by Gregale as before,
+and datastores such as Postgres or Redis stay managed services. The CLI plans
+the project first and uploads nothing unless the server accepts every local
+image; then it saves, converts and uploads each image, and one apply deploys
+them together with the rest of the project. One deploy supplies at most 32
+services this way, and each image counts against the app layer limit of your
+plan. Running the deploy again after rebuilding an image deploys the new
+image even when the Compose source did not change. `--local-images` cannot be combined with the other
+image or source flags, with `--diff` or `--dry-run`, or with an atomic release
+(`--atomic`, `--safe`, `--verify`, `--migrate`); deploy those projects through
+a registry. An `image:` service that sets `command:` or `entrypoint:` is
+refused for now: build it with `build:` and set the command in its
+Dockerfile instead.
+
 Add `--boot` to check the image on your machine first:
 
 ```sh
