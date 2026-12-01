@@ -116,8 +116,10 @@ run on the trimmed layer.
 CommonJS file (`pkg/sharedruntime/nodetrace/trace.cjs`, about 870 KiB). The
 bundle is checked in with its pinned `package-lock.json`, and `make
 node-trace-bundle` rebuilds it; its first line records the SHA-256 of the
-lockfile and `trace.js`, which a Go test checks, so CI needs no Node.
-builderd sends the script in the build manifest (`node_trace_script`), not
+lockfile, `trace.js` and `build.mjs`, which a Go test checks, so CI needs no
+Node. The bundle runs in the build with no `node_modules` of its own, so
+everything nft loads is inside it; a second test runs it alone where Node is
+installed. builderd sends the script in the build manifest (`node_trace_script`), not
 in guest-init, which every app layer and snapshot carries. guest-init
 writes it into the Railpack plan as an asset of the build step, the way the
 Next.js adapter is written; the plan limit is 8 MB.
