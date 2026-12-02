@@ -321,6 +321,107 @@ Disabling the schedule leaves completed backups in the bucket. If a run
 is actively delivering a backup, retry the change after the worker releases
 its lease.
 
+### Automatically verify delivered backups
+
+Add `--verify-after-delivery` when configuring a schedule to verify future
+deliveries automatically.
+
+```sh
+gregale postgres backup-schedule orders --daily-at 03:00 --bucket-app archive --bucket database-backups --verify-after-delivery
+gregale postgres backup status orders --json
+```
+
+Verification uses a temporary native database with standard provisioning
+capacity and usage. The schedule keeps its existing delivery time when
+verification is enabled. The first verification follows a new successful
+delivery. Supplying the same schedule with `--verify-after-delivery=false`
+clears the setting and any delivery waiting for a run. A started run
+continues through cleanup. Omitting the flag preserves the saved setting.
+
+One verification runs per database. If the previous run is active, the
+latest delivery waits with `verification_pending` and the blocker
+`previous_verification_active`. If another backup arrives while waiting,
+Gregale queues the latest delivery. A queued delivery gets a run ID when
+the verifier can start it. Status keeps the previous passing receipt
+visible and marks the latest delivery verified after its own SQL check
+and cleanup succeed.
+
+### Verify the latest delivered backup
+
+To verify on demand, start a manual verification after the schedule has delivered a backup.
+
+```sh
+gregale postgres backup verify orders --latest --wait --json
+gregale postgres backup status orders --json
+gregale postgres backup status orders --run-id RUN_UUID --json
+```
+
+The worker pins the delivered archive and its manifest checksum. It reads both
+objects from the destination bucket and checks their integrity before creating a
+temporary native PostgreSQL database. It restores the archive, runs `SELECT 1`
+in a read-only transaction, and confirms deletion of the temporary database
+before reporting `passed`. Temporary databases use standard provisioning
+capacity and usage. Verification reads the backup in the bucket and leaves the
+source database idle.
+
+`backup status` shows the last delivery, the latest verification run, and the
+last passing check. `verified_latest` tells you whether that evidence applies
+to the current delivery. The receipt includes the archive's capture time and
+the time the SQL check ran. If a run shows `cleaning_up`, the worker keeps
+retrying cleanup. Finished receipts are available for 30 days.
+
+A local timeout or interrupt ends the wait. Use `backup status` with the run ID
+to follow the server-side run, or reuse that ID with
+`backup verify --latest --run-id RUN_UUID` after an uncertain request. Only one
+verification can be active per database. Wait for a new delivery if an older
+backup has no recorded manifest checksum or retained export record.
+
+### Deliver and verify a fresh backup now
+
+Use an existing daily schedule to export and deliver a fresh backup to its
+private bucket. The preview shows the database, bucket, next daily run, and
+plan digest. Starting a refresh can wake the source. Verification restores
+the exact new archive into a temporary database and confirms cleanup before
+the refresh passes. Standard storage and verification usage applies.
+
+```sh
+gregale postgres backup refresh orders --plan --json
+gregale postgres backup refresh orders --yes --wait --json
+gregale postgres backup refresh-status orders OPERATION_UUID --json
+```
+
+Interactive runs prompt for approval. When approving a saved preview in
+automation, pass `--yes --plan-digest DIGEST`. Keep the operation ID and
+digest printed at submission. After an uncertain response, use
+`--operation-id OPERATION_UUID --plan-digest DIGEST` with `refresh`, or read
+`refresh-status` to follow an admitted operation. Finished receipts are
+available for 30 days.
+
+The daily schedule keeps its next slot. A subsequent daily delivery can
+become current while the refresh verifies its own archive. Rerun
+`backup check` if you need a freshness verdict for the current delivery.
+
+### Check portable backup freshness in CI
+
+```sh
+gregale postgres backup check orders --max-age 24h --json
+gregale --org commerce postgres backup check orders --max-age 7d --json
+```
+
+The check exits 0 when the latest delivery passed verification and cleanup,
+and the archive was captured within the specified age. Measure freshness
+from the original capture. Re-verifying the archive preserves that timestamp.
+An active verification of the current delivery waits for its own receipt.
+The check reads catalog metadata and leaves the source database idle.
+It requires `postgres:read` and the native PostgreSQL operations preview.
+
+Blocked verdicts exit 1 and return a stable `code`. The `status` field can be
+`missing`, `unverified`, `pending`, `cleanup_pending`, `failed`, `unavailable`,
+or `stale`. JSON also contains the latest archive ID, the last passing receipt
+even when it covers an earlier archive, and `action.command_args` for a
+read-only follow-up. Passing and stale verdicts include `captured_at`,
+`checked_at`, and `archive_age_seconds` from the matching receipt.
+
 ## Check restore coverage
 
 Use `gregale postgres status DATABASE` to review a native database's

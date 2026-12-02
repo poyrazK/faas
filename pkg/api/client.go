@@ -2544,21 +2544,44 @@ func (c *Client) GetProjectEnvironmentPromotionPreviewWithHealth(ctx context.Con
 // GetProjectEnvironmentPromotionPreviewWithMigration authorizes one backward-compatible
 // source release command against the destination runtime before health-gated cutover.
 func (c *Client) GetProjectEnvironmentPromotionPreviewWithMigration(ctx context.Context, projectSlug, targetEnvironment, sourceEnvironment string, syncConfig, verify, migrate bool, workers ...bool) (ProjectEnvironmentPromotionPreviewResponse, error) {
+	return c.GetProjectEnvironmentPromotionPreviewWithOptions(ctx, projectSlug, targetEnvironment, sourceEnvironment, ProjectEnvironmentPromotionPreviewOptions{
+		SyncConfig: syncConfig, Verify: verify, Migrate: migrate, Workers: len(workers) > 0 && workers[0],
+	})
+}
+
+type ProjectEnvironmentPromotionPreviewOptions struct {
+	SyncConfig, Verify, Migrate, Workers bool
+	BackupMaxAge                         time.Duration // Zero omits the advisory portable backup check.
+}
+
+// GetProjectEnvironmentPromotionPreviewWithOptions returns a read-only preview
+// with optional destination backup evidence.
+func (c *Client) GetProjectEnvironmentPromotionPreviewWithOptions(ctx context.Context, projectSlug, targetEnvironment, sourceEnvironment string, opts ProjectEnvironmentPromotionPreviewOptions) (ProjectEnvironmentPromotionPreviewResponse, error) {
+	return c.getProjectEnvironmentPromotionPreview(ctx, "/v1/projects", projectSlug, targetEnvironment, sourceEnvironment, opts)
+}
+
+func (c *Client) getProjectEnvironmentPromotionPreview(ctx context.Context, prefix, projectSlug, targetEnvironment, sourceEnvironment string, opts ProjectEnvironmentPromotionPreviewOptions) (ProjectEnvironmentPromotionPreviewResponse, error) {
 	var out ProjectEnvironmentPromotionPreviewResponse
 	query := url.Values{"from": []string{sourceEnvironment}}
-	if len(workers) > 0 && workers[0] {
+	if opts.BackupMaxAge < 0 {
+		return out, ErrValidation("backup_max_age must be a positive duration such as 24h or 7d")
+	}
+	if opts.BackupMaxAge > 0 {
+		query.Set("backup_max_age", opts.BackupMaxAge.String())
+	}
+	if opts.Workers {
 		query.Set("workers", "true")
 	}
-	if migrate {
+	if opts.Migrate {
 		query.Set("migrate", "true")
 	}
-	if syncConfig {
+	if opts.SyncConfig {
 		query.Set("sync_config", "true")
 	}
-	if verify {
+	if opts.Verify {
 		query.Set("verify", "true")
 	}
-	path := "/v1/projects/" + url.PathEscape(projectSlug) + "/environments/" + url.PathEscape(targetEnvironment) + "/promotion-preview?" + query.Encode()
+	path := prefix + "/" + url.PathEscape(projectSlug) + "/environments/" + url.PathEscape(targetEnvironment) + "/promotion-preview?" + query.Encode()
 	return out, c.do(ctx, http.MethodGet, path, nil, &out)
 }
 

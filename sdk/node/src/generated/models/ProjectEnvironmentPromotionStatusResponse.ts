@@ -4,11 +4,13 @@
 /* eslint-disable */
 import type { ProjectEnvironmentPromotionReleaseGraphResponse } from './ProjectEnvironmentPromotionReleaseGraphResponse.js';
 import type { ProjectEnvironmentPromotionStatusWorkloadResponse } from './ProjectEnvironmentPromotionStatusWorkloadResponse.js';
+import type { ProjectPromotionBackupReceipt } from './ProjectPromotionBackupReceipt.js';
 import type { ProjectPromotionHealth } from './ProjectPromotionHealth.js';
 /**
  * Durable status for a project environment promotion operation.
  */
 export type ProjectEnvironmentPromotionStatusResponse = {
+  backup_receipt?: ProjectPromotionBackupReceipt;
   health?: ProjectPromotionHealth;
   promotion_id: string;
   project_slug: string;

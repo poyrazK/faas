@@ -12,7 +12,9 @@ if TYPE_CHECKING:
     from ..models.project_environment_config_diff_response import ProjectEnvironmentConfigDiffResponse
     from ..models.project_environment_promotion_change import ProjectEnvironmentPromotionChange
     from ..models.project_environment_qualification_response import ProjectEnvironmentQualificationResponse
+    from ..models.project_promotion_backup_policy import ProjectPromotionBackupPolicy
     from ..models.project_promotion_health_policy import ProjectPromotionHealthPolicy
+    from ..models.project_promotion_postgres_recovery import ProjectPromotionPostgresRecovery
     from ..models.project_release_secret_configuration import ProjectReleaseSecretConfiguration
     from ..models.project_release_set_response import ProjectReleaseSetResponse
 
@@ -37,6 +39,11 @@ class ProjectEnvironmentPromotionPreviewResponse:
     """True when promotion stages deployments dark and atomically activates a project release graph."""
     promotion_hash: str
     promotion_token: str
+    promotion_backup_policy: ProjectPromotionBackupPolicy | Unset = UNSET
+    """An environment's revisioned portable backup requirement for new promotion admissions."""
+    postgres_recovery: ProjectPromotionPostgresRecovery | Unset = UNSET
+    """Advisory recovery evidence for destination PostgreSQL bindings. The promotion identity and admission use
+    their own checks."""
     secrets: ProjectReleaseSecretConfiguration | Unset = UNSET
     """Candidate and baseline immutable secret version references bound to an atomic release."""
     destination_config_hash: str | Unset = UNSET
@@ -87,6 +94,14 @@ class ProjectEnvironmentPromotionPreviewResponse:
 
         promotion_token = self.promotion_token
 
+        promotion_backup_policy: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.promotion_backup_policy, Unset):
+            promotion_backup_policy = self.promotion_backup_policy.to_dict()
+
+        postgres_recovery: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.postgres_recovery, Unset):
+            postgres_recovery = self.postgres_recovery.to_dict()
+
         secrets: dict[str, Any] | Unset = UNSET
         if not isinstance(self.secrets, Unset):
             secrets = self.secrets.to_dict()
@@ -136,6 +151,10 @@ class ProjectEnvironmentPromotionPreviewResponse:
                 "promotion_token": promotion_token,
             }
         )
+        if promotion_backup_policy is not UNSET:
+            field_dict["promotion_backup_policy"] = promotion_backup_policy
+        if postgres_recovery is not UNSET:
+            field_dict["postgres_recovery"] = postgres_recovery
         if secrets is not UNSET:
             field_dict["secrets"] = secrets
         if destination_config_hash is not UNSET:
@@ -164,7 +183,9 @@ class ProjectEnvironmentPromotionPreviewResponse:
         from ..models.project_environment_config_diff_response import ProjectEnvironmentConfigDiffResponse
         from ..models.project_environment_promotion_change import ProjectEnvironmentPromotionChange
         from ..models.project_environment_qualification_response import ProjectEnvironmentQualificationResponse
+        from ..models.project_promotion_backup_policy import ProjectPromotionBackupPolicy
         from ..models.project_promotion_health_policy import ProjectPromotionHealthPolicy
+        from ..models.project_promotion_postgres_recovery import ProjectPromotionPostgresRecovery
         from ..models.project_release_secret_configuration import ProjectReleaseSecretConfiguration
         from ..models.project_release_set_response import ProjectReleaseSetResponse
 
@@ -195,6 +216,20 @@ class ProjectEnvironmentPromotionPreviewResponse:
         promotion_hash = d.pop("promotion_hash")
 
         promotion_token = d.pop("promotion_token")
+
+        _promotion_backup_policy = d.pop("promotion_backup_policy", UNSET)
+        promotion_backup_policy: ProjectPromotionBackupPolicy | Unset
+        if isinstance(_promotion_backup_policy, Unset):
+            promotion_backup_policy = UNSET
+        else:
+            promotion_backup_policy = ProjectPromotionBackupPolicy.from_dict(_promotion_backup_policy)
+
+        _postgres_recovery = d.pop("postgres_recovery", UNSET)
+        postgres_recovery: ProjectPromotionPostgresRecovery | Unset
+        if isinstance(_postgres_recovery, Unset):
+            postgres_recovery = UNSET
+        else:
+            postgres_recovery = ProjectPromotionPostgresRecovery.from_dict(_postgres_recovery)
 
         _secrets = d.pop("secrets", UNSET)
         secrets: ProjectReleaseSecretConfiguration | Unset
@@ -253,6 +288,8 @@ class ProjectEnvironmentPromotionPreviewResponse:
             release_graph_mode=release_graph_mode,
             promotion_hash=promotion_hash,
             promotion_token=promotion_token,
+            promotion_backup_policy=promotion_backup_policy,
+            postgres_recovery=postgres_recovery,
             secrets=secrets,
             destination_config_hash=destination_config_hash,
             health=health,

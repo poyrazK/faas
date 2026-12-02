@@ -54,7 +54,7 @@ func (m *management) browserEnvironmentApproval(ctx context.Context, p *environm
 	if approval.Environment != p.Environment || approval.TokenKind != "promotion" || approval.ApprovalToken == "" || expiryErr != nil || !approvalExpiry.After(time.Now()) {
 		return nil, invalid("invalid_response", "Gregale could not verify the approved promotion identity")
 	}
-	p.approval = approval.ApprovalToken
+	p.approval, p.approvalID, p.approvalExpiresAt = approval.ApprovalToken, approval.ApprovalID, approvalExpiry
 	return nil, m.persistEnvironmentPlans()
 }
 

@@ -627,15 +627,39 @@ func (s *server) updateProjectEnvironment(w http.ResponseWriter, r *http.Request
 		api.WriteProblem(w, api.NewProblem(http.StatusBadRequest, api.CodeValidation, "Bad request", err.Error()))
 		return
 	}
-	if req.Protected == nil {
-		api.WriteProblem(w, api.NewProblem(http.StatusBadRequest, api.CodeValidation,
-			"Empty update", "protected is required"))
+	age, warn := req.PromotionBackupMaxAgeSeconds, req.PromotionBackupWarnBeforeSeconds
+	if req.Protected == nil && age == nil && warn == nil {
+		api.WriteProblem(w, api.ErrValidation("protected, promotion_backup_max_age_seconds or promotion_backup_warn_before_seconds is required"))
 		return
 	}
-	environment, err := s.store.UpdateProjectEnvironmentProtection(r.Context(), acct.ID, project.ID, r.PathValue("environment"), *req.Protected)
+	var environment state.ProjectEnvironment
+	var err error
+	if age != nil || warn != nil {
+		if age != nil && !api.ValidPromotionBackupMaxAgeSeconds(*age) || warn != nil && !api.ValidPromotionBackupMaxAgeSeconds(*warn) {
+			api.WriteProblem(w, api.ErrValidation("backup policy durations must be between 0 and 9223372036 seconds"))
+			return
+		}
+		if p, ok := principalFrom(r); !ok || !principalHasScope(p, []string{api.ScopeAdmin}) {
+			api.WriteProblem(w, api.NewProblem(http.StatusForbidden, api.CodeForbidden, "Administrator required", "changing the promotion backup policy requires admin scope"))
+			return
+		}
+		if (age != nil && *age > 0 || warn != nil && *warn > 0) && (s.managedPostgres == nil || !s.nativePostgresOperationsEnabled(flagSubject(r, actorAccount(r, acct)))) {
+			api.WriteProblem(w, promotionBackupUnavailable(nil))
+			return
+		}
+		environment, err = s.store.UpdateProjectEnvironmentProtectionSettings(r.Context(), acct.ID, project.ID, r.PathValue("environment"),
+			state.ProjectEnvironmentProtectionUpdate{Protected: req.Protected, BackupMaxAgeSeconds: age, BackupWarnBeforeSeconds: warn})
+	} else {
+		environment, err = s.store.UpdateProjectEnvironmentProtection(r.Context(), acct.ID, project.ID, r.PathValue("environment"), *req.Protected)
+	}
 	if err != nil {
 		if errors.Is(err, state.ErrNotFound) {
 			api.WriteProblem(w, projectEnvironmentNotFound(project.Slug, r.PathValue("environment")))
+		} else if errors.Is(err, state.ErrProjectEnvironmentBackupProtection) {
+			api.WriteProblem(w, api.NewProblem(http.StatusConflict, api.CodeConflict, "Environment protection required",
+				"protect the environment before enabling the backup policy, or disable the backup policy before removing protection"))
+		} else if errors.Is(err, state.ErrProjectEnvironmentBackupWarning) {
+			api.WriteProblem(w, api.ErrValidation(err.Error()))
 		} else if errors.Is(err, state.ErrProjectEnvironmentCloneUnfinished) {
 			api.WriteProblem(w, api.NewProblem(http.StatusConflict, api.CodeConflict, "Environment clone unfinished",
 				"the environment is still being cloned; protect it once its clone is ready"))
@@ -644,11 +668,19 @@ func (s *server) updateProjectEnvironment(w http.ResponseWriter, r *http.Request
 		}
 		return
 	}
-	s.audit.Emit(r.Context(), "project.environment.updated", &acct.ID, map[string]any{
+	detail := map[string]any{
 		"project_id": project.ID, "project_slug": project.Slug,
 		"environment_id": environment.ID, "environment_slug": environment.Slug,
 		"protected": environment.Protected,
-	})
+	}
+	if req.PromotionBackupMaxAgeSeconds != nil {
+		detail["promotion_backup_max_age_seconds"] = environment.PromotionBackupMaxAgeSeconds
+		detail["promotion_backup_policy_revision"] = environment.PromotionBackupPolicyRevision
+	}
+	if age != nil || warn != nil {
+		detail["promotion_backup_warn_before_seconds"] = environment.PromotionBackupWarnBeforeSeconds
+	}
+	s.audit.Emit(r.Context(), "project.environment.updated", &acct.ID, detail)
 	writeJSON(w, http.StatusOK, projectEnvironmentResponse(environment))
 }
 
@@ -763,9 +795,11 @@ func (s *server) deleteProjectEnvironment(w http.ResponseWriter, r *http.Request
 func projectEnvironmentResponse(environment state.ProjectEnvironment) api.ProjectEnvironmentResponse {
 	return api.ProjectEnvironmentResponse{
 		ID: environment.ID, ProjectID: environment.ProjectID, Slug: environment.Slug,
-		Protected: environment.Protected,
-		CreatedAt: environment.CreatedAt.UTC().Format(time.RFC3339Nano),
-		UpdatedAt: environment.UpdatedAt.UTC().Format(time.RFC3339Nano),
+		PromotionBackupPolicy:            projectEnvironmentBackupPolicy(environment),
+		PromotionBackupWarnBeforeSeconds: environment.PromotionBackupWarnBeforeSeconds,
+		Protected:                        environment.Protected,
+		CreatedAt:                        environment.CreatedAt.UTC().Format(time.RFC3339Nano),
+		UpdatedAt:                        environment.UpdatedAt.UTC().Format(time.RFC3339Nano),
 	}
 }
 

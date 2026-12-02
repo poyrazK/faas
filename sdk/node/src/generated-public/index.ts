@@ -661,6 +661,7 @@ export type { ManagedPostgresActivity } from './models/ManagedPostgresActivity.j
 export type { ManagedPostgresActivityCause } from './models/ManagedPostgresActivityCause.js';
 export type { ManagedPostgresActivityComputeStart } from './models/ManagedPostgresActivityComputeStart.js';
 export type { ManagedPostgresActivityHint } from './models/ManagedPostgresActivityHint.js';
+export type { ManagedPostgresBackupVerification } from './models/ManagedPostgresBackupVerification.js';
 export type { ManagedPostgresBinding } from './models/ManagedPostgresBinding.js';
 export type { ManagedPostgresBindingList } from './models/ManagedPostgresBindingList.js';
 export type { ManagedPostgresCapabilities } from './models/ManagedPostgresCapabilities.js';
@@ -677,12 +678,21 @@ export type { ManagedPostgresOverage } from './models/ManagedPostgresOverage.js'
 export type { ManagedPostgresOverageRequest } from './models/ManagedPostgresOverageRequest.js';
 export type { ManagedPostgresQueryRequest } from './models/ManagedPostgresQueryRequest.js';
 export type { ManagedPostgresQueryResponse } from './models/ManagedPostgresQueryResponse.js';
+export type { ManagedPostgresRecoveryAction } from './models/ManagedPostgresRecoveryAction.js';
+export type { ManagedPostgresRecoveryAlert } from './models/ManagedPostgresRecoveryAlert.js';
+export type { ManagedPostgresRecoveryAlertPolicy } from './models/ManagedPostgresRecoveryAlertPolicy.js';
+export type { ManagedPostgresRecoveryAlerts } from './models/ManagedPostgresRecoveryAlerts.js';
+export type { ManagedPostgresRecoveryBackup } from './models/ManagedPostgresRecoveryBackup.js';
+export type { ManagedPostgresRecoveryItem } from './models/ManagedPostgresRecoveryItem.js';
+export type { ManagedPostgresRecoveryReport } from './models/ManagedPostgresRecoveryReport.js';
+export type { ManagedPostgresRecoverySchedule } from './models/ManagedPostgresRecoverySchedule.js';
 export type { ManagedPostgresResize } from './models/ManagedPostgresResize.js';
 export type { ManagedPostgresRestoreDrillBranchCapacity } from './models/ManagedPostgresRestoreDrillBranchCapacity.js';
 export type { ManagedPostgresRestoreDrillCheck } from './models/ManagedPostgresRestoreDrillCheck.js';
 export type { ManagedPostgresRestoreDrillList } from './models/ManagedPostgresRestoreDrillList.js';
 export type { ManagedPostgresRestoreDrillPlan } from './models/ManagedPostgresRestoreDrillPlan.js';
 export type { ManagedPostgresRestoreDrillRun } from './models/ManagedPostgresRestoreDrillRun.js';
+export type { ManagedPostgresRestoreDrillSchedule } from './models/ManagedPostgresRestoreDrillSchedule.js';
 export type { ManagedPostgresRestoreRange } from './models/ManagedPostgresRestoreRange.js';
 export type { ManagedPostgresRestoreReadiness } from './models/ManagedPostgresRestoreReadiness.js';
 export type { ManagedPostgresRestoreVerification } from './models/ManagedPostgresRestoreVerification.js';
@@ -1497,6 +1507,7 @@ export type { SetCustomDomainHostsRequest } from './models/SetCustomDomainHostsR
 export type { SetDeploymentAliasRequest } from './models/SetDeploymentAliasRequest.js';
 export type { SetFinancialBudgetChannelsRequest } from './models/SetFinancialBudgetChannelsRequest.js';
 export type { SetGraceWindowRequest } from './models/SetGraceWindowRequest.js';
+export type { SetManagedPostgresRestoreDrillScheduleRequest } from './models/SetManagedPostgresRestoreDrillScheduleRequest.js';
 export type { SetManagedPostgresSuspendTimeoutRequest } from './models/SetManagedPostgresSuspendTimeoutRequest.js';
 export type { SetManagedPostgresWakeWithAppRequest } from './models/SetManagedPostgresWakeWithAppRequest.js';
 export type { SetMCPReadinessFallbackRequest } from './models/SetMCPReadinessFallbackRequest.js';

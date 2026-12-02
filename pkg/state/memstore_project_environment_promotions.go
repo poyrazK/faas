@@ -13,6 +13,9 @@ func (m *MemStore) CreateProjectEnvironmentPromotion(ctx context.Context, promot
 	if err := m.checkOrgAccessLocked(ctx); err != nil {
 		return ProjectEnvironmentPromotion{}, nil, err
 	}
+	if err := m.checkPromotionBackupAdmissionLocked(ctx, promotion); err != nil {
+		return ProjectEnvironmentPromotion{}, nil, err
+	}
 	receipt, err := m.prepareEnvironmentPromotionReceiptLocked(ctx, promotion)
 	if err != nil {
 		return ProjectEnvironmentPromotion{}, nil, err

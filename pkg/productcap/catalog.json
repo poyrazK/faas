@@ -3693,7 +3693,13 @@
         "/v1/apps/{}/database-switches/migration/{}/cancel",
         "/v1/orgs/{}/postgres/bindings/{}/timeouts",
         "/v1/orgs/{}/postgres/databases/{}/autovacuum",
+        "/v1/orgs/{}/postgres/databases/{}/backup-refreshes",
         "/v1/orgs/{}/postgres/databases/{}/backup-schedule",
+        "/v1/orgs/{}/postgres/databases/{}/backup-verifications",
+        "/v1/orgs/{}/postgres/databases/{}/backup-verifications/{}",
+        "/v1/orgs/{}/projects/{}/environments/{}/backup-check",
+        "/v1/orgs/{}/projects/{}/environments/{}/backup-refreshes",
+        "/v1/orgs/{}/postgres/databases/{}/backup-verifications/check",
         "/v1/orgs/{}/postgres/databases/{}/cancel-query",
         "/v1/orgs/{}/postgres/databases/{}/diagnostics",
         "/v1/orgs/{}/postgres/databases/{}/errors",
@@ -3713,7 +3719,13 @@
         "/v1/postgres/bindings/{}/timeouts",
         "/v1/postgres/databases/{}/auto-grow",
         "/v1/postgres/databases/{}/autovacuum",
+        "/v1/postgres/databases/{}/backup-refreshes",
         "/v1/postgres/databases/{}/backup-schedule",
+        "/v1/postgres/databases/{}/backup-verifications",
+        "/v1/postgres/databases/{}/backup-verifications/{}",
+        "/v1/projects/{}/environments/{}/backup-check",
+        "/v1/projects/{}/environments/{}/backup-refreshes",
+        "/v1/postgres/databases/{}/backup-verifications/check",
         "/v1/postgres/databases/{}/cancel-query",
         "/v1/postgres/databases/{}/diagnostics",
         "/v1/postgres/databases/{}/errors",
@@ -3733,8 +3745,11 @@
         "/v1/postgres/databases/{}/upgrade-rehearsals"
       ],
       "cli": [
+        "environment backup-check",
+        "environment backup-refresh",
         "postgres auto-grow",
         "postgres autovacuum",
+        "postgres backup",
         "postgres backup-schedule",
         "postgres bindings timeouts",
         "postgres branch masked",
@@ -4559,13 +4574,19 @@
       "parent": "managed-postgres",
       "routes": [
         "/v1/postgres/databases/{}/restore",
-        "/v1/postgres/databases/{}/restore-drill-runs"
+        "/v1/postgres/databases/{}/restore-drill-runs",
+        "/v1/postgres/recovery"
       ],
       "cli": [
+        "postgres recovery status",
+        "postgres recovery alerts",
         "postgres restore-drill-check",
         "postgres restore-drill-list",
         "postgres restore-drill-plan",
         "postgres restore-drill-run",
+        "postgres restore-drill-schedule set",
+        "postgres restore-drill-schedule status",
+        "postgres restore-drill-schedule disable",
         "postgres restore-drill-status"
       ]
     },

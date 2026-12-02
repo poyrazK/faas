@@ -911,6 +911,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runManagedPostgresSuspendTimeouts(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runManagedPostgresHealthCollector(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runManagedPostgresStorageAlerts(ctx, pool) })
+		go background.Staggered(ctx, background.StartSpread, func() { srv.runManagedPostgresRecoveryAlerts(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runManagedPostgresSQLProber(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runAppHealthCollector(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runEdgeCrawlerRangesRefresher(ctx) })
@@ -2021,8 +2022,12 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 			go srv.postgresExports.Run(ctx, log)
 		}
 		if srv.postgresExports != nil && objectRegistry != nil {
-			srv.postgresBackupSchedules = postgresexport.NewBackupSchedules(deps.pool, srv.postgresExports, postgresBackupBuckets{srv})
+			buckets := postgresBackupBuckets{srv}
+			srv.postgresBackupSchedules = postgresexport.NewBackupSchedules(deps.pool, srv.postgresExports, buckets)
+			srv.postgresBackupVerifications = postgresexport.NewBackupVerifications(srv.postgresBackupSchedules, buckets, managedpg.BackupVerificationDatabases{Service: managedPostgresService})
 			go srv.postgresBackupSchedules.Run(ctx, log)
+			go srv.postgresBackupVerifications.Run(ctx, log)
+			go srv.runEnvironmentBackupBatches(ctx, log)
 		}
 	}
 	if signPubPath := strings.TrimSpace(deps.getenv("FAAS_SIGN_PUB")); signPubPath != "" {

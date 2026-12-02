@@ -18,6 +18,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/attention"
 	"github.com/onebox-faas/faas/pkg/apid/issueslack"
 	"github.com/onebox-faas/faas/pkg/apid/operatorobs"
+	"github.com/onebox-faas/faas/pkg/apid/postgresexport"
 	"github.com/onebox-faas/faas/pkg/apid/toolregistry"
 	"github.com/onebox-faas/faas/pkg/mcphosting"
 	"io"
@@ -1130,6 +1131,23 @@ func (r *pgBackupPushedSampler) Run(p0 context.Context) { r.run(p0) }
 func (r *pgBackupPushedSampler) Tick()                  { r.tick() }
 
 // Members of pgHandlerEnv
+func (r pgHandlerEnv) EnableBackupRefreshForTest(t *testing.T, exports *postgresexport.Service, schedules *postgresexport.BackupSchedules, verifications *postgresexport.BackupVerifications) {
+	t.Helper()
+	if _, err := r.store.UpsertRuntimeConfig(t.Context(), state.RuntimeConfigUpdate{Key: runtimeConfigS3, Scope: state.RuntimeConfigScopeGlobal, DesiredValue: boolJSON(true), ApplyMode: state.RuntimeConfigApplyHot, Reason: "storage test"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.s.runtimeConfig.reconcile(t.Context(), r.store); err != nil {
+		t.Fatal(err)
+	}
+	r.s.postgresExports = exports
+	r.s.postgresBackupSchedules = schedules
+	r.s.postgresBackupVerifications = verifications
+}
+
+func (r pgHandlerEnv) RunBackupBatchWorker(ctx context.Context) {
+	r.s.runEnvironmentBackupBatches(ctx, r.s.log)
+}
+
 func (r *pgHandlerEnv) Acct() *state.Account                           { return &r.acct }
 func (r *pgHandlerEnv) H() *http.Handler                               { return &r.h }
 func (r *pgHandlerEnv) Key() *string                                   { return &r.key }

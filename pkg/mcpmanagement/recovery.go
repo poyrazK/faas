@@ -250,9 +250,41 @@ func (m *management) toolErrorForCall(name string, args any, err error) *mcp.Cal
 		p.Recovery = Recovery{Action: "retry_same_request", Tool: name, ReuseInputs: true, AfterSeconds: p.RetryAfterSeconds}
 		return errorResult(p)
 	}
+	if (name == applyPostgresBackupRefreshTool || name == applyEnvironmentBackupBatchTool) && p.Recovery.Action != "request_access" {
+		switch {
+		case p.Code == api.CodePostgresBackupRefreshPlanChanged:
+			planner := planPostgresBackupRefreshTool
+			if name == applyEnvironmentBackupBatchTool {
+				planner = planEnvironmentBackupBatchTool
+			}
+			p.Recovery = m.recoveryTool(Recovery{Action: "replan"}, planner, nil)
+		case p.Code == api.CodePostgresBackupRefreshBusy:
+			p.Recovery = Recovery{Action: "retry_same_request", Tool: name, ReuseInputs: true}
+		case p.Status >= 500 || p.Status == 429 || p.Code == "timeout" || p.Code == "cancelled" || p.Code == "request_failed":
+			p.Outcome = "outcome_unknown"
+			p.Recovery = Recovery{Action: "retry_same_request", Tool: name, ReuseInputs: true, AfterSeconds: p.RetryAfterSeconds}
+		}
+		return errorResult(p)
+	}
 	var lookup planLookupArgs
 	raw, _ := json.Marshal(args)
 	_ = json.Unmarshal(raw, &lookup)
+	if name == "gregale_apply_environment_promotion" && lookup.PlanID != "" {
+		switch p.Code {
+		case api.CodePromotionBackupRequired, api.CodePromotionBackupUnavailable:
+			var apiErr *api.APIError
+			if errors.As(err, &apiErr) {
+				p.PromotionBackupGate = apiErr.Problem.PromotionBackupGate
+			}
+			p.Outcome = "refused"
+			p.Recovery = m.recoveryTool(Recovery{Action: "retry_same_plan", AfterSeconds: p.RetryAfterSeconds}, name, retryPlanArguments(lookup.PlanID, name))
+			return errorResult(p)
+		case api.CodePromotionBackupPolicyChanged:
+			p.Outcome = "refused"
+			p.Recovery = m.recoveryTool(Recovery{Action: "replan", ReuseInputs: true}, "gregale_plan_environment_promotion", nil)
+			return errorResult(p)
+		}
+	}
 	if name == "gregale_apply_tool_deploy" {
 		if p.Recovery.Action != "request_access" {
 			p.Recovery = Recovery{Action: "inspect", Tool: "gregale_get_tool_deploy", Arguments: map[string]any{"plan_id": lookup.PlanID}}
@@ -315,7 +347,11 @@ func (m *management) receiptRecovery(p *releasePlan, status string) Recovery {
 		return Recovery{Action: "request_access"}
 	}
 	if p.Provision != nil && p.Provision.Native != nil && status != "completed" && status != "cancelled" {
-		if problem := p.Provision.Native.Problem; problem != nil {
+		native := p.Provision.Native
+		if setup := native.PostgresSetup; setup != nil && (setup.Status == "blocked" || native.Problem != nil && native.Problem.Code == "plan_stale") {
+			return m.recoveryTool(Recovery{Action: "replan", ReuseInputs: true}, "gregale_plan_postgres", nil)
+		}
+		if problem := native.Problem; problem != nil {
 			if recoveryForError(*problem).Action == "request_access" {
 				return Recovery{Action: "request_access"}
 			}

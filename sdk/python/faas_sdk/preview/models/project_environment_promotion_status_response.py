@@ -28,6 +28,7 @@ if TYPE_CHECKING:
     from ..models.project_environment_promotion_status_workload_response import (
         ProjectEnvironmentPromotionStatusWorkloadResponse,
     )
+    from ..models.project_promotion_backup_receipt import ProjectPromotionBackupReceipt
     from ..models.project_promotion_health import ProjectPromotionHealth
 
 
@@ -47,6 +48,8 @@ class ProjectEnvironmentPromotionStatusResponse:
     created_at: datetime.datetime
     updated_at: datetime.datetime
     workloads: list[ProjectEnvironmentPromotionStatusWorkloadResponse]
+    backup_receipt: ProjectPromotionBackupReceipt | Unset = UNSET
+    """Recorded portable backup evidence from promotion admission. Visible with PostgreSQL read access."""
     health: ProjectPromotionHealth | Unset = UNSET
     """Durable destination health checkpoint. Includes counts only, without challenge tokens, credentials or
     response bodies."""
@@ -87,6 +90,10 @@ class ProjectEnvironmentPromotionStatusResponse:
         for workloads_item_data in self.workloads:
             workloads_item = workloads_item_data.to_dict()
             workloads.append(workloads_item)
+
+        backup_receipt: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.backup_receipt, Unset):
+            backup_receipt = self.backup_receipt.to_dict()
 
         health: dict[str, Any] | Unset = UNSET
         if not isinstance(self.health, Unset):
@@ -147,6 +154,8 @@ class ProjectEnvironmentPromotionStatusResponse:
                 "workloads": workloads,
             }
         )
+        if backup_receipt is not UNSET:
+            field_dict["backup_receipt"] = backup_receipt
         if health is not UNSET:
             field_dict["health"] = health
         if sync_config is not UNSET:
@@ -184,6 +193,7 @@ class ProjectEnvironmentPromotionStatusResponse:
         from ..models.project_environment_promotion_status_workload_response import (
             ProjectEnvironmentPromotionStatusWorkloadResponse,
         )
+        from ..models.project_promotion_backup_receipt import ProjectPromotionBackupReceipt
         from ..models.project_promotion_health import ProjectPromotionHealth
 
         d = dict(src_dict)
@@ -209,6 +219,13 @@ class ProjectEnvironmentPromotionStatusResponse:
             workloads_item = ProjectEnvironmentPromotionStatusWorkloadResponse.from_dict(workloads_item_data)
 
             workloads.append(workloads_item)
+
+        _backup_receipt = d.pop("backup_receipt", UNSET)
+        backup_receipt: ProjectPromotionBackupReceipt | Unset
+        if isinstance(_backup_receipt, Unset):
+            backup_receipt = UNSET
+        else:
+            backup_receipt = ProjectPromotionBackupReceipt.from_dict(_backup_receipt)
 
         _health = d.pop("health", UNSET)
         health: ProjectPromotionHealth | Unset
@@ -293,6 +310,7 @@ class ProjectEnvironmentPromotionStatusResponse:
             created_at=created_at,
             updated_at=updated_at,
             workloads=workloads,
+            backup_receipt=backup_receipt,
             health=health,
             sync_config=sync_config,
             error=error,

@@ -3227,9 +3227,21 @@ from .managed_postgres_autovacuum import ManagedPostgresAutovacuum
 from .managed_postgres_autovacuum_profile import ManagedPostgresAutovacuumProfile
 from .managed_postgres_autovacuum_settings import ManagedPostgresAutovacuumSettings
 from .managed_postgres_autovacuum_state import ManagedPostgresAutovacuumState
+from .managed_postgres_backup_check import ManagedPostgresBackupCheck
+from .managed_postgres_backup_check_status import ManagedPostgresBackupCheckStatus
+from .managed_postgres_backup_refresh import ManagedPostgresBackupRefresh
+from .managed_postgres_backup_refresh_plan import ManagedPostgresBackupRefreshPlan
+from .managed_postgres_backup_refresh_state import ManagedPostgresBackupRefreshState
 from .managed_postgres_backup_schedule import ManagedPostgresBackupSchedule
 from .managed_postgres_backup_schedule_state import ManagedPostgresBackupScheduleState
 from .managed_postgres_backup_status import ManagedPostgresBackupStatus
+from .managed_postgres_backup_verification import ManagedPostgresBackupVerification
+from .managed_postgres_backup_verification_request import ManagedPostgresBackupVerificationRequest
+from .managed_postgres_backup_verification_state import ManagedPostgresBackupVerificationState
+from .managed_postgres_backup_verification_status import ManagedPostgresBackupVerificationStatus
+from .managed_postgres_backup_verification_status_verification_blocker import (
+    ManagedPostgresBackupVerificationStatusVerificationBlocker,
+)
 from .managed_postgres_base_refresh import ManagedPostgresBaseRefresh
 from .managed_postgres_base_refresh_outcome import ManagedPostgresBaseRefreshOutcome
 from .managed_postgres_binding import ManagedPostgresBinding
@@ -3322,6 +3334,21 @@ from .managed_postgres_query_insights import ManagedPostgresQueryInsights
 from .managed_postgres_query_request import ManagedPostgresQueryRequest
 from .managed_postgres_query_response import ManagedPostgresQueryResponse
 from .managed_postgres_query_response_columns_item import ManagedPostgresQueryResponseColumnsItem
+from .managed_postgres_recovery_action import ManagedPostgresRecoveryAction
+from .managed_postgres_recovery_alert import ManagedPostgresRecoveryAlert
+from .managed_postgres_recovery_alert_condition import ManagedPostgresRecoveryAlertCondition
+from .managed_postgres_recovery_alert_email_status import ManagedPostgresRecoveryAlertEmailStatus
+from .managed_postgres_recovery_alert_policy import ManagedPostgresRecoveryAlertPolicy
+from .managed_postgres_recovery_alert_resolution import ManagedPostgresRecoveryAlertResolution
+from .managed_postgres_recovery_alerts import ManagedPostgresRecoveryAlerts
+from .managed_postgres_recovery_backup import ManagedPostgresRecoveryBackup
+from .managed_postgres_recovery_backup_state import ManagedPostgresRecoveryBackupState
+from .managed_postgres_recovery_backup_verification_blocker import ManagedPostgresRecoveryBackupVerificationBlocker
+from .managed_postgres_recovery_item import ManagedPostgresRecoveryItem
+from .managed_postgres_recovery_item_status import ManagedPostgresRecoveryItemStatus
+from .managed_postgres_recovery_report import ManagedPostgresRecoveryReport
+from .managed_postgres_recovery_schedule import ManagedPostgresRecoverySchedule
+from .managed_postgres_recovery_schedule_status import ManagedPostgresRecoveryScheduleStatus
 from .managed_postgres_recovery_status import ManagedPostgresRecoveryStatus
 from .managed_postgres_recovery_status_outcome import ManagedPostgresRecoveryStatusOutcome
 from .managed_postgres_replica_status import ManagedPostgresReplicaStatus
@@ -3343,6 +3370,9 @@ from .managed_postgres_restore_drill_plan_status import ManagedPostgresRestoreDr
 from .managed_postgres_restore_drill_run import ManagedPostgresRestoreDrillRun
 from .managed_postgres_restore_drill_run_status import ManagedPostgresRestoreDrillRunStatus
 from .managed_postgres_restore_drill_run_step import ManagedPostgresRestoreDrillRunStep
+from .managed_postgres_restore_drill_schedule import ManagedPostgresRestoreDrillSchedule
+from .managed_postgres_restore_drill_schedule_billing import ManagedPostgresRestoreDrillScheduleBilling
+from .managed_postgres_restore_drill_schedule_status import ManagedPostgresRestoreDrillScheduleStatus
 from .managed_postgres_restore_drill_status import ManagedPostgresRestoreDrillStatus
 from .managed_postgres_restore_drill_status_outcome import ManagedPostgresRestoreDrillStatusOutcome
 from .managed_postgres_restore_range import ManagedPostgresRestoreRange
@@ -5632,6 +5662,35 @@ from .project_environment_approval_response_token_kind import ProjectEnvironment
 from .project_environment_approval_status_response import ProjectEnvironmentApprovalStatusResponse
 from .project_environment_approval_status_response_status import ProjectEnvironmentApprovalStatusResponseStatus
 from .project_environment_approval_status_response_token_kind import ProjectEnvironmentApprovalStatusResponseTokenKind
+from .project_environment_backup_alert import ProjectEnvironmentBackupAlert
+from .project_environment_backup_alert_code import ProjectEnvironmentBackupAlertCode
+from .project_environment_backup_alert_database import ProjectEnvironmentBackupAlertDatabase
+from .project_environment_backup_alert_status import ProjectEnvironmentBackupAlertStatus
+from .project_environment_backup_batch import ProjectEnvironmentBackupBatch
+from .project_environment_backup_batch_database import ProjectEnvironmentBackupBatchDatabase
+from .project_environment_backup_batch_database_action import ProjectEnvironmentBackupBatchDatabaseAction
+from .project_environment_backup_batch_follow_up import ProjectEnvironmentBackupBatchFollowUp
+from .project_environment_backup_batch_follow_up_code import ProjectEnvironmentBackupBatchFollowUpCode
+from .project_environment_backup_batch_follow_up_mcp_tool import ProjectEnvironmentBackupBatchFollowUpMcpTool
+from .project_environment_backup_batch_item import ProjectEnvironmentBackupBatchItem
+from .project_environment_backup_batch_plan import ProjectEnvironmentBackupBatchPlan
+from .project_environment_backup_batch_plan_args import ProjectEnvironmentBackupBatchPlanArgs
+from .project_environment_backup_batch_state import ProjectEnvironmentBackupBatchState
+from .project_environment_backup_check_response import ProjectEnvironmentBackupCheckResponse
+from .project_environment_backup_check_response_max_age_source import ProjectEnvironmentBackupCheckResponseMaxAgeSource
+from .project_environment_backup_check_response_status import ProjectEnvironmentBackupCheckResponseStatus
+from .project_environment_backup_database import ProjectEnvironmentBackupDatabase
+from .project_environment_backup_follow_up import ProjectEnvironmentBackupFollowUp
+from .project_environment_backup_follow_up_code import ProjectEnvironmentBackupFollowUpCode
+from .project_environment_backup_follow_up_mcp_args import ProjectEnvironmentBackupFollowUpMcpArgs
+from .project_environment_backup_next_step import ProjectEnvironmentBackupNextStep
+from .project_environment_backup_next_step_kind import ProjectEnvironmentBackupNextStepKind
+from .project_environment_backup_next_step_retry_when import ProjectEnvironmentBackupNextStepRetryWhen
+from .project_environment_backup_refresh_status import ProjectEnvironmentBackupRefreshStatus
+from .project_environment_backup_refresh_status_state import ProjectEnvironmentBackupRefreshStatusState
+from .project_environment_backup_schedule_timing import ProjectEnvironmentBackupScheduleTiming
+from .project_environment_backup_schedule_timing_code import ProjectEnvironmentBackupScheduleTimingCode
+from .project_environment_backup_workload import ProjectEnvironmentBackupWorkload
 from .project_environment_binding_change_response import ProjectEnvironmentBindingChangeResponse
 from .project_environment_binding_change_response_change import ProjectEnvironmentBindingChangeResponseChange
 from .project_environment_binding_change_response_kind import ProjectEnvironmentBindingChangeResponseKind
@@ -5788,6 +5847,14 @@ from .project_migration_service_public_service_connections import ProjectMigrati
 from .project_migration_service_service_connections import ProjectMigrationServiceServiceConnections
 from .project_migration_status import ProjectMigrationStatus
 from .project_promotion_admission import ProjectPromotionAdmission
+from .project_promotion_backup_blocker import ProjectPromotionBackupBlocker
+from .project_promotion_backup_blocker_status import ProjectPromotionBackupBlockerStatus
+from .project_promotion_backup_gate import ProjectPromotionBackupGate
+from .project_promotion_backup_gate_status import ProjectPromotionBackupGateStatus
+from .project_promotion_backup_policy import ProjectPromotionBackupPolicy
+from .project_promotion_backup_receipt import ProjectPromotionBackupReceipt
+from .project_promotion_backup_receipt_database import ProjectPromotionBackupReceiptDatabase
+from .project_promotion_backup_receipt_status import ProjectPromotionBackupReceiptStatus
 from .project_promotion_control import ProjectPromotionControl
 from .project_promotion_control_action import ProjectPromotionControlAction
 from .project_promotion_control_request import ProjectPromotionControlRequest
@@ -5802,6 +5869,11 @@ from .project_promotion_migration_recovery import ProjectPromotionMigrationRecov
 from .project_promotion_migration_recovery_request import ProjectPromotionMigrationRecoveryRequest
 from .project_promotion_migration_recovery_request_action import ProjectPromotionMigrationRecoveryRequestAction
 from .project_promotion_migration_recovery_status import ProjectPromotionMigrationRecoveryStatus
+from .project_promotion_postgres_recovery import ProjectPromotionPostgresRecovery
+from .project_promotion_postgres_recovery_status import ProjectPromotionPostgresRecoveryStatus
+from .project_promotion_recovery_binding import ProjectPromotionRecoveryBinding
+from .project_promotion_recovery_database import ProjectPromotionRecoveryDatabase
+from .project_promotion_recovery_database_status import ProjectPromotionRecoveryDatabaseStatus
 from .project_promotion_worker_health import ProjectPromotionWorkerHealth
 from .project_public_build_ur_ls import ProjectPublicBuildURLs
 from .project_public_build_ur_ls_additional_property import ProjectPublicBuildURLsAdditionalProperty
@@ -6947,6 +7019,7 @@ from .set_managed_postgres_error_history_request import SetManagedPostgresErrorH
 from .set_managed_postgres_maintenance_request import SetManagedPostgresMaintenanceRequest
 from .set_managed_postgres_query_insights_request import SetManagedPostgresQueryInsightsRequest
 from .set_managed_postgres_recovery_region_request import SetManagedPostgresRecoveryRegionRequest
+from .set_managed_postgres_restore_drill_schedule_request import SetManagedPostgresRestoreDrillScheduleRequest
 from .set_managed_postgres_suspend_timeout_request import SetManagedPostgresSuspendTimeoutRequest
 from .set_managed_postgres_wake_with_app_request import SetManagedPostgresWakeWithAppRequest
 from .set_mcp_readiness_fallback_request import SetMCPReadinessFallbackRequest
@@ -7046,6 +7119,7 @@ from .start_durable_entity_registry_cleanup_body import StartDurableEntityRegist
 from .start_durable_entity_registry_cleanup_response_200 import StartDurableEntityRegistryCleanupResponse200
 from .start_durable_entity_retirement_body import StartDurableEntityRetirementBody
 from .start_durable_entity_retirement_response_200 import StartDurableEntityRetirementResponse200
+from .start_managed_postgres_backup_refresh_request import StartManagedPostgresBackupRefreshRequest
 from .start_managed_postgres_restore_drill_request import StartManagedPostgresRestoreDrillRequest
 from .start_stored_workflow_live_suite_request import StartStoredWorkflowLiveSuiteRequest
 from .start_stored_workflow_live_verification_request import StartStoredWorkflowLiveVerificationRequest
@@ -10915,9 +10989,19 @@ __all__ = (
     "ManagedPostgresAutovacuumProfile",
     "ManagedPostgresAutovacuumSettings",
     "ManagedPostgresAutovacuumState",
+    "ManagedPostgresBackupCheck",
+    "ManagedPostgresBackupCheckStatus",
+    "ManagedPostgresBackupRefresh",
+    "ManagedPostgresBackupRefreshPlan",
+    "ManagedPostgresBackupRefreshState",
     "ManagedPostgresBackupSchedule",
     "ManagedPostgresBackupScheduleState",
     "ManagedPostgresBackupStatus",
+    "ManagedPostgresBackupVerification",
+    "ManagedPostgresBackupVerificationRequest",
+    "ManagedPostgresBackupVerificationState",
+    "ManagedPostgresBackupVerificationStatus",
+    "ManagedPostgresBackupVerificationStatusVerificationBlocker",
     "ManagedPostgresBaseRefresh",
     "ManagedPostgresBaseRefreshOutcome",
     "ManagedPostgresBinding",
@@ -11010,6 +11094,21 @@ __all__ = (
     "ManagedPostgresQueryRequest",
     "ManagedPostgresQueryResponse",
     "ManagedPostgresQueryResponseColumnsItem",
+    "ManagedPostgresRecoveryAction",
+    "ManagedPostgresRecoveryAlert",
+    "ManagedPostgresRecoveryAlertCondition",
+    "ManagedPostgresRecoveryAlertEmailStatus",
+    "ManagedPostgresRecoveryAlertPolicy",
+    "ManagedPostgresRecoveryAlertResolution",
+    "ManagedPostgresRecoveryAlerts",
+    "ManagedPostgresRecoveryBackup",
+    "ManagedPostgresRecoveryBackupState",
+    "ManagedPostgresRecoveryBackupVerificationBlocker",
+    "ManagedPostgresRecoveryItem",
+    "ManagedPostgresRecoveryItemStatus",
+    "ManagedPostgresRecoveryReport",
+    "ManagedPostgresRecoverySchedule",
+    "ManagedPostgresRecoveryScheduleStatus",
     "ManagedPostgresRecoveryStatus",
     "ManagedPostgresRecoveryStatusOutcome",
     "ManagedPostgresReplicaStatus",
@@ -11031,6 +11130,9 @@ __all__ = (
     "ManagedPostgresRestoreDrillRun",
     "ManagedPostgresRestoreDrillRunStatus",
     "ManagedPostgresRestoreDrillRunStep",
+    "ManagedPostgresRestoreDrillSchedule",
+    "ManagedPostgresRestoreDrillScheduleBilling",
+    "ManagedPostgresRestoreDrillScheduleStatus",
     "ManagedPostgresRestoreDrillStatus",
     "ManagedPostgresRestoreDrillStatusOutcome",
     "ManagedPostgresRestoreRange",
@@ -13162,6 +13264,35 @@ __all__ = (
     "ProjectEnvironmentApprovalStatusResponse",
     "ProjectEnvironmentApprovalStatusResponseStatus",
     "ProjectEnvironmentApprovalStatusResponseTokenKind",
+    "ProjectEnvironmentBackupAlert",
+    "ProjectEnvironmentBackupAlertCode",
+    "ProjectEnvironmentBackupAlertDatabase",
+    "ProjectEnvironmentBackupAlertStatus",
+    "ProjectEnvironmentBackupBatch",
+    "ProjectEnvironmentBackupBatchDatabase",
+    "ProjectEnvironmentBackupBatchDatabaseAction",
+    "ProjectEnvironmentBackupBatchFollowUp",
+    "ProjectEnvironmentBackupBatchFollowUpCode",
+    "ProjectEnvironmentBackupBatchFollowUpMcpTool",
+    "ProjectEnvironmentBackupBatchItem",
+    "ProjectEnvironmentBackupBatchPlan",
+    "ProjectEnvironmentBackupBatchPlanArgs",
+    "ProjectEnvironmentBackupBatchState",
+    "ProjectEnvironmentBackupCheckResponse",
+    "ProjectEnvironmentBackupCheckResponseMaxAgeSource",
+    "ProjectEnvironmentBackupCheckResponseStatus",
+    "ProjectEnvironmentBackupDatabase",
+    "ProjectEnvironmentBackupFollowUp",
+    "ProjectEnvironmentBackupFollowUpCode",
+    "ProjectEnvironmentBackupFollowUpMcpArgs",
+    "ProjectEnvironmentBackupNextStep",
+    "ProjectEnvironmentBackupNextStepKind",
+    "ProjectEnvironmentBackupNextStepRetryWhen",
+    "ProjectEnvironmentBackupRefreshStatus",
+    "ProjectEnvironmentBackupRefreshStatusState",
+    "ProjectEnvironmentBackupScheduleTiming",
+    "ProjectEnvironmentBackupScheduleTimingCode",
+    "ProjectEnvironmentBackupWorkload",
     "ProjectEnvironmentBindingChangeResponse",
     "ProjectEnvironmentBindingChangeResponseChange",
     "ProjectEnvironmentBindingChangeResponseKind",
@@ -13290,6 +13421,14 @@ __all__ = (
     "ProjectMigrationServiceServiceConnections",
     "ProjectMigrationStatus",
     "ProjectPromotionAdmission",
+    "ProjectPromotionBackupBlocker",
+    "ProjectPromotionBackupBlockerStatus",
+    "ProjectPromotionBackupGate",
+    "ProjectPromotionBackupGateStatus",
+    "ProjectPromotionBackupPolicy",
+    "ProjectPromotionBackupReceipt",
+    "ProjectPromotionBackupReceiptDatabase",
+    "ProjectPromotionBackupReceiptStatus",
     "ProjectPromotionControl",
     "ProjectPromotionControlAction",
     "ProjectPromotionControlRequest",
@@ -13304,6 +13443,11 @@ __all__ = (
     "ProjectPromotionMigrationRecoveryRequest",
     "ProjectPromotionMigrationRecoveryRequestAction",
     "ProjectPromotionMigrationRecoveryStatus",
+    "ProjectPromotionPostgresRecovery",
+    "ProjectPromotionPostgresRecoveryStatus",
+    "ProjectPromotionRecoveryBinding",
+    "ProjectPromotionRecoveryDatabase",
+    "ProjectPromotionRecoveryDatabaseStatus",
     "ProjectPromotionWorkerHealth",
     "ProjectPublicBuildURLs",
     "ProjectPublicBuildURLsAdditionalProperty",
@@ -14431,6 +14575,7 @@ __all__ = (
     "SetManagedPostgresMaintenanceRequest",
     "SetManagedPostgresQueryInsightsRequest",
     "SetManagedPostgresRecoveryRegionRequest",
+    "SetManagedPostgresRestoreDrillScheduleRequest",
     "SetManagedPostgresSuspendTimeoutRequest",
     "SetManagedPostgresWakeWithAppRequest",
     "SetMCPReadinessFallbackRequest",
@@ -14524,6 +14669,7 @@ __all__ = (
     "StartDurableEntityRegistryCleanupResponse200",
     "StartDurableEntityRetirementBody",
     "StartDurableEntityRetirementResponse200",
+    "StartManagedPostgresBackupRefreshRequest",
     "StartManagedPostgresRestoreDrillRequest",
     "StartStoredWorkflowLiveSuiteRequest",
     "StartStoredWorkflowLiveVerificationRequest",

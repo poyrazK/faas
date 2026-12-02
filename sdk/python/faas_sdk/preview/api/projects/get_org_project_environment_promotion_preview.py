@@ -18,6 +18,7 @@ def _get_kwargs(
     *,
     from_: str,
     sync_config: bool | Unset = False,
+    backup_max_age: str | Unset = UNSET,
 ) -> dict[str, Any]:
 
     params: dict[str, Any] = {}
@@ -25,6 +26,8 @@ def _get_kwargs(
     params["from"] = from_
 
     params["sync_config"] = sync_config
+
+    params["backup_max_age"] = backup_max_age
 
     params = {k: v for k, v in params.items() if v is not UNSET and v is not None}
 
@@ -104,6 +107,7 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     from_: str,
     sync_config: bool | Unset = False,
+    backup_max_age: str | Unset = UNSET,
 ) -> Response[Problem | ProjectEnvironmentPromotionPreviewResponse]:
     """Preview promotion between organization project environments.
 
@@ -116,6 +120,7 @@ def sync_detailed(
         environment (str):
         from_ (str):
         sync_config (bool | Unset):  Default: False.
+        backup_max_age (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -131,6 +136,7 @@ def sync_detailed(
         environment=environment,
         from_=from_,
         sync_config=sync_config,
+        backup_max_age=backup_max_age,
     )
 
     response = client.get_httpx_client().request(
@@ -148,6 +154,7 @@ def sync(
     client: AuthenticatedClient | Client,
     from_: str,
     sync_config: bool | Unset = False,
+    backup_max_age: str | Unset = UNSET,
 ) -> Problem | ProjectEnvironmentPromotionPreviewResponse | None:
     """Preview promotion between organization project environments.
 
@@ -160,6 +167,7 @@ def sync(
         environment (str):
         from_ (str):
         sync_config (bool | Unset):  Default: False.
+        backup_max_age (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -176,6 +184,7 @@ def sync(
         client=client,
         from_=from_,
         sync_config=sync_config,
+        backup_max_age=backup_max_age,
     ).parsed
 
 
@@ -187,6 +196,7 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     from_: str,
     sync_config: bool | Unset = False,
+    backup_max_age: str | Unset = UNSET,
 ) -> Response[Problem | ProjectEnvironmentPromotionPreviewResponse]:
     """Preview promotion between organization project environments.
 
@@ -199,6 +209,7 @@ async def asyncio_detailed(
         environment (str):
         from_ (str):
         sync_config (bool | Unset):  Default: False.
+        backup_max_age (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -214,6 +225,7 @@ async def asyncio_detailed(
         environment=environment,
         from_=from_,
         sync_config=sync_config,
+        backup_max_age=backup_max_age,
     )
 
     response = await client.get_async_httpx_client().request(**kwargs)
@@ -229,6 +241,7 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     from_: str,
     sync_config: bool | Unset = False,
+    backup_max_age: str | Unset = UNSET,
 ) -> Problem | ProjectEnvironmentPromotionPreviewResponse | None:
     """Preview promotion between organization project environments.
 
@@ -241,6 +254,7 @@ async def asyncio(
         environment (str):
         from_ (str):
         sync_config (bool | Unset):  Default: False.
+        backup_max_age (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -258,5 +272,6 @@ async def asyncio(
             client=client,
             from_=from_,
             sync_config=sync_config,
+            backup_max_age=backup_max_age,
         )
     ).parsed

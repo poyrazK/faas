@@ -11724,6 +11724,67 @@
     "kind": "operational"
   },
   {
+    "table": "managed_postgres_recovery_alert_policies",
+    "columns": [
+      "account_id",
+      "backup_grace_seconds",
+      "blocked_after_seconds",
+      "blocked_due_at",
+      "blocked_schedule_id",
+      "blocked_since",
+      "enabled_at",
+      "evaluate_at",
+      "max_age_seconds",
+      "org_id",
+      "source_database_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "managed_postgres_recovery_alerts",
+    "columns": [
+      "account_id",
+      "archive_id",
+      "attempts",
+      "available_at",
+      "code",
+      "condition",
+      "email_status",
+      "id",
+      "last_success_at",
+      "lease_token",
+      "next_action",
+      "opened_at",
+      "org_id",
+      "resolution",
+      "resolved_at",
+      "run_id",
+      "source_backend_fingerprint",
+      "source_backend_id",
+      "source_database_id",
+      "source_resource_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "managed_postgres_restore_drill_schedules",
+    "columns": [
+      "account_id",
+      "code",
+      "every_seconds",
+      "expect_table",
+      "last_run_id",
+      "next_action",
+      "next_due_at",
+      "org_id",
+      "policy_subject_id",
+      "retry_at",
+      "schedule_id",
+      "source_database_id"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "managed_postgres_restore_drills",
     "columns": [
       "account_id",
@@ -17222,6 +17283,34 @@
     "kind": "operational"
   },
   {
+    "table": "project_environment_backup_alert_schedules",
+    "columns": [
+      "environment_id",
+      "evaluate_at"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "project_environment_backup_alerts",
+    "columns": [
+      "archive_id",
+      "attempts",
+      "available_at",
+      "database_id",
+      "email_status",
+      "environment_id",
+      "id",
+      "lease_token",
+      "opened_at",
+      "org_id",
+      "policy_revision",
+      "resolved_at",
+      "stage",
+      "warn_before_seconds"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "project_environment_branch_buckets",
     "columns": [
       "account_id",
@@ -18426,6 +18515,14 @@
     }
   },
   {
+    "table": "project_environment_promotion_backup_receipts",
+    "columns": [
+      "promotion_id",
+      "receipt"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "project_environment_promotion_controls",
     "kind": "operational",
     "columns": [
@@ -18760,6 +18857,9 @@
       "created_at",
       "id",
       "project_id",
+      "promotion_backup_max_age_seconds",
+      "promotion_backup_policy_revision",
+      "promotion_backup_warn_before_seconds",
       "protected",
       "shared_secret_generation",
       "slug",
@@ -22912,25 +23012,74 @@
     }
   },
   {
+    "table": "native_postgres_backup_refresh_batches",
+    "columns": [
+      "created_at",
+      "environment_id",
+      "error_code",
+      "finished_at",
+      "id",
+      "org_id",
+      "owner_id",
+      "plan",
+      "plan_digest",
+      "retry_at",
+      "scope_digest"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "native_postgres_backup_refreshes",
+    "columns": [
+      "archive_id",
+      "archive_key",
+      "batch_id",
+      "bucket_account_id",
+      "bucket_app_id",
+      "bucket_id",
+      "configuration_id",
+      "created_at",
+      "database_id",
+      "delivered_at",
+      "error_code",
+      "finished_at",
+      "id",
+      "manifest_sha256",
+      "org_id",
+      "owner_id",
+      "plan_digest",
+      "policy_subject",
+      "state",
+      "verification_id"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "native_postgres_backup_schedules",
     "columns": [
       "bucket_account_id",
       "bucket_app_id",
       "bucket_id",
+      "configuration_id",
       "database_id",
       "export_queued",
       "last_archive_key",
       "last_error_code",
+      "last_manifest_archive_key",
+      "last_manifest_sha256",
       "last_success_at",
       "lease_token",
       "lease_until",
       "next_run_at",
       "org_id",
       "owner_id",
+      "refresh_run",
       "retry_at",
       "run_deadline",
       "run_id",
-      "utc_minute"
+      "utc_minute",
+      "verification_pending",
+      "verification_policy_subject"
     ],
     "kind": "configuration",
     "capabilities": [],
@@ -22938,6 +23087,34 @@
       "owner": "account",
       "strategy": "shared"
     }
+  },
+  {
+    "table": "native_postgres_backup_verifications",
+    "columns": [
+      "archive_key",
+      "bucket_account_id",
+      "bucket_app_id",
+      "bucket_id",
+      "captured_at",
+      "checked_at",
+      "cleanup_code",
+      "cleanup_started_at",
+      "created_at",
+      "database_id",
+      "delivered_at",
+      "error_code",
+      "finished_at",
+      "id",
+      "lease_token",
+      "lease_until",
+      "manifest_sha256",
+      "org_id",
+      "owner_id",
+      "policy_subject",
+      "retry_at",
+      "state"
+    ],
+    "kind": "operational"
   },
   {
     "table": "native_postgres_base_refreshes",

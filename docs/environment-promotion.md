@@ -30,6 +30,148 @@ are not transferred with the snapshot. Generated service URL variables
 require the opt-in verified service graph mode described below. Environment-owned
 bindings remain at the destination.
 
+### Review PostgreSQL recovery before promotion
+
+```sh
+gregale environment preview shop --from staging --to production
+gregale environment preview shop --from staging --to production --json
+```
+
+If your credential has `postgres:read` or `admin` and your organization role
+permits database reads, the preview includes the `postgres_recovery` advisory
+where managed PostgreSQL restore drills are available. It groups the destination release's runtime bindings by database and uses
+recorded restore drills for each database's current data lineage. The default freshness window is seven days.
+
+`ready` means all applicable bound databases have current passing evidence. `attention`
+identifies databases that need review, `unknown` indicates an incomplete lookup,
+and `not_applicable` means the destination has no bindings eligible for restore drills.
+For each database, the preview shows the affected workload and variable name,
+the latest recorded run and last passing check when available, and a read-only
+follow-up command if review is needed.
+
+Where portable backups are available, add `--backup-max-age` to review the
+latest delivery for each bound destination database. The age is measured from
+the archive's original capture. A newly delivered archive stays unverified until
+its own check passes and cleanup completes. Any older passing receipt remains
+visible. Shared databases get one check and list every destination binding.
+
+```sh
+gregale environment preview shop --from staging --to production --backup-max-age 24h
+```
+
+Add `--json` to read each verdict at `postgres_recovery.databases[].backup_check`.
+The advisory can also be requested with `backup_max_age=24h` on the HTTP preview.
+The enclosing recovery status continues to describe restore drills.
+
+This report is advisory. New restore-drill and backup results update the advisory
+independently of the promotion hash and approval. Source qualification and
+destination health checks still apply.
+
+### Require verified portable backups for promotions
+
+An administrator can require a passing portable backup check for new
+promotions into a protected environment with native PostgreSQL operations.
+
+```sh
+gregale environment backup-policy shop production --max-age 24h
+gregale environment backup-policy shop production --json
+gregale environment preview shop --from staging --to production
+```
+
+Choose a positive duration in whole seconds, such as `24h` or `7d`. The
+preview includes the policy revision and uses the configured age for the
+recovery advisory by default. The explicit preview age flag can evaluate a
+different advisory window. Admission uses the saved policy.
+
+At admission, Gregale checks each bound destination database against the
+current delivery and verification records. The latest archive must have
+passed verification and cleanup, and its original capture must be within
+the configured age. Shared databases are checked once. A complete
+destination inventory with no PostgreSQL bindings satisfies the policy.
+
+A refusal leaves the approval available for the same promotion. Inspect
+`promotion_backup_gate.blockers` or use the reported `postgres backup status`
+command to see what is pending. Database details require PostgreSQL read
+access. Once the current archive passes, API clients can reuse the original
+request, idempotency key, and unexpired approval. MCP agents can retry the same
+plan ID. In the CLI, run the promotion command again to review and submit
+the release. A policy change requires a fresh preview and approval.
+
+Use `gregale environment backup-policy shop production --max-age off` to
+disable the requirement before removing environment protection. API clients
+can set `promotion_backup_max_age_seconds` on the environment PATCH route
+and read `promotion_backup_policy` in the environment response.
+
+### Inspect the backup evidence used at admission
+
+```sh
+gregale environment status shop PROMOTION_ID --to production --json
+```
+
+With PostgreSQL read access, `backup_receipt` shows the policy revision,
+maximum age, and evidence Gregale used when it admitted the promotion under
+an enabled policy. Each database has its passing archive verification, all
+affected bindings, and read-only arguments for inspecting that exact run.
+The verification includes the original capture time and the time
+verification and cleanup finished. A complete destination with zero
+bindings records `not_applicable`.
+
+Receipt contents are historical. Later deliveries, binding changes, policy
+updates, and retries preserve the recorded evidence. Use the current backup
+check to read today's verdict.
+
+### Check destination backups before preparing a promotion
+
+```sh
+gregale environment backup-check shop production --json
+gregale environment backup-check shop staging --max-age 24h --json
+```
+
+The command reads the destination's saved policy by default. Supply
+`--max-age` for an explicit read, including when there is no enabled policy.
+The report identifies which age it used in `max_age_source`. The saved
+policy is used for admission.
+
+Each database appears once with its bindings, current verification,
+previous passing receipt, and a read-only follow-up command when needed.
+The check works before a source release exists and reads catalog metadata.
+It exits 0 for `ready` or a complete `not_applicable` result with no bindings,
+and 1 for `blocked`, `incomplete`, or a request error. The API serves the
+same verdict from the destination environment's `backup-check` route.
+Both surfaces require PostgreSQL read access and native PostgreSQL operations.
+
+A complete passing check reports the earliest captured archive's
+`fresh_until`, `seconds_remaining`, and `first_expiring_database_id`.
+Configure a warning window with `gregale environment backup-policy shop production --warn-before 2h`.
+The saved-policy check then shows `active_alert` and per-database
+`schedule_timing` for passing archives within that window.
+
+Schedule timing compares the next scheduled start with the archive deadline.
+A negative `seconds_before_expiry` means the schedule starts after expiry.
+If the schedule starts at or after expiry, callers with refresh planning
+access can use `schedule_timing.follow_up` to preview an early refresh.
+An active refresh supplies a follow-up for its exact operation. Use
+`--database-id` and `--refresh-id` together to follow it alongside the current
+backup verdict. The preview shows the private destination and explains that
+delivery can temporarily block promotion until verification and cleanup finish.
+
+### Review a backup refresh batch
+
+Use the environment batch to review multiple stale databases under the
+destination's saved policy. Inspect the plan and its private destinations
+before applying it. Gregale rechecks authorization and scope as the batch runs.
+
+```sh
+gregale environment backup-refresh plan shop production --json
+gregale environment backup-refresh apply shop production BATCH_UUID --plan-digest DIGEST --yes --wait --json
+gregale environment backup-refresh status shop production BATCH_UUID --json
+```
+
+When two or more databases qualify and the caller can plan the batch,
+`backup-check` offers the exact command and MCP arguments in `batch_follow_up`.
+The batch advances in the background and its status includes the current
+backup verdict once available.
+
 ### Verify destination health during environment promotion
 
 Health-verified promotion of HTTP configuration snapshots is not enabled for

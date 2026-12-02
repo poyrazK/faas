@@ -13,9 +13,11 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/apidserver"
 	"github.com/onebox-faas/faas/pkg/managedpostgres"
+	"github.com/onebox-faas/faas/pkg/state"
 )
 
 type restoreDrillAPIProvider struct {
@@ -47,14 +49,8 @@ func (*restoreDrillAPIProvider) SetHistoryRetention(context.Context, string, int
 	panic("drill planning tried to change retention")
 }
 
-func TestManagedPostgresRestoreDrillHTTP(t *testing.T) {
-	ctx := t.Context()
-	e := apidserver.SetupPGHandler(t, api.PlanPro)
-	account := (*e.Acct()).ID
-	if err := (*e.Store()).MarkAccountEmailVerified(ctx, account); err != nil {
-		t.Fatal(err)
-	}
-	provider := &restoreDrillAPIProvider{retentionSeconds: 60 * 60}
+func newRestoreDrillAPIService(t *testing.T, pool *pgxpool.Pool, provider *restoreDrillAPIProvider, now func() time.Time) (*managedpostgres.Service, *managedpostgres.PostgresStore, *managedpostgres.Registry) {
+	t.Helper()
 	registry, err := managedpostgres.NewRegistry(managedpostgres.Config{
 		DefaultRegion: "us-east-1", MaxDatabasesPerAccount: 3, Defaults: map[string]string{"us-east-1": "fixture"},
 		Backends: []managedpostgres.BackendConfig{{ID: "fixture", Driver: "fixture", Region: "us-east-1", Namespace: "test"}},
@@ -66,20 +62,32 @@ func TestManagedPostgresRestoreDrillHTTP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	store, err := managedpostgres.NewPostgresStore(*e.Pool())
+	store, err := managedpostgres.NewPostgresStore(pool)
 	if err != nil {
 		t.Fatal(err)
 	}
-	now := time.Now().UTC().Truncate(time.Microsecond)
-	clock := now.Add(-time.Minute)
-	provider.oldestRecoverable = clock
 	service, err := managedpostgres.NewService(registry, store, managedpostgres.ServiceOptions{
-		ProvisioningEnabled: func() bool { return true }, Now: func() time.Time { return clock },
-		MaxBranchesPerAccount: func(context.Context, string) (int, error) { return 1, nil },
+		ProvisioningEnabled: func() bool { return true }, Now: now,
+		MaxBranchesPerAccount:      func(context.Context, string) (int, error) { return 1, nil },
+		AdmitScheduledRestoreDrill: func(context.Context, string, managedpostgres.Database) error { return nil },
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
+	return service, store, registry
+}
+
+func TestManagedPostgresRestoreDrillHTTP(t *testing.T) {
+	ctx := t.Context()
+	e := apidserver.SetupPGHandler(t, api.PlanPro)
+	account := (*e.Acct()).ID
+	if err := (*e.Store()).MarkAccountEmailVerified(ctx, account); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	clock := now.Add(-time.Minute)
+	provider := &restoreDrillAPIProvider{retentionSeconds: 60 * 60, oldestRecoverable: clock}
+	service, _, _ := newRestoreDrillAPIService(t, *e.Pool(), provider, func() time.Time { return clock })
 	source, err := service.Create(ctx, managedpostgres.CreateRequest{AccountID: account, Name: "drill-source", Spec: graceTestSpec(managedpostgres.ClassDevelopment)})
 	if err != nil {
 		t.Fatalf("create drill source: %v", err)
@@ -186,6 +194,27 @@ func TestManagedPostgresRestoreDrillHTTP(t *testing.T) {
 	if pending.LatestAttempt == nil || pending.LatestAttempt.RunID != request.RunID {
 		t.Fatalf("pending check omitted the latest attempt: %+v", pending)
 	}
+	briefPath := restoreDrills + "/recovery-status"
+	if rec := e.Do(t, http.MethodGet, briefPath+"?max_age=0s", nil, nil); rec.Code != http.StatusBadRequest {
+		t.Fatalf("invalid brief freshness limit = %d %s", rec.Code, rec.Body)
+	}
+	recoveryBrief := func(query, wantStatus string) api.ManagedPostgresRecoveryBrief {
+		t.Helper()
+		rec := e.Do(t, http.MethodGet, briefPath+query, nil, nil)
+		var brief api.ManagedPostgresRecoveryBrief
+		if err := json.Unmarshal(rec.Body.Bytes(), &brief); err != nil || rec.Code != http.StatusOK ||
+			rec.Header().Get("Cache-Control") != "no-store" || brief.Database.DatabaseID != source.ID ||
+			brief.Database.Status != wantStatus || brief.Database.Evidence == nil {
+			t.Fatalf("recovery brief = %d %s (%v), want %s", rec.Code, rec.Body, err, wantStatus)
+		}
+		return brief
+	}
+	waiting := recoveryBrief("", "pending")
+	if want := []string{"gregale", "postgres", "restore-drill-status", source.ID, request.RunID, "--json"}; waiting.Action == nil ||
+		waiting.Action.RunID != request.RunID || waiting.Action.Code != "wait_for_restore_drill" || !slices.Equal(waiting.Action.CommandArgs, want) ||
+		waiting.MaxAgeSeconds != 7*24*3600 {
+		t.Fatalf("pending recovery brief omitted the exact drill follow-up: %+v", waiting.Action)
+	}
 	changed := request
 	changed.ExpectTable = "public.orders"
 	if rec := e.Do(t, http.MethodPost, collection, changed, nil); rec.Code != http.StatusConflict {
@@ -208,6 +237,10 @@ func TestManagedPostgresRestoreDrillHTTP(t *testing.T) {
 	if passed.LatestAttempt == nil || passed.LatestAttempt.RunID != request.RunID || passed.LatestAttempt.Step != "complete" ||
 		passed.LastSuccess == nil || passed.LastSuccess.RunID != request.RunID || passed.CheckAgeSeconds == nil {
 		t.Fatalf("passed check omitted the result: %+v", passed)
+	}
+	if healthy := recoveryBrief("?max_age=24h", "passed"); healthy.Action != nil ||
+		healthy.MaxAgeSeconds != 86400 || healthy.Database.Evidence.LastSuccess.RunID != request.RunID {
+		t.Fatalf("passing recovery brief omitted evidence or added an action: %+v", healthy)
 	}
 	clock = now.Add(8 * 24 * time.Hour)
 	check("stale")
@@ -238,4 +271,140 @@ func TestManagedPostgresRestoreDrillHTTP(t *testing.T) {
 	if full.BranchCapacity == nil || full.BranchCapacity.Used != 1 || full.BranchCapacity.Available != 0 || full.NextAction != "free_branch_slot" {
 		t.Fatalf("plan omitted full branch allowance: %+v", full)
 	}
+
+	schedulePath := restoreDrills + "/schedule"
+	schedule := func(method string, body any, wantStatus string) api.ManagedPostgresRestoreDrillSchedule {
+		t.Helper()
+		rec := e.Do(t, method, schedulePath, body, nil)
+		var value api.ManagedPostgresRestoreDrillSchedule
+		if err := json.Unmarshal(rec.Body.Bytes(), &value); err != nil || rec.Code != http.StatusOK ||
+			rec.Header().Get("Cache-Control") != "no-store" || value.Status != wantStatus ||
+			value.SourceDatabaseID != source.ID || value.Billing != "standard_branch_usage" ||
+			value.LastSuccess == nil || value.LastSuccess.RunID != request.RunID {
+			t.Fatalf("schedule %s = %d %s (%v), want %s", method, rec.Code, rec.Body, err, wantStatus)
+		}
+		return value
+	}
+	schedule(http.MethodGet, nil, "disabled")
+	invalidSchedule := api.SetManagedPostgresRestoreDrillScheduleRequest{EverySeconds: 30}
+	if rec := e.Do(t, http.MethodPut, schedulePath, invalidSchedule, nil); rec.Code != http.StatusBadRequest {
+		t.Fatalf("invalid cadence = %d %s", rec.Code, rec.Body)
+	}
+	scheduled := schedule(http.MethodPut, api.SetManagedPostgresRestoreDrillScheduleRequest{EverySeconds: 3600, ExpectTable: "public.orders"}, "scheduled")
+	if !scheduled.Enabled || scheduled.NextDueAt == nil || !scheduled.NextDueAt.Equal(now.Add(time.Hour)) || scheduled.ExpectTable != "public.orders" {
+		t.Fatalf("unexpected active schedule: %+v", scheduled)
+	}
+	clock = *scheduled.NextDueAt
+	if err := reconciler.SweepRestoreDrills(ctx); err != nil {
+		t.Fatal(err)
+	}
+	blocked := schedule(http.MethodGet, nil, "blocked")
+	if blocked.Code != "restore_drill_branch_limit" || blocked.NextAction != "free_branch_slot" || blocked.RetryAt == nil || blocked.LastRunID != "" {
+		t.Fatalf("missing branch blocker: %+v", blocked)
+	}
+	alertsPath := restoreDrills + "/alerts"
+	alertPolicy := api.ManagedPostgresRecoveryAlertPolicy{MaxAgeSeconds: 86400, BlockedAfterSeconds: 1800}
+	if rec := e.Do(t, http.MethodPut, alertsPath, api.ManagedPostgresRecoveryAlertPolicy{MaxAgeSeconds: 0}, nil); rec.Code != http.StatusBadRequest {
+		t.Fatalf("invalid alert policy = %d %s", rec.Code, rec.Body)
+	}
+	alertsResponse := e.Do(t, http.MethodPut, alertsPath, alertPolicy, nil)
+	var alertView api.ManagedPostgresRecoveryAlerts
+	if err := json.Unmarshal(alertsResponse.Body.Bytes(), &alertView); err != nil || alertsResponse.Code != http.StatusOK ||
+		alertView.DatabaseID != source.ID || alertView.Policy == nil || *alertView.Policy != alertPolicy || alertView.Alerts == nil {
+		t.Fatalf("enable recovery alerts = %d %s (%v)", alertsResponse.Code, alertsResponse.Body, err)
+	}
+
+	reportPath := "/v1/postgres/recovery"
+	if rec := e.Do(t, http.MethodGet, reportPath+"?max_age=0s", nil, nil); rec.Code != http.StatusBadRequest {
+		t.Fatalf("invalid report freshness limit = %d %s", rec.Code, rec.Body)
+	}
+	rec := e.Do(t, http.MethodGet, reportPath+"?max_age=30m", nil, nil)
+	var recovery api.ManagedPostgresRecoveryReport
+	if err := json.Unmarshal(rec.Body.Bytes(), &recovery); err != nil || rec.Code != http.StatusOK ||
+		rec.Header().Get("Cache-Control") != "no-store" || len(recovery.Items) != 2 ||
+		recovery.NeedsAttentionCount != 2 || recovery.MaxAgeSeconds != 1800 || strings.Contains(rec.Body.String(), "PRIVATE_") {
+		t.Fatalf("recovery report = %d %s (%v)", rec.Code, rec.Body, err)
+	}
+	item := recovery.Items[0]
+	if item.DatabaseID != source.ID || item.Status != "blocked" || item.Code != blocked.Code ||
+		item.AlertPolicy == nil || *item.AlertPolicy != alertPolicy ||
+		item.Schedule == nil || item.Schedule.RetryAt == nil || !item.Schedule.NextDueAt.Equal(*scheduled.NextDueAt) ||
+		item.Evidence == nil || item.Evidence.Status != "stale" || item.Evidence.LastSuccess == nil ||
+		item.Evidence.LastSuccess.RunID != request.RunID {
+		t.Fatalf("recovery report omitted the schedule blocker or prior SQL check: %+v", item)
+	}
+	single := recoveryBrief("?max_age=30m", item.Status)
+	if want := []string{"gregale", "postgres", "restore-drill-schedule", "status", source.ID, "--json"}; single.Action == nil ||
+		single.Action.Code != item.NextAction || !slices.Equal(single.Action.CommandArgs, want) || single.Database.AlertPolicy == nil ||
+		*single.Database.AlertPolicy != alertPolicy || single.Database.Schedule.Code != item.Schedule.Code {
+		t.Fatalf("recovery brief disagreed with the fleet blocker or omitted policy: %+v", single)
+	}
+	disabled := schedule(http.MethodDelete, nil, "disabled")
+	if disabled.Enabled || disabled.NextDueAt != nil {
+		t.Fatalf("did not disable schedule: %+v", disabled)
+	}
+
+	alertsResponse = e.Do(t, http.MethodDelete, alertsPath, nil, nil)
+	alertView = api.ManagedPostgresRecoveryAlerts{}
+	if err := json.Unmarshal(alertsResponse.Body.Bytes(), &alertView); err != nil || alertsResponse.Code != http.StatusOK || alertView.Policy != nil {
+		t.Fatalf("disable recovery alerts = %d %s (%v)", alertsResponse.Code, alertsResponse.Body, err)
+	}
+
+	t.Run("organization_scope", func(t *testing.T) {
+		ctx, identities := t.Context(), *e.Store()
+		org, err := identities.CreateOrg(ctx, state.Org{Slug: "postgres-recovery", Name: "Recovery", Plan: api.PlanPro})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := identities.AddOrgMember(ctx, org.ID, account, state.OrgRoleOwner, nil); err != nil {
+			t.Fatal(err)
+		}
+		if err := identities.UpdateAccountProviderCustomerID(ctx, org.ID, "cus_postgres_recovery"); err != nil {
+			t.Fatal(err)
+		}
+		if err := identities.UpdateAccountStripeSubscriptionItem(ctx, org.ID, "si_postgres_recovery"); err != nil {
+			t.Fatal(err)
+		}
+		orgCtx := managedpostgres.WithOwnership(ctx, org.ID, org.ID)
+		company, err := service.Create(orgCtx, managedpostgres.CreateRequest{
+			AccountID: org.ID, Name: "company-orders", Spec: graceTestSpec(managedpostgres.ClassDevelopment),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		key, hash, err := api.GenerateAPIKey()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := identities.CreateOrgAPIKey(ctx, org.ID, account, hash, "recovery reader", []string{api.ScopeManagedPostgresRead}, nil); err != nil {
+			t.Fatal(err)
+		}
+		path := "/v1/orgs/" + org.Slug + "/postgres/recovery"
+		headers := map[string]string{"Authorization": "Bearer " + key}
+		rec := e.Do(t, http.MethodGet, path, nil, headers)
+		var orgReport api.ManagedPostgresRecoveryReport
+		if err := json.Unmarshal(rec.Body.Bytes(), &orgReport); err != nil || rec.Code != http.StatusOK ||
+			len(orgReport.Items) != 1 || orgReport.Items[0].DatabaseID != company.ID {
+			t.Fatalf("organization recovery report mixed ownership: %d %s (%v)", rec.Code, rec.Body, err)
+		}
+		dbPrefix := "/v1/orgs/" + org.Slug + "/postgres/databases/"
+		companyBriefPath := dbPrefix + company.ID + "/restore-drill-runs/recovery-status"
+		rec = e.Do(t, http.MethodGet, companyBriefPath, nil, headers)
+		var brief api.ManagedPostgresRecoveryBrief
+		want := []string{"gregale", "--org", org.Slug, "postgres", "restore-drill-plan", company.ID, "--json"}
+		if err := json.Unmarshal(rec.Body.Bytes(), &brief); err != nil || rec.Code != http.StatusOK ||
+			brief.Database.DatabaseID != company.ID || brief.Action == nil || !slices.Equal(brief.Action.CommandArgs, want) {
+			t.Fatalf("organization recovery brief omitted scoped action: %d %s (%v)", rec.Code, rec.Body, err)
+		}
+		if rec := e.Do(t, http.MethodGet, dbPrefix+source.ID+"/restore-drill-runs/recovery-status", nil, headers); rec.Code != http.StatusNotFound {
+			t.Fatalf("organization recovery brief read a personal database: %d %s", rec.Code, rec.Body)
+		}
+		_, billingHeaders := sharedAppMember(t, identities, org, state.OrgRoleBilling, api.ScopesAdminOnly)
+		if rec := e.Do(t, http.MethodGet, path, nil, billingHeaders); rec.Code != http.StatusForbidden {
+			t.Fatalf("billing-only member read the recovery report: %d %s", rec.Code, rec.Body)
+		}
+		if rec := e.Do(t, http.MethodGet, companyBriefPath, nil, billingHeaders); rec.Code != http.StatusForbidden {
+			t.Fatalf("billing-only member read the recovery brief: %d %s", rec.Code, rec.Body)
+		}
+	})
 }

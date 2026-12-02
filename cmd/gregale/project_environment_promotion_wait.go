@@ -153,6 +153,21 @@ func renderProjectEnvironmentPromotionWait(status api.ProjectEnvironmentPromotio
 
 func renderProjectEnvironmentPromotionStatus(status api.ProjectEnvironmentPromotionStatusResponse) {
 	_, _ = fmt.Fprintf(osStdout, "Promotion %s: %s -> %s (%s)\n", status.PromotionID, status.FromEnvironment, status.ToEnvironment, status.Status)
+	if receipt := status.BackupReceipt; receipt != nil && receipt.Valid() {
+		_, _ = fmt.Fprintf(osStdout, "  backup evidence at admission: %s (policy revision %d, capture limit %s, evaluated %s)\n",
+			receipt.Status, receipt.Policy.Revision, time.Duration(receipt.Policy.MaxAgeSeconds)*time.Second, receipt.EvaluatedAt.UTC().Format(time.RFC3339))
+		for _, row := range receipt.Databases {
+			run := row.Verification
+			_, _ = fmt.Fprintf(osStdout, "    %s archive %s (captured %s, verified %s, run %s)\n",
+				run.DatabaseID, run.ArchiveID, run.CapturedAt.UTC().Format(time.RFC3339), run.CheckedAt.UTC().Format(time.RFC3339), run.RunID)
+			for _, binding := range row.Bindings {
+				_, _ = fmt.Fprintf(osStdout, "      %s / %s\n", binding.WorkloadSlug, binding.EnvironmentKey)
+			}
+			if row.Action != nil {
+				_, _ = fmt.Fprintf(osStdout, "      %s\n", strings.Join(row.Action.CommandArgs, " "))
+			}
+		}
+	}
 	if h := status.Health; h != nil {
 		if !renderPromotionAdmission(h) {
 			_, _ = fmt.Fprintf(osStdout, "  destination health: %s (%s, %d consecutive healthy rounds)\n", h.Phase, h.Verdict, h.HealthyRounds)

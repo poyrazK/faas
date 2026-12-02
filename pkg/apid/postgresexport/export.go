@@ -23,6 +23,8 @@ import (
 	"github.com/onebox-faas/faas/pkg/storage"
 )
 
+const maxRetainedPostgresExports = 4
+
 type Source interface {
 	ExportSource(context.Context, string, string) (managedpostgres.Database, error)
 	ExportDatabase(context.Context, string, string, int64, io.Writer) (pgexport.Source, error)
@@ -76,8 +78,8 @@ func (s *Service) Start(ctx context.Context, owner, database, id string) (api.Ma
 	}
 	res, err := tx.Exec(ctx, `INSERT INTO native_postgres_exports (id, database_id, owner_id, org_id, generation, state, expires_at)
 		SELECT $1, $2, $3, $4, $5, 'queued', clock_timestamp() + interval '3 hours'
-		WHERE (SELECT count(*) FROM native_postgres_exports WHERE owner_id=$3 AND org_id=$4 AND expires_at > clock_timestamp()) < 4
-		ON CONFLICT DO NOTHING`, id, database, owner, source.OrgID, source.ObservedGeneration)
+		WHERE (SELECT count(*) FROM native_postgres_exports WHERE owner_id=$3 AND org_id=$4 AND expires_at > clock_timestamp()) < $6
+		ON CONFLICT DO NOTHING`, id, database, owner, source.OrgID, source.ObservedGeneration, maxRetainedPostgresExports)
 	if err != nil {
 		return api.ManagedPostgresExport{}, err
 	}

@@ -77,6 +77,7 @@ func scheduleView(row sqlc.NativePostgresBackupSchedule) api.ManagedPostgresBack
 		DatabaseID: row.DatabaseID.String(), BucketAppID: row.BucketAppID.String(), BucketID: row.BucketID.String(),
 		DailyAtUTC: fmt.Sprintf("%02d:%02d", row.UtcMinute/60, row.UtcMinute%60), NextRunAt: row.NextRunAt.Time,
 		State: "scheduled", LastArchive: row.LastArchiveKey.String, LastError: row.LastErrorCode.String,
+		VerifyAfterDelivery: row.VerificationPolicySubject != "",
 	}
 	if row.RunID.Valid {
 		out.State = "pending"
@@ -99,7 +100,7 @@ func (s *BackupSchedules) Get(ctx context.Context, owner, org, database string) 
 	return scheduleView(row), err
 }
 
-func (s *BackupSchedules) Set(ctx context.Context, owner, database, clock string, dest BackupDestination) (api.ManagedPostgresBackupSchedule, error) {
+func (s *BackupSchedules) Set(ctx context.Context, owner, database, clock string, dest BackupDestination, verifyAfterDelivery *bool) (api.ManagedPostgresBackupSchedule, error) {
 	minute, err := parseDailyTime(clock)
 	if err != nil || !validID(database) || !validID(dest.BucketID) || !validID(dest.BucketAppID) || !validID(dest.BucketAccountID) {
 		return api.ManagedPostgresBackupSchedule{}, managedpostgres.ErrInvalid
@@ -114,19 +115,43 @@ func (s *BackupSchedules) Set(ctx context.Context, owner, database, clock string
 	if err := s.objects.CheckBackupDestination(ctx, dest); err != nil {
 		return api.ManagedPostgresBackupSchedule{}, err
 	}
-	row, err := sqlc.New().SaveNativePostgresBackupSchedule(ctx, s.store, sqlc.SaveNativePostgresBackupScheduleParams{
+	params := sqlc.SaveNativePostgresBackupScheduleParams{
 		DatabaseID: scheduleUUID(database), OwnerID: owner, OrgID: source.OrgID, BucketID: scheduleUUID(dest.BucketID),
 		BucketAccountID: scheduleUUID(dest.BucketAccountID), BucketAppID: scheduleUUID(dest.BucketAppID),
 		UtcMinute: minute, NextRunAt: pgtype.Timestamptz{Time: nextDailyBackup(time.Now(), minute), Valid: true},
-	})
-	if errors.Is(err, pgx.ErrNoRows) {
-		current, readErr := s.Get(ctx, owner, source.OrgID, database)
-		if readErr == nil && current.DailyAtUTC == clock && current.BucketID == dest.BucketID && current.BucketAppID == dest.BucketAppID {
-			return current, nil
-		}
-		return api.ManagedPostgresBackupSchedule{}, managedpostgres.ErrConflict
 	}
-	return scheduleView(row), err
+	q := sqlc.New()
+	var row sqlc.NativePostgresBackupSchedule
+	err = pgx.BeginFunc(ctx, s.store, func(tx pgx.Tx) error {
+		row, err = q.SaveNativePostgresBackupSchedule(ctx, tx, params)
+		if errors.Is(err, pgx.ErrNoRows) {
+			row, err = q.GetNativePostgresBackupSchedule(ctx, tx, sqlc.GetNativePostgresBackupScheduleParams{
+				DatabaseID: params.DatabaseID, OwnerID: owner, OrgID: source.OrgID,
+			})
+			if errors.Is(err, pgx.ErrNoRows) || err == nil && (row.UtcMinute != minute ||
+				row.BucketID != params.BucketID || row.BucketAppID != params.BucketAppID || row.BucketAccountID != params.BucketAccountID) {
+				return managedpostgres.ErrConflict
+			}
+		}
+		if err != nil || verifyAfterDelivery == nil {
+			return err
+		}
+		var policySubject string
+		if *verifyAfterDelivery {
+			policySubject = managedpostgres.PolicySubject(ctx, owner)
+		}
+		row, err = q.SetNativePostgresBackupVerificationPolicy(ctx, tx, sqlc.SetNativePostgresBackupVerificationPolicyParams{
+			DatabaseID: params.DatabaseID, OwnerID: owner, OrgID: source.OrgID, PolicySubject: policySubject,
+		})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return managedpostgres.ErrConflict
+		}
+		return err
+	})
+	if err != nil {
+		return api.ManagedPostgresBackupSchedule{}, err
+	}
+	return scheduleView(row), nil
 }
 
 func (s *BackupSchedules) Delete(ctx context.Context, owner, org, database string) error {
@@ -170,7 +195,7 @@ func (s *BackupSchedules) sweep(ctx context.Context) error {
 	ctx, cancel := context.WithDeadline(managedpostgres.WithOwnership(ctx, row.OrgID, row.OwnerID), row.LeaseUntil.Time.Add(-time.Minute))
 	defer cancel()
 	if !time.Now().Before(row.RunDeadline.Time) {
-		return s.finish(ctx, row, "", "run_deadline_exceeded")
+		return s.finish(ctx, row, "", "", "run_deadline_exceeded")
 	}
 	dest := BackupDestination{
 		OrgID: row.OrgID, BucketAccountID: row.BucketAccountID.String(),
@@ -198,13 +223,13 @@ func (s *BackupSchedules) deliver(ctx context.Context, row sqlc.NativePostgresBa
 		if row.LastErrorCode.Valid {
 			code = row.LastErrorCode.String
 		}
-		return s.finish(ctx, row, "", code)
+		return s.finish(ctx, row, "", "", code)
 	case err != nil:
 		return s.retry(ctx, row, true, "export_unavailable")
 	case job.State == "queued" || job.State == "running":
 		return s.retry(ctx, row, true, "")
 	case job.State != "ready":
-		return s.finish(ctx, row, "", "export_failed")
+		return s.finish(ctx, row, "", "", "export_failed")
 	}
 	source, err := s.exports.source.ExportSource(ctx, row.OwnerID, database)
 	if err != nil || source.OrgID != row.OrgID {
@@ -215,27 +240,32 @@ func (s *BackupSchedules) deliver(ctx context.Context, row sqlc.NativePostgresBa
 		return s.retry(ctx, row, true, "archive_unavailable")
 	}
 	defer body.Close() //nolint:errcheck
-	key := fmt.Sprintf("postgres-backups/%s/%s/%s.dump", database, row.NextRunAt.Time.UTC().Format("2006-01-02"), id)
-	if err := s.writeBackup(ctx, dest, key, manifest, body); err != nil {
+	archiveDate := row.NextRunAt.Time
+	if row.RefreshRun {
+		archiveDate = manifest.CapturedAt
+	}
+	key := fmt.Sprintf("postgres-backups/%s/%s/%s.dump", database, archiveDate.UTC().Format("2006-01-02"), id)
+	digest, err := s.writeBackup(ctx, dest, key, manifest, body)
+	if err != nil {
 		var limit *state.ObjectStorageLimitError
 		if errors.As(err, &limit) && limit.Kind == "backup_single_put_bytes" {
-			return s.finish(ctx, row, "", "archive_exceeds_bucket_upload_limit")
+			return s.finish(ctx, row, "", "", "archive_exceeds_bucket_upload_limit")
 		}
 		return s.retry(ctx, row, true, "delivery_failed")
 	}
-	return s.finish(ctx, row, key, "")
+	return s.finish(ctx, row, key, digest, "")
 }
 
-func (s *BackupSchedules) writeBackup(ctx context.Context, dest BackupDestination, key string, manifest api.ManagedPostgresExportManifest, body io.Reader) error {
+func (s *BackupSchedules) writeBackup(ctx context.Context, dest BackupDestination, key string, manifest api.ManagedPostgresExportManifest, body io.Reader) (string, error) {
 	data, err := json.Marshal(manifest)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if err := s.objects.PutBackupObject(ctx, dest, key, "application/octet-stream", manifest.SHA256, manifest.SizeBytes, body); err != nil {
-		return err
+		return "", err
 	}
-	hash := sha256.Sum256(data)
-	return s.objects.PutBackupObject(ctx, dest, key+".manifest.json", "application/json", hex.EncodeToString(hash[:]), int64(len(data)), bytes.NewReader(data))
+	digest := backupManifestDigest(data)
+	return digest, s.objects.PutBackupObject(ctx, dest, key+".manifest.json", "application/json", digest, int64(len(data)), bytes.NewReader(data))
 }
 
 func (s *BackupSchedules) retry(ctx context.Context, row sqlc.NativePostgresBackupSchedule, queued bool, code string) error {
@@ -251,16 +281,32 @@ func (s *BackupSchedules) retry(ctx context.Context, row sqlc.NativePostgresBack
 	return settleBackupLease(count, err)
 }
 
-func (s *BackupSchedules) finish(ctx context.Context, row sqlc.NativePostgresBackupSchedule, key, code string) error {
+func (s *BackupSchedules) finish(ctx context.Context, row sqlc.NativePostgresBackupSchedule, key, digest, code string) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
 	now := time.Now().UTC()
-	count, err := sqlc.New().FinishNativePostgresBackupSchedule(ctx, s.store, sqlc.FinishNativePostgresBackupScheduleParams{
+	q := sqlc.New()
+	params := sqlc.FinishNativePostgresBackupScheduleParams{
 		DatabaseID: row.DatabaseID, LeaseToken: row.LeaseToken, ErrorCode: code,
-		NextRunAt: pgtype.Timestamptz{Time: nextDailyBackup(now, row.UtcMinute), Valid: true},
-		SuccessAt: pgtype.Timestamptz{Time: now, Valid: key != ""}, ArchiveKey: pgtype.Text{String: key, Valid: key != ""},
+		ManifestSha256: pgtype.Text{String: digest, Valid: digest != ""},
+		NextRunAt:      pgtype.Timestamptz{Time: nextDailyBackup(now, row.UtcMinute), Valid: true},
+		SuccessAt:      pgtype.Timestamptz{Time: now, Valid: key != ""}, ArchiveKey: pgtype.Text{String: key, Valid: key != ""},
+	}
+	if !row.RefreshRun {
+		count, err := q.FinishNativePostgresBackupSchedule(ctx, s.store, params)
+		return settleBackupLease(count, err)
+	}
+	return pgx.BeginFunc(ctx, s.store, func(tx pgx.Tx) error {
+		count, err := q.FinishNativePostgresBackupSchedule(ctx, tx, params)
+		if err := settleBackupLease(count, err); err != nil {
+			return err
+		}
+		count, err = q.FinishNativePostgresBackupRefreshDelivery(ctx, tx, sqlc.FinishNativePostgresBackupRefreshDeliveryParams{
+			DatabaseID: row.DatabaseID, ArchiveID: row.RunID, ErrorCode: code,
+			DeliveredAt: params.SuccessAt, ArchiveKey: params.ArchiveKey, ManifestSha256: params.ManifestSha256,
+		})
+		return settleBackupLease(count, err)
 	})
-	return settleBackupLease(count, err)
 }
 
 func settleBackupLease(count int64, err error) error {
@@ -268,4 +314,9 @@ func settleBackupLease(count int64, err error) error {
 		return managedpostgres.ErrConflict
 	}
 	return err
+}
+
+func backupManifestDigest(data []byte) string {
+	hash := sha256.Sum256(data)
+	return hex.EncodeToString(hash[:])
 }

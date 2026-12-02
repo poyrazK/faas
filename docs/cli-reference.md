@@ -5464,6 +5464,101 @@ Reads provider and catalog metadata and leaves the database idle.
 
 Read status and command_args to act on the plan.
 
+### postgres recovery
+
+Review PostgreSQL recovery evidence across databases
+
+#### postgres recovery status
+
+Read recovery status for one database or the fleet
+
+`gregale postgres recovery status [--max-age <DURATION>] [database]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--max-age <DURATION>` | maximum age of a passing restore check (default 7d) |  |
+
+Examples:
+
+```sh
+gregale --org commerce postgres recovery status --json
+gregale postgres recovery status orders --json
+```
+
+#### postgres recovery alerts
+
+Configure PostgreSQL recovery email and inspect alert history
+
+`gregale postgres recovery alerts <set|status|disable>`
+
+##### postgres recovery alerts set
+
+Enable or update recovery alerts
+
+`gregale postgres recovery alerts set [--max-age <DURATION>] [--blocked-for <DURATION>] <database>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--max-age <DURATION>` | maximum evidence age (default 7d) |  |
+| `--blocked-for <DURATION>` | schedule blocker grace period (default 30m) |  |
+
+Examples:
+
+```sh
+gregale postgres recovery alerts set orders --max-age 7d --blocked-for 30m
+```
+
+##### postgres recovery alerts status
+
+Read the policy and recent recovery alerts
+
+`gregale postgres recovery alerts status <database>`
+
+##### postgres recovery alerts disable
+
+Disable recovery alert monitoring
+
+`gregale postgres recovery alerts disable <database>`
+
+### postgres restore-drill-schedule
+
+Schedule recurring PostgreSQL restore drills
+
+#### postgres restore-drill-schedule set
+
+Enable or update the restore drill schedule
+
+`gregale postgres restore-drill-schedule set --every <DURATION> [--expect-table <SCHEMA.TABLE>] <database>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--every <DURATION>` | cadence from 1h to 30d, such as 24h or 7d | required |
+| `--expect-table <SCHEMA.TABLE>` | table each drill should check |  |
+
+Examples:
+
+```sh
+gregale postgres restore-drill-schedule set orders --every 24h --expect-table public.orders
+```
+
+#### postgres restore-drill-schedule status
+
+Read schedule, pending blockers and passing evidence
+
+`gregale postgres restore-drill-schedule status <database>`
+
+Examples:
+
+```sh
+gregale postgres restore-drill-schedule status orders --json
+```
+
+#### postgres restore-drill-schedule disable
+
+Stop scheduling new restore drills
+
+`gregale postgres restore-drill-schedule disable <database>`
+
 ### postgres branch
 
 Make, list and delete copy-on-write branches of a database

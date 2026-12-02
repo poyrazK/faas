@@ -3720,12 +3720,44 @@ type AccountProviderRow struct {
 // It contains lifecycle and binding metadata only; provider credentials and
 // connection URLs are intentionally not part of the dashboard projection.
 type ManagedPostgresData struct {
-	Available bool
-	Error     string
-	Databases []ManagedPostgresDatabaseItem
+	Available    bool
+	Error        string
+	Databases    []ManagedPostgresDatabaseItem
+	Recovery     *ManagedPostgresRecoveryInbox
+	Organization *ManagedPostgresOrganization
 	// Overage is the compute overage form (ADR-20261025094915); nil hides it,
 	// as for Free plans and accounts without the postgres-overage capability.
 	Overage *ManagedPostgresOverageItem
+}
+
+type ManagedPostgresOrganization struct {
+	Name string
+	Slug string
+}
+
+// ManagedPostgresRecoveryInbox is the recorded recovery report and the brief
+// selected from that same authorized report.
+type ManagedPostgresRecoveryInbox struct {
+	Report             api.ManagedPostgresRecoveryReport
+	Path               string
+	Bindings           map[string]ManagedPostgresRecoveryBindings
+	Selected           *api.ManagedPostgresRecoveryItem
+	FollowUp           string
+	BackupFollowUp     string
+	HasPortableBackups bool
+	Unavailable        bool
+	BriefUnavailable   bool
+}
+
+// ManagedPostgresRecoveryBindings describes app locations for a reported database.
+type ManagedPostgresRecoveryBindings struct {
+	Locations   []ManagedPostgresRecoveryLocation
+	Unavailable bool
+}
+
+type ManagedPostgresRecoveryLocation struct {
+	App   string
+	Scope string
 }
 
 // ManagedPostgresOverageItem backs the compute overage form on
@@ -4190,6 +4222,7 @@ type OrgDetailData struct {
 	ActivityError      string
 	CallersRole        string
 	Error              string
+	PostgresRecovery   bool
 	// GitHub is the company's own GitHub installations (ADR-20261110200000).
 	GitHub *OrgGitHubSection
 }

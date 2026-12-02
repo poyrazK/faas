@@ -65,7 +65,7 @@ func cmdProjects(args []string) int {
 
 func cmdProjectsEnvironments(args []string) int {
 	if len(args) == 0 {
-		PrintUsage(os.Stderr, "usage: gregale projects environments <list|create|delete|protect|unprotect|inspect|release-sets|releases|qualify|preflight|history|config|secrets|routes|policies|queues|diff|preview|promote|status|rollback|abort|recover|recover-migration>", "projects environments")
+		PrintUsage(os.Stderr, "usage: gregale projects environments <list|create|delete|protect|unprotect|backup-policy|backup-check|backup-refresh|inspect|release-sets|releases|qualify|preflight|history|config|secrets|routes|policies|queues|diff|preview|promote|status|rollback|abort|recover|recover-migration>", "projects environments")
 		return 1
 	}
 	// Environment branches are dark (envbranch.go); hidden, the verb is unknown.
@@ -83,6 +83,12 @@ func cmdProjectsEnvironments(args []string) int {
 		return cmdProjectsEnvironmentProtection(args[1:], true)
 	case "unprotect":
 		return cmdProjectsEnvironmentProtection(args[1:], false)
+	case "backup-policy":
+		return cmdProjectsEnvironmentBackupPolicy(args[1:])
+	case "backup-check":
+		return cmdProjectsEnvironmentBackupCheck(args[1:])
+	case "backup-refresh":
+		return cmdProjectsEnvironmentBackupBatch(args[1:])
 	case "inspect":
 		return cmdProjectsEnvironmentInspect(args[1:])
 	case "release-sets":
@@ -883,12 +889,23 @@ func cmdProjectsEnvironmentPromotionPreview(args []string) int {
 	verify := fs.Bool("verify", false, "preview destination HTTP health gates (requires --sync-config)")
 	workers := fs.Bool("workers", false, "preview coordinated HTTP and push-worker promotion (requires --sync-config --verify)")
 	migrate := fs.Bool("migrate", false, "preview one backward-compatible destination migration (requires --sync-config --verify)")
+	backupMaxAgeArg := fs.String("backup-max-age", "", "maximum capture age for the destination portable backup advisory")
 	if err := fs.Parse(flags); err != nil || len(positional) != 1 || !api.ValidProjectSlug(positional[0]) || !api.ValidProjectEnvironmentSlug(*from) || !api.ValidProjectEnvironmentSlug(*to) {
-		PrintUsage(os.Stderr, "usage: gregale environment preview <project-slug> --from <environment> --to <environment> [--sync-config]", "projects environments")
+		PrintUsage(os.Stderr, "usage: gregale environment preview <project-slug> --from <environment> --to <environment> [--sync-config] [--backup-max-age DURATION]", "projects environments")
 		return 1
 	}
 	if *from == *to {
 		return printErr("Invalid environments", fmt.Errorf("--from and --to must be different"))
+	}
+	var backupMaxAge time.Duration
+	var backupAgeErr error
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "backup-max-age" {
+			backupMaxAge, backupAgeErr = api.ParseManagedPostgresRestoreDrillMaxAge(*backupMaxAgeArg)
+		}
+	})
+	if backupAgeErr != nil {
+		return printErr("Invalid --backup-max-age", backupAgeErr)
 	}
 	client, err := authedClient()
 	if err != nil {
@@ -900,7 +917,9 @@ func cmdProjectsEnvironmentPromotionPreview(args []string) int {
 	if *workers && (!*syncConfig || !*verify || *to != "production") {
 		return printErr("Invalid worker promotion options", errors.New("--workers requires --sync-config --verify to production"))
 	}
-	preview, err := client.GetProjectEnvironmentPromotionPreviewWithMigration(context.Background(), positional[0], *to, *from, *syncConfig, *verify, *migrate, *workers)
+	preview, err := client.GetProjectEnvironmentPromotionPreviewWithOptions(context.Background(), positional[0], *to, *from, api.ProjectEnvironmentPromotionPreviewOptions{
+		SyncConfig: *syncConfig, Verify: *verify, Migrate: *migrate, Workers: *workers, BackupMaxAge: backupMaxAge,
+	})
 	if err != nil {
 		return printErr("Promotion preview failed", err)
 	}
@@ -913,11 +932,14 @@ func cmdProjectsEnvironmentPromotionPreview(args []string) int {
 	if jsonOutput {
 		return jsonOut(writeJSON(preview))
 	}
-	renderProjectPromotionPreview(preview)
+	renderProjectPromotionPreview(preview, backupMaxAge)
+	if backupMaxAge > 0 && (preview.PostgresRecovery == nil || preview.PostgresRecovery.BackupMaxAgeSeconds == 0) {
+		_, _ = fmt.Fprintln(osStdout, "Portable backup advisory unavailable for this preview.")
+	}
 	return 0
 }
 
-func renderProjectPromotionPreview(preview api.ProjectEnvironmentPromotionPreviewResponse) {
+func renderProjectPromotionPreview(preview api.ProjectEnvironmentPromotionPreviewResponse, backupMaxAge time.Duration) {
 	if preview.DestinationConfigHash != "" {
 		_, _ = fmt.Fprintf(osStdout, "Resolved destination configuration: %s\n", preview.DestinationConfigHash)
 	}
@@ -936,6 +958,14 @@ func renderProjectPromotionPreview(preview api.ProjectEnvironmentPromotionPrevie
 	for _, reason := range preview.BlockingReasons {
 		_, _ = fmt.Fprintf(osStdout, "  blocked: %s\n", reason)
 	}
+	if policy := preview.PromotionBackupPolicy; policy != nil && policy.MaxAgeSeconds > 0 {
+		_, _ = fmt.Fprintf(osStdout, "Required destination backup freshness: %s (policy revision %d)\n",
+			time.Duration(policy.MaxAgeSeconds)*time.Second, policy.Revision)
+	}
+	if backupMaxAge == 0 && preview.PostgresRecovery != nil && preview.PromotionBackupPolicy != nil {
+		backupMaxAge = time.Duration(preview.PromotionBackupPolicy.MaxAgeSeconds) * time.Second
+	}
+	renderPromotionPostgresRecovery(preview.PostgresRecovery, backupMaxAge)
 	printPromotionReleaseSet("source", preview.FromReleaseSet)
 	printPromotionReleaseSet("target", preview.ToReleaseSet)
 	for _, change := range preview.Changes {
@@ -949,6 +979,32 @@ func renderProjectPromotionPreview(preview api.ProjectEnvironmentPromotionPrevie
 	}
 	if preview.SyncConfig {
 		renderPromotionConfigChanges(preview.ConfigDiff.Changes)
+	}
+}
+
+func renderPromotionPostgresRecovery(report *api.ProjectPromotionPostgresRecovery, backupMaxAge time.Duration) {
+	if report == nil {
+		return
+	}
+	_, _ = fmt.Fprintf(osStdout, "PostgreSQL recovery advisory (%s): %s [%s]\n", report.Environment, report.Status, report.Code)
+	for _, db := range report.Databases {
+		_, _ = fmt.Fprintf(osStdout, "  %s  %s  %s\n", db.Name, db.Status, db.Code)
+		if check := db.BackupCheck; check != nil {
+			_, _ = fmt.Fprintf(osStdout, "    Portable backup %s [%s]\n      %s\n", check.Status, check.Code, check.Detail)
+			renderPostgresBackupCheckEvidence("      ", backupMaxAge, *check)
+		}
+		if db.LastPassingAt != nil {
+			_, _ = fmt.Fprintf(osStdout, "    Last passing check %s\n", db.LastPassingAt.UTC().Format(time.RFC3339))
+		}
+		if db.LatestRunID != "" {
+			_, _ = fmt.Fprintf(osStdout, "    Latest drill %s\n", db.LatestRunID)
+		}
+		for _, binding := range db.Bindings {
+			_, _ = fmt.Fprintf(osStdout, "    %s / %s (%s)\n", binding.WorkloadSlug, binding.EnvironmentKey, binding.State)
+		}
+		if db.Action != nil {
+			_, _ = fmt.Fprintf(osStdout, "    Next  %s\n", strings.Join(db.Action.CommandArgs, " "))
+		}
 	}
 }
 

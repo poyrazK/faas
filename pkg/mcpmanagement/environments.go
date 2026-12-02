@@ -21,11 +21,11 @@ type environmentPromotionArgs struct {
 func registerEnvironments(s *mcp.Server, m *management) {
 	register(s, m, "gregale_list_environments", "List consented project environments and whether this connection can write each. Named access pins existing project, environment and workload identities.", m.listEnvironments)
 	register(s, m, "gregale_get_environment", "Inspect non-secret release inventory in one named project environment. Only consented workloads are returned; this is release state, not health evidence.", m.getEnvironment)
-	register(s, m, "gregale_get_environment_promotion", "Inspect a durable environment promotion and rollback. Requires consent for its source, target, and every project workload.", m.getEnvironmentPromotion)
-	register(s, m, "gregale_plan_environment_promotion", "Review an exact source-to-target environment release promotion. Reuses immutable artifacts and target configuration; qualifications and protected-environment approval remain required by Gregale.", m.planEnvironmentPromotion)
+	register(s, m, "gregale_get_environment_promotion", "Inspect a durable environment promotion and rollback. Includes recorded PostgreSQL backup admission evidence with PostgreSQL read access and binding consent. Requires consent for its source, target, and every project workload.", m.getEnvironmentPromotion)
+	register(s, m, "gregale_plan_environment_promotion", "Review an exact source-to-target environment release promotion. Reuses immutable artifacts and target configuration. With PostgreSQL read access, includes advisory restore-drill evidence for consented destination bindings. Qualifications and protected-environment approval remain required by Gregale.", m.planEnvironmentPromotion)
 	register(s, m, "gregale_plan_environment_rollback", "Review rollback of one exact environment promotion to its captured predecessor. Gregale checks that target releases have not changed.", m.planEnvironmentRollback)
 	if m.opts.AllowWrites {
-		registerTool(s, m, "gregale_apply_environment_promotion", "Apply an unexpired environment promotion plan with a stable retry key. Changes target traffic and can incur costs. Protected targets return approval_pending with a human review_url. Ask the human to review in Gregale, then retry this same plan_id at the returned interval; approval credentials stay private.", false, m.applyEnvironmentPromotion)
+		registerTool(s, m, applyEnvironmentPromotionTool, "Apply an unexpired environment promotion plan with a stable retry key. Changes target traffic and can incur costs. Protected targets return approval_pending with a human review_url. Ask the human to review in Gregale, then retry this same plan_id at the returned interval; approval credentials stay private.", false, m.applyEnvironmentPromotion)
 		registerTool(s, m, "gregale_apply_environment_rollback", "Apply a reviewed environment rollback using a stable retry key and Gregale's captured-release guards. Changes target traffic.", false, m.applyEnvironmentRollback)
 	}
 }
@@ -112,9 +112,21 @@ func (m *management) getEnvironmentPromotion(ctx context.Context, args environme
 	if _, _, err := m.environmentAccess(ctx, args.Project, status.FromEnvironment, false, true); err != nil {
 		return nil, err
 	}
-	// Recheck both environments after the response, before exposing history.
-	if _, _, err := m.environmentAccess(ctx, args.Project, args.Environment, false, true); err != nil {
+	// Recheck destination identity after loading history.
+	_, target, err := m.environmentAccess(ctx, args.Project, args.Environment, false, true)
+	if err != nil {
 		return nil, err
+	}
+	if receipt := status.BackupReceipt; receipt != nil {
+		bindings := make([][]api.ProjectPromotionRecoveryBinding, 0, len(receipt.Databases))
+		for _, row := range receipt.Databases {
+			bindings = append(bindings, row.Bindings)
+		}
+		if receipt.EnvironmentID != target.ID || !receipt.Valid() ||
+			!m.hasCapability(api.ScopeManagedPostgresRead) && !m.hasCapability(api.ScopeAdmin) ||
+			!m.promotionPostgresBindingsConsented(args.Project, args.Environment, bindings) {
+			status.BackupReceipt = nil
+		}
 	}
 	return status, nil
 }

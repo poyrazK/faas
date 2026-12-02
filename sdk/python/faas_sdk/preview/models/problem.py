@@ -15,6 +15,7 @@ if TYPE_CHECKING:
     from ..models.field_error import FieldError
     from ..models.log_excerpt import LogExcerpt
     from ..models.mcp_tool_scan_finding import MCPToolScanFinding
+    from ..models.project_promotion_backup_gate import ProjectPromotionBackupGate
     from ..models.release_approval_status import ReleaseApprovalStatus
     from ..models.release_freeze import ReleaseFreeze
     from ..models.release_restore_point import ReleaseRestorePoint
@@ -58,6 +59,8 @@ class Problem:
     status: int
     code: str
     """Stable machine-readable error code. See StatusForCode."""
+    promotion_backup_gate: ProjectPromotionBackupGate | Unset = UNSET
+    """Refused promotion admission with optional authorized database details."""
     active_operation_id: UUID | Unset = UNSET
     """The running project rollback identified by a project rollback start conflict."""
     run_budget: RunBudgetRefusal | Unset = UNSET
@@ -206,6 +209,10 @@ class Problem:
         status = self.status
 
         code = self.code
+
+        promotion_backup_gate: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.promotion_backup_gate, Unset):
+            promotion_backup_gate = self.promotion_backup_gate.to_dict()
 
         active_operation_id: str | Unset = UNSET
         if not isinstance(self.active_operation_id, Unset):
@@ -365,6 +372,8 @@ class Problem:
                 "code": code,
             }
         )
+        if promotion_backup_gate is not UNSET:
+            field_dict["promotion_backup_gate"] = promotion_backup_gate
         if active_operation_id is not UNSET:
             field_dict["active_operation_id"] = active_operation_id
         if run_budget is not UNSET:
@@ -461,6 +470,7 @@ class Problem:
         from ..models.field_error import FieldError
         from ..models.log_excerpt import LogExcerpt
         from ..models.mcp_tool_scan_finding import MCPToolScanFinding
+        from ..models.project_promotion_backup_gate import ProjectPromotionBackupGate
         from ..models.release_approval_status import ReleaseApprovalStatus
         from ..models.release_freeze import ReleaseFreeze
         from ..models.release_restore_point import ReleaseRestorePoint
@@ -474,6 +484,13 @@ class Problem:
         status = d.pop("status")
 
         code = d.pop("code")
+
+        _promotion_backup_gate = d.pop("promotion_backup_gate", UNSET)
+        promotion_backup_gate: ProjectPromotionBackupGate | Unset
+        if isinstance(_promotion_backup_gate, Unset):
+            promotion_backup_gate = UNSET
+        else:
+            promotion_backup_gate = ProjectPromotionBackupGate.from_dict(_promotion_backup_gate)
 
         _active_operation_id = d.pop("active_operation_id", UNSET)
         active_operation_id: UUID | Unset
@@ -667,6 +684,7 @@ class Problem:
             title=title,
             status=status,
             code=code,
+            promotion_backup_gate=promotion_backup_gate,
             active_operation_id=active_operation_id,
             run_budget=run_budget,
             current_sequence=current_sequence,

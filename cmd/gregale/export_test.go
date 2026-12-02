@@ -25,6 +25,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/bindingrun"
 	"github.com/onebox-faas/faas/pkg/chaos"
 	"github.com/onebox-faas/faas/pkg/mcphosting"
+	"github.com/onebox-faas/faas/pkg/postgressetup"
 )
 
 // Package-level types
@@ -1390,7 +1391,7 @@ var FilterAppSecretListByAge = filterAppSecretListByAge
 var FilterAppSecretListByClass = filterAppSecretListByClass
 var FinalizeLogin = finalizeLogin
 var FinancialMoney = financialMoney
-var FindAddPostgresDatabase = findAddPostgresDatabase
+var FindAddPostgresDatabase = postgressetup.FindDatabase
 var FindLatestFailedDeployment = findLatestFailedDeployment
 var FindPreviewReportRoute = findPreviewReportRoute
 var FindProjectContext = findProjectContext

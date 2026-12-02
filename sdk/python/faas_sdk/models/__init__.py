@@ -1347,6 +1347,8 @@ from .managed_postgres_activity_compute_start import ManagedPostgresActivityComp
 from .managed_postgres_activity_compute_start_cause import ManagedPostgresActivityComputeStartCause
 from .managed_postgres_activity_hint import ManagedPostgresActivityHint
 from .managed_postgres_activity_hint_code import ManagedPostgresActivityHintCode
+from .managed_postgres_backup_verification import ManagedPostgresBackupVerification
+from .managed_postgres_backup_verification_state import ManagedPostgresBackupVerificationState
 from .managed_postgres_binding import ManagedPostgresBinding
 from .managed_postgres_binding_access import ManagedPostgresBindingAccess
 from .managed_postgres_binding_list import ManagedPostgresBindingList
@@ -1384,6 +1386,21 @@ from .managed_postgres_overage_request import ManagedPostgresOverageRequest
 from .managed_postgres_query_request import ManagedPostgresQueryRequest
 from .managed_postgres_query_response import ManagedPostgresQueryResponse
 from .managed_postgres_query_response_columns_item import ManagedPostgresQueryResponseColumnsItem
+from .managed_postgres_recovery_action import ManagedPostgresRecoveryAction
+from .managed_postgres_recovery_alert import ManagedPostgresRecoveryAlert
+from .managed_postgres_recovery_alert_condition import ManagedPostgresRecoveryAlertCondition
+from .managed_postgres_recovery_alert_email_status import ManagedPostgresRecoveryAlertEmailStatus
+from .managed_postgres_recovery_alert_policy import ManagedPostgresRecoveryAlertPolicy
+from .managed_postgres_recovery_alert_resolution import ManagedPostgresRecoveryAlertResolution
+from .managed_postgres_recovery_alerts import ManagedPostgresRecoveryAlerts
+from .managed_postgres_recovery_backup import ManagedPostgresRecoveryBackup
+from .managed_postgres_recovery_backup_state import ManagedPostgresRecoveryBackupState
+from .managed_postgres_recovery_backup_verification_blocker import ManagedPostgresRecoveryBackupVerificationBlocker
+from .managed_postgres_recovery_item import ManagedPostgresRecoveryItem
+from .managed_postgres_recovery_item_status import ManagedPostgresRecoveryItemStatus
+from .managed_postgres_recovery_report import ManagedPostgresRecoveryReport
+from .managed_postgres_recovery_schedule import ManagedPostgresRecoverySchedule
+from .managed_postgres_recovery_schedule_status import ManagedPostgresRecoveryScheduleStatus
 from .managed_postgres_resize import ManagedPostgresResize
 from .managed_postgres_resize_from_class import ManagedPostgresResizeFromClass
 from .managed_postgres_resize_state import ManagedPostgresResizeState
@@ -1399,6 +1416,9 @@ from .managed_postgres_restore_drill_plan_status import ManagedPostgresRestoreDr
 from .managed_postgres_restore_drill_run import ManagedPostgresRestoreDrillRun
 from .managed_postgres_restore_drill_run_status import ManagedPostgresRestoreDrillRunStatus
 from .managed_postgres_restore_drill_run_step import ManagedPostgresRestoreDrillRunStep
+from .managed_postgres_restore_drill_schedule import ManagedPostgresRestoreDrillSchedule
+from .managed_postgres_restore_drill_schedule_billing import ManagedPostgresRestoreDrillScheduleBilling
+from .managed_postgres_restore_drill_schedule_status import ManagedPostgresRestoreDrillScheduleStatus
 from .managed_postgres_restore_range import ManagedPostgresRestoreRange
 from .managed_postgres_restore_readiness import ManagedPostgresRestoreReadiness
 from .managed_postgres_restore_readiness_status import ManagedPostgresRestoreReadinessStatus
@@ -2892,6 +2912,7 @@ from .set_custom_domain_hosts_request import SetCustomDomainHostsRequest
 from .set_deployment_alias_request import SetDeploymentAliasRequest
 from .set_financial_budget_channels_request import SetFinancialBudgetChannelsRequest
 from .set_grace_window_request import SetGraceWindowRequest
+from .set_managed_postgres_restore_drill_schedule_request import SetManagedPostgresRestoreDrillScheduleRequest
 from .set_managed_postgres_suspend_timeout_request import SetManagedPostgresSuspendTimeoutRequest
 from .set_managed_postgres_wake_with_app_request import SetManagedPostgresWakeWithAppRequest
 from .set_mcp_readiness_fallback_request import SetMCPReadinessFallbackRequest
@@ -4736,6 +4757,8 @@ __all__ = (
     "ManagedPostgresActivityComputeStartCause",
     "ManagedPostgresActivityHint",
     "ManagedPostgresActivityHintCode",
+    "ManagedPostgresBackupVerification",
+    "ManagedPostgresBackupVerificationState",
     "ManagedPostgresBinding",
     "ManagedPostgresBindingAccess",
     "ManagedPostgresBindingList",
@@ -4773,6 +4796,21 @@ __all__ = (
     "ManagedPostgresQueryRequest",
     "ManagedPostgresQueryResponse",
     "ManagedPostgresQueryResponseColumnsItem",
+    "ManagedPostgresRecoveryAction",
+    "ManagedPostgresRecoveryAlert",
+    "ManagedPostgresRecoveryAlertCondition",
+    "ManagedPostgresRecoveryAlertEmailStatus",
+    "ManagedPostgresRecoveryAlertPolicy",
+    "ManagedPostgresRecoveryAlertResolution",
+    "ManagedPostgresRecoveryAlerts",
+    "ManagedPostgresRecoveryBackup",
+    "ManagedPostgresRecoveryBackupState",
+    "ManagedPostgresRecoveryBackupVerificationBlocker",
+    "ManagedPostgresRecoveryItem",
+    "ManagedPostgresRecoveryItemStatus",
+    "ManagedPostgresRecoveryReport",
+    "ManagedPostgresRecoverySchedule",
+    "ManagedPostgresRecoveryScheduleStatus",
     "ManagedPostgresResize",
     "ManagedPostgresResizeFromClass",
     "ManagedPostgresResizeState",
@@ -4788,6 +4826,9 @@ __all__ = (
     "ManagedPostgresRestoreDrillRun",
     "ManagedPostgresRestoreDrillRunStatus",
     "ManagedPostgresRestoreDrillRunStep",
+    "ManagedPostgresRestoreDrillSchedule",
+    "ManagedPostgresRestoreDrillScheduleBilling",
+    "ManagedPostgresRestoreDrillScheduleStatus",
     "ManagedPostgresRestoreRange",
     "ManagedPostgresRestoreReadiness",
     "ManagedPostgresRestoreReadinessStatus",
@@ -6141,6 +6182,7 @@ __all__ = (
     "SetDeploymentAliasRequest",
     "SetFinancialBudgetChannelsRequest",
     "SetGraceWindowRequest",
+    "SetManagedPostgresRestoreDrillScheduleRequest",
     "SetManagedPostgresSuspendTimeoutRequest",
     "SetManagedPostgresWakeWithAppRequest",
     "SetMCPReadinessFallbackRequest",

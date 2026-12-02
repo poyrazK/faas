@@ -34,9 +34,13 @@ func connectConfiguredTestServer(t *testing.T, backend *httptest.Server, opts Op
 
 func connectSelectedTestServer(t *testing.T, backend *httptest.Server, opts Options, version string) (*mcp.ClientSession, context.Context) {
 	t.Helper()
-	c := api.NewClient(backend.URL, testToken)
-	c.SetCompletionCache(nil)
-	s, err := NewServer(c, opts)
+	return connectManagementTestClient(t, api.NewClient(backend.URL, testToken), opts, version)
+}
+
+func connectManagementTestClient(t *testing.T, client *api.Client, opts Options, version string) (*mcp.ClientSession, context.Context) {
+	t.Helper()
+	client.SetCompletionCache(nil)
+	s, err := NewServer(client, opts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -148,13 +152,21 @@ func TestManagementMCPJourney(t *testing.T) {
 			defer backend.Close()
 			cs, ctx := connectTestServer(t, backend, 0, version)
 			catalog, err := cs.ListTools(ctx, nil)
-			if err != nil || len(catalog.Tools) != 173 {
-				t.Fatalf("catalog count=%d catalog=%+v error=%v", len(catalog.Tools), catalog, err)
+			if err != nil {
+				t.Fatal(err)
 			}
+			if len(catalog.Tools) != 177 {
+				t.Fatalf("catalog count=%d, want 177", len(catalog.Tools))
+			}
+			foundRecoveryList := false
 			for _, tool := range catalog.Tools {
+				foundRecoveryList = foundRecoveryList || tool.Name == listPostgresRecoveryTool
 				if tool.Annotations == nil || !tool.Annotations.ReadOnlyHint || tool.InputSchema == nil || tool.OutputSchema == nil {
 					t.Errorf("tool lacks read-only annotation or schema: %s", tool.Name)
 				}
+			}
+			if !foundRecoveryList {
+				t.Fatal("diagnose catalog omitted scoped PostgreSQL recovery")
 			}
 			if requests.Load() != 0 {
 				t.Fatal("MCP discovery made an API request")

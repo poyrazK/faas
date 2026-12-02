@@ -95,12 +95,7 @@ func (s *Service) StartRestoreDrill(ctx context.Context, accountID, sourceID str
 			return zero, false, err
 		}
 	}
-	run := restoreDrillRun{
-		ManagedPostgresRestoreDrillRun: api.ManagedPostgresRestoreDrillRun{RunID: req.RunID, SourceDatabaseID: source.ID, PointInTime: point, ExpectTable: req.ExpectTable},
-		account:                        source.AccountID, org: source.OrgID, policySubject: PolicySubject(ctx, source.AccountID),
-		targetID: uuid.NewSHA1(uuid.NameSpaceOID, []byte("gregale-postgres-restore-drill:"+source.ID+":"+req.RunID)).String(),
-		backend:  source.BackendID, fingerprint: source.BackendFingerprint, sourceResource: databaseDataResource(source),
-	}
+	run := newRestoreDrillRun(source, PolicySubject(ctx, source.AccountID), req, point)
 	created, err := store.insertRestoreDrill(ctx, run, limit)
 	if err != nil {
 		return zero, false, err
@@ -116,6 +111,15 @@ func (s *Service) StartRestoreDrill(ctx context.Context, accountID, sourceID str
 		return replayRestoreDrill(existing, point, req.ExpectTable)
 	}
 	return existing.ManagedPostgresRestoreDrillRun, true, nil
+}
+
+func newRestoreDrillRun(source Database, subject string, req api.StartManagedPostgresRestoreDrillRequest, point time.Time) restoreDrillRun {
+	return restoreDrillRun{
+		ManagedPostgresRestoreDrillRun: api.ManagedPostgresRestoreDrillRun{RunID: req.RunID, SourceDatabaseID: source.ID, PointInTime: point, ExpectTable: req.ExpectTable},
+		account:                        source.AccountID, org: source.OrgID, policySubject: subject,
+		targetID: uuid.NewSHA1(uuid.NameSpaceOID, []byte("gregale-postgres-restore-drill:"+source.ID+":"+req.RunID)).String(),
+		backend:  source.BackendID, fingerprint: source.BackendFingerprint, sourceResource: databaseDataResource(source),
+	}
 }
 
 // restoreDrillAdmission checks policy and capability without contacting the provider.

@@ -10845,6 +10845,28 @@ paths:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
 
+  /v1/postgres/recovery:
+    get:
+      operationId: getManagedPostgresRecoveryReport
+      summary: Read the personal account PostgreSQL recovery report
+      description: Reports recorded restore drill evidence and schedule blockers for the authorized managed PostgreSQL inventory. Requires managed PostgreSQL read permission.
+      tags: [managed_postgres]
+      parameters:
+        - name: max_age
+          in: query
+          description: Maximum age of passing drill evidence, given as a positive duration or whole days such as 7d.
+          schema: { type: string, default: '7d' }
+      responses:
+        '200':
+          description: Recovery report sorted with databases needing attention first
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ManagedPostgresRecoveryReport' }
+        default:
+          description: Inventory access or freshness limit validation failed
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
   /v1/postgres/databases:
     get:
       operationId: listManagedPostgresDatabases
@@ -11778,6 +11800,126 @@ paths:
         '200': { $ref: '#/components/responses/StartPostgresMigrationSuccess' }
         default: { $ref: '#/components/responses/CheckPostgresMigrationProblem' }
 
+  /v1/postgres/databases/{id}/backup-refreshes/plan:
+    parameters:
+      - $ref: '#/components/parameters/ManagedPostgresID'
+    get:
+      operationId: planManagedPostgresBackupRefresh
+      summary: Review a fresh PostgreSQL backup delivery and verification
+      description: Reads the current daily schedule and exact private bucket. The proposed operation exports an archive, delivers it to that bucket, restores it into a temporary database, checks SQL and confirms cleanup. Storage and verification usage applies.
+      tags: [managed_postgres]
+      responses:
+        '200':
+          description: Exact schedule and destination for approval
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ManagedPostgresBackupRefreshPlan' }
+        default: { $ref: '#/components/responses/PostgresBackupVerificationProblem' }
+
+  /v1/postgres/databases/{id}/backup-refreshes/{operation_id}:
+    parameters:
+      - $ref: '#/components/parameters/ManagedPostgresID'
+      - name: operation_id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      operationId: startManagedPostgresBackupRefresh
+      summary: Deliver and verify one fresh PostgreSQL backup
+      description: Pins the approved schedule and bucket and preserves the next daily run. Agent requests require human approval. Reuse the exact operation UUID and plan digest after an uncertain response. Finished operations are retained for 30 days.
+      tags: [managed_postgres]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/StartManagedPostgresBackupRefreshRequest' }
+      responses:
+        '202':
+          description: Admitted backup refresh or its existing receipt
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ManagedPostgresBackupRefresh' }
+        '428':
+          description: Human approval required to start this agent operation
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        default: { $ref: '#/components/responses/PostgresBackupVerificationProblem' }
+    get:
+      operationId: getManagedPostgresBackupRefresh
+      summary: Read one PostgreSQL backup refresh receipt
+      tags: [managed_postgres]
+      responses:
+        '200':
+          description: Current state for the exact refresh
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ManagedPostgresBackupRefresh' }
+        default: { $ref: '#/components/responses/PostgresBackupVerificationProblem' }
+
+  /v1/postgres/databases/{id}/backup-verifications:
+    parameters:
+      - $ref: '#/components/parameters/ManagedPostgresID'
+    post:
+      operationId: startManagedPostgresBackupVerification
+      summary: Verify the latest delivered portable PostgreSQL backup
+      description: Pin the latest delivery from the current schedule. The worker checks the stored archive, restores it into a temporary database, runs read-only SQL, and confirms cleanup. Requires PostgreSQL management permission. Reuse the request ID to recover the same receipt for 30 days.
+      tags: [managed_postgres]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ManagedPostgresBackupVerificationRequest' }
+      responses:
+        '202': { $ref: '#/components/responses/PostgresBackupVerificationAccepted' }
+        '200': { $ref: '#/components/responses/PostgresBackupVerificationSuccess' }
+        default: { $ref: '#/components/responses/PostgresBackupVerificationProblem' }
+    get:
+      operationId: getManagedPostgresBackupVerificationStatus
+      summary: Read portable PostgreSQL backup delivery and verification status
+      description: Returns the latest scheduled delivery, latest verification run, and last passing receipt. Requires PostgreSQL read permission.
+      tags: [managed_postgres]
+      responses:
+        '200': { $ref: '#/components/responses/PostgresBackupVerificationStatusSuccess' }
+        default: { $ref: '#/components/responses/PostgresBackupVerificationProblem' }
+
+  /v1/postgres/databases/{id}/backup-verifications/check:
+    parameters:
+      - $ref: '#/components/parameters/ManagedPostgresID'
+    get:
+      operationId: getManagedPostgresBackupCheck
+      summary: Check portable PostgreSQL backup freshness
+      description: Evaluates a passing receipt for the latest delivery and measures age from the original archive capture. Uses recorded metadata and the server clock. Requires PostgreSQL read permission.
+      tags: [managed_postgres]
+      parameters:
+        - name: max_age
+          in: query
+          required: true
+          description: Maximum age of the original archive capture. Accepts a positive duration or whole days.
+          schema: { type: string, examples: [24h, 7d] }
+      responses:
+        '200':
+          description: Freshness verdict with the evidence used for the check
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ManagedPostgresBackupCheck' }
+        default: { $ref: '#/components/responses/PostgresBackupVerificationProblem' }
+
+  /v1/postgres/databases/{id}/backup-verifications/{run_id}:
+    parameters:
+      - $ref: '#/components/parameters/ManagedPostgresID'
+      - name: run_id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      operationId: getManagedPostgresBackupVerification
+      summary: Read a portable PostgreSQL backup verification receipt
+      tags: [managed_postgres]
+      responses:
+        '200': { $ref: '#/components/responses/PostgresBackupVerificationSuccess' }
+        default: { $ref: '#/components/responses/PostgresBackupVerificationProblem' }
+
   /v1/postgres/databases/{id}/backup-schedule:
     parameters:
       - $ref: '#/components/parameters/ManagedPostgresID'
@@ -12335,6 +12477,118 @@ paths:
               schema: { $ref: '#/components/schemas/ManagedPostgresRestoreDrillPlan' }
         default:
           description: Database access, lookup or drill plan input failed
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+  /v1/postgres/databases/{id}/restore-drill-runs/alerts:
+    parameters:
+      - $ref: '#/components/parameters/ManagedPostgresID'
+    get:
+      operationId: getManagedPostgresRecoveryAlerts
+      summary: Read PostgreSQL recovery alerts
+      description: Returns the current policy and recent recovery alerts. Requires managed PostgreSQL read permission.
+      tags: [managed_postgres]
+      responses:
+        '200':
+          description: Recovery alert policy and recorded history
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ManagedPostgresRecoveryAlerts' }
+        default:
+          description: Database access or policy validation failed
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+    put:
+      operationId: setManagedPostgresRecoveryAlerts
+      summary: Enable or update PostgreSQL recovery alerts
+      description: Sets the alert policy for verified-owner email. Requires managed PostgreSQL manage permission and a verified email.
+      tags: [managed_postgres]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ManagedPostgresRecoveryAlertPolicy' }
+      responses:
+        '200':
+          description: Recovery alert policy and recorded history
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ManagedPostgresRecoveryAlerts' }
+        default:
+          description: Database access or policy validation failed
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+    delete:
+      operationId: disableManagedPostgresRecoveryAlerts
+      summary: Disable PostgreSQL recovery alerts
+      description: Stops monitoring and records open alerts as resolved by disabling monitoring. Requires managed PostgreSQL manage permission and a verified email.
+      tags: [managed_postgres]
+      responses:
+        '200':
+          description: Recovery alert policy and recorded history
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ManagedPostgresRecoveryAlerts' }
+        default:
+          description: Database access or policy validation failed
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+  /v1/postgres/databases/{id}/restore-drill-runs/schedule:
+    parameters:
+      - $ref: '#/components/parameters/ManagedPostgresID'
+    get:
+      operationId: getManagedPostgresRestoreDrillSchedule
+      summary: Read the restore drill schedule for a personal database
+      description: Requires managed PostgreSQL read permission. Returns recorded scheduling and drill evidence without contacting the database.
+      tags: [managed_postgres]
+      responses:
+        '200':
+          description: Schedule state and latest passing evidence
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ManagedPostgresRestoreDrillSchedule' }
+        default:
+          description: Database access, plan admission, lookup or validation failed
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+    put:
+      operationId: setManagedPostgresRestoreDrillSchedule
+      summary: Enable or update the restore drill schedule for a personal database
+      description: Requires managed PostgreSQL manage permission and a regular credential that can authorize recurring branch usage. Repeating the same cadence and table preserves the existing due time.
+      tags: [managed_postgres]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SetManagedPostgresRestoreDrillScheduleRequest' }
+      responses:
+        '200':
+          description: Schedule state and latest passing evidence
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ManagedPostgresRestoreDrillSchedule' }
+        default:
+          description: Database access, plan admission, lookup or validation failed
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+    delete:
+      operationId: disableManagedPostgresRestoreDrillSchedule
+      summary: Disable the restore drill schedule for a personal database
+      description: Requires managed PostgreSQL manage permission. No new drills are scheduled and any admitted run continues its normal lifecycle.
+      tags: [managed_postgres]
+      responses:
+        '200':
+          description: Schedule state and latest passing evidence
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ManagedPostgresRestoreDrillSchedule' }
+        default:
+          description: Database access, plan admission, lookup or validation failed
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
@@ -46614,6 +46868,14 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '503':
+          description: Portable backup evidence is unavailable (promotion_backup_evidence_unavailable).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+
     delete:
       tags: [projects]
       operationId: deleteProjectEnvironment
@@ -48199,6 +48461,127 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
 
+  /v1/projects/{slug}/environments/{environment}/backup-refreshes/plan:
+    parameters:
+      - name: slug
+        required: true
+        in: path
+        schema: { type: string }
+      - name: environment
+        required: true
+        in: path
+        schema: { type: string }
+    get:
+      tags: [projects]
+      operationId: planProjectEnvironmentBackupBatch
+      summary: Review exact scheduled backup refresh targets for an environment.
+      description: Returns one entry per bound database, the saved policy, and the exact private destinations for refreshes requiring approval.
+      responses:
+        '200':
+          description: Reviewed batch plan with an operation ID and digest.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProjectEnvironmentBackupBatchPlan' }
+        default: { $ref: '#/components/responses/PostgresBackupVerificationProblem' }
+
+  /v1/projects/{slug}/environments/{environment}/backup-refreshes/{batch_id}:
+    parameters:
+      - name: slug
+        required: true
+        in: path
+        schema: { type: string }
+      - name: environment
+        required: true
+        in: path
+        schema: { type: string }
+      - name: batch_id
+        required: true
+        in: path
+        schema: { type: string, format: uuid }
+    get:
+      tags: [projects]
+      operationId: getProjectEnvironmentBackupBatch
+      summary: Read backup batch progress and the current verdict when finished.
+      responses:
+        '200':
+          description: Batch and per-database refresh progress.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProjectEnvironmentBackupBatch' }
+        default: { $ref: '#/components/responses/PostgresBackupVerificationProblem' }
+    post:
+      tags: [projects]
+      operationId: advanceProjectEnvironmentBackupBatch
+      summary: Approve or advance the same reviewed backup refresh batch.
+      description: Start at most one exact child operation after approval and a capacity check. Use the same batch ID and digest after approval, between child operations, or after reconnecting. Human approval is required for a new agent request.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/StartManagedPostgresBackupRefreshRequest' }
+      responses:
+        '202':
+          description: Updated batch receipt and per-database refresh progress.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProjectEnvironmentBackupBatch' }
+        '428':
+          description: Human approval is required for this new agent batch.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        default: { $ref: '#/components/responses/PostgresBackupVerificationProblem' }
+
+  /v1/projects/{slug}/environments/{environment}/backup-check:
+    parameters:
+      - name: slug
+        required: true
+        in: path
+        schema: { type: string }
+      - name: environment
+        required: true
+        in: path
+        schema: { type: string }
+    get:
+      tags: [projects]
+      operationId: getProjectEnvironmentBackupCheck
+      summary: Check portable PostgreSQL backups for a destination environment.
+      description: |
+        Read-only verdict using the destination's bound workloads and the
+        same latest-delivery freshness rules as promotion admission. Requires
+        project environment read access, PostgreSQL read access, and native
+        PostgreSQL operations preview. No source environment is required.
+      parameters:
+        - name: max_age
+          in: query
+          required: false
+          description: Explicit maximum original archive capture age, such as 24h or 7d. If omitted, use the destination's enabled backup policy.
+          schema: { type: string, example: '24h' }
+        - name: database_id
+          in: query
+          description: Bound database UUID to follow together with refresh_id.
+          schema: { type: string, format: uuid }
+        - name: refresh_id
+          in: query
+          description: Backup refresh operation UUID to follow together with database_id.
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Destination backup verdict. Only a complete ready or not_applicable result satisfies the check.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProjectEnvironmentBackupCheckResponse' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503':
+          description: Destination identity or the backup catalog is unavailable.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+
   /v1/projects/{slug}/environments/{environment}/promotion-preview:
     parameters:
       - name: slug
@@ -48238,6 +48621,11 @@ paths:
           required: false
           description: Promote HTTP services and one existing production push worker with coordinated job admission and delivery health. Requires sync_config and verify; migration combinations are unsupported.
           schema: { type: boolean, default: false }
+        - name: backup_max_age
+          in: query
+          required: false
+          description: Positive duration such as 24h or 7d. With portable backup access, evaluate the original capture of the latest delivered archive for each bound destination database. The result is advisory.
+          schema: { type: string }
       tags: [projects]
       operationId: getProjectEnvironmentPromotionPreview
       summary: Preview promotion of live workloads between project environments.
@@ -48367,8 +48755,17 @@ paths:
         '400': { $ref: '#/components/responses/ValidationFailed' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
-        '409': { $ref: '#/components/responses/Conflict' }
+        '409':
+          description: Promotion conflicts with current state or the destination's policy, including promotion_backup_required and promotion_backup_policy_changed.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503':
+          description: Portable backup evidence is unavailable (promotion_backup_evidence_unavailable).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
 
   /v1/projects/{slug}/environments/{environment}/promotions:
     parameters:
@@ -76875,6 +77272,12 @@ paths:
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '409': { $ref: '#/components/responses/Conflict' }
+        '503':
+          description: Portable backup evidence is unavailable (promotion_backup_evidence_unavailable).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+
     delete:
       tags: [projects]
       operationId: deleteOrgProjectEnvironment
@@ -77120,6 +77523,124 @@ paths:
 
         '403': { $ref: '#/components/responses/Forbidden' }
         '409': { $ref: '#/components/responses/Conflict' }
+  /v1/orgs/{organization}/projects/{slug}/environments/{environment}/backup-refreshes/plan:
+    parameters:
+      - $ref: '#/components/parameters/OrgProjectOrganization'
+      - name: slug
+        required: true
+        in: path
+        schema: { type: string }
+      - name: environment
+        required: true
+        in: path
+        schema: { type: string }
+    get:
+      tags: [projects]
+      operationId: planOrgProjectEnvironmentBackupBatch
+      summary: Review exact scheduled backup refresh targets for an environment.
+      description: Returns one entry per bound database, the saved policy, and the exact private destinations for refreshes requiring approval.
+      responses:
+        '200':
+          description: Reviewed batch plan with an operation ID and digest.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProjectEnvironmentBackupBatchPlan' }
+        default: { $ref: '#/components/responses/PostgresBackupVerificationProblem' }
+
+  /v1/orgs/{organization}/projects/{slug}/environments/{environment}/backup-refreshes/{batch_id}:
+    parameters:
+      - $ref: '#/components/parameters/OrgProjectOrganization'
+      - name: slug
+        required: true
+        in: path
+        schema: { type: string }
+      - name: environment
+        required: true
+        in: path
+        schema: { type: string }
+      - name: batch_id
+        required: true
+        in: path
+        schema: { type: string, format: uuid }
+    get:
+      tags: [projects]
+      operationId: getOrgProjectEnvironmentBackupBatch
+      summary: Read backup batch progress and the current verdict when finished.
+      responses:
+        '200':
+          description: Batch and per-database refresh progress.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProjectEnvironmentBackupBatch' }
+        default: { $ref: '#/components/responses/PostgresBackupVerificationProblem' }
+    post:
+      tags: [projects]
+      operationId: advanceOrgProjectEnvironmentBackupBatch
+      summary: Approve or advance the same reviewed backup refresh batch.
+      description: Start at most one exact child operation after approval and a capacity check. Use the same batch ID and digest after approval, between child operations, or after reconnecting. Human approval is required for a new agent request.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/StartManagedPostgresBackupRefreshRequest' }
+      responses:
+        '202':
+          description: Updated batch receipt and per-database refresh progress.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProjectEnvironmentBackupBatch' }
+        '428':
+          description: Human approval is required for this new agent batch.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        default: { $ref: '#/components/responses/PostgresBackupVerificationProblem' }
+
+  /v1/orgs/{organization}/projects/{slug}/environments/{environment}/backup-check:
+    parameters:
+      - $ref: '#/components/parameters/OrgProjectOrganization'
+      - $ref: '#/components/parameters/OrgProjectSlug'
+      - $ref: '#/components/parameters/OrgProjectEnvironment'
+    get:
+      tags: [projects]
+      operationId: getOrgProjectEnvironmentBackupCheck
+      summary: Check portable PostgreSQL backups for a destination environment.
+      description: |
+        Read-only verdict using the destination's bound workloads and the
+        same latest-delivery freshness rules as promotion admission. Requires
+        project environment read access, PostgreSQL read access, and native
+        PostgreSQL operations preview. No source environment is required.
+      parameters:
+        - name: max_age
+          in: query
+          required: false
+          description: Explicit maximum original archive capture age, such as 24h or 7d. If omitted, use the destination's enabled backup policy.
+          schema: { type: string, example: '24h' }
+        - name: database_id
+          in: query
+          description: Bound database UUID to follow together with refresh_id.
+          schema: { type: string, format: uuid }
+        - name: refresh_id
+          in: query
+          description: Backup refresh operation UUID to follow together with database_id.
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Destination backup verdict. Only a complete ready or not_applicable result satisfies the check.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProjectEnvironmentBackupCheckResponse' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503':
+          description: Destination identity or the backup catalog is unavailable.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+
   /v1/orgs/{organization}/projects/{slug}/environments/{environment}/promotion-preview:
     parameters:
       - $ref: '#/components/parameters/OrgProjectOrganization'
@@ -77129,6 +77650,11 @@ paths:
       parameters:
         - $ref: '#/components/parameters/OrgProjectFrom'
         - $ref: '#/components/parameters/OrgProjectSyncConfig'
+        - name: backup_max_age
+          in: query
+          required: false
+          description: Positive duration such as 24h or 7d. With portable backup access, evaluate the original capture of the latest delivered archive for each bound destination database. The result is advisory.
+          schema: { type: string }
       tags: [projects]
       operationId: getOrgProjectEnvironmentPromotionPreview
       summary: "Preview promotion between organization project environments."
@@ -77548,10 +78074,20 @@ paths:
         '400': { $ref: '#/components/responses/ValidationFailed' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
-        '409': { $ref: '#/components/responses/Conflict' }
+        '409':
+          description: Promotion conflicts with current state or the destination's policy, including promotion_backup_required and promotion_backup_policy_changed.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
 
         '403': { $ref: '#/components/responses/Forbidden' }
+        '503':
+          description: Portable backup evidence is unavailable (promotion_backup_evidence_unavailable).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+
   /v1/orgs/{organization}/projects/{slug}/environments/{environment}/promotion-attempts/{attempt_id}:
     parameters:
       - $ref: '#/components/parameters/OrgProjectOrganization'
@@ -77895,6 +78431,34 @@ paths:
 
 
         '404': { $ref: '#/components/responses/NotFound' }
+  /v1/orgs/{organization}/postgres/recovery:
+    parameters:
+      - name: organization
+        in: path
+        required: true
+        description: Organization whose managed PostgreSQL inventory is reported.
+        schema: { type: string, minLength: 1, maxLength: 63, pattern: '^[a-z0-9][a-z0-9-]*$' }
+    get:
+      operationId: getOrgManagedPostgresRecoveryReport
+      summary: Read the organization PostgreSQL recovery report
+      description: Reports recorded restore drill evidence and schedule blockers for the authorized managed PostgreSQL inventory. Requires managed PostgreSQL read permission.
+      tags: [managed_postgres]
+      parameters:
+        - name: max_age
+          in: query
+          description: Maximum age of passing drill evidence, given as a positive duration or whole days such as 7d.
+          schema: { type: string, default: '7d' }
+      responses:
+        '200':
+          description: Recovery report sorted with databases needing attention first
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ManagedPostgresRecoveryReport' }
+        default:
+          description: Inventory access or freshness limit validation failed
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
   /v1/orgs/{organization}/postgres/databases:
     parameters:
       - name: organization
@@ -78330,6 +78894,131 @@ paths:
       responses:
         '200': { $ref: '#/components/responses/StartPostgresMigrationSuccess' }
         default: { $ref: '#/components/responses/CheckPostgresMigrationProblem' }
+
+  /v1/orgs/{organization}/postgres/databases/{id}/backup-refreshes/plan:
+    parameters:
+      - $ref: '#/components/parameters/ManagedPostgresOrganization'
+      - $ref: '#/components/parameters/ManagedPostgresID'
+    get:
+      operationId: planOrgManagedPostgresBackupRefresh
+      summary: Review a fresh PostgreSQL backup delivery and verification
+      description: Reads the current daily schedule and exact private bucket. The proposed operation exports an archive, delivers it to that bucket, restores it into a temporary database, checks SQL and confirms cleanup. Storage and verification usage applies.
+      tags: [managed_postgres]
+      responses:
+        '200':
+          description: Exact schedule and destination for approval
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ManagedPostgresBackupRefreshPlan' }
+        default: { $ref: '#/components/responses/PostgresBackupVerificationProblem' }
+
+  /v1/orgs/{organization}/postgres/databases/{id}/backup-refreshes/{operation_id}:
+    parameters:
+      - $ref: '#/components/parameters/ManagedPostgresOrganization'
+      - $ref: '#/components/parameters/ManagedPostgresID'
+      - name: operation_id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      operationId: startOrgManagedPostgresBackupRefresh
+      summary: Deliver and verify one fresh PostgreSQL backup
+      description: Pins the approved schedule and bucket and preserves the next daily run. Agent requests require human approval. Reuse the exact operation UUID and plan digest after an uncertain response. Finished operations are retained for 30 days.
+      tags: [managed_postgres]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/StartManagedPostgresBackupRefreshRequest' }
+      responses:
+        '202':
+          description: Admitted backup refresh or its existing receipt
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ManagedPostgresBackupRefresh' }
+        '428':
+          description: Human approval required to start this agent operation
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        default: { $ref: '#/components/responses/PostgresBackupVerificationProblem' }
+    get:
+      operationId: getOrgManagedPostgresBackupRefresh
+      summary: Read one PostgreSQL backup refresh receipt
+      tags: [managed_postgres]
+      responses:
+        '200':
+          description: Current state for the exact refresh
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ManagedPostgresBackupRefresh' }
+        default: { $ref: '#/components/responses/PostgresBackupVerificationProblem' }
+
+  /v1/orgs/{organization}/postgres/databases/{id}/backup-verifications:
+    parameters:
+      - $ref: '#/components/parameters/ManagedPostgresOrganization'
+      - $ref: '#/components/parameters/ManagedPostgresID'
+    post:
+      operationId: startOrgManagedPostgresBackupVerification
+      summary: Verify the latest delivered portable PostgreSQL backup
+      description: Pin the latest delivery from the current schedule. The worker checks the stored archive, restores it into a temporary database, runs read-only SQL, and confirms cleanup. Requires PostgreSQL management permission. Reuse the request ID to recover the same receipt for 30 days.
+      tags: [managed_postgres]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ManagedPostgresBackupVerificationRequest' }
+      responses:
+        '202': { $ref: '#/components/responses/PostgresBackupVerificationAccepted' }
+        '200': { $ref: '#/components/responses/PostgresBackupVerificationSuccess' }
+        default: { $ref: '#/components/responses/PostgresBackupVerificationProblem' }
+    get:
+      operationId: getOrgManagedPostgresBackupVerificationStatus
+      summary: Read portable PostgreSQL backup delivery and verification status
+      description: Returns the latest scheduled delivery, latest verification run, and last passing receipt. Requires PostgreSQL read permission.
+      tags: [managed_postgres]
+      responses:
+        '200': { $ref: '#/components/responses/PostgresBackupVerificationStatusSuccess' }
+        default: { $ref: '#/components/responses/PostgresBackupVerificationProblem' }
+
+  /v1/orgs/{organization}/postgres/databases/{id}/backup-verifications/check:
+    parameters:
+      - $ref: '#/components/parameters/ManagedPostgresOrganization'
+      - $ref: '#/components/parameters/ManagedPostgresID'
+    get:
+      operationId: getOrgManagedPostgresBackupCheck
+      summary: Check portable PostgreSQL backup freshness
+      description: Evaluates a passing receipt for the latest delivery and measures age from the original archive capture. Uses recorded metadata and the server clock. Requires PostgreSQL read permission.
+      tags: [managed_postgres]
+      parameters:
+        - name: max_age
+          in: query
+          required: true
+          description: Maximum age of the original archive capture. Accepts a positive duration or whole days.
+          schema: { type: string, examples: [24h, 7d] }
+      responses:
+        '200':
+          description: Freshness verdict with the evidence used for the check
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ManagedPostgresBackupCheck' }
+        default: { $ref: '#/components/responses/PostgresBackupVerificationProblem' }
+
+  /v1/orgs/{organization}/postgres/databases/{id}/backup-verifications/{run_id}:
+    parameters:
+      - $ref: '#/components/parameters/ManagedPostgresOrganization'
+      - $ref: '#/components/parameters/ManagedPostgresID'
+      - name: run_id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      operationId: getOrgManagedPostgresBackupVerification
+      summary: Read a portable PostgreSQL backup verification receipt
+      tags: [managed_postgres]
+      responses:
+        '200': { $ref: '#/components/responses/PostgresBackupVerificationSuccess' }
+        default: { $ref: '#/components/responses/PostgresBackupVerificationProblem' }
 
   /v1/orgs/{organization}/postgres/databases/{id}/backup-schedule:
     parameters:
@@ -78939,6 +79628,128 @@ paths:
               schema: { $ref: '#/components/schemas/ManagedPostgresRestoreDrillPlan' }
         default:
           description: Organization authorization, database selection or plan input was invalid
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+  /v1/orgs/{organization}/postgres/databases/{id}/restore-drill-runs/alerts:
+    parameters:
+      - name: organization
+        in: path
+        required: true
+        description: Organization owning the source database.
+        schema: { type: string, minLength: 1, maxLength: 63, pattern: '^[a-z0-9][a-z0-9-]*$' }
+      - $ref: '#/components/parameters/ManagedPostgresID'
+    get:
+      operationId: getOrgManagedPostgresRecoveryAlerts
+      summary: Read PostgreSQL recovery alerts
+      description: Returns the current policy and recent recovery alerts. Requires managed PostgreSQL read permission.
+      tags: [managed_postgres]
+      responses:
+        '200':
+          description: Recovery alert policy and recorded history
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ManagedPostgresRecoveryAlerts' }
+        default:
+          description: Database access or policy validation failed
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+    put:
+      operationId: setOrgManagedPostgresRecoveryAlerts
+      summary: Enable or update PostgreSQL recovery alerts
+      description: Sets the alert policy for verified-owner email. Requires managed PostgreSQL manage permission and a verified email.
+      tags: [managed_postgres]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ManagedPostgresRecoveryAlertPolicy' }
+      responses:
+        '200':
+          description: Recovery alert policy and recorded history
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ManagedPostgresRecoveryAlerts' }
+        default:
+          description: Database access or policy validation failed
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+    delete:
+      operationId: disableOrgManagedPostgresRecoveryAlerts
+      summary: Disable PostgreSQL recovery alerts
+      description: Stops monitoring and records open alerts as resolved by disabling monitoring. Requires managed PostgreSQL manage permission and a verified email.
+      tags: [managed_postgres]
+      responses:
+        '200':
+          description: Recovery alert policy and recorded history
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ManagedPostgresRecoveryAlerts' }
+        default:
+          description: Database access or policy validation failed
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+  /v1/orgs/{organization}/postgres/databases/{id}/restore-drill-runs/schedule:
+    parameters:
+      - name: organization
+        in: path
+        required: true
+        description: Organization owning the source database and its drill schedule.
+        schema: { type: string, minLength: 1, maxLength: 63, pattern: '^[a-z0-9][a-z0-9-]*$' }
+      - $ref: '#/components/parameters/ManagedPostgresID'
+    get:
+      operationId: getOrgManagedPostgresRestoreDrillSchedule
+      summary: Read the restore drill schedule for an organization database
+      description: Requires managed PostgreSQL read permission. Returns recorded scheduling and drill evidence without contacting the database.
+      tags: [managed_postgres]
+      responses:
+        '200':
+          description: Schedule state and latest passing evidence
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ManagedPostgresRestoreDrillSchedule' }
+        default:
+          description: Database access, plan admission, lookup or validation failed
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+    put:
+      operationId: setOrgManagedPostgresRestoreDrillSchedule
+      summary: Enable or update the restore drill schedule for an organization database
+      description: Requires managed PostgreSQL manage permission and a regular credential that can authorize recurring branch usage. Repeating the same cadence and table preserves the existing due time.
+      tags: [managed_postgres]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SetManagedPostgresRestoreDrillScheduleRequest' }
+      responses:
+        '200':
+          description: Schedule state and latest passing evidence
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ManagedPostgresRestoreDrillSchedule' }
+        default:
+          description: Database access, plan admission, lookup or validation failed
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+    delete:
+      operationId: disableOrgManagedPostgresRestoreDrillSchedule
+      summary: Disable the restore drill schedule for an organization database
+      description: Requires managed PostgreSQL manage permission. No new drills are scheduled and any admitted run continues its normal lifecycle.
+      tags: [managed_postgres]
+      responses:
+        '200':
+          description: Schedule state and latest passing evidence
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ManagedPostgresRestoreDrillSchedule' }
+        default:
+          description: Database access, plan admission, lookup or validation failed
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
@@ -102736,6 +103547,143 @@ components:
         limit: { type: integer, minimum: 1 }
         used: { type: integer, format: int64, minimum: 0 }
         available: { type: integer, format: int64, minimum: 0 }
+    ManagedPostgresRecoveryAlertPolicy:
+      type: object
+      required: [max_age_seconds, blocked_after_seconds]
+      properties:
+        max_age_seconds: { type: integer, minimum: 300, maximum: 2592000 }
+        blocked_after_seconds: { type: integer, minimum: 60, maximum: 86400 }
+        backup_grace_seconds: { type: integer, minimum: 0, maximum: 86400, description: Set 60 to 86400 seconds to opt in to portable backup alerts. Set 0 to disable or omit to preserve the setting. }
+    ManagedPostgresRecoveryAlert:
+      type: object
+      required: [alert_id, condition, code, next_action, opened_at, email_status]
+      properties:
+        alert_id: { type: string, format: uuid }
+        condition: { type: string, enum: [failed, stale, blocked, backup_failed, backup_overdue, backup_cleanup_stalled] }
+        code: { type: string }
+        next_action: { type: string }
+        run_id: { type: string, format: uuid }
+        archive_id: { type: string, format: uuid, description: Archive associated with a portable backup alert. }
+        action: { $ref: '#/components/schemas/ManagedPostgresRecoveryAction' }
+        last_success_at: { type: string, format: date-time }
+        opened_at: { type: string, format: date-time }
+        resolved_at: { type: string, format: date-time }
+        resolution: { type: string, enum: [verified, condition_cleared, source_changed, monitoring_disabled] }
+        email_status: { type: string, enum: [pending, sent, skipped, failed] }
+    ManagedPostgresRecoveryAlerts:
+      type: object
+      required: [database_id, alerts]
+      properties:
+        database_id: { type: string, format: uuid }
+        policy:
+          $ref: '#/components/schemas/ManagedPostgresRecoveryAlertPolicy'
+        alerts:
+          type: array
+          items:
+            $ref: '#/components/schemas/ManagedPostgresRecoveryAlert'
+    ManagedPostgresRecoverySchedule:
+      type: object
+      required: [status, next_due_at]
+      properties:
+        status: { type: string, enum: [scheduled, blocked] }
+        next_due_at: { type: string, format: date-time }
+        retry_at: { type: string, format: date-time }
+        code: { type: string }
+        next_action: { type: string }
+        last_run_id: { type: string, format: uuid }
+    ManagedPostgresRecoveryAction:
+      type: object
+      description: Read-only CLI follow-up scoped to the database and organization.
+      required: [code, database_id, command_args]
+      properties:
+        code: { type: string }
+        database_id: { type: string, format: uuid }
+        run_id: { type: string, format: uuid }
+        command_args: { type: array, items: { type: string } }
+    ManagedPostgresRecoveryBackup:
+      type: object
+      description: Recorded portable backup delivery and verification evidence for databases with a schedule or retained verification history. Included when native PostgreSQL operations are enabled.
+      required: [state, verified_latest]
+      properties:
+        state: { type: string, enum: [no_delivery, delivered_unverified, delivery_unverifiable, verification_running, verification_failed, cleanup_pending, verified] }
+        last_delivered_at: { type: string, format: date-time }
+        latest_archive_id: { type: string, format: uuid }
+        verify_after_delivery: { type: boolean, description: Automatic verification is enabled for new deliveries. }
+        verification_pending: { type: boolean, description: The latest delivery is queued for automatic verification. }
+        verification_blocker: { type: string, enum: [previous_verification_active], description: Why the queued delivery is waiting. }
+        verified_latest: { type: boolean, description: Whether a passing receipt covers the current delivery. }
+        latest_run:
+          $ref: '#/components/schemas/ManagedPostgresBackupVerification'
+        last_passed:
+          $ref: '#/components/schemas/ManagedPostgresBackupVerification'
+        action:
+          $ref: '#/components/schemas/ManagedPostgresRecoveryAction'
+    ManagedPostgresRecoveryItem:
+      type: object
+      required: [database_id, name, database_state, needs_attention, status, code, next_action]
+      properties:
+        database_id: { type: string, format: uuid }
+        name: { type: string }
+        database_state: { type: string }
+        needs_attention: { type: boolean }
+        status: { type: string, enum: [passed, missing, stale, pending, failed, unavailable, blocked, not_applicable] }
+        code: { type: string }
+        next_action: { type: string }
+        evidence:
+          $ref: '#/components/schemas/ManagedPostgresRestoreDrillCheck'
+        portable_backup:
+          $ref: '#/components/schemas/ManagedPostgresRecoveryBackup'
+        schedule:
+          $ref: '#/components/schemas/ManagedPostgresRecoverySchedule'
+        alert_policy:
+          $ref: '#/components/schemas/ManagedPostgresRecoveryAlertPolicy'
+        alerts:
+          type: array
+          items:
+            $ref: '#/components/schemas/ManagedPostgresRecoveryAlert'
+    ManagedPostgresRecoveryReport:
+      type: object
+      required: [evaluated_at, max_age_seconds, needs_attention_count, items]
+      properties:
+        evaluated_at: { type: string, format: date-time }
+        max_age_seconds: { type: number, minimum: 0, exclusiveMinimum: true }
+        needs_attention_count: { type: integer, minimum: 0 }
+        items:
+          type: array
+          description: Databases needing attention first, then sorted by name and ID within each group.
+          items:
+            $ref: '#/components/schemas/ManagedPostgresRecoveryItem'
+    SetManagedPostgresRestoreDrillScheduleRequest:
+      type: object
+      required: [every_seconds]
+      properties:
+        every_seconds:
+          type: integer
+          minimum: 3600
+          maximum: 2592000
+          description: Fixed cadence in seconds. The first slot is due one cadence after enabling or changing the schedule.
+        expect_table:
+          type: string
+          description: Optional unquoted schema.table to verify in the private restore copy.
+    ManagedPostgresRestoreDrillSchedule:
+      type: object
+      required: [source_database_id, enabled, status, code, next_action, billing]
+      properties:
+        source_database_id: { type: string, format: uuid }
+        enabled: { type: boolean }
+        status: { type: string, enum: [disabled, scheduled, blocked] }
+        code: { type: string }
+        next_action: { type: string }
+        billing: { type: string, enum: [standard_branch_usage] }
+        every_seconds: { type: integer, minimum: 3600, maximum: 2592000 }
+        expect_table: { type: string }
+        next_due_at: { type: string, format: date-time }
+        retry_at: { type: string, format: date-time }
+        last_run_id: { type: string, format: uuid }
+        last_success:
+          description: Latest passing SQL check for the current source data identity from either a manual or a scheduled drill.
+          allOf:
+            - $ref: '#/components/schemas/ManagedPostgresRestoreDrillRun'
     ManagedPostgresRestoreDrillPlan:
       description: Read-only assessment of a possible managed PostgreSQL restore drill.
       type: object
@@ -103236,6 +104184,92 @@ components:
         database_bytes: { type: integer, format: int64, minimum: 1, description: Source database size used to estimate restore space. }
         vector_schema: { type: string, maxLength: 63, description: The schema containing an installed vector extension. }
         restore_receipt: { type: string, pattern: '^[A-Za-z0-9_-]{43}$', description: Gregale's authentication of this archive and manifest for managed restore. }
+    ManagedPostgresBackupRefreshPlan:
+      type: object
+      required: [database_id, bucket_app_id, bucket_id, daily_at_utc, next_run_at, plan_digest]
+      properties:
+        database_id: { type: string, format: uuid }
+        bucket_app_id: { type: string, format: uuid }
+        bucket_id: { type: string, format: uuid }
+        daily_at_utc: { type: string }
+        next_run_at: { type: string, format: date-time }
+        plan_digest: { type: string, pattern: '^[a-f0-9]{64}$' }
+        promotion_readiness_notice: { type: string }
+    StartManagedPostgresBackupRefreshRequest:
+      type: object
+      additionalProperties: false
+      required: [plan_digest]
+      properties:
+        plan_digest: { type: string, pattern: '^[a-f0-9]{64}$', description: Exact digest of the approved schedule and destination. }
+    ManagedPostgresBackupRefresh:
+      type: object
+      required: [operation_id, database_id, state, created_at]
+      properties:
+        operation_id: { type: string, format: uuid }
+        database_id: { type: string, format: uuid }
+        state: { type: string, enum: [exporting, delivering, awaiting_verification, verifying, cleaning_up, passed, failed] }
+        created_at: { type: string, format: date-time }
+        delivered_at: { type: string, format: date-time }
+        finished_at: { type: string, format: date-time }
+        archive_id: { type: string, format: uuid, description: Exact archive published by this operation. }
+        error_code: { type: string }
+        verification: { $ref: '#/components/schemas/ManagedPostgresBackupVerification' }
+    ManagedPostgresBackupVerificationRequest:
+      type: object
+      additionalProperties: false
+      required: [request_id]
+      properties:
+        request_id: { type: string, format: uuid, description: Lowercase UUID to reuse after an uncertain response. }
+    ManagedPostgresBackupVerification:
+      type: object
+      description: A receipt for one scheduled backup. A passing receipt includes confirmed target cleanup.
+      required: [run_id, database_id, archive_id, state, delivered_at, created_at]
+      properties:
+        run_id: { type: string, format: uuid }
+        database_id: { type: string, format: uuid }
+        archive_id: { type: string, format: uuid }
+        state: { type: string, enum: [queued, restoring, checking, cleaning_up, passed, failed] }
+        error_code: { type: string }
+        cleanup_code: { type: string }
+        delivered_at: { type: string, format: date-time }
+        captured_at: { type: string, format: date-time }
+        checked_at: { type: string, format: date-time }
+        created_at: { type: string, format: date-time }
+        finished_at: { type: string, format: date-time }
+    ManagedPostgresBackupCheck:
+      type: object
+      description: Recorded portable backup freshness evidence for the latest delivery.
+      required: [database_id, passed, status, code, detail, evaluated_at, max_age_seconds]
+      properties:
+        database_id: { type: string, format: uuid }
+        passed: { type: boolean }
+        status: { type: string, enum: [passed, missing, unverified, pending, cleanup_pending, failed, unavailable, stale] }
+        code: { type: string, description: Stable reason for the verdict. }
+        detail: { type: string }
+        evaluated_at: { type: string, format: date-time }
+        max_age_seconds: { type: number, exclusiveMinimum: 0 }
+        latest_archive_id: { type: string, format: uuid }
+        last_delivered_at: { type: string, format: date-time }
+        captured_at: { type: string, format: date-time, description: Original capture time from the passing receipt for this delivery. }
+        checked_at: { type: string, format: date-time, description: SQL check time from that receipt. }
+        archive_age_seconds: { type: number, minimum: 0 }
+        latest_run: { $ref: '#/components/schemas/ManagedPostgresBackupVerification' }
+        last_passed: { $ref: '#/components/schemas/ManagedPostgresBackupVerification' }
+        action: { $ref: '#/components/schemas/ManagedPostgresRecoveryAction' }
+    ManagedPostgresBackupVerificationStatus:
+      type: object
+      required: [database_id, delivery_verifiable, verified_latest]
+      properties:
+        database_id: { type: string, format: uuid }
+        latest_archive_id: { type: string, format: uuid }
+        last_delivered_at: { type: string, format: date-time }
+        delivery_verifiable: { type: boolean, description: Whether the current delivery can be pinned by manifest checksum. }
+        latest_run: { $ref: '#/components/schemas/ManagedPostgresBackupVerification' }
+        last_passed: { $ref: '#/components/schemas/ManagedPostgresBackupVerification' }
+        verify_after_delivery: { type: boolean, description: Automatic verification is enabled for new deliveries. }
+        verification_pending: { type: boolean, description: The latest delivery is queued for automatic verification. }
+        verification_blocker: { type: string, enum: [previous_verification_active], description: Why the queued delivery is waiting. }
+        verified_latest: { type: boolean, description: Whether a passing receipt matches the latest delivery. }
     ManagedPostgresBackupSchedule:
       description: "Daily export schedule, destination, and recorded delivery outcome."
       type: object
@@ -103251,6 +104285,7 @@ components:
         last_success_at: { type: string, format: date-time }
         last_archive_key: { type: string, description: Object key of the most recent complete backup. }
         last_error_code: { type: string, description: Stable code for the latest backup attempt failure. }
+        verify_after_delivery: { type: boolean, description: Whether future deliveries are queued for automatic verification. }
     SetManagedPostgresBackupScheduleRequest:
       description: "UTC execution time and private bucket for scheduled database exports."
       type: object
@@ -103259,6 +104294,7 @@ components:
         daily_at_utc: { type: string, pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$' }
         bucket_app: { type: string, description: App slug that owns the destination bucket. }
         bucket_id: { type: string, format: uuid }
+        verify_after_delivery: { type: boolean, description: Opt into restoring new deliveries in a temporary database using standard provisioning capacity and usage. Omit to keep the existing setting. New schedules default to off. }
     ManagedPostgresExport:
       description: "Status of a portable PostgreSQL dump and its manifest when ready."
       type: object
@@ -128571,6 +129607,8 @@ components:
       type: object
       required: [id, project_id, slug, protected, created_at, updated_at]
       properties:
+        promotion_backup_warn_before_seconds: { type: integer, minimum: 0 }
+        promotion_backup_policy: { $ref: '#/components/schemas/ProjectPromotionBackupPolicy' }
         id: { type: string, pattern: '^[a-f0-9]{32}$' }
         project_id: { type: string, pattern: '^[a-f0-9]{32}$' }
         slug:
@@ -129565,11 +130603,296 @@ components:
             type: object
             additionalProperties: { type: string, format: uuid }
 
+    ProjectPromotionRecoveryBinding:
+      type: object
+      required: [workload_slug, app_id, binding_id, environment_key, state]
+      properties:
+        workload_slug: { type: string }
+        app_id: { type: string, format: uuid }
+        binding_id: { type: string, format: uuid }
+        environment_key: { type: string }
+        state: { type: string }
+    ProjectEnvironmentBackupCheckResponse:
+      type: object
+      required: [project_slug, project_id, environment, environment_id, evaluated_at, inventory_complete, status, code, max_age_seconds, max_age_source, workloads, databases]
+      properties:
+        project_slug: { type: string }
+        project_id: { type: string, format: uuid }
+        environment: { type: string }
+        environment_id: { type: string, format: uuid }
+        evaluated_at: { type: string, format: date-time }
+        inventory_complete: { type: boolean }
+        status: { type: string, enum: [ready, blocked, not_applicable, incomplete] }
+        code: { type: string }
+        max_age_seconds: { type: number, exclusiveMinimum: 0 }
+        max_age_source: { type: string, enum: [policy, explicit] }
+        fresh_until: { type: string, format: date-time }
+        seconds_remaining: { type: number, minimum: 0 }
+        first_expiring_database_id: { type: string, format: uuid }
+        next_steps:
+          type: array
+          items: { $ref: '#/components/schemas/ProjectEnvironmentBackupNextStep' }
+        active_alert: { $ref: '#/components/schemas/ProjectEnvironmentBackupAlert' }
+        batch_follow_up: { $ref: '#/components/schemas/ProjectEnvironmentBackupBatchFollowUp' }
+        policy: { $ref: '#/components/schemas/ProjectPromotionBackupPolicy' }
+        workloads:
+          description: Destination workload identities accounted for in the snapshot.
+          type: array
+          items: { $ref: '#/components/schemas/ProjectEnvironmentBackupWorkload' }
+        databases:
+          type: array
+          items: { $ref: '#/components/schemas/ProjectEnvironmentBackupDatabase' }
+    ProjectEnvironmentBackupWorkload:
+      type: object
+      required: [workload_slug, app_id]
+      properties:
+        workload_slug: { type: string }
+        app_id: { type: string, format: uuid }
+    ProjectEnvironmentBackupDatabase:
+      type: object
+      required: [backup_check, bindings]
+      properties:
+        backup_check: { $ref: '#/components/schemas/ManagedPostgresBackupCheck' }
+        refresh_plan_available: { type: boolean }
+        refresh: { $ref: '#/components/schemas/ProjectEnvironmentBackupRefreshStatus' }
+        schedule_timing: { $ref: '#/components/schemas/ProjectEnvironmentBackupScheduleTiming' }
+        delivery_error_code: { type: string }
+        bindings:
+          type: array
+          items: { $ref: '#/components/schemas/ProjectPromotionRecoveryBinding' }
+    ProjectEnvironmentBackupNextStep:
+      type: object
+      required: [kind, reason_code, instruction, retry_when, database_id, bindings, action]
+      properties:
+        kind:
+          type: string
+          enum: [wait_for_automatic_verification, wait_for_verification, wait_for_cleanup, verify_current_archive, refresh_delivery, inspect_verification_failure, inspect_delivery, inspect_backup_evidence]
+        reason_code: { type: string }
+        instruction: { type: string }
+        retry_when: { type: string, enum: [saved_policy_ready, explicit_check_ready] }
+        database_id: { type: string, format: uuid }
+        archive_id: { type: string, format: uuid }
+        run_id: { type: string, format: uuid }
+        failure_code: { type: string }
+        bindings:
+          type: array
+          items: { $ref: '#/components/schemas/ProjectPromotionRecoveryBinding' }
+        action: { $ref: '#/components/schemas/ManagedPostgresRecoveryAction' }
+        follow_up: { $ref: '#/components/schemas/ProjectEnvironmentBackupFollowUp' }
+    ProjectEnvironmentBackupBatchPlan:
+      type: object
+      required: [batch_id, plan_digest, project_slug, project_id, environment, environment_id, policy, workloads, databases]
+      properties:
+        batch_id: { type: string, format: uuid }
+        plan_digest: { type: string, pattern: '^[a-f0-9]{64}$' }
+        project_slug: { type: string }
+        project_id: { type: string, format: uuid }
+        environment: { type: string }
+        environment_id: { type: string, format: uuid }
+        policy: { $ref: '#/components/schemas/ProjectPromotionBackupPolicy' }
+        workloads:
+          type: array
+          items: { $ref: '#/components/schemas/ProjectEnvironmentBackupWorkload' }
+        databases:
+          type: array
+          items: { $ref: '#/components/schemas/ProjectEnvironmentBackupBatchDatabase' }
+    ProjectEnvironmentBackupBatchDatabase:
+      type: object
+      required: [database_id, action, code, bindings]
+      properties:
+        database_id: { type: string, format: uuid }
+        action: { type: string, enum: [refresh, ready, in_progress, needs_attention] }
+        code: { type: string }
+        bindings:
+          type: array
+          items: { $ref: '#/components/schemas/ProjectPromotionRecoveryBinding' }
+        plan: { $ref: '#/components/schemas/ManagedPostgresBackupRefreshPlan' }
+        refresh: { $ref: '#/components/schemas/ProjectEnvironmentBackupRefreshStatus' }
+        follow_up: { $ref: '#/components/schemas/ProjectEnvironmentBackupFollowUp' }
+    ProjectEnvironmentBackupBatch:
+      type: object
+      required: [plan, state, created_at, items]
+      properties:
+        plan: { $ref: '#/components/schemas/ProjectEnvironmentBackupBatchPlan' }
+        state: { type: string, enum: [running, awaiting_resume, waiting, finished, blocked] }
+        code: { type: string }
+        created_at: { type: string, format: date-time }
+        finished_at: { type: string, format: date-time }
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/ProjectEnvironmentBackupBatchItem' }
+        backup_check: { $ref: '#/components/schemas/ProjectEnvironmentBackupCheckResponse' }
+    ProjectEnvironmentBackupBatchItem:
+      type: object
+      required: [database_id, operation_id]
+      properties:
+        database_id: { type: string, format: uuid }
+        operation_id: { type: string, format: uuid }
+        refresh: { $ref: '#/components/schemas/ProjectEnvironmentBackupRefreshStatus' }
+    ProjectEnvironmentBackupRefreshStatus:
+      type: object
+      required: [operation_id, state]
+      properties:
+        operation_id: { type: string, format: uuid }
+        state: { type: string, enum: [exporting, delivering, awaiting_verification, verifying, cleaning_up, passed, failed] }
+        archive_id: { type: string, format: uuid }
+        error_code: { type: string }
+    ProjectEnvironmentBackupFollowUp:
+      type: object
+      required: [code, command_args]
+      properties:
+        code: { type: string, enum: [plan_backup_refresh, follow_backup_refresh, inspect_backup_destination, check_environment_backups] }
+        command_args:
+          type: array
+          items: { type: string }
+        mcp_tool: { type: string }
+        mcp_args:
+          type: object
+          additionalProperties: { type: string }
+    ProjectEnvironmentBackupScheduleTiming:
+      type: object
+      required: [code]
+      properties:
+        code:
+          type: string
+          enum: [refresh_in_progress, schedule_missing, schedule_after_expiry, schedule_at_expiry, manual_verification, schedule_before_expiry]
+        fresh_until: { type: string, format: date-time }
+        next_run_at: { type: string, format: date-time }
+        seconds_before_expiry: { type: number, format: double }
+        verify_after_delivery: { type: boolean }
+        active_refresh_id: { type: string, format: uuid }
+        follow_up: { $ref: '#/components/schemas/ProjectEnvironmentBackupFollowUp' }
+    ProjectEnvironmentBackupAlert:
+      type: object
+      required: [status, code, policy_revision, warn_before_seconds, databases]
+      properties:
+        status: { type: string, enum: [warning, expired] }
+        code: { type: string, enum: [environment_backup_expiring, environment_backup_expired] }
+        policy_revision: { type: integer, minimum: 1 }
+        warn_before_seconds: { type: integer, minimum: 1 }
+        databases:
+          type: array
+          items: { $ref: '#/components/schemas/ProjectEnvironmentBackupAlertDatabase' }
+        follow_up: { $ref: '#/components/schemas/ProjectEnvironmentBackupFollowUp' }
+    ProjectEnvironmentBackupAlertDatabase:
+      type: object
+      required: [database_id, archive_id, run_id, fresh_until, bindings, action]
+      properties:
+        database_id: { type: string, format: uuid }
+        archive_id: { type: string, format: uuid }
+        run_id: { type: string, format: uuid }
+        fresh_until: { type: string, format: date-time }
+        bindings:
+          type: array
+          items: { $ref: '#/components/schemas/ProjectPromotionRecoveryBinding' }
+        action: { $ref: '#/components/schemas/ManagedPostgresRecoveryAction' }
+    ProjectEnvironmentBackupBatchFollowUp:
+      type: object
+      required: [code, eligible_database_count, command_args, mcp_tool, mcp_args]
+      properties:
+        code: { type: string, enum: [plan_backup_refresh_batch] }
+        eligible_database_count: { type: integer, minimum: 2 }
+        command_args:
+          type: array
+          items: { type: string }
+        mcp_tool: { type: string, enum: [gregale_plan_environment_postgres_backup_refresh] }
+        mcp_args: { $ref: '#/components/schemas/ProjectEnvironmentBackupBatchPlanArgs' }
+    ProjectEnvironmentBackupBatchPlanArgs:
+      type: object
+      required: [project, environment]
+      properties:
+        project: { type: string }
+        environment: { type: string }
+    ProjectPromotionBackupPolicy:
+      description: An environment's revisioned portable backup requirement for new promotion admissions.
+      type: object
+      required: [revision, max_age_seconds]
+      properties:
+        revision: { type: integer, minimum: 1 }
+        max_age_seconds: { type: integer, minimum: 0, maximum: 9223372036 }
+    ProjectPromotionBackupReceipt:
+      description: Recorded portable backup evidence from promotion admission. Visible with PostgreSQL read access.
+      type: object
+      required: [environment_id, policy, status, evaluated_at, databases]
+      properties:
+        environment_id: { type: string, format: uuid }
+        policy: { $ref: '#/components/schemas/ProjectPromotionBackupPolicy' }
+        status: { type: string, enum: [ready, not_applicable] }
+        evaluated_at: { type: string, format: date-time }
+        databases:
+          type: array
+          items: { $ref: '#/components/schemas/ProjectPromotionBackupReceiptDatabase' }
+    ProjectPromotionBackupReceiptDatabase:
+      type: object
+      required: [verification, bindings]
+      properties:
+        verification: { $ref: '#/components/schemas/ManagedPostgresBackupVerification' }
+        bindings:
+          type: array
+          items: { $ref: '#/components/schemas/ProjectPromotionRecoveryBinding' }
+        action: { $ref: '#/components/schemas/ManagedPostgresRecoveryAction' }
+    ProjectPromotionBackupBlocker:
+      type: object
+      required: [database_id, code, status, bindings]
+      properties:
+        database_id: { type: string, format: uuid }
+        code: { type: string }
+        status: { type: string, enum: [missing, unverified, pending, cleanup_pending, failed, unavailable, stale] }
+        bindings:
+          type: array
+          items: { $ref: '#/components/schemas/ProjectPromotionRecoveryBinding' }
+        action: { $ref: '#/components/schemas/ManagedPostgresRecoveryAction' }
+    ProjectPromotionBackupGate:
+      description: Refused promotion admission with optional authorized database details.
+      type: object
+      required: [policy, status]
+      properties:
+        policy: { $ref: '#/components/schemas/ProjectPromotionBackupPolicy' }
+        status: { type: string, enum: [blocked, unavailable] }
+        blockers:
+          type: array
+          items: { $ref: '#/components/schemas/ProjectPromotionBackupBlocker' }
+    ProjectPromotionRecoveryDatabase:
+      type: object
+      required: [database_id, name, status, code, needs_attention, bindings]
+      properties:
+        database_id: { type: string, format: uuid }
+        name: { type: string }
+        status: { type: string, enum: [passed, missing, stale, pending, failed, unavailable, blocked, not_applicable, unknown] }
+        code: { type: string }
+        needs_attention: { type: boolean }
+        latest_run_id: { type: string, format: uuid }
+        last_passing_at: { type: string, format: date-time }
+        action: { $ref: '#/components/schemas/ManagedPostgresRecoveryAction' }
+        backup_check: { $ref: '#/components/schemas/ManagedPostgresBackupCheck' }
+        bindings:
+          type: array
+          items: { $ref: '#/components/schemas/ProjectPromotionRecoveryBinding' }
+    ProjectPromotionPostgresRecovery:
+      description: Advisory recovery evidence for destination PostgreSQL bindings. The promotion identity and admission use their own checks.
+      type: object
+      required: [environment, evaluated_at, max_age_seconds, status, code, databases]
+      properties:
+        environment: { type: string }
+        evaluated_at: { type: string, format: date-time }
+        max_age_seconds: { type: number, exclusiveMinimum: 0 }
+        backup_max_age_seconds:
+          description: Requested portable backup capture age limit when portable backup evidence is available.
+          type: number
+          exclusiveMinimum: 0
+        status: { type: string, enum: [ready, attention, unknown, not_applicable] }
+        code: { type: string }
+        databases:
+          type: array
+          items: { $ref: '#/components/schemas/ProjectPromotionRecoveryDatabase' }
+
     ProjectEnvironmentPromotionPreviewResponse:
       description: Read-only promotion preview between two registered project environments.
       type: object
       required: [project_slug, from_environment, to_environment, to_environment_protected, approval_required, can_promote, config_diff, changes, release_graph_mode, promotion_hash, promotion_token]
       properties:
+        promotion_backup_policy: { $ref: '#/components/schemas/ProjectPromotionBackupPolicy' }
+        postgres_recovery: { $ref: '#/components/schemas/ProjectPromotionPostgresRecovery' }
         secrets: { $ref: '#/components/schemas/ProjectReleaseSecretConfiguration' }
         destination_config_hash:
           type: string
@@ -129960,6 +131283,7 @@ components:
       type: object
       required: [promotion_id, project_slug, from_environment, to_environment, promotion_hash, status, created_at, updated_at, workloads]
       properties:
+        backup_receipt: { $ref: '#/components/schemas/ProjectPromotionBackupReceipt' }
         health: { $ref: '#/components/schemas/ProjectPromotionHealth' }
         promotion_id: { type: string, minLength: 1 }
         project_slug: { type: string }
@@ -130030,9 +131354,15 @@ components:
     UpdateProjectEnvironmentRequest:
       description: Protection policy update for a project environment.
       type: object
-      required: [protected]
+      minProperties: 1
       properties:
+        promotion_backup_warn_before_seconds: { type: integer, minimum: 0 }
         protected: { type: boolean }
+        promotion_backup_max_age_seconds:
+          description: Maximum original capture age for the latest verified portable backup at promotion admission. Zero disables the policy. A positive limit requires a protected environment and an administrator.
+          type: integer
+          minimum: 0
+          maximum: 9223372036
 
     ProjectWorkloadResponse:
       description: Live app attached to a durable project and its latest release state.
@@ -143928,6 +145258,7 @@ components:
         observed: null
         docs_url: "https://gregale.dev/docs/errors/validation_failed"
       properties:
+        promotion_backup_gate: { $ref: '#/components/schemas/ProjectPromotionBackupGate' }
         active_operation_id:
           type: string
           format: uuid
@@ -161044,6 +162375,26 @@ components:
         application/json:
           schema:
             $ref: '#/components/schemas/ManagedPostgresMigrationProgress'
+    PostgresBackupVerificationAccepted:
+      description: Verification has been queued or is in progress.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ManagedPostgresBackupVerification' }
+    PostgresBackupVerificationSuccess:
+      description: The verification receipt.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ManagedPostgresBackupVerification' }
+    PostgresBackupVerificationStatusSuccess:
+      description: Current delivery and recorded verification evidence.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ManagedPostgresBackupVerificationStatus' }
+    PostgresBackupVerificationProblem:
+      description: Verification is unavailable, conflicts with an active run, or the caller lacks permission.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
     GetPostgresBackupScheduleSuccess:
       description: The destination, next scheduled run and most recent outcome.
       content:

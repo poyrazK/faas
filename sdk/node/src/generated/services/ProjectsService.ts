@@ -52,6 +52,9 @@ import type { ProjectDeploymentCheckRequest } from '../models/ProjectDeploymentC
 import type { ProjectDeploymentReadiness } from '../models/ProjectDeploymentReadiness.js';
 import type { ProjectEnvironmentApprovalResponse } from '../models/ProjectEnvironmentApprovalResponse.js';
 import type { ProjectEnvironmentApprovalStatusResponse } from '../models/ProjectEnvironmentApprovalStatusResponse.js';
+import type { ProjectEnvironmentBackupBatch } from '../models/ProjectEnvironmentBackupBatch.js';
+import type { ProjectEnvironmentBackupBatchPlan } from '../models/ProjectEnvironmentBackupBatchPlan.js';
+import type { ProjectEnvironmentBackupCheckResponse } from '../models/ProjectEnvironmentBackupCheckResponse.js';
 import type { ProjectEnvironmentBranchListResponse } from '../models/ProjectEnvironmentBranchListResponse.js';
 import type { ProjectEnvironmentCloneOperationResponse } from '../models/ProjectEnvironmentCloneOperationResponse.js';
 import type { ProjectEnvironmentConfigDiffResponse } from '../models/ProjectEnvironmentConfigDiffResponse.js';
@@ -107,6 +110,7 @@ import type { ResumeProjectMigrationRequest } from '../models/ResumeProjectMigra
 import type { ReviewProjectBindingVerificationRequest } from '../models/ReviewProjectBindingVerificationRequest.js';
 import type { SetProjectEnvironmentSharedSecretRequest } from '../models/SetProjectEnvironmentSharedSecretRequest.js';
 import type { StageProjectReleaseRequest } from '../models/StageProjectReleaseRequest.js';
+import type { StartManagedPostgresBackupRefreshRequest } from '../models/StartManagedPostgresBackupRefreshRequest.js';
 import type { UpdateProjectEnvironmentConfigRequest } from '../models/UpdateProjectEnvironmentConfigRequest.js';
 import type { UpdateProjectEnvironmentEdgePolicyRequest } from '../models/UpdateProjectEnvironmentEdgePolicyRequest.js';
 import type { UpdateProjectEnvironmentRequest } from '../models/UpdateProjectEnvironmentRequest.js';
@@ -1616,12 +1620,15 @@ export class ProjectsService {
       errors: {
         400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
         401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
         404: `code: not_found`,
+        409: `code: conflict`,
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
         \`profile_investigation_limit\`.
         `,
+        503: `Portable backup evidence is unavailable (promotion_backup_evidence_unavailable).`,
       },
     });
   }
@@ -3866,6 +3873,145 @@ export class ProjectsService {
     });
   }
   /**
+   * Review exact scheduled backup refresh targets for an environment.
+   * Returns one entry per bound database, the saved policy, and the exact private destinations for refreshes requiring approval.
+   * @returns ProjectEnvironmentBackupBatchPlan Reviewed batch plan with an operation ID and digest.
+   * @returns Problem Verification is unavailable, conflicts with an active run, or the caller lacks permission.
+   * @throws ApiError
+   */
+  public static planProjectEnvironmentBackupBatch({
+    slug,
+    environment,
+  }: {
+    slug: string,
+    environment: string,
+  }): CancelablePromise<ProjectEnvironmentBackupBatchPlan | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/projects/{slug}/environments/{environment}/backup-refreshes/plan',
+      path: {
+        'slug': slug,
+        'environment': environment,
+      },
+    });
+  }
+  /**
+   * Read backup batch progress and the current verdict when finished.
+   * @returns ProjectEnvironmentBackupBatch Batch and per-database refresh progress.
+   * @returns Problem Verification is unavailable, conflicts with an active run, or the caller lacks permission.
+   * @throws ApiError
+   */
+  public static getProjectEnvironmentBackupBatch({
+    slug,
+    environment,
+    batchId,
+  }: {
+    slug: string,
+    environment: string,
+    batchId: string,
+  }): CancelablePromise<ProjectEnvironmentBackupBatch | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/projects/{slug}/environments/{environment}/backup-refreshes/{batch_id}',
+      path: {
+        'slug': slug,
+        'environment': environment,
+        'batch_id': batchId,
+      },
+    });
+  }
+  /**
+   * Approve or advance the same reviewed backup refresh batch.
+   * Start at most one exact child operation after approval and a capacity check. Use the same batch ID and digest after approval, between child operations, or after reconnecting. Human approval is required for a new agent request.
+   * @returns Problem Verification is unavailable, conflicts with an active run, or the caller lacks permission.
+   * @returns ProjectEnvironmentBackupBatch Updated batch receipt and per-database refresh progress.
+   * @throws ApiError
+   */
+  public static advanceProjectEnvironmentBackupBatch({
+    slug,
+    environment,
+    batchId,
+    requestBody,
+  }: {
+    slug: string,
+    environment: string,
+    batchId: string,
+    requestBody: StartManagedPostgresBackupRefreshRequest,
+  }): CancelablePromise<Problem | ProjectEnvironmentBackupBatch> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/projects/{slug}/environments/{environment}/backup-refreshes/{batch_id}',
+      path: {
+        'slug': slug,
+        'environment': environment,
+        'batch_id': batchId,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        428: `Human approval is required for this new agent batch.`,
+      },
+    });
+  }
+  /**
+   * Check portable PostgreSQL backups for a destination environment.
+   * Read-only verdict using the destination's bound workloads and the
+   * same latest-delivery freshness rules as promotion admission. Requires
+   * project environment read access, PostgreSQL read access, and native
+   * PostgreSQL operations preview. No source environment is required.
+   *
+   * @returns ProjectEnvironmentBackupCheckResponse Destination backup verdict. Only a complete ready or not_applicable result satisfies the check.
+   * @throws ApiError
+   */
+  public static getProjectEnvironmentBackupCheck({
+    slug,
+    environment,
+    maxAge,
+    databaseId,
+    refreshId,
+  }: {
+    slug: string,
+    environment: string,
+    /**
+     * Explicit maximum original archive capture age, such as 24h or 7d. If omitted, use the destination's enabled backup policy.
+     */
+    maxAge?: string,
+    /**
+     * Bound database UUID to follow together with refresh_id.
+     */
+    databaseId?: string,
+    /**
+     * Backup refresh operation UUID to follow together with database_id.
+     */
+    refreshId?: string,
+  }): CancelablePromise<ProjectEnvironmentBackupCheckResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/projects/{slug}/environments/{environment}/backup-check',
+      path: {
+        'slug': slug,
+        'environment': environment,
+      },
+      query: {
+        'max_age': maxAge,
+        'database_id': databaseId,
+        'refresh_id': refreshId,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`.
+        `,
+        503: `Destination identity or the backup catalog is unavailable.`,
+      },
+    });
+  }
+  /**
    * Preview promotion of live workloads between project environments.
    * Read-only comparison of the source and target environment. The
    * response includes non-secret configuration changes, live deployment
@@ -3897,6 +4043,7 @@ export class ProjectsService {
     verify = false,
     migrate = false,
     workers = false,
+    backupMaxAge,
   }: {
     /**
      * Project slug owning the environment promotion preview.
@@ -3926,6 +4073,10 @@ export class ProjectsService {
      * Promote HTTP services and one existing production push worker with coordinated job admission and delivery health. Requires sync_config and verify; migration combinations are unsupported.
      */
     workers?: boolean,
+    /**
+     * Positive duration such as 24h or 7d. With portable backup access, evaluate the original capture of the latest delivered archive for each bound destination database. The result is advisory.
+     */
+    backupMaxAge?: string,
   }): CancelablePromise<ProjectEnvironmentPromotionPreviewResponse> {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
@@ -3940,6 +4091,7 @@ export class ProjectsService {
         'verify': verify,
         'migrate': migrate,
         'workers': workers,
+        'backup_max_age': backupMaxAge,
       },
       errors: {
         400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
@@ -4073,12 +4225,13 @@ export class ProjectsService {
         400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
         401: `code: unauthorized`,
         404: `code: not_found`,
-        409: `code: conflict`,
+        409: `Promotion conflicts with current state or the destination's policy, including promotion_backup_required and promotion_backup_policy_changed.`,
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
         \`profile_investigation_limit\`.
         `,
+        503: `Portable backup evidence is unavailable (promotion_backup_evidence_unavailable).`,
       },
     });
   }
@@ -5738,6 +5891,7 @@ export class ProjectsService {
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
         \`profile_investigation_limit\`.
         `,
+        503: `Portable backup evidence is unavailable (promotion_backup_evidence_unavailable).`,
       },
     });
   }
@@ -6296,6 +6450,175 @@ export class ProjectsService {
     });
   }
   /**
+   * Review exact scheduled backup refresh targets for an environment.
+   * Returns one entry per bound database, the saved policy, and the exact private destinations for refreshes requiring approval.
+   * @returns ProjectEnvironmentBackupBatchPlan Reviewed batch plan with an operation ID and digest.
+   * @returns Problem Verification is unavailable, conflicts with an active run, or the caller lacks permission.
+   * @throws ApiError
+   */
+  public static planOrgProjectEnvironmentBackupBatch({
+    organization,
+    slug,
+    environment,
+  }: {
+    /**
+     * Company organization slug that owns the addressed project; requires current membership and compatible organization credentials.
+     */
+    organization: string,
+    slug: string,
+    environment: string,
+  }): CancelablePromise<ProjectEnvironmentBackupBatchPlan | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/orgs/{organization}/projects/{slug}/environments/{environment}/backup-refreshes/plan',
+      path: {
+        'organization': organization,
+        'slug': slug,
+        'environment': environment,
+      },
+    });
+  }
+  /**
+   * Read backup batch progress and the current verdict when finished.
+   * @returns ProjectEnvironmentBackupBatch Batch and per-database refresh progress.
+   * @returns Problem Verification is unavailable, conflicts with an active run, or the caller lacks permission.
+   * @throws ApiError
+   */
+  public static getOrgProjectEnvironmentBackupBatch({
+    organization,
+    slug,
+    environment,
+    batchId,
+  }: {
+    /**
+     * Company organization slug that owns the addressed project; requires current membership and compatible organization credentials.
+     */
+    organization: string,
+    slug: string,
+    environment: string,
+    batchId: string,
+  }): CancelablePromise<ProjectEnvironmentBackupBatch | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/orgs/{organization}/projects/{slug}/environments/{environment}/backup-refreshes/{batch_id}',
+      path: {
+        'organization': organization,
+        'slug': slug,
+        'environment': environment,
+        'batch_id': batchId,
+      },
+    });
+  }
+  /**
+   * Approve or advance the same reviewed backup refresh batch.
+   * Start at most one exact child operation after approval and a capacity check. Use the same batch ID and digest after approval, between child operations, or after reconnecting. Human approval is required for a new agent request.
+   * @returns Problem Verification is unavailable, conflicts with an active run, or the caller lacks permission.
+   * @returns ProjectEnvironmentBackupBatch Updated batch receipt and per-database refresh progress.
+   * @throws ApiError
+   */
+  public static advanceOrgProjectEnvironmentBackupBatch({
+    organization,
+    slug,
+    environment,
+    batchId,
+    requestBody,
+  }: {
+    /**
+     * Company organization slug that owns the addressed project; requires current membership and compatible organization credentials.
+     */
+    organization: string,
+    slug: string,
+    environment: string,
+    batchId: string,
+    requestBody: StartManagedPostgresBackupRefreshRequest,
+  }): CancelablePromise<Problem | ProjectEnvironmentBackupBatch> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/orgs/{organization}/projects/{slug}/environments/{environment}/backup-refreshes/{batch_id}',
+      path: {
+        'organization': organization,
+        'slug': slug,
+        'environment': environment,
+        'batch_id': batchId,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        428: `Human approval is required for this new agent batch.`,
+      },
+    });
+  }
+  /**
+   * Check portable PostgreSQL backups for a destination environment.
+   * Read-only verdict using the destination's bound workloads and the
+   * same latest-delivery freshness rules as promotion admission. Requires
+   * project environment read access, PostgreSQL read access, and native
+   * PostgreSQL operations preview. No source environment is required.
+   *
+   * @returns ProjectEnvironmentBackupCheckResponse Destination backup verdict. Only a complete ready or not_applicable result satisfies the check.
+   * @throws ApiError
+   */
+  public static getOrgProjectEnvironmentBackupCheck({
+    organization,
+    slug,
+    environment,
+    maxAge,
+    databaseId,
+    refreshId,
+  }: {
+    /**
+     * Company organization slug that owns the addressed project; requires current membership and compatible organization credentials.
+     */
+    organization: string,
+    /**
+     * Project slug within the organization named in the URL.
+     */
+    slug: string,
+    /**
+     * Registered environment in the addressed organization project.
+     */
+    environment: string,
+    /**
+     * Explicit maximum original archive capture age, such as 24h or 7d. If omitted, use the destination's enabled backup policy.
+     */
+    maxAge?: string,
+    /**
+     * Bound database UUID to follow together with refresh_id.
+     */
+    databaseId?: string,
+    /**
+     * Backup refresh operation UUID to follow together with database_id.
+     */
+    refreshId?: string,
+  }): CancelablePromise<ProjectEnvironmentBackupCheckResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/orgs/{organization}/projects/{slug}/environments/{environment}/backup-check',
+      path: {
+        'organization': organization,
+        'slug': slug,
+        'environment': environment,
+      },
+      query: {
+        'max_age': maxAge,
+        'database_id': databaseId,
+        'refresh_id': refreshId,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`.
+        `,
+        503: `Destination identity or the backup catalog is unavailable.`,
+      },
+    });
+  }
+  /**
    * Preview promotion between organization project environments.
    * Builds a company promotion plan from current source and target state. Protected target environments require an owner or admin to approve the exact returned plan.
    * @returns ProjectEnvironmentPromotionPreviewResponse Current company promotion plan and its bound preview token.
@@ -6307,6 +6630,7 @@ export class ProjectsService {
     environment,
     from,
     syncConfig = false,
+    backupMaxAge,
   }: {
     /**
      * Company organization slug that owns the addressed project; requires current membership and compatible organization credentials.
@@ -6328,6 +6652,10 @@ export class ProjectsService {
      * Copy non-secret company source configuration together with the target promotion graph.
      */
     syncConfig?: boolean,
+    /**
+     * Positive duration such as 24h or 7d. With portable backup access, evaluate the original capture of the latest delivered archive for each bound destination database. The result is advisory.
+     */
+    backupMaxAge?: string,
   }): CancelablePromise<ProjectEnvironmentPromotionPreviewResponse> {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
@@ -6340,6 +6668,7 @@ export class ProjectsService {
       query: {
         'from': from,
         'sync_config': syncConfig,
+        'backup_max_age': backupMaxAge,
       },
       errors: {
         400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
@@ -7006,12 +7335,13 @@ export class ProjectsService {
         401: `code: unauthorized`,
         403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
         404: `code: not_found`,
-        409: `code: conflict`,
+        409: `Promotion conflicts with current state or the destination's policy, including promotion_backup_required and promotion_backup_policy_changed.`,
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
         \`profile_investigation_limit\`.
         `,
+        503: `Portable backup evidence is unavailable (promotion_backup_evidence_unavailable).`,
       },
     });
   }

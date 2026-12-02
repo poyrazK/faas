@@ -1864,6 +1864,9 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", "data_api_pool_evidence.go"),       // Scoped serving-replica pool evidence for scale previews.
 		filepath.Join(root, "pkg", "api", "postgres_migration_rehearsal.go"),
 		filepath.Join(root, "pkg", "api", "managed_postgres_restore_drill_runs.go"),
+		filepath.Join(root, "pkg", "api", "managed_postgres_restore_drill_schedule.go"),
+		filepath.Join(root, "pkg", "api", "managed_postgres_recovery.go"),
+		filepath.Join(root, "pkg", "api", "managed_postgres_recovery_alerts.go"),
 		filepath.Join(root, "pkg", "api", "data_api_usage.go"),          // ADR-20261019102108 runtime usage reports and owner views.
 		filepath.Join(root, "pkg", "api", "data_api_change_events.go"),  // ADR-20261022121642 runtime change hook publications.
 		filepath.Join(root, "pkg", "api", "data_api_access.go"),         // ADR-20261016151947 access settings for live reads without a token.
@@ -2014,6 +2017,8 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", "project_promotion_control.go"),
 		filepath.Join(root, "pkg", "api", "project_promotion_health.go"),
 		filepath.Join(root, "pkg", "api", "project_promotion_migration_recovery.go"),
+		filepath.Join(root, "pkg", "api", "project_promotion_postgres_recovery.go"),
+		filepath.Join(root, "pkg", "api", "project_promotion_postgres_backup_policy.go"),
 		filepath.Join(root, "pkg", "api", "project_promotion_secrets.go"),
 		filepath.Join(root, "pkg", "api", "deployment_readiness.go"),
 		filepath.Join(root, "pkg", "api", "domain_readiness.go"),
@@ -2387,6 +2392,8 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", "managed_postgres_masked_branch.go"),
 		filepath.Join(root, "pkg", "api", "managed_postgres_import.go"),
 		filepath.Join(root, "pkg", "api", "managed_postgres_export.go"),
+		filepath.Join(root, "pkg", "api", "managed_postgres_backup_verification.go"),
+		filepath.Join(root, "pkg", "api", "managed_postgres_backup_check.go"),
 		filepath.Join(root, "pkg", "api", "managed_postgres_migration.go"),
 		filepath.Join(root, "pkg", "api", "debug_rollout.go"),          // ADR-1447 amendment: rollout explanation + debug status
 		filepath.Join(root, "pkg", "api", "agent_connections.go"),      // ADR-20261030133644: connected agents

@@ -109,10 +109,14 @@ func cmdPostgres(args []string) int {
 		return cmdPostgresRestoreDrill(args[1:])
 	case subRestore:
 		return cmdPostgresRestore(args[1:])
+	case "recovery":
+		return cmdPostgresRecovery(args[1:])
 	case "recovery-region":
 		return cmdPostgresRecoveryRegion(args[1:])
 	case "export":
 		return cmdPostgresExport(args[1:])
+	case "backup":
+		return cmdPostgresBackup(args[1:])
 	case "backup-schedule":
 		return cmdPostgresBackupSchedule(args[1:])
 	case "import":
@@ -129,6 +133,8 @@ func cmdPostgres(args []string) int {
 		return cmdPostgresRestoreDrillList(args[1:])
 	case "restore-drill-check":
 		return cmdPostgresRestoreDrillCheck(args[1:])
+	case "restore-drill-schedule":
+		return cmdPostgresRestoreDrillSchedule(args[1:])
 	case "restore-drill-plan":
 		return cmdPostgresRestoreDrillPlan(args[1:])
 	case "branch":

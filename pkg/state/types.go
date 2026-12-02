@@ -8346,13 +8346,16 @@ type Project struct {
 // promotion step. The registry makes environment identity and protection
 // policy explicit without changing deploy or routing behavior.
 type ProjectEnvironment struct {
-	ID        string
-	AccountID string
-	ProjectID string
-	Slug      string
-	Protected bool
-	CreatedAt time.Time
-	UpdatedAt time.Time
+	PromotionBackupWarnBeforeSeconds int64
+	PromotionBackupMaxAgeSeconds     int64
+	PromotionBackupPolicyRevision    int64
+	ID                               string
+	AccountID                        string
+	ProjectID                        string
+	Slug                             string
+	Protected                        bool
+	CreatedAt                        time.Time
+	UpdatedAt                        time.Time
 }
 
 // ProjectEnvironmentApproval binds a short-lived approval credential to the

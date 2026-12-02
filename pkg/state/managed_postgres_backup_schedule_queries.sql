@@ -3,7 +3,7 @@ SELECT * FROM native_postgres_backup_schedules
 WHERE database_id = @database_id AND owner_id = @owner_id AND org_id = @org_id;
 
 -- name: SaveNativePostgresBackupSchedule :one
-INSERT INTO native_postgres_backup_schedules
+INSERT INTO native_postgres_backup_schedules AS s
 (database_id, owner_id, org_id, bucket_account_id, bucket_app_id, bucket_id, utc_minute, next_run_at, retry_at)
 VALUES (@database_id, @owner_id, @org_id, @bucket_account_id, @bucket_app_id, @bucket_id, @utc_minute, @next_run_at, @next_run_at)
 ON CONFLICT (database_id) DO UPDATE SET
@@ -11,25 +11,37 @@ ON CONFLICT (database_id) DO UPDATE SET
     bucket_app_id = EXCLUDED.bucket_app_id,
     bucket_id = EXCLUDED.bucket_id,
     utc_minute = EXCLUDED.utc_minute,
+    configuration_id = gen_random_uuid(),
     next_run_at = EXCLUDED.next_run_at,
     retry_at = EXCLUDED.retry_at,
     run_id = NULL, run_deadline = NULL, export_queued = false, lease_token = NULL, lease_until = NULL,
-    last_success_at = CASE WHEN native_postgres_backup_schedules.bucket_id = EXCLUDED.bucket_id THEN native_postgres_backup_schedules.last_success_at END,
-    last_archive_key = CASE WHEN native_postgres_backup_schedules.bucket_id = EXCLUDED.bucket_id THEN native_postgres_backup_schedules.last_archive_key END,
+    last_success_at = CASE WHEN (s.bucket_id, s.bucket_account_id, s.bucket_app_id) = (EXCLUDED.bucket_id, EXCLUDED.bucket_account_id, EXCLUDED.bucket_app_id) THEN s.last_success_at END,
+    last_archive_key = CASE WHEN (s.bucket_id, s.bucket_account_id, s.bucket_app_id) = (EXCLUDED.bucket_id, EXCLUDED.bucket_account_id, EXCLUDED.bucket_app_id) THEN s.last_archive_key END,
+    last_manifest_archive_key = CASE WHEN (s.bucket_id, s.bucket_account_id, s.bucket_app_id) = (EXCLUDED.bucket_id, EXCLUDED.bucket_account_id, EXCLUDED.bucket_app_id) THEN s.last_manifest_archive_key END,
+    last_manifest_sha256 = CASE WHEN (s.bucket_id, s.bucket_account_id, s.bucket_app_id) = (EXCLUDED.bucket_id, EXCLUDED.bucket_account_id, EXCLUDED.bucket_app_id) THEN s.last_manifest_sha256 END,
+    verification_pending = s.verification_pending AND
+        (s.bucket_id, s.bucket_account_id, s.bucket_app_id) = (EXCLUDED.bucket_id, EXCLUDED.bucket_account_id, EXCLUDED.bucket_app_id),
     last_error_code = NULL
-WHERE native_postgres_backup_schedules.owner_id = EXCLUDED.owner_id
-  AND native_postgres_backup_schedules.org_id = EXCLUDED.org_id
-  AND (native_postgres_backup_schedules.lease_until IS NULL OR native_postgres_backup_schedules.lease_until <= clock_timestamp())
-  AND (native_postgres_backup_schedules.bucket_id IS DISTINCT FROM EXCLUDED.bucket_id
-       OR native_postgres_backup_schedules.bucket_account_id IS DISTINCT FROM EXCLUDED.bucket_account_id
-       OR native_postgres_backup_schedules.bucket_app_id IS DISTINCT FROM EXCLUDED.bucket_app_id
-       OR native_postgres_backup_schedules.utc_minute IS DISTINCT FROM EXCLUDED.utc_minute)
+WHERE s.owner_id = EXCLUDED.owner_id
+  AND s.org_id = EXCLUDED.org_id AND NOT s.refresh_run
+  AND (s.lease_until IS NULL OR s.lease_until <= clock_timestamp())
+  AND (s.bucket_id, s.bucket_account_id, s.bucket_app_id, s.utc_minute)
+      IS DISTINCT FROM (EXCLUDED.bucket_id, EXCLUDED.bucket_account_id, EXCLUDED.bucket_app_id, EXCLUDED.utc_minute)
+RETURNING *;
+
+-- name: SetNativePostgresBackupVerificationPolicy :one
+UPDATE native_postgres_backup_schedules SET
+    verification_policy_subject = @policy_subject,
+    configuration_id = CASE WHEN verification_policy_subject <> @policy_subject THEN gen_random_uuid() ELSE configuration_id END,
+    verification_pending = verification_pending AND @policy_subject::text <> ''
+WHERE database_id = @database_id AND owner_id = @owner_id AND org_id = @org_id
+  AND (NOT refresh_run OR verification_policy_subject = @policy_subject)
 RETURNING *;
 
 -- name: DeleteNativePostgresBackupSchedule :execrows
 DELETE FROM native_postgres_backup_schedules
 WHERE database_id = @database_id AND owner_id = @owner_id AND org_id = @org_id
-  AND (lease_until IS NULL OR lease_until <= clock_timestamp());
+  AND NOT refresh_run AND (lease_until IS NULL OR lease_until <= clock_timestamp());
 
 -- name: ClaimNativePostgresBackupSchedule :one
 UPDATE native_postgres_backup_schedules SET
@@ -41,7 +53,7 @@ WHERE database_id = (
     SELECT s.database_id FROM native_postgres_backup_schedules s
     JOIN managed_postgres_databases d ON d.id = s.database_id
     WHERE d.state = 'ready' AND d.account_id::text = s.owner_id AND coalesce(d.org_id::text, '') = s.org_id
-      AND s.next_run_at <= clock_timestamp() AND s.retry_at <= clock_timestamp()
+      AND (s.next_run_at <= clock_timestamp() OR s.refresh_run) AND s.retry_at <= clock_timestamp()
       AND (s.lease_until IS NULL OR s.lease_until <= clock_timestamp())
     ORDER BY s.retry_at, s.database_id LIMIT 1 FOR UPDATE OF s SKIP LOCKED
 )
@@ -52,14 +64,306 @@ UPDATE native_postgres_backup_schedules SET
     lease_token = NULL, lease_until = NULL,
     retry_at = clock_timestamp() + make_interval(secs => @retry_seconds::double precision),
     export_queued = @export_queued,
+    last_manifest_archive_key = COALESCE(sqlc.narg(archive_key), last_manifest_archive_key),
+    last_manifest_sha256 = COALESCE(sqlc.narg(manifest_sha256), last_manifest_sha256),
     last_error_code = NULLIF(@error_code::text, '')
 WHERE database_id = @database_id AND lease_token = @lease_token AND lease_until > clock_timestamp();
 
 -- name: FinishNativePostgresBackupSchedule :execrows
 UPDATE native_postgres_backup_schedules SET
     lease_token = NULL, lease_until = NULL, run_id = NULL, run_deadline = NULL, export_queued = false,
-    next_run_at = @next_run_at, retry_at = @next_run_at,
+    refresh_run = false,
+    next_run_at = CASE WHEN refresh_run THEN next_run_at ELSE @next_run_at END,
+    retry_at = CASE WHEN refresh_run THEN next_run_at ELSE @next_run_at END,
     last_success_at = COALESCE(sqlc.narg(success_at), last_success_at),
     last_archive_key = COALESCE(sqlc.narg(archive_key), last_archive_key),
+    last_manifest_archive_key = COALESCE(sqlc.narg(archive_key), last_manifest_archive_key),
+    last_manifest_sha256 = COALESCE(sqlc.narg(manifest_sha256), last_manifest_sha256),
+    verification_pending = CASE WHEN sqlc.narg(success_at)::timestamptz IS NULL THEN verification_pending
+        ELSE NOT refresh_run AND verification_policy_subject <> '' AND sqlc.narg(archive_key)::text IS NOT NULL AND sqlc.narg(manifest_sha256)::text IS NOT NULL END,
     last_error_code = NULLIF(@error_code::text, '')
 WHERE database_id = @database_id AND lease_token = @lease_token AND lease_until > clock_timestamp();
+
+-- name: GetNativePostgresBackupVerification :one
+SELECT * FROM native_postgres_backup_verifications
+WHERE database_id = @database_id AND owner_id = @owner_id AND org_id = @org_id AND id = @id;
+
+-- name: LatestNativePostgresBackupVerification :one
+SELECT * FROM native_postgres_backup_verifications
+WHERE database_id = @database_id AND owner_id = @owner_id AND org_id = @org_id
+  AND (NOT @passed_only::boolean OR state = 'passed')
+ORDER BY created_at DESC, id DESC LIMIT 1;
+
+-- name: StartNativePostgresBackupVerification :one
+INSERT INTO native_postgres_backup_verifications
+(database_id, id, owner_id, org_id, policy_subject, bucket_account_id, bucket_app_id, bucket_id, archive_key, manifest_sha256, delivered_at)
+SELECT s.database_id, @id, s.owner_id, s.org_id, @policy_subject, s.bucket_account_id, s.bucket_app_id, s.bucket_id,
+       s.last_archive_key, COALESCE(CASE WHEN s.last_manifest_archive_key = s.last_archive_key THEN s.last_manifest_sha256 END, @legacy_manifest_sha256::text), s.last_success_at
+FROM native_postgres_backup_schedules s
+JOIN managed_postgres_databases d ON d.id = s.database_id
+WHERE s.database_id = @database_id AND s.owner_id = @owner_id AND s.org_id = @org_id
+  AND s.last_archive_key = @archive_key AND s.last_success_at = @delivered_at AND s.bucket_id = @bucket_id
+  AND NOT s.verification_pending
+  AND NOT EXISTS (
+      SELECT 1 FROM native_postgres_backup_refreshes r
+      WHERE r.database_id = s.database_id AND r.finished_at IS NULL
+        AND (r.verification_id = @id OR r.archive_key = s.last_archive_key)
+  )
+  AND d.state = 'ready' AND d.account_id::text = s.owner_id AND COALESCE(d.org_id::text, '') = s.org_id
+  AND NOT EXISTS (
+      SELECT 1 FROM native_postgres_backup_verifications v
+      WHERE v.database_id = s.database_id AND v.created_at > clock_timestamp() - interval '1 minute'
+  )
+ON CONFLICT DO NOTHING
+RETURNING *;
+
+-- name: AdmitNativePostgresScheduledBackupVerification :execrows
+WITH candidate AS (
+    SELECT s.* FROM native_postgres_backup_schedules s
+    JOIN managed_postgres_databases d ON d.id = s.database_id
+    WHERE s.verification_pending AND s.verification_policy_subject <> ''
+      AND s.last_success_at IS NOT NULL AND s.last_archive_key = s.last_manifest_archive_key
+      AND s.last_manifest_sha256 IS NOT NULL
+      AND d.state = 'ready' AND d.account_id::text = s.owner_id AND COALESCE(d.org_id::text, '') = s.org_id
+      AND NOT EXISTS (
+          SELECT 1 FROM native_postgres_backup_verifications v
+          WHERE v.database_id = s.database_id AND v.finished_at IS NULL
+      )
+    ORDER BY s.last_success_at, s.database_id
+    LIMIT 1 FOR UPDATE OF s SKIP LOCKED
+), admitted AS (
+    INSERT INTO native_postgres_backup_verifications
+    (database_id, id, owner_id, org_id, policy_subject, bucket_account_id, bucket_app_id, bucket_id, archive_key, manifest_sha256, delivered_at)
+    SELECT database_id, @id, owner_id, org_id, verification_policy_subject, bucket_account_id, bucket_app_id,
+           bucket_id, last_archive_key, last_manifest_sha256, last_success_at
+    FROM candidate
+    ON CONFLICT DO NOTHING
+    RETURNING database_id
+)
+UPDATE native_postgres_backup_schedules s SET verification_pending = false
+FROM admitted WHERE s.database_id = admitted.database_id;
+
+-- name: ClaimNativePostgresBackupVerification :one
+UPDATE native_postgres_backup_verifications v SET
+    lease_token = @lease_token, lease_until = clock_timestamp() + interval '33 minutes'
+WHERE (v.database_id, v.id) = (
+    SELECT pending.database_id, pending.id FROM native_postgres_backup_verifications pending
+    WHERE pending.finished_at IS NULL AND pending.retry_at <= clock_timestamp()
+      AND (pending.lease_until IS NULL OR pending.lease_until <= clock_timestamp())
+    ORDER BY pending.retry_at, pending.database_id LIMIT 1 FOR UPDATE SKIP LOCKED
+)
+RETURNING *;
+
+-- name: AdvanceNativePostgresBackupVerification :execrows
+UPDATE native_postgres_backup_verifications SET
+    state = @state, error_code = @error_code, cleanup_code = @cleanup_code,
+    captured_at = COALESCE(sqlc.narg(captured_at), captured_at),
+    checked_at = COALESCE(sqlc.narg(checked_at), checked_at),
+    cleanup_started_at = CASE WHEN @state = 'cleaning_up' THEN COALESCE(cleanup_started_at, clock_timestamp())
+        ELSE cleanup_started_at END,
+    finished_at = CASE WHEN @state IN ('passed', 'failed') THEN clock_timestamp() END,
+    retry_at = clock_timestamp() + make_interval(secs => @retry_seconds::double precision),
+    lease_token = NULL, lease_until = NULL
+WHERE database_id = @database_id AND id = @id AND lease_token = @lease_token AND lease_until > clock_timestamp();
+
+-- name: PruneNativePostgresBackupVerifications :exec
+DELETE FROM native_postgres_backup_verifications
+WHERE (database_id, id) IN (
+    SELECT database_id, id FROM native_postgres_backup_verifications
+    WHERE finished_at < clock_timestamp() - interval '30 days'
+    ORDER BY finished_at LIMIT 100
+);
+
+-- name: ReadNativePostgresRecoveryBackupDeliveries :many
+SELECT sqlc.embed(s), COALESCE(e.manifest, 'null'::jsonb) AS legacy_manifest
+FROM native_postgres_backup_schedules s
+JOIN managed_postgres_databases d ON d.id = s.database_id
+ AND d.account_id::text = s.owner_id AND COALESCE(d.org_id::text, '') = s.org_id
+LEFT JOIN native_postgres_exports e ON e.database_id = s.database_id
+ AND e.owner_id = s.owner_id AND e.org_id = s.org_id
+ AND e.id = substring(s.last_archive_key from '/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})[.]dump$')::uuid
+ AND e.state = 'ready' AND e.expires_at > clock_timestamp()
+ AND (s.last_manifest_sha256 IS NULL OR s.last_manifest_archive_key IS DISTINCT FROM s.last_archive_key)
+WHERE d.id = ANY(@database_ids::uuid[]);
+
+-- name: ReadNativePostgresRecoveryBackupRuns :many
+WITH requested AS (
+    SELECT false AS passed_only UNION ALL SELECT true AS passed_only
+)
+SELECT sqlc.embed(v), requested.passed_only
+FROM managed_postgres_databases d
+CROSS JOIN requested
+CROSS JOIN LATERAL (
+    SELECT candidate.id
+    FROM native_postgres_backup_verifications candidate
+    WHERE candidate.database_id = d.id AND candidate.owner_id = d.account_id::text
+      AND candidate.org_id = COALESCE(d.org_id::text, '')
+      AND (NOT requested.passed_only OR candidate.state = 'passed')
+    ORDER BY candidate.created_at DESC, candidate.id DESC LIMIT 1
+) picked
+JOIN native_postgres_backup_verifications v ON v.database_id = d.id AND v.id = picked.id
+WHERE d.id = ANY(@database_ids::uuid[]);
+
+-- name: LockNativePostgresBackupRefreshSchedule :one
+SELECT s.* FROM native_postgres_backup_schedules s
+JOIN managed_postgres_databases d ON d.id = s.database_id
+WHERE s.database_id = @database_id AND s.owner_id = @owner_id AND s.org_id = @org_id
+  AND d.state = 'ready' AND d.account_id::text = s.owner_id AND COALESCE(d.org_id::text, '') = s.org_id
+FOR UPDATE OF s;
+
+-- name: GetNativePostgresBackupRefresh :one
+SELECT * FROM native_postgres_backup_refreshes
+WHERE database_id = @database_id AND owner_id = @owner_id AND org_id = @org_id AND id = @id;
+
+-- name: InsertNativePostgresBackupRefresh :one
+INSERT INTO native_postgres_backup_refreshes
+(database_id, id, owner_id, org_id, policy_subject, configuration_id, plan_digest, bucket_account_id, bucket_app_id, bucket_id, batch_id)
+VALUES (@database_id, @id, @owner_id, @org_id, @policy_subject, @configuration_id, @plan_digest, @bucket_account_id, @bucket_app_id, @bucket_id, sqlc.narg(batch_id))
+ON CONFLICT DO NOTHING RETURNING *;
+
+-- name: ReserveNativePostgresBackupRefreshSchedule :execrows
+UPDATE native_postgres_backup_schedules SET
+    refresh_run = true, run_id = @archive_id, run_deadline = clock_timestamp() + interval '3 hours', retry_at = clock_timestamp()
+WHERE database_id = @database_id AND run_id IS NULL AND configuration_id = @configuration_id;
+
+-- name: FinishNativePostgresBackupRefreshDelivery :execrows
+UPDATE native_postgres_backup_refreshes SET
+    state = CASE WHEN @error_code::text = '' THEN 'awaiting_verification' ELSE 'failed' END,
+    delivered_at = sqlc.narg(delivered_at), archive_key = sqlc.narg(archive_key),
+    manifest_sha256 = sqlc.narg(manifest_sha256), error_code = @error_code,
+    finished_at = CASE WHEN @error_code <> '' THEN clock_timestamp() END
+WHERE database_id = @database_id AND archive_id = @archive_id AND state = 'delivering';
+
+-- name: AdmitNativePostgresRefreshVerification :execrows
+WITH candidate AS (
+    SELECT r.* FROM native_postgres_backup_refreshes r
+    JOIN managed_postgres_databases d ON d.id = r.database_id
+    WHERE r.state = 'awaiting_verification' AND d.state = 'ready'
+      AND d.account_id::text = r.owner_id AND COALESCE(d.org_id::text, '') = r.org_id
+      AND NOT EXISTS (
+          SELECT 1 FROM native_postgres_backup_verifications v
+          WHERE v.database_id = r.database_id AND v.finished_at IS NULL
+      )
+    ORDER BY r.delivered_at, r.database_id LIMIT 1 FOR UPDATE OF r SKIP LOCKED
+), admitted AS (
+    INSERT INTO native_postgres_backup_verifications
+    (database_id, id, owner_id, org_id, policy_subject, bucket_account_id, bucket_app_id, bucket_id, archive_key, manifest_sha256, delivered_at)
+    SELECT database_id, verification_id, owner_id, org_id, policy_subject, bucket_account_id, bucket_app_id,
+           bucket_id, archive_key, manifest_sha256, delivered_at
+    FROM candidate ON CONFLICT DO NOTHING RETURNING database_id, id
+)
+UPDATE native_postgres_backup_refreshes r SET state = 'verifying'
+FROM admitted WHERE (r.database_id, r.verification_id) = (admitted.database_id, admitted.id);
+
+-- name: FinishNativePostgresBackupRefreshVerification :exec
+UPDATE native_postgres_backup_refreshes SET
+    state = @state, finished_at = clock_timestamp(), error_code = @error_code
+WHERE database_id = @database_id AND verification_id = @verification_id AND state = 'verifying';
+
+-- name: PruneNativePostgresBackupRefreshes :exec
+DELETE FROM native_postgres_backup_refreshes
+WHERE (database_id, id) IN (
+    SELECT database_id, id FROM native_postgres_backup_refreshes
+    WHERE finished_at < clock_timestamp() - interval '30 days' AND batch_id IS NULL
+    ORDER BY finished_at LIMIT 100
+);
+
+-- name: FailUnavailableNativePostgresBackupRefreshes :exec
+UPDATE native_postgres_backup_refreshes r SET
+    state = 'failed', finished_at = clock_timestamp(), error_code = 'source_unavailable'
+WHERE (r.database_id, r.id) IN (
+    SELECT pending.database_id, pending.id FROM native_postgres_backup_refreshes pending
+    JOIN managed_postgres_databases d ON d.id = pending.database_id
+    LEFT JOIN native_postgres_backup_schedules s ON s.database_id = pending.database_id
+    WHERE (pending.state = 'delivering' AND (s.run_id IS DISTINCT FROM pending.archive_id OR NOT s.refresh_run))
+       OR (pending.state = 'awaiting_verification' AND pending.delivered_at < clock_timestamp() - interval '3 hours'
+           AND (d.state <> 'ready' OR d.account_id::text <> pending.owner_id OR COALESCE(d.org_id::text, '') <> pending.org_id))
+    ORDER BY pending.created_at LIMIT 100 FOR UPDATE OF pending SKIP LOCKED
+);
+
+-- name: ReadEnvironmentPostgresBackupRefreshes :many
+SELECT d.id AS database_id,
+       (d.state = 'ready' AND s.database_id IS NOT NULL AND s.run_id IS NULL) AS can_plan,
+       s.next_run_at,
+       COALESCE(s.verification_policy_subject <> '', false)::boolean AS verify_after_delivery,
+       active.id AS active_refresh_id,
+       r.id AS operation_id,
+       CASE WHEN r.state = 'delivering' AND x.state IS DISTINCT FROM 'ready' THEN 'exporting'
+            WHEN r.state = 'verifying' AND v.state = 'cleaning_up' THEN 'cleaning_up'
+            ELSE COALESCE(r.state, '') END::text AS refresh_state,
+       CASE WHEN r.delivered_at IS NOT NULL THEN r.archive_id END::uuid AS archive_id,
+       COALESCE(r.error_code, '')::text AS error_code
+FROM managed_postgres_databases d
+LEFT JOIN native_postgres_backup_schedules s ON s.database_id = d.id
+    AND s.owner_id = d.account_id::text AND s.org_id = @org_id
+LEFT JOIN native_postgres_backup_refreshes active ON active.database_id = d.id
+    AND active.owner_id = d.account_id::text AND active.org_id = @org_id AND active.finished_at IS NULL
+LEFT JOIN native_postgres_backup_refreshes r ON r.database_id = d.id
+    AND r.owner_id = d.account_id::text AND r.org_id = @org_id
+    AND r.id = CASE WHEN d.id = sqlc.narg(follow_database_id)::uuid THEN sqlc.narg(follow_operation_id)::uuid
+                    ELSE active.id END
+LEFT JOIN native_postgres_exports x ON x.id = r.archive_id AND x.database_id = d.id
+    AND x.owner_id = r.owner_id AND x.org_id = r.org_id AND x.expires_at > clock_timestamp()
+LEFT JOIN native_postgres_backup_verifications v ON v.database_id = d.id AND v.id = r.verification_id
+    AND v.owner_id = r.owner_id AND v.org_id = r.org_id
+WHERE d.id = ANY(@database_ids::uuid[]) AND COALESCE(d.org_id::text, '') = @org_id;
+
+-- name: GetNativePostgresBackupRefreshBatch :one
+SELECT * FROM native_postgres_backup_refresh_batches
+WHERE id = @id AND environment_id = @environment_id AND owner_id = @owner_id AND org_id = @org_id;
+
+-- name: InsertNativePostgresBackupRefreshBatch :execrows
+INSERT INTO native_postgres_backup_refresh_batches (id, environment_id, owner_id, org_id, plan_digest, scope_digest, plan, retry_at)
+VALUES (@id, @environment_id, @owner_id, @org_id, @plan_digest, @scope_digest, @plan, sqlc.narg(retry_at))
+ON CONFLICT DO NOTHING;
+
+-- name: ListNativePostgresBackupBatchRefreshes :many
+SELECT r.* FROM native_postgres_backup_refreshes r
+WHERE r.batch_id = @batch_id ORDER BY r.database_id;
+
+-- name: FinishNativePostgresBackupRefreshBatch :exec
+UPDATE native_postgres_backup_refresh_batches
+SET finished_at = clock_timestamp(), error_code = @error_code
+WHERE id = @id AND finished_at IS NULL;
+
+-- name: PruneNativePostgresBackupRefreshBatches :exec
+DELETE FROM native_postgres_backup_refresh_batches b
+WHERE b.id IN (
+    SELECT candidate.id FROM native_postgres_backup_refresh_batches candidate
+    WHERE candidate.finished_at < clock_timestamp() - interval '30 days'
+       OR (candidate.finished_at IS NULL AND candidate.created_at < clock_timestamp() - interval '30 days'
+           AND NOT EXISTS (
+               SELECT 1 FROM native_postgres_backup_refreshes r
+               WHERE r.batch_id = candidate.id AND r.finished_at IS NULL
+           ))
+    ORDER BY candidate.created_at LIMIT 100 FOR UPDATE SKIP LOCKED
+);
+
+-- name: CountNativePostgresRetainedExports :one
+SELECT count(*) FROM native_postgres_exports
+WHERE owner_id = @owner_id AND org_id = @org_id AND expires_at > clock_timestamp();
+
+-- name: LockNativePostgresBackupRefreshBatch :one
+SELECT * FROM native_postgres_backup_refresh_batches
+WHERE id = @id AND environment_id = @environment_id AND owner_id = @owner_id AND org_id = @org_id
+FOR UPDATE;
+
+-- name: ClaimDueNativePostgresBackupRefreshBatch :one
+WITH candidate AS (
+    SELECT b.id FROM native_postgres_backup_refresh_batches b
+    WHERE b.finished_at IS NULL AND b.retry_at <= clock_timestamp()
+      AND NOT EXISTS (
+        SELECT 1 FROM native_postgres_backup_refreshes r
+        WHERE r.batch_id = b.id AND r.finished_at IS NULL
+      )
+    ORDER BY b.retry_at, b.id LIMIT 1 FOR UPDATE SKIP LOCKED
+)
+UPDATE native_postgres_backup_refresh_batches b
+SET retry_at = clock_timestamp() + interval '30 seconds'
+FROM candidate WHERE b.id = candidate.id
+RETURNING b.*;
+
+-- name: RescheduleNativePostgresBackupRefreshBatch :exec
+UPDATE native_postgres_backup_refresh_batches
+SET retry_at = @next_attempt_at, error_code = @code
+WHERE id = @id AND finished_at IS NULL AND retry_at = @claimed_until;

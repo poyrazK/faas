@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/onebox-faas/faas/pkg/api"
 )
 
 // Schema wiring is process-wide; the set of tool names and input types is
@@ -107,6 +108,169 @@ func toolSuccessSchema(name string) map[string]any {
 		add("object", "latest_attempt", "last_success")
 		props["status"] = map[string]any{"type": "string", "enum": []string{"passed", "missing", "stale", "pending", "failed", "unavailable"}}
 		props["evaluated_at"] = map[string]any{"type": "string", "format": "date-time"}
+	case name == "gregale_get_environment_promotion":
+		props["backup_receipt"] = map[string]any{
+			"type": "object", "required": []string{"environment_id", "policy", "status", "evaluated_at", "databases"},
+			"properties": map[string]any{
+				"environment_id": map[string]any{"type": "string"},
+				"policy": map[string]any{
+					"type": "object", "required": []string{"revision", "max_age_seconds"},
+					"properties": map[string]any{"revision": map[string]any{"type": "integer"}, "max_age_seconds": map[string]any{"type": "integer"}},
+				},
+				"status":       map[string]any{"type": "string", "enum": []string{"ready", "not_applicable"}},
+				"evaluated_at": map[string]any{"type": "string", "format": "date-time"},
+				"databases": map[string]any{"type": "array", "items": map[string]any{
+					"type": "object", "required": []string{"verification", "bindings"},
+					"properties": map[string]any{
+						"verification": postgresBackupReceiptSchema(),
+						"bindings":     map[string]any{"type": "array", "items": map[string]any{"type": "object"}},
+						"action":       postgresRecoveryActionSchema(),
+					},
+				}},
+			},
+		}
+	case name == environmentBackupCheckTool:
+		props["batch_follow_up"] = map[string]any{
+			"type": "object", "required": []string{"code", "eligible_database_count", "command_args", "mcp_tool", "mcp_args"},
+			"properties": map[string]any{
+				"code":                    map[string]any{"type": "string", "enum": []string{"plan_backup_refresh_batch"}},
+				"eligible_database_count": map[string]any{"type": "integer", "minimum": 2},
+				"command_args":            map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+				"mcp_tool":                map[string]any{"type": "string", "enum": []string{planEnvironmentBackupBatchTool}},
+				"mcp_args": map[string]any{
+					"type": "object", "required": []string{"project", "environment"},
+					"properties": map[string]any{"project": map[string]any{"type": "string"}, "environment": map[string]any{"type": "string"}},
+				},
+			},
+		}
+		required = []string{"project_slug", "project_id", "environment", "environment_id", "evaluated_at", "status", "code", "inventory_complete", "max_age_seconds", "max_age_source", "workloads", "databases"}
+		add("string", "project_slug", "project_id", "environment", "environment_id", "code")
+		add("number", "max_age_seconds")
+		add("boolean", "inventory_complete")
+		add("object", "policy")
+		add("string", "first_expiring_database_id")
+		props["fresh_until"] = map[string]any{"type": "string", "format": "date-time"}
+		props["seconds_remaining"] = map[string]any{"type": "number", "minimum": 0}
+		props["next_steps"] = map[string]any{"type": "array", "items": postgresBackupNextStepSchema()}
+		props["active_alert"] = map[string]any{
+			"type": "object", "required": []string{"status", "code", "policy_revision", "warn_before_seconds", "databases"},
+			"properties": map[string]any{
+				"status":              map[string]any{"type": "string", "enum": []string{"warning", "expired"}},
+				"code":                map[string]any{"type": "string"},
+				"policy_revision":     map[string]any{"type": "integer"},
+				"warn_before_seconds": map[string]any{"type": "integer"},
+				"databases":           map[string]any{"type": "array", "items": map[string]any{"type": "object"}},
+				"follow_up":           postgresBackupFollowUpSchema("check_environment_backups"),
+			},
+		}
+		props["evaluated_at"] = map[string]any{"type": "string", "format": "date-time"}
+		props["status"] = map[string]any{"type": "string", "enum": []string{"ready", "blocked", "not_applicable", "incomplete"}}
+		props["max_age_source"] = map[string]any{"type": "string", "enum": []string{"policy", "explicit"}}
+		props["workloads"] = map[string]any{"type": "array", "items": map[string]any{
+			"type": "object", "required": []string{"workload_slug", "app_id"},
+			"properties": map[string]any{"workload_slug": map[string]any{"type": "string"}, "app_id": map[string]any{"type": "string"}},
+		}}
+		props["databases"] = map[string]any{"type": "array", "items": map[string]any{
+			"type": "object", "required": []string{"backup_check", "bindings"},
+			"properties": map[string]any{
+				"delivery_error_code":    map[string]any{"type": "string"},
+				"refresh_plan_available": map[string]any{"type": "boolean"},
+				"refresh": map[string]any{"type": "object", "required": []string{"operation_id", "state"},
+					"properties": map[string]any{
+						"operation_id": map[string]any{"type": "string"},
+						"state":        map[string]any{"type": "string", "enum": []string{"exporting", "delivering", "awaiting_verification", "verifying", "cleaning_up", "passed", "failed"}},
+						"archive_id":   map[string]any{"type": "string"},
+						"error_code":   map[string]any{"type": "string"},
+					},
+				},
+				"schedule_timing": map[string]any{"type": "object", "required": []string{"code"},
+					"properties": map[string]any{
+						"code": map[string]any{"type": "string", "enum": []string{
+							api.BackupScheduleRefreshInProgress, api.BackupScheduleMissing, api.BackupScheduleStartsAfterExpiry,
+							api.BackupScheduleStartsAtExpiry, api.BackupScheduleManualVerification, api.BackupScheduleStartsBeforeExpiry,
+						}},
+						"fresh_until":           map[string]any{"type": "string", "format": "date-time"},
+						"next_run_at":           map[string]any{"type": "string", "format": "date-time"},
+						"seconds_before_expiry": map[string]any{"type": "number"},
+						"verify_after_delivery": map[string]any{"type": "boolean"},
+						"active_refresh_id":     map[string]any{"type": "string", "format": "uuid"},
+						"follow_up":             postgresBackupFollowUpSchema("plan_backup_refresh", "follow_backup_refresh"),
+					},
+				},
+				"backup_check": postgresBackupCheckSchema(),
+				"bindings":     map[string]any{"type": "array", "items": map[string]any{"type": "object"}},
+			},
+		}}
+	case name == planEnvironmentBackupBatchTool:
+		required = []string{"batch_id", "plan_digest", "project_slug", "project_id", "environment", "environment_id", "policy", "workloads", "databases"}
+		add("string", "batch_id", "plan_digest", "project_slug", "project_id", "environment", "environment_id")
+		add("object", "policy")
+		add("array", "workloads", "databases")
+	case name == applyEnvironmentBackupBatchTool || name == getEnvironmentBackupBatchTool:
+		if name == getEnvironmentBackupBatchTool {
+			props["promotion_handoff"] = map[string]any{
+				"type": "object", "required": []string{"plan_id", "action", "code"},
+				"properties": map[string]any{
+					"plan_id":     map[string]any{"type": "string"},
+					"action":      map[string]any{"type": "string", "enum": []string{"wait", "retry", "replan", "renew_approval"}},
+					"code":        map[string]any{"type": "string"},
+					"tool":        map[string]any{"type": "string"},
+					"arguments":   map[string]any{"type": "object"},
+					"fresh_until": map[string]any{"type": "string", "format": "date-time"},
+					"retry_until": map[string]any{"type": "string", "format": "date-time"},
+				},
+			}
+		}
+		required = []string{"plan", "state", "created_at", "items"}
+		add("string", "created_at", "finished_at", "code")
+		add("object", "plan", "backup_check")
+		add("array", "items")
+		props["state"] = map[string]any{"type": "string", "enum": []string{"running", "awaiting_resume", "waiting", "finished", "blocked"}}
+	case name == planPostgresBackupRefreshTool:
+		required = []string{"operation_id", "database_id", "bucket_app_id", "bucket_id", "daily_at_utc", "next_run_at", "plan_digest"}
+		add("string", required...)
+		add("string", "promotion_readiness_notice")
+	case name == applyPostgresBackupRefreshTool || name == getPostgresBackupRefreshTool:
+		required = []string{"operation_id", "database_id", "state", "created_at"}
+		add("string", "operation_id", "database_id", "created_at", "archive_id", "error_code", "delivered_at", "finished_at")
+		add("object", "verification")
+		props["state"] = map[string]any{"type": "string", "enum": []string{"exporting", "delivering", "awaiting_verification", "verifying", "cleaning_up", "passed", "failed"}}
+	case name == postgresBackupCheckTool:
+		check := postgresBackupCheckSchema()
+		required = check["required"].([]string)
+		props = check["properties"].(map[string]any)
+	case name == postgresBackupVerificationTool:
+		required = []string{"database_id", "delivery_verifiable", "verified_latest"}
+		add("string", "database_id", "latest_archive_id", "verification_blocker")
+		add("boolean", "delivery_verifiable", "verified_latest", "verify_after_delivery", "verification_pending")
+		add("object", "latest_run", "last_passed")
+		props["last_delivered_at"] = map[string]any{"type": "string", "format": "date-time"}
+	case name == postgresRestoreDrillScheduleTool:
+		required = []string{"source_database_id", "enabled", "status", "code", "next_action", "billing"}
+		add("string", "source_database_id", "code", "next_action", "billing", "expect_table", "last_run_id")
+		add("boolean", "enabled")
+		add("integer", "every_seconds")
+		add("object", "last_success")
+		props["status"] = map[string]any{"type": "string", "enum": []string{"disabled", "scheduled", "blocked"}}
+		props["next_due_at"] = map[string]any{"type": "string", "format": "date-time"}
+		props["retry_at"] = map[string]any{"type": "string", "format": "date-time"}
+	case name == listPostgresRecoveryTool:
+		required = []string{"project", "project_id", "environment", "environment_id", "evaluated_at", "max_age_seconds", "status", "code", "inventory_complete", "needs_attention_count", "unknown_count", "items"}
+		add("string", "project", "project_id", "environment", "environment_id", "app", "code")
+		add("number", "max_age_seconds")
+		add("integer", "needs_attention_count", "unknown_count")
+		add("boolean", "inventory_complete")
+		props["status"] = map[string]any{"type": "string", "enum": []string{"ready", "attention", "unknown", "not_applicable"}}
+		props["evaluated_at"] = map[string]any{"type": "string", "format": "date-time"}
+		props["items"] = postgresRecoveryRowSchema()
+	case name == postgresRecoveryStatusTool:
+		required = []string{"evaluated_at", "max_age_seconds", "database"}
+		props["evaluated_at"] = map[string]any{"type": "string", "format": "date-time"}
+		add("number", "max_age_seconds")
+		props["database"] = map[string]any{"type": "object", "properties": map[string]any{
+			"portable_backup": postgresRecoveryBackupSchema(), "alerts": postgresRecoveryAlertsSchema(),
+		}}
+		props["action"] = postgresRecoveryActionSchema()
 	case name == postgresRestoreDrillPlanTool:
 		required = []string{"source_database_id", "status", "code", "detail", "evaluated_at", "copy_ttl_seconds", "billing", "next_action"}
 		add("string", "source_database_id", "code", "detail", "expect_table", "billing", "next_action")
@@ -180,6 +344,31 @@ func toolSuccessSchema(name string) map[string]any {
 		required = []string{"plan_id", "action", "expires_at"}
 		add("string", "plan_id", "action", "account_id", "app", "app_id", "scope", "reason", "traffic_effect", "expires_at")
 		add("object", "operation", "source", "local_source", "env_change", "provision")
+		if name == "gregale_plan_environment_promotion" {
+			props["promotion_backup_policy"] = map[string]any{
+				"type": "object", "required": []string{"revision", "max_age_seconds"},
+				"properties": map[string]any{
+					"revision":        map[string]any{"type": "integer"},
+					"max_age_seconds": map[string]any{"type": "integer"},
+				},
+			}
+			props["postgres_recovery"] = map[string]any{
+				"type": "object", "required": []string{"environment", "evaluated_at", "max_age_seconds", "status", "code", "databases"},
+				"properties": map[string]any{
+					"environment":            map[string]any{"type": "string"},
+					"evaluated_at":           map[string]any{"type": "string", "format": "date-time"},
+					"max_age_seconds":        map[string]any{"type": "number"},
+					"status":                 map[string]any{"type": "string", "enum": []string{"ready", "attention", "unknown", "not_applicable"}},
+					"code":                   map[string]any{"type": "string"},
+					"backup_max_age_seconds": map[string]any{"type": "number"},
+					"databases": map[string]any{
+						"type": "array", "items": map[string]any{
+							"type": "object", "properties": map[string]any{"backup_check": postgresBackupCheckSchema()},
+						},
+					},
+				},
+			}
+		}
 	case strings.HasPrefix(name, "gregale_apply_") || name == "gregale_promote_deployment":
 		required = []string{"plan_id"}
 		add("string", "plan_id")
@@ -290,7 +479,7 @@ func bindToolPlanID(name string, args any, data json.RawMessage) (json.RawMessag
 	if name == "gregale_apply_task_tool_deploy" {
 		return bindTaskExecutionReceipt(args, data)
 	}
-	if !strings.HasPrefix(name, "gregale_apply_") && name != "gregale_promote_deployment" {
+	if !isApplyTool(name) {
 		return data, nil
 	}
 	var lookup planLookupArgs
@@ -333,4 +522,137 @@ func validateToolEnvelope(name string, data json.RawMessage) error {
 		return invalid("invalid_response", "tool output differs from its schema: "+err.Error())
 	}
 	return nil
+}
+
+func postgresRecoveryActionSchema() map[string]any {
+	return map[string]any{
+		"type": "object", "required": []string{"code", "database_id", "command_args"},
+		"properties": map[string]any{
+			"code":         map[string]any{"type": "string"},
+			"database_id":  map[string]any{"type": "string"},
+			"run_id":       map[string]any{"type": "string"},
+			"command_args": map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+		},
+	}
+}
+
+func postgresBackupNextStepSchema() map[string]any {
+	props := map[string]any{
+		"kind":       map[string]any{"type": "string", "enum": []string{"wait_for_automatic_verification", "wait_for_verification", "wait_for_cleanup", "verify_current_archive", "refresh_delivery", "inspect_verification_failure", "inspect_delivery", "inspect_backup_evidence"}},
+		"retry_when": map[string]any{"type": "string", "enum": []string{"saved_policy_ready", "explicit_check_ready"}},
+		"bindings":   map[string]any{"type": "array", "items": map[string]any{"type": "object"}},
+		"action":     postgresRecoveryActionSchema(),
+		"follow_up":  postgresBackupFollowUpSchema("plan_backup_refresh", "follow_backup_refresh", "inspect_backup_destination"),
+	}
+	for _, field := range []string{"reason_code", "instruction", "database_id", "archive_id", "run_id", "failure_code"} {
+		props[field] = map[string]any{"type": "string"}
+	}
+	return map[string]any{"type": "object", "required": []string{"kind", "reason_code", "instruction", "retry_when", "database_id", "bindings", "action"}, "properties": props}
+}
+
+func postgresBackupFollowUpSchema(codes ...string) map[string]any {
+	return map[string]any{
+		"type": "object", "required": []string{"code", "command_args"},
+		"properties": map[string]any{
+			"code":         map[string]any{"type": "string", "enum": codes},
+			"command_args": map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+			"mcp_tool":     map[string]any{"type": "string"},
+			"mcp_args":     map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}},
+		},
+	}
+}
+
+func postgresBackupCheckSchema() map[string]any {
+	props := map[string]any{
+		"passed":      map[string]any{"type": "boolean"},
+		"status":      map[string]any{"type": "string", "enum": []string{"passed", "missing", "unverified", "pending", "cleanup_pending", "failed", "unavailable", "stale"}},
+		"latest_run":  postgresBackupReceiptSchema(),
+		"last_passed": postgresBackupReceiptSchema(),
+		"action":      postgresRecoveryActionSchema(),
+	}
+	for _, field := range []string{"database_id", "code", "detail", "latest_archive_id"} {
+		props[field] = map[string]any{"type": "string"}
+	}
+	for _, field := range []string{"max_age_seconds", "archive_age_seconds"} {
+		props[field] = map[string]any{"type": "number"}
+	}
+	for _, field := range []string{"evaluated_at", "last_delivered_at", "captured_at", "checked_at"} {
+		props[field] = map[string]any{"type": "string", "format": "date-time"}
+	}
+	return map[string]any{
+		"type": "object", "required": []string{"database_id", "passed", "status", "code", "detail", "evaluated_at", "max_age_seconds"},
+		"properties": props,
+	}
+}
+
+func postgresBackupReceiptSchema() map[string]any {
+	receiptFields := map[string]any{}
+	for _, name := range []string{"run_id", "database_id", "archive_id", "state", "error_code", "cleanup_code"} {
+		receiptFields[name] = map[string]any{"type": "string"}
+	}
+	for _, name := range []string{"delivered_at", "captured_at", "checked_at", "created_at", "finished_at"} {
+		receiptFields[name] = map[string]any{"type": "string", "format": "date-time"}
+	}
+	return map[string]any{
+		"type": "object", "required": []string{"run_id", "database_id", "archive_id", "state", "delivered_at", "created_at"},
+		"properties": receiptFields,
+	}
+}
+
+func postgresRecoveryBackupSchema() map[string]any {
+	receipt := postgresBackupReceiptSchema()
+	return map[string]any{
+		"type": "object", "required": []string{"state", "verified_latest"},
+		"properties": map[string]any{
+			"state": map[string]any{"type": "string", "enum": []string{"no_delivery", "delivered_unverified", "delivery_unverifiable",
+				"verification_running", "verification_failed", "cleanup_pending", "verified"}},
+			"verified_latest":       map[string]any{"type": "boolean"},
+			"last_delivered_at":     map[string]any{"type": "string", "format": "date-time"},
+			"latest_archive_id":     map[string]any{"type": "string"},
+			"verify_after_delivery": map[string]any{"type": "boolean"},
+			"verification_pending":  map[string]any{"type": "boolean"},
+			"verification_blocker":  map[string]any{"type": "string"},
+			"latest_run":            receipt,
+			"last_passed":           receipt,
+			"action":                postgresRecoveryActionSchema(),
+		},
+	}
+}
+
+func postgresRecoveryAlertsSchema() map[string]any {
+	fields := map[string]any{"action": postgresRecoveryActionSchema()}
+	for _, name := range []string{"alert_id", "condition", "code", "next_action", "archive_id", "run_id", "resolution", "email_status"} {
+		fields[name] = map[string]any{"type": "string"}
+	}
+	for _, name := range []string{"last_success_at", "opened_at", "resolved_at"} {
+		fields[name] = map[string]any{"type": "string", "format": "date-time"}
+	}
+	return map[string]any{"type": "array", "items": map[string]any{
+		"type": "object", "properties": fields,
+		"required": []string{"alert_id", "condition", "code", "next_action", "opened_at", "email_status"},
+	}}
+}
+
+func postgresRecoveryRowSchema() map[string]any {
+	fields := map[string]any{}
+	for _, name := range []string{"database_id", "name", "status", "code", "latest_run_id"} {
+		fields[name] = map[string]any{"type": "string"}
+	}
+	fields["needs_attention"] = map[string]any{"type": "boolean"}
+	fields["last_passing_at"] = map[string]any{"type": "string", "format": "date-time"}
+	fields["portable_backup"] = postgresRecoveryBackupSchema()
+	fields["backup_alerts"] = postgresRecoveryAlertsSchema()
+	fields["action"] = postgresRecoveryActionSchema()
+	bindingKeys := []string{"app", "app_id", "scope", "binding_id", "environment_key", "state"}
+	bindingFields := make(map[string]any, len(bindingKeys))
+	for _, name := range bindingKeys {
+		bindingFields[name] = map[string]any{"type": "string"}
+	}
+	fields["bindings"] = map[string]any{"type": "array", "items": map[string]any{
+		"type": "object", "required": bindingKeys, "properties": bindingFields,
+	}}
+	return map[string]any{"type": "array", "items": map[string]any{
+		"type": "object", "required": []string{"database_id", "name", "status", "code", "needs_attention", "bindings"},
+		"properties": fields,
+	}}
 }

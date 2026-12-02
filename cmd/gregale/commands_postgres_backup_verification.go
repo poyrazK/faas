@@ -1,0 +1,161 @@
+package main
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"os"
+	"os/signal"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/api"
+)
+
+func cmdPostgresBackup(args []string) int {
+	const command = "postgres backup"
+	if len(args) > 0 && (args[0] == "refresh" || args[0] == "refresh-status") {
+		return cmdPostgresBackupRefresh(args[1:], args[0] == "refresh-status")
+	}
+	if len(args) > 0 && args[0] == "check" {
+		return cmdPostgresBackupCheck(args[1:])
+	}
+	if len(args) == 0 || args[0] != "verify" && args[0] != "status" {
+		PrintUsage(os.Stderr, "usage: gregale "+command+" <verify|status|check|refresh|refresh-status> DATABASE", command)
+		return 1
+	}
+	start := args[0] == "verify"
+	fs := newFlagSet(command+" "+args[0], flag.ContinueOnError)
+	runID := fs.String("run-id", "", "verification run UUID")
+	var latest, wait bool
+	var timeout time.Duration
+	if start {
+		fs.BoolVar(&latest, "latest", false, "verify the latest scheduled delivery")
+		fs.BoolVar(&wait, "wait", false, "wait for verification and cleanup")
+		fs.DurationVar(&timeout, "timeout", 30*time.Minute, "maximum time to wait")
+	}
+	if err := parseInterspersed(fs, args[1:]); err != nil {
+		return 1
+	}
+	if fs.NArg() != 1 || start && (!latest || timeout <= 0) || *runID != "" && !validPostgresRestoreDrillRunID(*runID) {
+		PrintUsage(os.Stderr, "usage: gregale "+command+" verify DATABASE --latest [--run-id UUID] [--wait] | status DATABASE [--run-id UUID]", command)
+		return 1
+	}
+	client, err := authedClient()
+	if err != nil {
+		return printErr("Not logged in", err)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	org := client.ProjectOrganization()
+	database, err := postgresDatabaseIDInOrganization(ctx, client, org, fs.Arg(0))
+	if err != nil {
+		return printErr("Could not find managed PostgreSQL database", err)
+	}
+	if !start {
+		if *runID != "" {
+			run, err := client.GetManagedPostgresBackupVerification(ctx, org, database, *runID)
+			if err != nil {
+				return printErr("Could not read backup verification", err)
+			}
+			return printPostgresBackupVerification(run)
+		}
+		status, err := client.GetManagedPostgresBackupVerificationStatus(ctx, org, database)
+		if err != nil {
+			return printErr("Could not read backup verification status", err)
+		}
+		return printPostgresBackupVerificationStatus(status)
+	}
+
+	if *runID == "" {
+		*runID = uuid.NewString()
+	}
+	run, err := client.StartManagedPostgresBackupVerification(ctx, org, database, api.ManagedPostgresBackupVerificationRequest{RequestID: *runID})
+	if err != nil {
+		return printErr("Could not start backup verification "+*runID, err)
+	}
+	if !wait {
+		return printPostgresBackupVerification(run)
+	}
+	waitCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	run, err = waitForPostgresBackupVerification(waitCtx, client, org, database, run, 3*time.Second)
+	result := printPostgresBackupVerification(run)
+	if err != nil {
+		_, _ = fmt.Fprintf(os.Stderr, "Stopped waiting for backup verification. Read its status with gregale postgres backup status %s --run-id %s.\n", database, *runID)
+		return 1
+	}
+	if run.State != "passed" {
+		return 1
+	}
+	return result
+}
+
+func waitForPostgresBackupVerification(ctx context.Context, client *api.Client, org, database string, run api.ManagedPostgresBackupVerification, interval time.Duration) (api.ManagedPostgresBackupVerification, error) {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for !run.Done() {
+		select {
+		case <-ctx.Done():
+			return run, ctx.Err()
+		case <-ticker.C:
+		}
+		next, err := client.GetManagedPostgresBackupVerification(ctx, org, database, run.RunID)
+		if err != nil {
+			return run, err
+		}
+		run = next
+	}
+	return run, nil
+}
+
+func printPostgresBackupVerification(run api.ManagedPostgresBackupVerification) int {
+	if jsonOutput {
+		return jsonOut(writeJSON(run))
+	}
+	_, _ = fmt.Fprintf(osStdout, "Backup verification\t%s\nState\t%s\nArchive\t%s\nDelivered at\t%s\n", run.RunID, run.State, run.ArchiveID, run.DeliveredAt.Format(time.RFC3339))
+	if run.CheckedAt != nil {
+		_, _ = fmt.Fprintf(osStdout, "SQL checked at\t%s\n", run.CheckedAt.Format(time.RFC3339))
+	}
+	if run.ErrorCode != "" {
+		_, _ = fmt.Fprintf(osStdout, "Error\t%s\n", run.ErrorCode)
+	}
+	if run.CleanupCode != "" {
+		_, _ = fmt.Fprintf(osStdout, "Cleanup\t%s\n", run.CleanupCode)
+	}
+	return 0
+}
+
+func printPostgresBackupVerificationStatus(status api.ManagedPostgresBackupVerificationStatus) int {
+	if jsonOutput {
+		return jsonOut(writeJSON(status))
+	}
+	if status.LastDeliveredAt != nil {
+		_, _ = fmt.Fprintf(osStdout, "Last delivery\t%s\n", status.LastDeliveredAt.Format(time.RFC3339))
+		if status.LatestArchiveID != "" {
+			_, _ = fmt.Fprintf(osStdout, "Latest archive\t%s\n", status.LatestArchiveID)
+		}
+		if !status.DeliveryVerifiable {
+			_, _ = fmt.Fprintln(osStdout, "Manifest checksum unavailable. Wait for the next scheduled delivery to start a new verification.")
+		}
+		_, _ = fmt.Fprintf(osStdout, "Latest delivery verified\t%t\n", status.VerifiedLatest)
+	} else {
+		_, _ = fmt.Fprintln(osStdout, "No delivery recorded for the current schedule.")
+	}
+	if status.VerifyAfterDelivery {
+		_, _ = fmt.Fprintln(osStdout, "Verify after delivery\ton")
+	}
+	if status.VerificationPending {
+		_, _ = fmt.Fprintln(osStdout, "Automatic verification\tqueued")
+		if status.VerificationBlocker != "" {
+			_, _ = fmt.Fprintf(osStdout, "Queue blocker\t%s\n", status.VerificationBlocker)
+		}
+	}
+	if status.LastPassed != nil && status.LastPassed.CheckedAt != nil {
+		_, _ = fmt.Fprintf(osStdout, "Last verified recovery\t%s (archive %s)\n", status.LastPassed.CheckedAt.Format(time.RFC3339), status.LastPassed.ArchiveID)
+	}
+	if status.LatestRun != nil {
+		return printPostgresBackupVerification(*status.LatestRun)
+	}
+	return 0
+}

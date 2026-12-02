@@ -149,3 +149,27 @@ func (s *Service) backupObjectRequest(ctx context.Context, b state.ObjectBucket,
 	}
 	return resp, nil
 }
+
+// OpenBackupObject reads a scheduled backup through the same private bucket
+// gateway as delivery. The verification worker supplies a pinned key.
+func (s *Service) OpenBackupObject(ctx context.Context, b state.ObjectBucket, key string) (io.ReadCloser, error) {
+	if err := s.CheckPrivateBackupBucket(b); err != nil {
+		return nil, err
+	}
+	if !strings.HasPrefix(key, "postgres-backups/") {
+		return nil, objectstorage.ErrInvalid
+	}
+	sign := objectstorage.SignRequest{Method: http.MethodGet, Key: key}
+	resp, err := s.backupObjectRequest(ctx, b, sign, state.ObjectBucketPermissionRead, nil)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode == http.StatusOK {
+		return resp.Body, nil
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound {
+		return nil, objectstorage.ErrNotFound
+	}
+	return nil, objectstorage.ErrUnavailable
+}

@@ -12,18 +12,23 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"filippo.io/age"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/db/pgtest"
 	"github.com/onebox-faas/faas/pkg/managedpostgres"
+	"github.com/onebox-faas/faas/pkg/objectstorage"
+	"github.com/onebox-faas/faas/pkg/pgarchive"
 	"github.com/onebox-faas/faas/pkg/pgexport"
 	"github.com/onebox-faas/faas/pkg/pgextension"
+	"github.com/onebox-faas/faas/pkg/state/sqlc"
 	"github.com/onebox-faas/faas/pkg/storage"
 )
 
@@ -106,16 +111,25 @@ func (b *scheduledBackupObjects) PutBackupObject(ctx context.Context, dest Backu
 func TestScheduledBackupRetryRestoresPortableArchive(t *testing.T) {
 	catalog := pgtest.OpenDatabase(t)
 	sourceDB := pgtest.OpenDatabase(t)
-	restored := pgtest.OpenDatabase(t)
-	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	defer cancel()
 	if _, err := sourceDB.Exec(ctx, "CREATE TABLE orders (id integer PRIMARY KEY, description text); INSERT INTO orders VALUES (7, 'paid')"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := catalog.Exec(ctx, "CREATE TABLE managed_postgres_databases (id uuid PRIMARY KEY, account_id uuid NOT NULL, org_id uuid NOT NULL, state text NOT NULL)"); err != nil {
+	if _, err := catalog.Exec(ctx, "CREATE TABLE managed_postgres_databases (id uuid PRIMARY KEY, account_id uuid NOT NULL, org_id uuid NOT NULL, state text NOT NULL); CREATE TABLE project_environments (id uuid PRIMARY KEY)"); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"20261126223533217_native_postgres_exports.sql", "20261126223533232_native_postgres_backup_schedules.sql"} {
+	for _, name := range []string{
+		"20261126223533217_native_postgres_exports.sql",
+		"20261126223533232_native_postgres_backup_schedules.sql",
+		"20261130125735000_managed_postgres_recovery_alerts.sql",
+		"20261201010000000_managed_postgres_backup_verifications.sql",
+		"20261201013000000_managed_postgres_verify_after_delivery.sql",
+		"20261201020000000_managed_postgres_backup_alerts.sql",
+		"20261201040000000_native_postgres_backup_refreshes.sql",
+		"20261201043000000_native_postgres_backup_refresh_batches.sql",
+		"20261201044000000_native_postgres_backup_batch_worker.sql",
+	} {
 		raw, err := os.ReadFile("../../../migrations/" + name)
 		if err != nil {
 			t.Fatal(err)
@@ -146,8 +160,8 @@ func TestScheduledBackupRetryRestoresPortableArchive(t *testing.T) {
 	objects := &scheduledBackupObjects{dest: dest, objects: map[string][]byte{}}
 	schedules := NewBackupSchedules(catalog, exports, objects)
 
-	schedule, err := schedules.Set(ctx, owner, database, "03:00", dest)
-	if err != nil || schedule.State != "scheduled" || schedule.NextRunAt.UTC().Format("15:04") != "03:00" {
+	schedule, err := schedules.Set(ctx, owner, database, "03:00", dest, nil)
+	if err != nil || schedule.State != "scheduled" || schedule.VerifyAfterDelivery || schedule.NextRunAt.UTC().Format("15:04") != "03:00" {
 		t.Fatalf("set schedule: %+v %v", schedule, err)
 	}
 	if _, err := schedules.Get(ctx, owner, uuid.NewString(), database); !errors.Is(err, managedpostgres.ErrNotFound) {
@@ -155,13 +169,13 @@ func TestScheduledBackupRetryRestoresPortableArchive(t *testing.T) {
 	}
 	foreign := dest
 	foreign.OrgID = uuid.NewString()
-	if _, err := schedules.Set(ctx, owner, database, "03:00", foreign); !errors.Is(err, managedpostgres.ErrNotFound) {
+	if _, err := schedules.Set(ctx, owner, database, "03:00", foreign, nil); !errors.Is(err, managedpostgres.ErrNotFound) {
 		t.Fatalf("unrelated destination accepted: %v", err)
 	}
 	if _, err := catalog.Exec(ctx, "UPDATE native_postgres_backup_schedules SET next_run_at = now() - interval '1 day', retry_at = now() WHERE database_id=$1", database); err != nil {
 		t.Fatal(err)
 	}
-	sweepNow := func() {
+	sweepNow := func(t *testing.T) {
 		t.Helper()
 		if _, err := catalog.Exec(ctx, "UPDATE native_postgres_backup_schedules SET retry_at = now() WHERE database_id=$1", database); err != nil {
 			t.Fatal(err)
@@ -170,7 +184,7 @@ func TestScheduledBackupRetryRestoresPortableArchive(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	sweepNow()
+	sweepNow(t)
 	claim, err := exports.claim(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -178,17 +192,17 @@ func TestScheduledBackupRetryRestoresPortableArchive(t *testing.T) {
 	if err := exports.run(ctx, claim); err != nil {
 		t.Fatal(err)
 	}
-	sweepNow()
+	sweepNow(t)
 	pending, err := schedules.Get(ctx, owner, org, database)
 	if err != nil || pending.LastSuccessAt != nil || pending.ActiveRunID != claim.id || pending.LastError != "delivery_failed" {
 		t.Fatalf("uncertain manifest commit: %+v %v", pending, err)
 	}
 	schedules = NewBackupSchedules(catalog, exports, objects)
-	replay, err := schedules.Set(ctx, owner, database, "03:00", dest)
+	replay, err := schedules.Set(ctx, owner, database, "03:00", dest, nil)
 	if err != nil || replay.ActiveRunID != claim.id {
 		t.Fatalf("configuration replay reset the run: %+v %v", replay, err)
 	}
-	sweepNow()
+	sweepNow(t)
 	complete, err := schedules.Get(ctx, owner, org, database)
 	if err != nil || complete.LastSuccessAt == nil || complete.State != "scheduled" || complete.LastError != "" || !complete.NextRunAt.After(time.Now()) {
 		t.Fatalf("completed schedule: %+v %v", complete, err)
@@ -204,19 +218,601 @@ func TestScheduledBackupRetryRestoresPortableArchive(t *testing.T) {
 		!manifest.ArchiveManifest().VerifyReceipt(manifest.RestoreReceipt, identity.String()) {
 		t.Fatalf("published manifest mismatch: %+v %v", manifest, err)
 	}
-	restore := backupFixtureCommand(ctx, restored, "pg_restore", "--exit-on-error", "--no-owner", "--no-acl")
-	restore.Stdin = bytes.NewReader(archive)
-	if output, err := restore.CombinedOutput(); err != nil {
-		t.Fatalf("restore scheduled archive: %v: %s", err, output)
+
+	verify := &backupVerificationFixture{catalog: catalog, loseImportACK: true}
+	t.Cleanup(func() { verify.closeTarget(context.Background()) })
+	worker := NewBackupVerifications(schedules, objects, verify)
+	if err := worker.admitScheduledVerification(ctx); err != nil {
+		t.Fatal(err)
 	}
-	var description string
-	if err := restored.QueryRow(ctx, "SELECT description FROM orders WHERE id=7").Scan(&description); err != nil || description != "paid" {
-		t.Fatalf("restored row: %q %v", description, err)
+	if status, err := worker.Status(ctx, owner, org, database); err != nil || status.LatestRun != nil || status.VerificationPending {
+		t.Fatalf("default schedule admitted verification: %+v (%v)", status, err)
+	}
+	advance := func(t *testing.T, worker *BackupVerifications, id, want string) api.ManagedPostgresBackupVerification {
+		t.Helper()
+		if _, err := catalog.Exec(ctx, "UPDATE native_postgres_backup_verifications SET retry_at=now() WHERE database_id=$1 AND id=$2", database, id); err != nil {
+			t.Fatal(err)
+		}
+		if err := worker.sweep(ctx); err != nil {
+			t.Fatal(err)
+		}
+		run, err := worker.Get(ctx, owner, org, database, id)
+		if err != nil || run.State != want {
+			t.Fatalf("verification state %q: %+v %v", want, run, err)
+		}
+		return run
+	}
+	requestID := uuid.NewString()
+	run, err := worker.Start(ctx, owner, org, database, requestID)
+	if err != nil || run.State != "queued" || run.ArchiveID != claim.id || !run.DeliveredAt.Equal(*complete.LastSuccessAt) {
+		t.Fatalf("pin delivered backup: %+v %v", run, err)
+	}
+	if _, err := worker.Start(ctx, owner, org, database, uuid.NewString()); !errors.Is(err, ErrBackupVerificationBusy) {
+		t.Fatalf("admitted concurrent verification: %v", err)
+	}
+	if _, err := worker.Get(ctx, owner, uuid.NewString(), database, requestID); !errors.Is(err, managedpostgres.ErrNotFound) {
+		t.Fatalf("read private receipt from another organization: %v", err)
+	}
+	advance(t, worker, requestID, "restoring")
+	advance(t, worker, requestID, "restoring") // pg_restore committed but acknowledgement was lost.
+	if verify.target == nil || verify.imports != 1 {
+		t.Fatalf("archive was not restored before restart")
+	}
+	// Replay after a schedule change must retain the exact run and target.
+	if _, err := schedules.Set(ctx, owner, database, "04:00", dest, nil); err != nil {
+		t.Fatal(err)
+	}
+	worker = NewBackupVerifications(NewBackupSchedules(catalog, exports, objects), objects, verify)
+	replayedRun, err := worker.Start(ctx, owner, org, database, requestID)
+	if err != nil || replayedRun.RunID != requestID || replayedRun.ArchiveID != claim.id {
+		t.Fatalf("replayed verification: %+v %v", replayedRun, err)
+	}
+	advance(t, worker, requestID, "checking")
+	advance(t, worker, requestID, "cleaning_up")
+	readCleanupStart := func() time.Time {
+		t.Helper()
+		var started time.Time
+		if err := catalog.QueryRow(ctx, "SELECT cleanup_started_at FROM native_postgres_backup_verifications WHERE database_id=$1 AND id=$2", database, requestID).Scan(&started); err != nil {
+			t.Fatal(err)
+		}
+		return started
+	}
+	cleanupStart := readCleanupStart()
+	pendingCleanup := advance(t, worker, requestID, "cleaning_up")
+	if cleanupStart.IsZero() || !readCleanupStart().Equal(cleanupStart) {
+		t.Fatal("retry moved the start of cleanup")
+	}
+	if pendingCleanup.CleanupCode != "target_cleanup_pending" || pendingCleanup.FinishedAt != nil {
+		t.Fatalf("cleanup reported as finished: %+v", pendingCleanup)
+	}
+	passed := advance(t, worker, requestID, "passed")
+	if verify.imports != 1 || verify.reservations != 1 || verify.target != nil ||
+		passed.CheckedAt == nil || passed.FinishedAt == nil || passed.CapturedAt == nil || passed.CleanupCode != "" {
+		t.Fatalf("incomplete receipt or repeated work: %+v targets=%d imports=%d", passed, verify.reservations, verify.imports)
+	}
+	status, err := worker.Status(ctx, owner, org, database)
+	if err != nil || !status.VerifiedLatest || status.LastPassed == nil || status.LastPassed.RunID != requestID ||
+		status.LastDeliveredAt == nil || !status.LastDeliveredAt.Equal(run.DeliveredAt) {
+		t.Fatalf("verification status: %+v %v", status, err)
+	}
+
+	for _, tc := range []struct{ name, key, code string }{
+		{"corrupt dump", complete.LastArchive, "archive_integrity_failed"},
+		{"replaced manifest", complete.LastArchive + ".manifest.json", "manifest_integrity_failed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := catalog.Exec(ctx, "UPDATE native_postgres_backup_verifications SET created_at=created_at - interval '2 minutes' WHERE database_id=$1", database); err != nil {
+				t.Fatal(err)
+			}
+			badID := uuid.NewString()
+			if _, err := worker.Start(ctx, owner, org, database, badID); err != nil {
+				t.Fatal(err)
+			}
+			previous := objects.objects[tc.key]
+			bad := bytes.Clone(previous)
+			bad[len(bad)-1] ^= 1
+			objects.objects[tc.key] = bad
+			defer func() { objects.objects[tc.key] = previous }()
+			advance(t, worker, badID, "cleaning_up")
+			failed := advance(t, worker, badID, "failed")
+			if failed.ErrorCode != tc.code || failed.CheckedAt != nil || verify.reservations != 1 || verify.imports != 1 {
+				t.Fatalf("invalid delivery reached restore: %+v", failed)
+			}
+			status, err := worker.Status(ctx, owner, org, database)
+			if err != nil || status.VerifiedLatest || status.LastPassed == nil || status.LastPassed.RunID != requestID {
+				t.Fatalf("last passing evidence or latest failure lost: %+v %v", status, err)
+			}
+		})
+	}
+	before, err := schedules.Get(ctx, owner, org, database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	on := true
+	enabled, err := schedules.Set(ctx, owner, database, before.DailyAtUTC, dest, &on)
+	if err != nil || !enabled.VerifyAfterDelivery || !enabled.NextRunAt.Equal(before.NextRunAt) || enabled.LastArchive != before.LastArchive {
+		t.Fatalf("enable verification without moving the schedule: %+v (%v)", enabled, err)
+	}
+	if err := worker.admitScheduledVerification(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if status, err := worker.Status(ctx, owner, org, database); err != nil || status.VerificationPending ||
+		status.LatestRun == nil || status.LatestRun.ArchiveID != claim.id {
+		t.Fatalf("opt-in backfilled a previous delivery: %+v (%v)", status, err)
+	}
+
+	// A deliberate manual recheck of the old archive can still be active
+	// when the next delivery completes.
+	if _, err := catalog.Exec(ctx, "UPDATE native_postgres_backup_verifications SET created_at=created_at - interval '2 minutes' WHERE database_id=$1", database); err != nil {
+		t.Fatal(err)
+	}
+	olderRun := uuid.NewString()
+	if _, err := worker.Start(ctx, owner, org, database, olderRun); err != nil {
+		t.Fatal(err)
+	}
+	deliverNext := func(t *testing.T) string {
+		t.Helper()
+		if _, err := catalog.Exec(ctx, "UPDATE native_postgres_backup_schedules SET next_run_at=now(), retry_at=now() WHERE database_id=$1", database); err != nil {
+			t.Fatal(err)
+		}
+		sweepNow(t)
+		backup, err := exports.claim(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := exports.run(ctx, backup); err != nil {
+			t.Fatal(err)
+		}
+		sweepNow(t)
+		return backup.id
+	}
+	newest := deliverNext(t)
+	status, err = worker.Status(ctx, owner, org, database)
+	if err != nil || status.LatestArchiveID != newest || status.VerifiedLatest ||
+		!status.VerificationPending || status.VerificationBlocker != "previous_verification_active" ||
+		status.LastPassed == nil || status.LastPassed.RunID != requestID || status.LatestRun == nil || status.LatestRun.RunID != olderRun {
+		t.Fatalf("new archive should wait for the old run and preserve its proof: %+v (%v)", status, err)
+	}
+	if err := worker.admitScheduledVerification(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := worker.Start(ctx, owner, org, database, uuid.NewString()); !errors.Is(err, ErrBackupVerificationBusy) {
+		t.Fatalf("manual start raced scheduled admission: %v", err)
+	}
+	advance(t, worker, olderRun, "restoring")
+	advance(t, worker, olderRun, "checking")
+	advance(t, worker, olderRun, "cleaning_up")
+	advance(t, worker, olderRun, "cleaning_up")
+	advance(t, worker, olderRun, "passed")
+
+	// Independent workers may race after a restart. The receipt and the
+	// consumption of the pending delivery commit together.
+	restarted := NewBackupVerifications(NewBackupSchedules(catalog, exports, objects), objects, verify)
+	var admissions sync.WaitGroup
+	for _, verifier := range []*BackupVerifications{worker, restarted} {
+		admissions.Go(func() {
+			if err := verifier.admitScheduledVerification(ctx); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	admissions.Wait()
+	if err := restarted.admitScheduledVerification(ctx); err != nil {
+		t.Fatal(err)
+	}
+	status, err = restarted.Status(ctx, owner, org, database)
+	if err != nil || !status.VerifyAfterDelivery || status.VerificationPending || status.VerifiedLatest ||
+		status.LastPassed == nil || status.LastPassed.ArchiveID != claim.id ||
+		status.LatestRun == nil || status.LatestRun.ArchiveID != newest || status.LatestRun.State != "queued" {
+		t.Fatalf("queued verification did not pin the delivered archive: %+v (%v)", status, err)
+	}
+	newestRun := status.LatestRun.RunID
+	advance(t, restarted, newestRun, "restoring")
+	advance(t, restarted, newestRun, "checking")
+	advance(t, restarted, newestRun, "cleaning_up")
+	advance(t, restarted, newestRun, "cleaning_up")
+	if status, err := worker.Status(ctx, owner, org, database); err != nil || status.VerifiedLatest ||
+		status.LastPassed == nil || status.LastPassed.ArchiveID != claim.id || status.LatestRun == nil || status.LatestRun.RunID != newestRun {
+		t.Fatalf("cleanup pending should retain the previous pass: %+v (%v)", status, err)
+	}
+	advance(t, restarted, newestRun, "passed")
+	if err := restarted.admitScheduledVerification(ctx); err != nil {
+		t.Fatal(err)
+	}
+	status, err = worker.Status(ctx, owner, org, database)
+	if err != nil || !status.VerifiedLatest || status.LastPassed == nil || status.LastPassed.RunID != newestRun {
+		t.Fatalf("newest verified receipt missing: %+v (%v)", status, err)
+	}
+	var count int
+	if err := catalog.QueryRow(ctx, "SELECT count(*) FROM native_postgres_backup_verifications WHERE database_id=$1 AND archive_key LIKE '%/' || $2 || '.dump'", database, newest).Scan(&count); err != nil || count != 1 {
+		t.Fatalf("automatic verification count = %d (%v)", count, err)
+	}
+
+	skippedArchive := deliverNext(t)
+	before, err = schedules.Get(ctx, owner, org, database)
+	if err != nil || !before.VerifyAfterDelivery {
+		t.Fatalf("automatic verification policy was lost: %+v (%v)", before, err)
+	}
+	off := false
+	disabled, err := schedules.Set(ctx, owner, database, before.DailyAtUTC, dest, &off)
+	if err != nil || disabled.VerifyAfterDelivery || !disabled.NextRunAt.Equal(before.NextRunAt) {
+		t.Fatalf("disable future verifications without moving schedule: %+v (%v)", disabled, err)
+	}
+	if err := restarted.admitScheduledVerification(ctx); err != nil {
+		t.Fatal(err)
+	}
+	status, err = worker.Status(ctx, owner, org, database)
+	if err != nil || status.VerificationPending || status.LatestArchiveID != skippedArchive || status.LatestRun == nil || status.LatestRun.RunID != newestRun {
+		t.Fatalf("disabled policy admitted pending verification: %+v (%v)", status, err)
 	}
 	if err := schedules.Delete(ctx, owner, org, database); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := schedules.Get(ctx, owner, org, database); !errors.Is(err, managedpostgres.ErrNotFound) || len(objects.objects) != 2 {
+	if _, err := schedules.Get(ctx, owner, org, database); !errors.Is(err, managedpostgres.ErrNotFound) || len(objects.objects) != 6 {
 		t.Fatalf("schedule deletion affected backup objects: %v", err)
 	}
+
+	t.Run("approved refresh follows its archive through cleanup", func(t *testing.T) {
+		if _, err := schedules.Set(ctx, owner, database, "03:00", dest, &on); err != nil {
+			t.Fatal(err)
+		}
+		stale, _, err := schedules.PlanRefresh(ctx, owner, org, database)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := schedules.Delete(ctx, owner, org, database); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := schedules.Set(ctx, owner, database, "03:00", dest, &on); err != nil {
+			t.Fatal(err)
+		}
+		id := uuid.NewString()
+		if _, err := schedules.StartRefresh(ctx, owner, org, database, id, stale.PlanDigest); !errors.Is(err, ErrBackupRefreshPlanChanged) {
+			t.Fatalf("accepted approval for a replaced schedule: %v", err)
+		}
+		plan, pin, err := schedules.PlanRefresh(ctx, owner, org, database)
+		if err != nil || pin != dest || !plan.NextRunAt.After(time.Now()) {
+			t.Fatalf("refresh plan: %+v %+v (%v)", plan, pin, err)
+		}
+		if err := schedules.sweep(ctx); !errors.Is(err, pgx.ErrNoRows) {
+			t.Fatalf("preview triggered delivery: %v", err)
+		}
+		var starts sync.WaitGroup
+		for range 2 {
+			starts.Go(func() {
+				run, err := schedules.StartRefresh(ctx, owner, org, database, id, plan.PlanDigest)
+				if err != nil || run.OperationID != id || run.State != "exporting" {
+					t.Errorf("start or replay refresh: %+v (%v)", run, err)
+				}
+			})
+		}
+		starts.Wait()
+		if t.Failed() {
+			return
+		}
+		if _, err := schedules.StartRefresh(ctx, owner, org, database, uuid.NewString(), plan.PlanDigest); !errors.Is(err, ErrBackupRefreshBusy) {
+			t.Fatalf("second refresh bypassed reservation: %v", err)
+		}
+		if _, err := schedules.Set(ctx, owner, database, "04:00", dest, &off); !errors.Is(err, managedpostgres.ErrConflict) {
+			t.Fatalf("approved delivery destination allowed to drift: %v", err)
+		}
+		captures, stored := driver.captures, len(objects.objects)
+		sweepNow(t)
+		refreshExport, err := exports.claim(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := exports.run(ctx, refreshExport); err != nil {
+			t.Fatal(err)
+		}
+		sweepNow(t)
+		if driver.captures != captures+1 || len(objects.objects) != stored+2 {
+			t.Fatalf("replay did not produce exactly one archive and manifest: captures=%d objects=%d", driver.captures-captures, len(objects.objects)-stored)
+		}
+		scheduled, err := schedules.Get(ctx, owner, org, database)
+		if err != nil || !scheduled.NextRunAt.Equal(plan.NextRunAt) || !scheduled.VerifyAfterDelivery {
+			t.Fatalf("refresh changed scheduled cadence: %+v (%v)", scheduled, err)
+		}
+		read := func(want string) api.ManagedPostgresBackupRefresh {
+			t.Helper()
+			run, err := schedules.GetRefresh(ctx, owner, org, database, id, "")
+			if err != nil || run.State != want || run.ArchiveID != refreshExport.id {
+				t.Fatalf("refresh state %s: %+v (%v)", want, run, err)
+			}
+			return run
+		}
+		read("awaiting_verification")
+		// Make a staging slot available for the later scheduled export. The
+		// archived bytes and recorded manifest remain in the private bucket.
+		if _, err := catalog.Exec(ctx, "UPDATE native_postgres_exports SET expires_at=clock_timestamp() WHERE id=$1", claim.id); err != nil {
+			t.Fatal(err)
+		}
+		nextArchive := deliverNext(t)
+		if _, err := sqlc.New().AdmitNativePostgresRefreshVerification(ctx, catalog); err != nil {
+			t.Fatal(err)
+		}
+		run := read("verifying")
+		if run.Verification == nil || run.Verification.ArchiveID != refreshExport.id || run.Verification.ArchiveID == nextArchive {
+			t.Fatalf("verification moved to the later scheduled archive: %+v", run)
+		}
+		verifierID := run.Verification.RunID
+		advance(t, worker, verifierID, "restoring")
+		advance(t, worker, verifierID, "checking")
+		advance(t, worker, verifierID, "cleaning_up")
+		advance(t, worker, verifierID, "cleaning_up")
+		run = read("cleaning_up")
+		if run.Done() || run.FinishedAt != nil || run.Verification.CleanupCode != "target_cleanup_pending" {
+			t.Fatalf("refresh finished before cleanup: %+v", run)
+		}
+		advance(t, worker, verifierID, "passed")
+		run = read("passed")
+		if run.FinishedAt == nil || run.Verification.CheckedAt == nil || verify.target != nil {
+			t.Fatalf("refresh success lacks proof or cleanup: %+v", run)
+		}
+		replay, err := schedules.StartRefresh(ctx, owner, org, database, id, plan.PlanDigest)
+		if err != nil || replay.ArchiveID != run.ArchiveID || replay.State != run.State {
+			t.Fatalf("replay moved the completed refresh: %+v (%v)", replay, err)
+		}
+	})
+
+	t.Run("approved backup batch resumes between databases", func(t *testing.T) {
+		second := uuid.NewString()
+		if _, err := catalog.Exec(ctx, "INSERT INTO managed_postgres_databases VALUES ($1, $2, $3, 'ready')", second, owner, org); err != nil {
+			t.Fatal(err)
+		}
+		environment := uuid.NewString()
+		if _, err := catalog.Exec(ctx, "INSERT INTO project_environments VALUES ($1)", environment); err != nil {
+			t.Fatal(err)
+		}
+		source := &scheduledDumpSource{source: sourceDB, database: managedpostgres.Database{
+			AccountID: owner, OrgID: org, ID: second, ObservedGeneration: 1,
+		}}
+		batchExports := New(catalog, staging, backupBatchDumpSources{database: driver, second: source}, identity.Recipient, func() []*age.X25519Identity { return []*age.X25519Identity{identity} })
+		batchSchedules := NewBackupSchedules(catalog, batchExports, objects)
+		if _, err := batchSchedules.Set(ctx, owner, second, "03:00", dest, nil); err != nil {
+			t.Fatal(err)
+		}
+		scope := BackupBatchScope{ID: uuid.NewString(), EnvironmentID: environment, OwnerID: owner, OrgID: org}
+		preview := api.ProjectEnvironmentBackupBatchPlan{
+			BatchID: scope.ID, EnvironmentID: environment, PlanDigest: strings.Repeat("a", 64),
+		}
+		for _, id := range []string{database, second} {
+			plan, _, err := batchSchedules.PlanRefresh(ctx, owner, org, id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			preview.Databases = append(preview.Databases, api.ProjectEnvironmentBackupBatchDatabase{DatabaseID: id, Action: "refresh", Plan: &plan})
+		}
+		preview.Databases[0].Bindings = []api.ProjectPromotionRecoveryBinding{{WorkloadSlug: "shop-api"}, {WorkloadSlug: "shop-reports"}}
+		fingerprint := strings.Repeat("b", 64)
+		for range 2 {
+			if err := batchSchedules.CreateBackupBatch(ctx, scope, preview, fingerprint, nil); err != nil {
+				t.Fatal(err)
+			}
+		}
+		read := func() api.ProjectEnvironmentBackupBatch {
+			t.Helper()
+			run, digest, err := batchSchedules.GetBackupBatch(ctx, scope)
+			if err != nil || digest != fingerprint || len(run.Items) != 2 || len(run.Plan.Databases[0].Bindings) != 2 {
+				t.Fatalf("batch did not preserve its scope and deduplicated targets: %+v (%v)", run, err)
+			}
+			return run
+		}
+		items := read().Items
+		start := func(i int) error {
+			item := items[i]
+			return batchSchedules.StartBackupBatchItem(ctx, scope, owner, item.DatabaseID, item.OperationID, preview.Databases[i].Plan.PlanDigest)
+		}
+		if err := start(1); !errors.Is(err, ErrBackupRefreshBusy) {
+			t.Fatalf("second database started before the first passed: %v", err)
+		}
+		for range maxRetainedPostgresExports {
+			if _, err := catalog.Exec(ctx, `INSERT INTO native_postgres_exports
+				(id,database_id,owner_id,org_id,generation,state,expires_at)
+				VALUES ($1,$2,$3,$4,1,'failed',clock_timestamp()+interval '1 hour')`, uuid.NewString(), database, owner, org); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := start(0); !errors.Is(err, ErrBackupBatchExportCapacity) || read().Items[0].Refresh != nil {
+			t.Fatalf("batch started without an export slot: %v", err)
+		}
+		if _, err := catalog.Exec(ctx, "UPDATE native_postgres_exports SET expires_at=clock_timestamp()"); err != nil {
+			t.Fatal(err)
+		}
+		verifier := NewBackupVerifications(batchSchedules, objects, verify)
+		runChild := func(i int) {
+			t.Helper()
+			for range 2 {
+				if err := start(i); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if read().Items[i].Refresh.State != "exporting" {
+				t.Fatal("scheduled child is missing")
+			}
+			if err := batchSchedules.sweep(ctx); err != nil {
+				t.Fatal(err)
+			}
+			job, err := batchExports.claim(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := batchExports.run(ctx, job); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := catalog.Exec(ctx, `UPDATE native_postgres_backup_schedules SET retry_at=clock_timestamp() WHERE database_id=$1`, items[i].DatabaseID); err != nil {
+				t.Fatal(err)
+			}
+			if err := batchSchedules.sweep(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := sqlc.New().AdmitNativePostgresRefreshVerification(ctx, catalog); err != nil {
+				t.Fatal(err)
+			}
+			for j := range 5 {
+				if _, err := catalog.Exec(ctx, `UPDATE native_postgres_backup_verifications SET retry_at=clock_timestamp()
+					WHERE database_id=$1 AND finished_at IS NULL`, items[i].DatabaseID); err != nil {
+					t.Fatal(err)
+				}
+				if err := verifier.sweep(ctx); err != nil {
+					t.Fatal(err)
+				}
+				if j == 3 && read().Items[i].Refresh.State != "cleaning_up" {
+					t.Fatal("child passed before cleanup")
+				}
+			}
+			if got := read().Items[i].Refresh; got.State != "passed" || got.ArchiveID != job.id {
+				t.Fatalf("child did not verify its exact archive: %+v", got)
+			}
+		}
+		originalCaptures, originalObjects := driver.captures, len(objects.objects)
+		runChild(0)
+		if err := batchSchedules.FinishBackupBatch(ctx, scope, ""); err != nil || read().Done() {
+			t.Fatalf("partial batch reported finished: %v", err)
+		}
+		batchSchedules = NewBackupSchedules(catalog, batchExports, objects)
+		if resumed := read(); resumed.State != "awaiting_resume" || resumed.Items[0].OperationID != items[0].OperationID ||
+			resumed.Items[1].OperationID != items[1].OperationID || resumed.Items[1].Refresh != nil {
+			t.Fatalf("restart did not retain the approved children: %+v", resumed)
+		}
+		runChild(1)
+		if err := batchSchedules.FinishBackupBatch(ctx, scope, ""); err != nil {
+			t.Fatal(err)
+		}
+		complete := read()
+		if !complete.Done() || complete.State != "finished" || driver.captures != originalCaptures+1 ||
+			source.captures != 1 || len(objects.objects) != originalObjects+4 {
+			t.Fatalf("expected exactly two archives and manifests: %+v", complete)
+		}
+		if _, err := catalog.Exec(ctx, `UPDATE native_postgres_backup_refreshes SET finished_at=clock_timestamp()-interval '31 days' WHERE batch_id=$1`, scope.ID); err != nil {
+			t.Fatal(err)
+		}
+		if err := sqlc.New().PruneNativePostgresBackupRefreshes(ctx, catalog); err != nil || read().Items[0].Refresh == nil || read().Items[1].Refresh == nil {
+			t.Fatalf("retained batch lost its child receipts: %v", err)
+		}
+	})
+
+}
+
+type backupBatchDumpSources map[string]*scheduledDumpSource
+
+func (m backupBatchDumpSources) ExportSource(ctx context.Context, owner, database string) (managedpostgres.Database, error) {
+	source := m[database]
+	if source == nil {
+		return managedpostgres.Database{}, managedpostgres.ErrNotFound
+	}
+	return source.ExportSource(ctx, owner, database)
+}
+
+func (m backupBatchDumpSources) ExportDatabase(ctx context.Context, owner, database string, generation int64, dst io.Writer) (pgexport.Source, error) {
+	source := m[database]
+	if source == nil {
+		return pgexport.Source{}, managedpostgres.ErrNotFound
+	}
+	return source.ExportDatabase(ctx, owner, database, generation, dst)
+}
+
+func (b *scheduledBackupObjects) OpenBackupObject(ctx context.Context, dest BackupDestination, key string) (io.ReadCloser, error) {
+	if err := b.CheckBackupDestination(ctx, dest); err != nil {
+		return nil, err
+	}
+	raw, ok := b.objects[key]
+	if !ok {
+		return nil, objectstorage.ErrNotFound
+	}
+	return io.NopCloser(bytes.NewReader(raw)), nil
+}
+
+type backupVerificationFixture struct {
+	catalog                       *pgxpool.Pool
+	target                        *pgxpool.Pool
+	id                            string
+	progress                      managedpostgres.ImportStatus
+	loseImportACK, cleanupPending bool
+	reservations, imports         int
+}
+
+func (f *backupVerificationFixture) EnsureBackupVerificationTarget(ctx context.Context, _, _, id string, _ pgarchive.Manifest) (bool, error) {
+	if f.target != nil {
+		return f.id == id, nil
+	}
+	f.id = id
+	f.progress = managedpostgres.ImportStatus{}
+	f.cleanupPending = false
+	f.reservations++
+	if _, err := f.catalog.Exec(ctx, "CREATE DATABASE "+pgx.Identifier{id}.Sanitize()); err != nil {
+		return false, err
+	}
+	cfg := f.catalog.Config()
+	cfg.ConnConfig.Database = id
+	var err error
+	f.target, err = pgxpool.NewWithConfig(ctx, cfg)
+	return err == nil, err
+}
+
+func (f *backupVerificationFixture) BackupVerificationImportStatus(_ context.Context, _, id string) (managedpostgres.ImportStatus, error) {
+	if f.target == nil || f.id != id {
+		return managedpostgres.ImportStatus{}, managedpostgres.ErrNotFound
+	}
+	return f.progress, nil
+}
+
+func (f *backupVerificationFixture) RestoreBackupVerificationTarget(ctx context.Context, _, id, operation string, manifest pgarchive.Manifest, body io.Reader) (managedpostgres.ImportStatus, error) {
+	if f.target == nil || f.id != id {
+		return managedpostgres.ImportStatus{}, managedpostgres.ErrNotFound
+	}
+	f.imports++
+	restore := backupFixtureCommand(ctx, f.target, "pg_restore", "--single-transaction", "--exit-on-error", "--no-owner", "--no-acl")
+	var archive bytes.Buffer
+	if err := manifest.Copy(&archive, body); err != nil {
+		return managedpostgres.ImportStatus{}, err
+	}
+	restore.Stdin = &archive
+	if output, err := restore.CombinedOutput(); err != nil {
+		return managedpostgres.ImportStatus{}, fmt.Errorf("restore scheduled archive: %w: %s", err, output)
+	}
+	f.progress = managedpostgres.ImportStatus{OperationID: operation, State: managedpostgres.ImportDone}
+	if f.loseImportACK {
+		f.loseImportACK = false
+		return managedpostgres.ImportStatus{}, managedpostgres.ErrUnavailable
+	}
+	return f.progress, nil
+}
+
+func (f *backupVerificationFixture) CheckBackupVerificationTarget(ctx context.Context, _, id string) error {
+	if f.target == nil || f.id != id {
+		return managedpostgres.ErrNotFound
+	}
+	var description string
+	if err := f.target.QueryRow(ctx, "SELECT description FROM orders WHERE id=7").Scan(&description); err != nil {
+		return err
+	}
+	if description != "paid" {
+		return fmt.Errorf("restored row was %q", description)
+	}
+	return nil
+}
+
+func (f *backupVerificationFixture) DeleteBackupVerificationTarget(ctx context.Context, _, id string) (bool, error) {
+	if f.target == nil || f.id != id {
+		return true, nil
+	}
+	if !f.cleanupPending {
+		f.cleanupPending = true
+		return false, nil
+	}
+	err := f.closeTarget(ctx)
+	return err == nil, err
+}
+
+func (f *backupVerificationFixture) closeTarget(ctx context.Context) error {
+	if f.target != nil {
+		f.target.Close()
+		f.target = nil
+	}
+	if f.id != "" {
+		_, err := f.catalog.Exec(ctx, "DROP DATABASE IF EXISTS "+pgx.Identifier{f.id}.Sanitize())
+		return err
+	}
+	return nil
 }

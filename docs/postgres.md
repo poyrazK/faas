@@ -135,6 +135,12 @@ release command through a deployment. The result includes a scoped doctor
 command. When the release is serving, doctor can suggest a connection
 probe for that release.
 
+Agents can preview and apply the same setup through [MCP provisioning](mcp.md#provision-a-domain-data-and-crons).
+Pass `project` and `environment` to select a registered environment, `database`
+to reuse an existing database, and `with_migrations: true` to plan both bindings.
+The preview's `provision.postgres_setup` reports the proposed actions and
+conflicts. Apply with the returned `plan_id` and reuse that ID after a timeout.
+
 ## Connect an app
 
 To connect an app to Postgres, attach the database to it. Gregale delivers
@@ -532,6 +538,139 @@ so you can tell whether it applies to the current data. Pass the response's
 `next_cursor` as `--cursor` to read another page. Reading history leaves the
 database idle.
 
+### Schedule restore drills
+
+```sh
+gregale postgres restore-drill-schedule set orders --every 24h --expect-table public.orders
+gregale postgres restore-drill-schedule status orders --json
+gregale postgres restore-drill-schedule disable orders
+```
+
+Each database can have one opt-in schedule with a fixed cadence from
+`1h` to `30d`. Use a regular credential with `postgres:manage` to set it.
+The first slot is due one cadence after setup. Repeating the same settings
+preserves that time. Changing the cadence or table starts a new cadence.
+A late run catches up with one drill and advances to the next future slot.
+
+Gregale chooses a recent point inside the reported restore bounds or
+retention policy. A successful restore and read-only SQL check are the
+evidence that point was recoverable. Each copy uses the standard branch
+allowance and billing. When the schedule is blocked, status reports a
+reason code, a next action and when Gregale will retry. Disabling the
+schedule stops new runs and any admitted drill continues through cleanup.
+
+Read status with `postgres:read`. JSON includes `next_due_at`,
+`last_run_id` for the latest scheduled attempt, and `last_success` for the
+latest passing check on the current source from either a manual or
+scheduled drill. Use `restore-drill-status` with that run ID to inspect its
+result, or keep using `restore-drill-check` to gate CI.
+
+### Review recovery across databases
+
+```sh
+gregale --org commerce postgres recovery status
+gregale --org commerce postgres recovery status --max-age 24h --json
+```
+
+The report shows the managed PostgreSQL inventory visible to a credential
+with `postgres:read`. Omit `--org` for your personal inventory. It puts
+databases that need attention first and defaults to a seven-day freshness
+limit. It evaluates recorded drill evidence for the current source data
+identity and includes the latest attempt, last passing check, and any
+configured schedule's next due time and retry blocker.
+
+JSON includes a stable `code`, a `next_action`, and drill run IDs for
+follow-up. Pending drills appear with their current step. Preview databases
+and databases scheduled for deletion are marked `not_applicable`. The
+command exits 0 when it retrieves a report. Use the per-database
+`restore-drill-check` command for a CI gate.
+
+Agents can use [`gregale_list_postgres_recovery`](mcp.md#query-postgresql) to
+review databases bound to consented workloads in one project environment.
+
+### Read recovery status for one database
+
+```sh
+gregale postgres recovery status orders --max-age 24h --json
+gregale --org commerce postgres recovery status orders
+```
+
+The brief combines the latest drill attempt, last passing check, schedule,
+and recent alerts with their delivery and resolution state. It uses the
+same recovery verdict as the fleet report and reads recorded metadata.
+In JSON, `database` contains the verdict and evidence. When attention is
+needed, `action` contains a stable code, the database ID, a run ID when the
+action concerns a particular drill, and `command_args` for a read-only
+follow-up. A successful read exits 0, including when action is needed.
+
+With native PostgreSQL operations enabled, databases with a portable backup
+schedule or retained verification history include `portable_backup`. The
+recovery inbox and CLI show the delivery and verification state. Use the
+database brief to see the current archive ID, delivery time, latest run,
+last passing receipt, and a read-only follow-up command.
+
+A delivery that arrived after the last passing verification appears as
+`delivered_unverified`. The older receipt remains visible with its archive
+ID and SQL check time. Active cleanup appears as `cleanup_pending` and
+links to the specific run through its status command. With
+[verification after delivery](native-postgres-operations.md#automatically-verify-delivered-backups)
+enabled, `verification_pending` shows the latest delivery is queued before it
+has a run ID. `verification_blocker` explains why it is waiting. The recovery summary
+counts and `--max-age` apply to restore drill evidence.
+
+Agents can read the same brief for a bound database in a consented app and
+environment with
+[`gregale_get_postgres_recovery_status`](mcp.md#query-postgresql).
+
+### Get recovery alert email
+
+```sh
+gregale postgres recovery alerts set orders --max-age 7d --blocked-for 30m
+gregale postgres recovery alerts status orders --json
+gregale postgres recovery alerts disable orders
+```
+
+Recovery alerts are opt-in per database. Gregale emails the current
+verified owner when the latest drill fails, passing evidence exceeds the
+maximum age, or a scheduled slot stays blocked beyond the grace period.
+The defaults are seven days for evidence and 30 minutes for blockers.
+A database without a passing check gets the maximum-age window from the
+time monitoring was enabled.
+
+The per-database status and `postgres recovery status --json` show recent
+alerts with their reason, run ID when available, next action, and email
+delivery status. A passing drill resolves failure and stale-evidence
+alerts. A schedule that clears a blocker resolves the blocker alert.
+Disabling monitoring records that reason on open alerts. Alert history
+shows up to ten entries per database and keeps resolved entries for
+30 days. Setting or disabling alerts requires `postgres:manage`.
+Reading alert history requires `postgres:read`.
+
+#### Alert on portable backup verification
+
+For databases with native PostgreSQL operations enabled, opt into backup
+alerts on the same policy.
+
+```sh
+gregale postgres recovery alerts set orders --backup-grace 30m
+gregale postgres recovery alerts status orders --json
+```
+
+A terminal verification failure opens an alert on the next evaluation.
+An unverified delivery or stalled cleanup opens an alert after the grace
+period, measured from delivery or the start of cleanup. Choose a period
+from `1m` to `24h`. The alert identifies the affected archive and run when
+available. `action.command_args` provides a read-only status command, scoped
+to the database and organization. The recovery brief keeps the last passing
+receipt visible while the latest delivery needs attention.
+
+When a current delivery passes verification, its passing receipt resolves
+open verification failure and overdue alerts. Cleanup alerts follow the
+run until its cleanup finishes. Repeated evaluations reuse the open alert
+and its email delivery record. Use `--backup-grace off` on the existing
+policy to stop backup alerts. Omitting the option preserves the saved
+backup alert setting when changing drill thresholds.
+
 ### Check restore drill freshness in CI
 
 ```sh
@@ -863,6 +1002,20 @@ attached app cannot be deleted. Detach the app first with
 The signed-in dashboard's `/dashboard/postgres` page shows your databases,
 their bindings and any scheduled delete. It is read-only: create, restore,
 delete and bind with the CLI or the API.
+
+The **Recovery inbox** puts personal databases that need attention first.
+It shows the last passing check, next scheduled drill, and recent alert
+delivery status. Select a database to open its recovery brief, copy the
+suggested read-only command, or review alert history. A passing drill clears
+the recovery verdict when no other condition needs attention. Resolved
+alerts stay visible for their retention period.
+
+For shared databases, open **Organizations**, select your organization, and
+choose **PostgreSQL recovery inbox**. Owners, admins, developers, and viewers can
+review the same evidence as the organization recovery report. The inbox groups
+app bindings by app and scope, shows the latest drill ID, and provides
+organization-scoped follow-up commands. Select a database to see the drill
+details and alert history.
 
 ## API and SDKs
 

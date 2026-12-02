@@ -65,6 +65,7 @@ func scanProjectEnvironmentPromotionWorkload(row pgx.Row) (ProjectEnvironmentPro
 }
 
 func (s *PgStore) CreateProjectEnvironmentPromotion(ctx context.Context, promotion ProjectEnvironmentPromotion, workloads []ProjectEnvironmentPromotionWorkload) (ProjectEnvironmentPromotion, []ProjectEnvironmentPromotionWorkload, error) {
+	admission := promotionBackupAdmission(ctx)
 	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
 	if err != nil {
 		return ProjectEnvironmentPromotion{}, nil, fmt.Errorf("state: begin environment promotion: %w", err)
@@ -74,12 +75,25 @@ func (s *PgStore) CreateProjectEnvironmentPromotion(ctx context.Context, promoti
 		if err := lockProjectForReleaseSetTx(ctx, tx, promotion.AccountID, promotion.ProjectID); err != nil {
 			return ProjectEnvironmentPromotion{}, nil, err
 		}
+	} else if admission.EnvironmentID != "" {
+		// Preserve the project-before-environment lock order used by
+		// release-graph promotion and configuration changes.
+		var found int
+		if err := tx.QueryRow(ctx, `select 1 from projects where id=$1 and account_id=$2 for key share`,
+			promotion.ProjectID, promotion.AccountID).Scan(&found); err != nil {
+			return ProjectEnvironmentPromotion{}, nil, mapErr(err)
+		}
 	}
 
 	if promotion.HealthPolicy != nil {
 		if err := sqlc.New().LockPromotionAdmission(ctx, tx); err != nil {
 			return ProjectEnvironmentPromotion{}, nil, mapErr(err)
 		}
+	}
+
+	backupReceipt, err := checkPromotionBackupAdmissionDB(ctx, tx, promotion, admission)
+	if err != nil {
+		return ProjectEnvironmentPromotion{}, nil, err
 	}
 
 	receipt, err := prepareEnvironmentPromotionReceipt(ctx, tx, promotion)
@@ -156,6 +170,11 @@ func (s *PgStore) CreateProjectEnvironmentPromotion(ctx context.Context, promoti
 	if receipt != nil {
 		receipt.PromotionID = created.ID
 		if err := insertEnvironmentPromotionReceipt(ctx, tx, created.AccountID, *receipt); err != nil {
+			return ProjectEnvironmentPromotion{}, nil, err
+		}
+	}
+	if backupReceipt != nil {
+		if err := insertProjectEnvironmentPromotionBackupReceipt(ctx, tx, created.ID, backupReceipt); err != nil {
 			return ProjectEnvironmentPromotion{}, nil, err
 		}
 	}

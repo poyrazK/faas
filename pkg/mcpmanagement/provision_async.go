@@ -2,6 +2,7 @@ package mcpmanagement
 
 import (
 	"context"
+	"maps"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -148,10 +149,17 @@ func (m *management) provisionStatusLocked(id string) any {
 		if n.BindingID != "" {
 			out["binding_id"] = n.BindingID
 		}
+		if n.PostgresSetup != nil {
+			out["postgres_binding_ids"] = maps.Clone(n.PostgresBindingIDs)
+		}
 		if w := m.provisions[id]; w == nil || w.status != "running" {
 			out["status"], out["problem"] = n.Phase, n.Problem
 			if n.Phase != "planned" && n.Phase != "completed" && n.Phase != "cancelled" {
 				out["status"] = "interrupted"
+			}
+			if n.PostgresSetup != nil && n.PostgresSetup.Status == "blocked" {
+				out["status"] = "failed"
+				out["postgres_setup"] = n.PostgresSetup
 			}
 			if n.Phase != "completed" {
 				out["next"] = map[string]any{"tool": "gregale_apply_provision", "arguments": map[string]any{"plan_id": id, "async": true}}

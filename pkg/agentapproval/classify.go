@@ -33,6 +33,8 @@ const (
 
 // Rule is the classification of one route.
 type Rule struct {
+	// Required asks for approval independently of configurable categories.
+	Required bool
 	Category string
 	Target   Target
 	// Window, when positive, lets one approval cover the key's same request
@@ -418,7 +420,7 @@ func Effective(own []string, chosen bool, floor []string) map[string]bool {
 // (ADR-20261112080601 §4): it is not a category a key or organization
 // chooses.
 func Asks(categories map[string]bool, rule Rule) bool {
-	return rule.Category == api.AgentApprovalUndo || categories[rule.Category]
+	return rule.Required || rule.Category == api.AgentApprovalUndo || categories[rule.Category]
 }
 
 // undoRoutes apply an agent's undo of its own changes.

@@ -20,6 +20,7 @@ def _get_kwargs(
     verify: bool | Unset = False,
     migrate: bool | Unset = False,
     workers: bool | Unset = False,
+    backup_max_age: str | Unset = UNSET,
 ) -> dict[str, Any]:
 
     params: dict[str, Any] = {}
@@ -33,6 +34,8 @@ def _get_kwargs(
     params["migrate"] = migrate
 
     params["workers"] = workers
+
+    params["backup_max_age"] = backup_max_age
 
     params = {k: v for k, v in params.items() if v is not UNSET and v is not None}
 
@@ -103,6 +106,7 @@ def sync_detailed(
     verify: bool | Unset = False,
     migrate: bool | Unset = False,
     workers: bool | Unset = False,
+    backup_max_age: str | Unset = UNSET,
 ) -> Response[Problem | ProjectEnvironmentPromotionPreviewResponse]:
     """Preview promotion of live workloads between project environments.
 
@@ -133,6 +137,7 @@ def sync_detailed(
         verify (bool | Unset):  Default: False.
         migrate (bool | Unset):  Default: False.
         workers (bool | Unset):  Default: False.
+        backup_max_age (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -150,6 +155,7 @@ def sync_detailed(
         verify=verify,
         migrate=migrate,
         workers=workers,
+        backup_max_age=backup_max_age,
     )
 
     response = client.get_httpx_client().request(
@@ -169,6 +175,7 @@ def sync(
     verify: bool | Unset = False,
     migrate: bool | Unset = False,
     workers: bool | Unset = False,
+    backup_max_age: str | Unset = UNSET,
 ) -> Problem | ProjectEnvironmentPromotionPreviewResponse | None:
     """Preview promotion of live workloads between project environments.
 
@@ -199,6 +206,7 @@ def sync(
         verify (bool | Unset):  Default: False.
         migrate (bool | Unset):  Default: False.
         workers (bool | Unset):  Default: False.
+        backup_max_age (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -217,6 +225,7 @@ def sync(
         verify=verify,
         migrate=migrate,
         workers=workers,
+        backup_max_age=backup_max_age,
     ).parsed
 
 
@@ -230,6 +239,7 @@ async def asyncio_detailed(
     verify: bool | Unset = False,
     migrate: bool | Unset = False,
     workers: bool | Unset = False,
+    backup_max_age: str | Unset = UNSET,
 ) -> Response[Problem | ProjectEnvironmentPromotionPreviewResponse]:
     """Preview promotion of live workloads between project environments.
 
@@ -260,6 +270,7 @@ async def asyncio_detailed(
         verify (bool | Unset):  Default: False.
         migrate (bool | Unset):  Default: False.
         workers (bool | Unset):  Default: False.
+        backup_max_age (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -277,6 +288,7 @@ async def asyncio_detailed(
         verify=verify,
         migrate=migrate,
         workers=workers,
+        backup_max_age=backup_max_age,
     )
 
     response = await client.get_async_httpx_client().request(**kwargs)
@@ -294,6 +306,7 @@ async def asyncio(
     verify: bool | Unset = False,
     migrate: bool | Unset = False,
     workers: bool | Unset = False,
+    backup_max_age: str | Unset = UNSET,
 ) -> Problem | ProjectEnvironmentPromotionPreviewResponse | None:
     """Preview promotion of live workloads between project environments.
 
@@ -324,6 +337,7 @@ async def asyncio(
         verify (bool | Unset):  Default: False.
         migrate (bool | Unset):  Default: False.
         workers (bool | Unset):  Default: False.
+        backup_max_age (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -343,5 +357,6 @@ async def asyncio(
             verify=verify,
             migrate=migrate,
             workers=workers,
+            backup_max_age=backup_max_age,
         )
     ).parsed

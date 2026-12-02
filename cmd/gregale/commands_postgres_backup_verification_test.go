@@ -1,0 +1,81 @@
+package main_test
+
+import (
+	"bytes"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	main "github.com/onebox-faas/faas/cmd/gregale"
+	"github.com/onebox-faas/faas/pkg/api"
+)
+
+func TestPostgresBackupVerificationCLI(t *testing.T) {
+	const database = "51942b2f-7d08-4d07-ac6e-b973fe20dfae"
+	const runID = "110d6f54-ef70-4d77-b7de-28c084ab46ce"
+	const root = "/v1/orgs/commerce/postgres/databases"
+	const path = root + "/" + database + "/backup-verifications"
+	now := time.Now().UTC()
+	passed := api.ManagedPostgresBackupVerification{
+		DatabaseID: database, RunID: runID, ArchiveID: "1cd99b11-a48e-4ee0-b6e0-bf84b2fb3301",
+		CreatedAt: now, DeliveredAt: now.Add(-time.Hour), CheckedAt: &now, FinishedAt: &now, State: "passed",
+	}
+	var starts, statusReads atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method + " " + r.URL.Path {
+		case "GET " + root:
+			_ = json.NewEncoder(w).Encode(api.ManagedPostgresDatabaseList{Items: []api.ManagedPostgresDatabase{{ID: database, Name: "orders"}}})
+		case "POST " + path:
+			starts.Add(1)
+			var request api.ManagedPostgresBackupVerificationRequest
+			if err := json.NewDecoder(r.Body).Decode(&request); err != nil || request.RequestID != runID {
+				t.Errorf("verification request = %+v (%v)", request, err)
+			}
+			queued := passed
+			queued.State, queued.CheckedAt, queued.FinishedAt = "queued", nil, nil
+			w.WriteHeader(http.StatusAccepted)
+			_ = json.NewEncoder(w).Encode(queued)
+		case "GET " + path + "/" + runID:
+			_ = json.NewEncoder(w).Encode(passed)
+		case "GET " + path:
+			statusReads.Add(1)
+			_ = json.NewEncoder(w).Encode(api.ManagedPostgresBackupVerificationStatus{
+				DatabaseID: database, LastDeliveredAt: &passed.DeliveredAt, LastPassed: &passed, DeliveryVerifiable: true, VerifiedLatest: true,
+			})
+		default:
+			t.Errorf("unexpected request %s %s", r.Method, r.URL)
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	t.Setenv("FAAS_API", server.URL)
+	t.Setenv("FAAS_TOKEN", "fp_live_test")
+	var stdout bytes.Buffer
+	previous := *main.OsStdout
+	*main.OsStdout = &stdout
+	t.Cleanup(func() { *main.OsStdout = previous })
+
+	base := []string{"--org", "commerce", "postgres", "backup"}
+	if exit := main.Run(append(base, "verify", "orders", "--run-id", runID, "--json")); exit == 0 || starts.Load() != 0 {
+		t.Fatalf("verification started without --latest")
+	}
+	if exit := main.Run(append(base, "verify", "orders", "--latest", "--run-id", runID, "--wait", "--json")); exit != 0 {
+		t.Fatalf("verification exit=%d output=%s", exit, &stdout)
+	}
+	var receipt api.ManagedPostgresBackupVerification
+	if err := json.Unmarshal(stdout.Bytes(), &receipt); err != nil || receipt.State != "passed" || receipt.RunID != runID || starts.Load() != 1 {
+		t.Fatalf("unexpected verification receipt: %s (%v)", &stdout, err)
+	}
+	stdout.Reset()
+	if exit := main.Run(append(base, "status", "orders", "--json")); exit != 0 {
+		t.Fatalf("status exit=%d output=%s", exit, &stdout)
+	}
+	var status api.ManagedPostgresBackupVerificationStatus
+	if err := json.Unmarshal(stdout.Bytes(), &status); err != nil || status.LastDeliveredAt == nil || status.LastPassed == nil ||
+		status.LastPassed.CheckedAt == nil || !status.VerifiedLatest || statusReads.Load() != 1 {
+		t.Fatalf("status missed the delivery or check: %s (%v)", &stdout, err)
+	}
+}

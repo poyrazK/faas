@@ -51,6 +51,10 @@ func (s *server) previewProjectEnvironmentPromotionSecrets(w http.ResponseWriter
 		api.WriteProblem(w, problem)
 		return
 	}
+	s.attachPromotionPostgresRecovery(r, acct, &plan, 0)
+	if plan.TargetEnvironment.PromotionBackupMaxAgeSeconds > 0 {
+		w.Header().Set("Cache-Control", "no-store")
+	}
 	writeJSON(w, http.StatusOK, plan.Preview)
 }
 

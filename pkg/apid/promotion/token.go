@@ -9,6 +9,7 @@ import (
 )
 
 type TokenWire struct {
+	BackupPolicyRevision  int64                        `json:"backup_policy_revision,omitempty"`
 	ReleaseSecrets        map[string]map[string]string `json:"release_secrets,omitempty"`
 	Workers               bool                         `json:"workers,omitempty"`
 	Migrate               bool                         `json:"migrate,omitempty"`
@@ -50,9 +51,24 @@ func DecodeToken(encoded string) (TokenWire, error) {
 	if err := json.Unmarshal(raw, &wire); err != nil {
 		return wire, fmt.Errorf("promotion token json: %w", err)
 	}
-	if wire.Version != 1 || wire.AccountID == "" || wire.ProjectID == "" || wire.ProjectSlug == "" ||
+	if wire.Version != 1 || wire.BackupPolicyRevision < 0 || wire.AccountID == "" || wire.ProjectID == "" || wire.ProjectSlug == "" ||
 		wire.FromEnvironment == "" || wire.ToEnvironment == "" || wire.PromotionHash == "" {
 		return wire, errors.New("promotion token is incomplete")
 	}
 	return wire, nil
+}
+
+// TokenWithBackupPolicy binds the reviewed policy revision used to resume a
+// previously admitted legacy promotion.
+func TokenWithBackupPolicy(encoded string, revision int64) (string, error) {
+	wire, err := DecodeToken(encoded)
+	if err != nil {
+		return "", err
+	}
+	wire.BackupPolicyRevision = revision
+	raw, err := json.Marshal(wire)
+	if err != nil {
+		return "", err
+	}
+	return base64.RawURLEncoding.EncodeToString(raw), nil
 }

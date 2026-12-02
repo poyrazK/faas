@@ -31,6 +31,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apihostingreceipt"
 	"github.com/onebox-faas/faas/pkg/appmetrics"
+	"github.com/onebox-faas/faas/pkg/authz"
 	"github.com/onebox-faas/faas/pkg/cursor"
 	"github.com/onebox-faas/faas/pkg/dashboard"
 	"github.com/onebox-faas/faas/pkg/dashboard/stages"
@@ -2742,6 +2743,9 @@ func (s *server) renderOrgDetail(w http.ResponseWriter, r *http.Request, log *sl
 	data := dashboard.OrgDetailData{
 		Org:         dashboardOrgItem(r.Context(), log, s.store, org, callerRole),
 		CallersRole: string(callerRole),
+		PostgresRecovery: s.managedPostgres != nil && !org.Personal && org.ResourceOwnershipEnabled &&
+			!org.DeletedPending && org.Status != state.OrgStatusDeletedPending &&
+			authz.Can(callerRole, authz.OrgActionReadPostgres),
 	}
 
 	// Members (best-effort — log + continue on failure).

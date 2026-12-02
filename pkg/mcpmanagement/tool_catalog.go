@@ -69,6 +69,12 @@ func (m *management) queueTool(name, description string, add func()) {
 // tool whose API is refused while that capability is off. Previews were
 // listed to every account although each call failed (ADR-20261121140000).
 var toolCapability = map[string]string{
+	planEnvironmentBackupBatchTool:  "native-postgres-operations",
+	applyEnvironmentBackupBatchTool: "native-postgres-operations",
+	getEnvironmentBackupBatchTool:   "native-postgres-operations",
+	planPostgresBackupRefreshTool:   "native-postgres-operations",
+	applyPostgresBackupRefreshTool:  "native-postgres-operations",
+	getPostgresBackupRefreshTool:    "native-postgres-operations",
 	"gregale_search_logs":           "log-search",
 	"gregale_get_log_facets":        "log-search",
 	"gregale_list_incidents":        "incidents",

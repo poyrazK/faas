@@ -6829,12 +6829,36 @@ var cliCommands = []cliCommand{
 				{Name: "request-id", Short: "stable request UUID; reuse after uncertain responses", Req: true, Value: "UUID"},
 			}},
 			{Name: "resize-status", Short: "Read compute resize progress", Positionals: []string{"<database>", "<request_uuid>"}},
+			{Name: "backup", Short: "Refresh, verify, and inspect PostgreSQL backups", Subcommands: []cliSub{
+				{Name: "refresh", Short: "Deliver and verify one fresh archive using the daily backup schedule", Positionals: []string{"<database>"}, Flags: []cliFlag{
+					{Name: "plan", Short: "preview the exact destination and schedule", Bool: true},
+					{Name: "plan-digest", Short: "require a digest from a previous preview", Value: "DIGEST"},
+					{Name: "operation-id", Short: "stable operation UUID to reuse after interruption", Value: "UUID"},
+					{Name: "yes", Short: "approve the reviewed refresh", Bool: true},
+					{Name: "wait", Short: "wait for delivery, verification, and cleanup", Bool: true},
+					{Name: "timeout", Short: "maximum wait time (default 30m)", Value: "DURATION"},
+				}, Examples: []string{"gregale postgres backup refresh orders --plan --json", "gregale postgres backup refresh orders --yes --wait --json"}},
+				{Name: "refresh-status", Short: "Read a backup refresh by its operation UUID", Positionals: []string{"<database>", "<operation_id>"}},
+				{Name: "verify", Short: "Restore the latest scheduled backup into an isolated database", Positionals: []string{"<database>"}, Flags: []cliFlag{
+					{Name: "latest", Short: "verify the latest scheduled delivery", Bool: true, Req: true},
+					{Name: "run-id", Short: "stable run UUID to reuse after an uncertain request", Value: "UUID"},
+					{Name: "wait", Short: "wait for the SQL check and cleanup", Bool: true},
+					{Name: "timeout", Short: "maximum wait time (default 30m)", Value: "DURATION"},
+				}, Examples: []string{"gregale postgres backup verify orders --latest --wait --json"}},
+				{Name: "status", Short: "Read delivery and verification receipts", Positionals: []string{"<database>"}, Flags: []cliFlag{
+					{Name: "run-id", Short: "show one verification run", Value: "UUID"},
+				}},
+				{Name: "check", Short: "Check that the latest delivered backup is verified and fresh", Positionals: []string{"<database>"}, Flags: []cliFlag{
+					{Name: "max-age", Short: "maximum age of the original archive capture", Value: "DURATION", Req: true},
+				}, Examples: []string{"gregale postgres backup check orders --max-age 24h --json"}},
+			}},
 			{Name: "backup-schedule", Short: "Schedule a daily portable backup to a private bucket", Positionals: []string{"<database>"}, Flags: []cliFlag{
 				{Name: "daily-at", Short: "daily UTC time", Value: "HH:MM"},
 				{Name: "bucket-app", Short: "app that owns the bucket", Value: "APP"},
 				{Name: "bucket", Short: "private destination bucket name or ID", Value: "BUCKET"},
+				{Name: "verify-after-delivery", Short: "verify new deliveries using a temporary database and standard capacity and usage", Bool: true},
 				{Name: "off", Short: "disable future runs", Bool: true},
-			}, Examples: []string{"gregale postgres backup-schedule orders --daily-at 03:00 --bucket-app archive --bucket database-backups"}},
+			}, Examples: []string{"gregale postgres backup-schedule orders --daily-at 03:00 --bucket-app archive --bucket database-backups --verify-after-delivery"}},
 			{Name: "export", Short: "Download a portable backup of a native PostgreSQL database", Positionals: []string{"<database>"}, Flags: []cliFlag{
 				{Name: "output", Short: "file to save the PostgreSQL dump", Req: true, Value: "FILE"},
 				{Name: "request-id", Short: "stable request UUID to resume an export", Value: "UUID"},
@@ -6941,6 +6965,29 @@ var cliCommands = []cliCommand{
 				{Name: "expect-table", Short: "table the future drill should check", Value: "SCHEMA.TABLE"},
 			}, Notes: []string{"Reads provider and catalog metadata and leaves the database idle.", "Read status and command_args to act on the plan."},
 				Examples: []string{"gregale postgres restore-drill-plan orders --expect-table public.orders --json"}},
+			{Name: "recovery", Short: "Review PostgreSQL recovery evidence across databases", Subcommands: []cliSub{
+				{Name: "status", Short: "Read recovery status for one database or the fleet", Positionals: []string{"[database]"}, Flags: []cliFlag{
+					{Name: "max-age", Short: "maximum age of a passing restore check (default 7d)", Value: "DURATION"},
+				}, Examples: []string{"gregale --org commerce postgres recovery status --json", "gregale postgres recovery status orders --json"}},
+				{Name: "alerts", Short: "Configure PostgreSQL recovery email and inspect alert history", Subcommands: []cliSub{
+					{Name: "set", Short: "Enable or update recovery alerts", Positionals: []string{"<database>"}, Flags: []cliFlag{
+						{Name: "max-age", Short: "maximum evidence age (default 7d)", Value: "DURATION"},
+						{Name: "blocked-for", Short: "schedule blocker grace period (default 30m)", Value: "DURATION"},
+						{Name: "backup-grace", Short: "portable backup alert grace period, or off to disable", Value: "DURATION|off"},
+					}, Examples: []string{"gregale postgres recovery alerts set orders --max-age 7d --blocked-for 30m"}},
+					{Name: "status", Short: "Read the policy and recent recovery alerts", Positionals: []string{"<database>"}},
+					{Name: "disable", Short: "Disable recovery alert monitoring", Positionals: []string{"<database>"}},
+				}},
+			}},
+			{Name: "restore-drill-schedule", Short: "Schedule recurring PostgreSQL restore drills", Subcommands: []cliSub{
+				{Name: "set", Short: "Enable or update the restore drill schedule", Positionals: []string{"<database>"}, Flags: []cliFlag{
+					{Name: "every", Short: "cadence from 1h to 30d, such as 24h or 7d", Req: true, Value: "DURATION"},
+					{Name: "expect-table", Short: "table each drill should check", Value: "SCHEMA.TABLE"},
+				}, Examples: []string{"gregale postgres restore-drill-schedule set orders --every 24h --expect-table public.orders"}},
+				{Name: "status", Short: "Read schedule, pending blockers and passing evidence", Positionals: []string{"<database>"},
+					Examples: []string{"gregale postgres restore-drill-schedule status orders --json"}},
+				{Name: "disable", Short: "Stop scheduling new restore drills", Positionals: []string{"<database>"}},
+			}},
 			{Name: "branch", Short: "Make, list and delete copy-on-write branches of a database", Notes: []string{
 				"A branch is a restore: a new database that shares its source's storage until written to. `gregale postgres branch <database> <name>` is `branch create`.",
 				"It counts toward the plan's database limit like any restore, and may take the one restore slot past it.",
@@ -7430,6 +7477,25 @@ var cliCommands = []cliCommand{
 					{Name: "reset", Bool: true, Short: "make the branch again from its parent"},
 				}},
 				{Name: "protect", Short: "Protect an environment"},
+				{Name: "backup-check", Short: "Check verified PostgreSQL backup freshness across a destination environment", Positionals: []string{"<project>", "<environment>"}, Flags: []cliFlag{
+					{Name: "max-age", Value: "DURATION", Short: "explicit maximum archive capture age (defaults to the saved policy)"},
+					{Name: "database-id", Value: "UUID", Short: "database for the followed backup refresh"},
+					{Name: "refresh-id", Value: "UUID", Short: "follow a backup refresh and read the current check"},
+				}},
+				{Name: "backup-refresh", Short: "Review and monitor PostgreSQL backup refreshes for an environment", Subcommands: []cliSub{
+					{Name: "plan", Short: "Review exact database and private bucket targets", Positionals: []string{"<project>", "<environment>"}},
+					{Name: "apply", Short: "Submit the exact reviewed batch", Positionals: []string{"<project>", "<environment>", "<batch_id>"}, Flags: []cliFlag{
+						{Name: "plan-digest", Value: "DIGEST", Req: true, Short: "digest of the reviewed plan"},
+						{Name: "yes", Bool: true, Short: "approve the reviewed batch"},
+						{Name: "wait", Bool: true, Short: "wait for the batch and its current backup policy verdict"},
+						{Name: "timeout", Value: "DURATION", Short: "maximum wait (default 45m)"},
+					}},
+					{Name: "status", Short: "Read the batch and each child refresh", Positionals: []string{"<project>", "<environment>", "<batch_id>"}},
+				}},
+				{Name: "backup-policy", Short: "Read or set the verified PostgreSQL backup requirement for promotions", Positionals: []string{"<project>", "<environment>"}, Flags: []cliFlag{
+					{Name: "max-age", Value: "DURATION|off", Short: "require a recent verified portable backup or turn the policy off"},
+					{Name: "warn-before", Value: "DURATION|off", Short: "email the verified owner before backup evidence expires"},
+				}},
 				{Name: "unprotect", Short: "Remove environment protection"},
 				{Name: "inspect", Short: "Inspect the active graph and environment deployments"},
 				{Name: "release-sets", Short: "List release graphs and qualify changes with binding checks", Notes: []string{"Covers activation, rollback and deactivation."}, Subcommands: []cliSub{
@@ -7511,6 +7577,7 @@ var cliCommands = []cliCommand{
 					{Name: "from", Short: "source environment", Value: "ENV", Req: true},
 					{Name: "to", Short: "target environment", Value: "ENV", Req: true},
 					{Name: "sync-config", Short: "include non-secret source config in the promotion preview"},
+					{Name: "backup-max-age", Value: "DURATION", Short: "include advisory destination portable backup freshness (for example, 24h)"},
 				}},
 				{Name: "promote", Short: "Promote workloads or choose environments interactively", Positionals: []string{"<project-slug>"}, Examples: []string{"gregale environment promote my-project --interactive"}, Flags: []cliFlag{
 					{Name: "interactive", Short: "choose source and destination, review changes, confirm, and follow progress", Bool: true},

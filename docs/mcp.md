@@ -4172,7 +4172,7 @@ earlier attempt created instead of creating it twice.
 |---|---|---|
 | `gregale_plan_domain` (`app`, `domain`) | `gregale domain create DOMAIN --app APP` | `deploy:write` |
 | `gregale_plan_bucket` (`app`, `name`, `permission`) | `gregale add bucket --app APP --env default --permission P NAME` | `storage:manage` |
-| `gregale_plan_postgres` (`app`, optional `region`, `access`) | `gregale add postgres --app APP --env default [--region R] --access A` | `postgres:manage`, `postgres:read` |
+| `gregale_plan_postgres` (`app`, optional `project`, `environment`, `database`, `with_migrations`, `region`, `access`) | Review the same setup as `gregale add postgres --dry-run` | `postgres:manage`, `postgres:read` |
 | `gregale_plan_cron` (`app`, `schedule`, `path`, `timezone`) | `gregale cron create --app APP --schedule S --path P` | `deploy:write` |
 
 Every plan also takes a `reason`. Apply each with `gregale_apply_provision`
@@ -4182,12 +4182,20 @@ and its `plan_id`.
   DNS provider. Call `gregale_check_domain` until `pending` is false and
   `verified` is true; `cert_status` follows the TLS certificate. A domain
   attached to another app fails with `domain_elsewhere`.
-- **Buckets and databases.** Each binds the resource to the app's default
-  scope as sealed variables: `GREGALE_S3_<NAME>_*` for a bucket and
-  `DATABASE_URL` for a database. Receipts name the variables and never contain
-  their values. Plan a fresh restart with `gregale_plan_restart`, then apply it with
-  `gregale_apply_operation`, or redeploy the app to pick them up. A database can
-  take up to ten minutes and is billed.
+- **Buckets.** Bind the bucket to the app's default scope as sealed
+  `GREGALE_S3_<NAME>_*` variables. Redeploy or apply a planned restart to pick
+  them up.
+- **PostgreSQL.** Pass both `project` and `environment` to select a registered
+  environment. An explicit `database` name or ID selects an existing database.
+  Omit it to plan a database for the app, with the environment in the generated
+  name for named scopes. Pass `with_migrations: true` to add the separate release-task
+  `MIGRATION_DATABASE_URL` binding alongside `DATABASE_URL`. When you use one
+  of these options, `provision.postgres_setup` lists the database action,
+  binding actions, and any blocking conflicts or incomplete checks. Apply requires write consent for the
+  selected environment. If apply is interrupted, retry the same `plan_id`;
+  the provisioning receipt preserves the database and binding IDs. Deploy
+  with the app's release command when adding a migration binding. Receipts
+  show metadata and key names; secrets stay in Gregale.
 - **Crons.** The plan reports `duplicate_of` if the app already has a cron
   with the same schedule and path.
 
@@ -4633,6 +4641,13 @@ the updated scoped-review API; default-scope responses are never substituted.
    `to_environment`, and `reason`. Review the account, project/environment IDs,
    exact release changes, `promotion_hash`, and traffic effect. Target settings
    and secrets are preserved. Gregale's source qualification checks still apply.
+   With PostgreSQL read access and destination workload consent, the plan can
+   include `postgres_recovery` with recorded restore-drill evidence and exact
+   read-only follow-up arguments. Supply `backup_max_age` such as `"24h"` to include
+   the latest portable backup verdict at `postgres_recovery.databases[].backup_check`
+   where available. Drill and backup evidence is advisory and updates independently
+   of the promotion hash and approval. If the destination has a configured
+   requirement, `promotion_backup_policy` gives its revision and maximum age.
 3. Call `gregale_apply_environment_promotion` with `plan_id`. For a protected
    target, it returns `status: "approval_pending"`, `review_url`, `expires_at`,
    and `retry_after_seconds: 5`, without changing deployments. Ask the human to
@@ -4640,6 +4655,16 @@ the updated scoped-review API; default-scope responses are never substituted.
    source/target releases, environment identities, reason, and promotion hash.
    The form requires account-bound CSRF and expires after five minutes. Closing
    the page leaves the request unapproved until expiry.
+   After admission, `gregale_get_environment_promotion` can include the
+   historical `backup_receipt` with the policy revision, verified archive
+   and exact read-only follow-up. The receipt requires PostgreSQL read access
+   and consent for the recorded destination environment and bindings.
+   A configured backup policy is evaluated at admission. A
+   `promotion_backup_required` response includes
+   `promotion_backup_gate` with authorized destination blockers and points
+   back to the same plan. Inspect the current verification, then retry that
+   plan while its approval is valid. A `promotion_backup_policy_changed`
+   response requires a fresh plan and review.
 4. Retry apply with the same `plan_id`, no more frequently than the returned
    interval. While waiting, it returns the same pending review. After human
    approval, the bridge exchanges a separate private polling secret and keeps
@@ -8394,6 +8419,136 @@ It returns the same plan as the CLI, including reported restore bounds,
 observed branch capacity, a stable `code` and `next_action`, and
 `command_args` for a ready plan. It reads metadata and leaves the database
 idle. See [Plan a restore drill](postgres.md#plan-a-restore-drill).
+
+`gregale_get_postgres_restore_drill_schedule` takes `app`, a bound
+`database`, and optional `project` and `environment`. It requires
+`postgres:read` and consent for the selected app and environment. It
+returns the same recorded schedule, standard branch billing, retry
+blockers and passing evidence as `restore-drill-schedule status`.
+See [Schedule restore drills](postgres.md#schedule-restore-drills).
+
+`gregale_get_postgres_backup_verification_status` takes `app`, a bound
+`database` name or ID, and optional `project` and `environment`. It requires
+`postgres:read`, app and environment consent, and the native PostgreSQL
+operations preview. It reads delivery and verification receipts, including
+cleanup progress and whether the latest delivery has a passing check.
+See [Verify the latest delivered backup](native-postgres-operations.md#verify-the-latest-delivered-backup).
+
+`gregale_check_postgres_backup` takes `app`, a bound `database`, a required
+`max_age` such as `24h`, and optional `project` and `environment`. It requires
+`postgres:read`, consent for that binding, and native PostgreSQL operations
+preview. It returns the same verdict and evidence as
+`gregale postgres backup check`, including the capture age of the latest
+verified archive and exact read-only follow-up arguments. See
+[Check portable backup freshness in CI](native-postgres-operations.md#check-portable-backup-freshness-in-ci).
+
+`gregale_plan_postgres_backup_refresh` previews a fresh delivery to the
+private bucket on a bound database's current schedule. It returns the
+operation ID and digest for `gregale_apply_postgres_backup_refresh`.
+Apply through a writable hosted connection with PostgreSQL and storage
+management and write access to the destination bucket. Use the same
+consented app, database, and optional project and environment. The API
+returns a review link for human approval. After approval, retry with the
+same operation ID and digest. Use `gregale_get_postgres_backup_refresh` to
+read progress through export, delivery, verification, and cleanup. These
+tools require the native PostgreSQL operations preview.
+See [Deliver and verify a fresh backup now](native-postgres-operations.md#deliver-and-verify-a-fresh-backup-now).
+
+`gregale_check_environment_postgres_backups` takes `project`, a registered
+`environment`, and an optional `max_age` such as `24h`. Omit `max_age` to use
+the enabled destination policy. It returns the same catalog-only verdict as
+`gregale environment backup-check` with one check per database and exact
+read-only follow-up arguments. A complete passing check includes
+`fresh_until`, `seconds_remaining` at evaluation time, and
+`first_expiring_database_id`. A connection missing consent for any
+destination workload gets `status: "incomplete"` and
+`code: "environment_backup_check_consent_incomplete"` with empty workload
+and database lists. Treat only a complete `ready` or `not_applicable` result
+as sufficient to proceed. Requires PostgreSQL read access and the native
+PostgreSQL operations preview.
+
+The saved-policy check can include schedule timing inside the configured
+warning window. Its `schedule_timing.follow_up` may preview an early refresh
+for an idle schedule that starts at or after expiry. An active refresh
+supplies an exact status follow-up. Pass the returned `database_id` and
+`refresh_id` to read the operation and the current verdict together.
+
+A saved-policy check with at least two distinct databases eligible for refresh
+includes `batch_follow_up` when the connection has consent for the complete
+destination and includes the batch planner. Use its exact `mcp_args` to open
+the plan. The per-database guidance remains available for cleanup, verification,
+and destination failures.
+
+`gregale_plan_environment_postgres_backup_refresh` previews a batch under
+the destination's enabled backup policy. Review the selected databases,
+workload bindings, and private buckets. Submit the same `project`,
+`environment`, `batch_id`, and `plan_digest` to
+`gregale_apply_environment_postgres_backup_refresh` for human approval.
+The connection needs consent for every destination workload and management
+access to the selected PostgreSQL databases and their private bucket apps.
+These tools require the native PostgreSQL operations preview.
+
+After approval, repeat the original apply call to submit the batch. Gregale
+advances it in the background, including when the connection drops. Use
+`gregale_get_environment_postgres_backup_refresh` with the batch ID to read
+each child's operation ID and progress, plus any waiting or blocked reason.
+Older batches in `awaiting_resume` still use the original apply call to
+continue. Check the current `backup_check.status` on the finished batch before
+retrying promotion.
+
+If the backup policy refused an environment promotion, pass the original
+`promotion_plan_id` with the batch status arguments. The response includes
+`promotion_handoff` for that exact plan and destination. A `wait` result
+includes the current backup check with its database reasons. Once the batch
+ends and the current backup check passes, Gregale reviews the promotion
+preview and checks the original browser approval before returning `retry`.
+Use the exact `tool` and `arguments` from that result. The `retry_until`
+deadline accounts for backup freshness, plan expiry, and approval expiry.
+
+For `replan`, request a new promotion preview and review it. For
+`renew_approval`, prepare a fresh plan and request browser approval. An
+approval token supplied directly to apply has no stored approval ID for
+the handoff to check. Promotion apply checks current evidence again when
+you submit the retry.
+
+`gregale_list_postgres_recovery` takes `project`, a registered `environment`,
+and an optional `app` filter and `max_age` (default `7d`). With PostgreSQL
+read access, it lists each database bound to consented workloads once,
+with all visible bindings, the dashboard recovery verdict, the latest
+drill ID, the last passing check, and an exact read-only `action` when
+available. Rows needing attention appear first. Review the counts in the
+selected scope, including `unknown_count` for unavailable evidence on
+discovered databases. The overall verdict is `unknown` when the binding
+inventory is incomplete or any database evidence is unavailable. The tool
+bounds each call to 20 apps, 100 bindings, and 20 database evidence reads.
+Use the `app` filter to narrow a larger environment. See
+[recovery reports](postgres.md#review-recovery-across-databases).
+
+`gregale_get_postgres_recovery_status` takes `app`, a bound `database` name
+or ID, and optional `project`, `environment`, and `max_age` (default `7d`).
+It requires `postgres:read` and checks consent and the database binding
+before and after reading. It returns the same metadata-only recovery brief
+as `gregale postgres recovery status DATABASE --json`, including drill
+evidence, blockers, alert delivery and resolutions, and exact arguments for
+any read-only follow-up. See [Read recovery status for one database](postgres.md#read-recovery-status-for-one-database).
+
+When native PostgreSQL operations are enabled, these recovery tools include
+`portable_backup` for a consented database with recorded backup evidence.
+Read `state`, `latest_archive_id`, and `last_delivered_at` for the current
+delivery, and `last_passed` for the archived run that last passed. A new
+delivery can be `delivered_unverified` while an older pass remains visible.
+When automatic verification is enabled, `verification_pending` identifies
+a delivery waiting for admission. `verification_blocker` can report an
+earlier run that still needs to finish. Use
+`portable_backup.action.command_args` to inspect delivery or a specific
+verification run. The top-level recovery verdict describes restore drill
+evidence.
+
+Portable backup alerts appear in the single-database brief's `alerts` and
+in each fleet row's `backup_alerts`. These include the reason code, archive
+ID, run ID when available, email status, resolution, and read-only
+`action.command_args`. The fleet verdict still describes restore drill
+evidence. See [portable backup alerts](postgres.md#alert-on-portable-backup-verification).
 
 `gregale_get_postgres_incident` takes `app`, a bound `database` name or ID,
 optional `project` and `environment`, and a `since` lookback such as `30m`

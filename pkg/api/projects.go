@@ -81,16 +81,18 @@ type ProjectDeletePreviewResponse struct {
 
 // ProjectEnvironmentResponse is one durable environment registry entry.
 type ProjectEnvironmentResponse struct {
-	ID             string                                    `json:"id"`
-	ProjectID      string                                    `json:"project_id"`
-	Slug           string                                    `json:"slug"`
-	Protected      bool                                      `json:"protected"`
-	CreatedAt      string                                    `json:"created_at"`
-	UpdatedAt      string                                    `json:"updated_at"`
-	ClonedFrom     string                                    `json:"cloned_from,omitempty"`
-	Clone          *ProjectEnvironmentCloneResponse          `json:"clone,omitempty"`
-	CloneOperation *ProjectEnvironmentCloneOperationResponse `json:"clone_operation,omitempty"`
-	Branch         *ProjectEnvironmentBranchResponse         `json:"branch,omitempty"`
+	PromotionBackupWarnBeforeSeconds int64                                     `json:"promotion_backup_warn_before_seconds,omitempty"`
+	PromotionBackupPolicy            *ProjectPromotionBackupPolicy             `json:"promotion_backup_policy,omitempty"`
+	ID                               string                                    `json:"id"`
+	ProjectID                        string                                    `json:"project_id"`
+	Slug                             string                                    `json:"slug"`
+	Protected                        bool                                      `json:"protected"`
+	CreatedAt                        string                                    `json:"created_at"`
+	UpdatedAt                        string                                    `json:"updated_at"`
+	ClonedFrom                       string                                    `json:"cloned_from,omitempty"`
+	Clone                            *ProjectEnvironmentCloneResponse          `json:"clone,omitempty"`
+	CloneOperation                   *ProjectEnvironmentCloneOperationResponse `json:"clone_operation,omitempty"`
+	Branch                           *ProjectEnvironmentBranchResponse         `json:"branch,omitempty"`
 }
 
 // ProjectEnvironmentCloneResponse reports non-secret counts copied by an
@@ -398,9 +400,11 @@ type CreateProjectEnvironmentRequest struct {
 	Full            bool   `json:"full,omitempty"`
 }
 
-// UpdateProjectEnvironmentRequest changes only environment protection.
+// UpdateProjectEnvironmentRequest changes environment protection settings.
 type UpdateProjectEnvironmentRequest struct {
-	Protected *bool `json:"protected,omitempty"`
+	PromotionBackupWarnBeforeSeconds *int64 `json:"promotion_backup_warn_before_seconds,omitempty"`
+	Protected                        *bool  `json:"protected,omitempty"`
+	PromotionBackupMaxAgeSeconds     *int64 `json:"promotion_backup_max_age_seconds,omitempty"` // Zero disables the backup policy.
 }
 
 // CreateProjectEnvironmentApprovalRequest approves one exact plan for a
@@ -515,6 +519,8 @@ type ProjectEnvironmentPromotionChange struct {
 // ProjectEnvironmentPromotionPreviewResponse is a read-only promotion plan
 // between two registered environments in one project.
 type ProjectEnvironmentPromotionPreviewResponse struct {
+	PromotionBackupPolicy  *ProjectPromotionBackupPolicy            `json:"promotion_backup_policy,omitempty"`
+	PostgresRecovery       *ProjectPromotionPostgresRecovery        `json:"postgres_recovery,omitempty"`
 	Secrets                *ProjectReleaseSecretConfiguration       `json:"secrets,omitempty"`
 	DestinationConfigHash  string                                   `json:"destination_config_hash,omitempty"`
 	Health                 *ProjectPromotionHealthPolicy            `json:"health,omitempty"`
@@ -652,6 +658,7 @@ type ProjectEnvironmentPromotionStatusWorkloadResponse struct {
 // ProjectEnvironmentPromotionStatusResponse is the durable status view for
 // one promotion operation.
 type ProjectEnvironmentPromotionStatusResponse struct {
+	BackupReceipt           *ProjectPromotionBackupReceipt                      `json:"backup_receipt,omitempty"`
 	Health                  *ProjectPromotionHealth                             `json:"health,omitempty"`
 	PromotionID             string                                              `json:"promotion_id"`
 	ProjectSlug             string                                              `json:"project_slug"`
