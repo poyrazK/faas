@@ -32,7 +32,7 @@ import (
 )
 
 const (
-	devLocalUsage        = "usage: gregale dev --local [--path DIR] [--name PROJECT] [--port N] [--env-file PATH] [--watch-command CMD] [--no-remote | --offline [--postgres] [--bucket NAME]...] [--reset] [--no-reload]"
+	devLocalUsage        = "usage: gregale dev --local [--path DIR] [--name PROJECT] [--port N] [--env-file PATH] [--watch-command CMD] [--no-remote | --offline [--postgres] [--bucket NAME]... [--reset]] [--no-reload]"
 	devLocalDefaultPort  = 8787
 	devLocalTokenHeader  = "X-Gregale-Local-Token"
 	devLocalTriggerPath  = "/__gregale/trigger"

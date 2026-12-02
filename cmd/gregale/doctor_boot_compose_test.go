@@ -37,6 +37,7 @@ inspect) case "$*" in *Health.Status*) cat "$d/dsstate" ;; *) cat "$d/state" ;; 
 port) cat "$d/addr" ;;
 logs) echo "FATAL: password authentication failed" ;;
 network) case "$*" in *inspect*) echo "127.0.0.1" ;; esac ;;
+ps) cat "$d/ps" 2>/dev/null ;;
 image) case "$*" in *Config.Volumes*) cat "$d/volumes" 2>/dev/null || echo null ;; *) echo '{"Id":"sha256:abc","Os":"linux","Architecture":"amd64","Config":{"Cmd":["/server"],"ExposedPorts":{"8080/tcp":{}}}}' ;; esac ;;
 esac
 `

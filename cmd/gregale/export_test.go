@@ -14,11 +14,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"sync"
 	"time"
 
@@ -26,6 +28,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/bindingrun"
 	"github.com/onebox-faas/faas/pkg/chaos"
 	"github.com/onebox-faas/faas/pkg/mcphosting"
+	"github.com/onebox-faas/faas/pkg/reposcan"
 )
 
 // Package-level types
@@ -3491,3 +3494,30 @@ func RunDevCompose(ctx context.Context, dir string, port int, reset bool, envPat
 // DevComposeBase is the name prefix of a Compose dev run's network,
 // containers and volumes.
 var DevComposeBase = devComposeBase
+
+// DevComposeSessionEnv is the env a container service of the Compose project
+// in dir (resolved config cfgJSON) gets when the developer session has
+// sessionEnv, with its Postgres URL under postgresKey.
+func DevComposeSessionEnv(dir string, cfgJSON []byte, sessionEnv map[string]string, postgresKey, service string) (map[string]string, error) {
+	r := &devComposeRun{base: devComposeBase(dir), containers: map[string]*devComposeContainer{},
+		hostPorts: map[string]int{}, servePorts: map[string]int{}, hostAddrs: map[string]string{}, images: map[string]composeBootImage{}}
+	if err := json.Unmarshal(cfgJSON, &r.cfg); err != nil {
+		return nil, err
+	}
+	var err error
+	if r.scan, err = reposcan.Scan(os.DirFS(dir)); err != nil {
+		return nil, err
+	}
+	if r.composeEnv, err = reposcan.ReadComposeEnv(os.DirFS(dir)); err != nil {
+		return nil, err
+	}
+	r.plan = planComposeBoot(r.cfg, r.scan, nil, nil)
+	r.remote = &devLocalRemote{Env: sessionEnv, postgresKey: postgresKey}
+	r.splitDatastores()
+	for _, app := range r.plan.apps {
+		if strings.EqualFold(app.workload.Name, service) {
+			return r.devComposeEnv(app.workload, app.service, devComposeInContainer, nil), nil
+		}
+	}
+	return nil, fmt.Errorf("no container service %s", service)
+}

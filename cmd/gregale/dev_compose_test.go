@@ -316,3 +316,62 @@ func TestDevComposeFailedStartWaitsForAnEdit(t *testing.T) {
 	cancel()
 	<-done
 }
+
+func TestDevComposeSessionPostgresOnlyForPostgres(t *testing.T) {
+	session := map[string]string{"DATABASE_URL": "postgres://u:p@127.0.0.1:6000/app", "UPLOADS_BUCKET": "uploads"}
+	for _, tc := range []struct {
+		name, image, kind, want string
+	}{
+		{"mysql keeps its own URL", "mysql:8", "mysql", "mysql://root:pw@db:3306/shop"},
+		{"postgres uses the session", "postgres:16", "postgres", "postgres://u:p@127.0.0.1:6000/app"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			env := "MYSQL_ROOT_PASSWORD: pw\n      MYSQL_DATABASE: shop"
+			dsEnv := map[string]any{"MYSQL_ROOT_PASSWORD": "pw", "MYSQL_DATABASE": "shop"}
+			if tc.kind == "postgres" {
+				env, dsEnv = "POSTGRES_PASSWORD: pw", map[string]any{"POSTGRES_PASSWORD": "pw"}
+			}
+			writeDevComposeFile(t, filepath.Join(dir, "compose.yaml"), "services:\n  api:\n    build: ./api\n    depends_on: [db]\n  db:\n    image: "+tc.image+"\n    environment:\n      "+env+"\n")
+			writeDevComposeFile(t, filepath.Join(dir, "api", "Dockerfile"), "FROM scratch\n")
+			cfg, err := json.Marshal(map[string]any{"name": "shop", "services": map[string]any{
+				"api": map[string]any{"build": map[string]any{"context": filepath.Join(dir, "api"), "dockerfile": "Dockerfile"}},
+				"db":  map[string]any{"image": tc.image, "environment": dsEnv},
+			}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := main.DevComposeSessionEnv(dir, cfg, session, "DATABASE_URL", "api")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got["DATABASE_URL"] != tc.want {
+				t.Fatalf("DATABASE_URL = %q, want %q", got["DATABASE_URL"], tc.want)
+			}
+			if got["UPLOADS_BUCKET"] != "uploads" {
+				t.Fatalf("session bucket values reach every service: %v", got)
+			}
+		})
+	}
+}
+
+func TestDevComposeRemovesLeftoversByName(t *testing.T) {
+	docker := newFakeComposeDocker(t)
+	docker.write(t, "addr", "127.0.0.1:55432\n")
+	docker.write(t, "ps", "stale1\nstale2\n")
+	project := writeComposeBootProject(t, docker)
+	ctx, cancel := context.WithCancel(context.Background())
+	var out, errOut syncBuffer
+	if err := main.RunDevCompose(ctx, project, freeDevPort(t), false, "", &out, &errOut, cancel); err != nil {
+		t.Fatalf("run: %v\n%s", err, errOut.String())
+	}
+	log := docker.read(t, "log")
+	if !strings.Contains(log, "ps --all --quiet --filter name=^"+main.DevComposeBase(project)+"-\n") {
+		t.Fatalf("leftovers are not found by name alone (app containers carry the boot label):\n%s", log)
+	}
+	for _, id := range []string{"stale1", "stale2"} {
+		if !strings.Contains(log, "rm --force --volumes "+id) {
+			t.Fatalf("leftover %s is not removed:\n%s", id, log)
+		}
+	}
+}

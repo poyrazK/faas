@@ -9,6 +9,7 @@ package main
 // change rebuilds and restarts that container only.
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -185,6 +186,13 @@ func cmdDevCompose(ctx context.Context, flags devComposeFlags) error {
 	if _, err := docker.run(ctx, "info", "--format", "{{.ServerVersion}}"); err != nil {
 		return errors.New("a Compose project runs with local Docker; start Docker and try again")
 	}
+	// Lock before anything else: a second run must not open a session
+	// tunnel or mint bucket credentials only to stop here.
+	lock, err := lockDevCompose(flags.dir)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = lock.Unlock() }()
 	r := &devComposeRun{flags: flags, docker: docker, base: devComposeBase(flags.dir), containers: map[string]*devComposeContainer{},
 		hostPorts: map[string]int{}, servePorts: map[string]int{}, hostAddrs: map[string]string{}, images: map[string]composeBootImage{}}
 	if r.cfg, r.scan, r.composeEnv, err = loadComposeBoot(ctx, docker, flags.dir); err != nil {
@@ -197,11 +205,6 @@ func cmdDevCompose(ctx context.Context, flags devComposeFlags) error {
 		r.remote = attachDevLocalRemote(ctx, flags.sourcePath, flags.name, flags.errOut)
 	}
 	defer r.remote.close()
-	lock, err := lockDevCompose(flags.dir)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = lock.Unlock() }()
 	r.splitDatastores()
 	r.cleanStale(ctx)
 	if _, err := docker.run(ctx, "network", "create", "--label", devComposeLabel, r.base); err != nil {
@@ -296,7 +299,9 @@ func lockDevCompose(dir string) (*flock.Flock, error) {
 
 // cleanStale removes what a run that did not stop cleanly left behind.
 func (r *devComposeRun) cleanStale(ctx context.Context) {
-	out, _ := r.docker.run(ctx, "ps", "--all", "--quiet", "--filter", "label="+devComposeLabel, "--filter", "name=^"+r.base+"-")
+	// By name: the base is this directory's own, and app containers are
+	// started with the boot runner's label (doctorBootRunArgs).
+	out, _ := r.docker.run(ctx, "ps", "--all", "--quiet", "--filter", "name=^"+r.base+"-")
 	for _, id := range strings.Fields(out) {
 		r.docker.remove(ctx, id)
 	}
@@ -340,7 +345,9 @@ func (r *devComposeRun) startDatastores(ctx context.Context) error {
 		for i, dir := range r.datastoreDataDirs(ctx, d) {
 			volume := name
 			if i > 0 {
-				volume += "-" + strconv.Itoa(i+1)
+				// "_" never appears in a service's DNS name, so this is
+				// never another datastore's main volume (<base>-<svc>).
+				volume += "_" + strconv.Itoa(i+1)
 			}
 			if r.flags.reset {
 				_, _ = r.docker.run(ctx, "volume", "rm", "--force", volume)
@@ -371,9 +378,11 @@ func (r *devComposeRun) startDatastores(ctx context.Context) error {
 			return fmt.Errorf("datastore %s: %s", d.service, msg)
 		}
 		if port := devComposeDatastorePorts[d.kind]; port > 0 {
-			if hp, err := r.publishedPort(ctx, name, port); err == nil {
-				r.hostPorts[strings.ToLower(d.service)] = hp
+			hp, err := r.publishedPort(ctx, name, port)
+			if err != nil {
+				return fmt.Errorf("datastore %s: read its local port: %w", d.service, err)
 			}
+			r.hostPorts[strings.ToLower(d.service)] = hp
 		}
 	}
 	return nil
@@ -437,7 +446,7 @@ func (r *devComposeRun) hostAccess(ctx context.Context) (*devComposeHost, error)
 	if r.host != nil {
 		return r.host, nil
 	}
-	h, err := newDevComposeHost(ctx, r.docker, r.base)
+	h, err := newDevComposeHost(ctx, r.docker, r.base, r.flags.errOut)
 	if err != nil {
 		return nil, err
 	}
@@ -576,8 +585,11 @@ func (r *devComposeRun) devComposeEnv(w reposcan.Workload, svc composeBootServic
 		}
 	}
 	for key, value := range r.remote.Env {
-		if key == r.remote.postgresKey && side == devComposeInContainer {
-			value = devComposeRehost(value, r.hostAddrs[""])
+		// The session Postgres reaches only the consumers of the Compose
+		// Postgres it stands in for (above); under its key a consumer of a
+		// local MySQL or Mongo keeps that datastore's URL.
+		if key == r.remote.postgresKey {
+			continue
 		}
 		env[key] = value
 	}
@@ -746,6 +758,12 @@ func (r *devComposeRun) printBanner(file []string) {
 		if p, ok := r.hostPorts[key]; ok {
 			where = "http://localhost:" + strconv.Itoa(p)
 		}
+		r.mu.Lock()
+		_, running := r.containers[key]
+		r.mu.Unlock()
+		if !running {
+			where = "not started (see above)"
+		}
 		rows = append(rows, row{app.workload.Name, where, what})
 	}
 	for _, s := range r.sources {
@@ -818,7 +836,7 @@ func (r *devComposeRun) loop(ctx context.Context) {
 			}
 			if now := envConfig.fingerprint(); now != envPrint {
 				envPrint = now
-				r.restartAll(ctx)
+				r.restartAll(ctx, "The env file changed")
 				continue
 			}
 			for _, app := range r.plan.apps {
@@ -891,8 +909,7 @@ func (r *devComposeRun) rebuild(ctx context.Context, app composeBootApp) {
 	if old, listens := r.servePorts[key]; listens {
 		if port := composeBootPort(app, facts); port != old {
 			r.servePorts[key] = port
-			r.say(r.flags.out, "%s now serves on port %d; restarting every container so the others reach it there.\n", app.workload.Name, port)
-			r.restartAll(ctx)
+			r.restartAll(ctx, fmt.Sprintf("%s now serves on port %d, so the others reach it there", app.workload.Name, port))
 			return
 		}
 	}
@@ -909,13 +926,13 @@ func (r *devComposeRun) rebuild(ctx context.Context, app composeBootApp) {
 }
 
 // restartAll restarts every container with the env file's new values.
-func (r *devComposeRun) restartAll(ctx context.Context) {
+func (r *devComposeRun) restartAll(ctx context.Context, reason string) {
 	file, err := (devLocalEnvConfig{path: r.flags.envPath}).load()
 	if err != nil {
 		r.say(r.flags.errOut, "! could not read the env file: %v; fix it and save again\n", err)
 		return
 	}
-	r.say(r.flags.out, "The env file changed; restarting the containers.\n")
+	r.say(r.flags.out, "%s; restarting the containers.\n", reason)
 	for _, app := range r.plan.apps {
 		if err := r.startContainer(ctx, app, file); err != nil {
 			r.say(r.flags.errOut, "! %s did not restart: %v\n", app.workload.Name, err)
@@ -987,7 +1004,7 @@ func (p *devComposePrefixWriter) Write(b []byte) (int, error) {
 	defer p.bufMu.Unlock()
 	p.buf = append(p.buf, b...)
 	for {
-		i := strings.IndexByte(string(p.buf), '\n')
+		i := bytes.IndexByte(p.buf, '\n')
 		if i < 0 {
 			break
 		}
@@ -1024,11 +1041,15 @@ type devComposeHost struct {
 	relays  []net.Listener
 }
 
-func newDevComposeHost(ctx context.Context, docker doctorDocker, network string) (*devComposeHost, error) {
-	if runtime.GOOS != "linux" {
+func newDevComposeHost(ctx context.Context, docker doctorDocker, network string, warn io.Writer) (*devComposeHost, error) {
+	osName, _ := docker.run(ctx, "info", "--format", "{{.OperatingSystem}}")
+	if strings.Contains(osName, "Docker Desktop") || strings.Contains(osName, "OrbStack") {
 		return &devComposeHost{desktop: true}, nil
 	}
-	if osName, err := docker.run(ctx, "info", "--format", "{{.OperatingSystem}}"); err == nil && strings.Contains(osName, "Docker Desktop") {
+	if runtime.GOOS != "linux" {
+		// Colima, Podman machine, Lima and the like run the engine in a VM
+		// whose gateway is not this machine; a relay there is unreachable.
+		_, _ = fmt.Fprintf(warn, "! Containers reach this machine at host.docker.internal, which %s may not route to this machine's loopback. If a container cannot reach a source service or the session database, use Docker Desktop or OrbStack, or give that service a Dockerfile.\n", strings.TrimSpace(osName))
 		return &devComposeHost{desktop: true}, nil
 	}
 	out, err := docker.run(ctx, "network", "inspect", "--format", "{{range .IPAM.Config}}{{.Gateway}} {{end}}", network)
