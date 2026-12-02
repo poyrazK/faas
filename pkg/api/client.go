@@ -2137,6 +2137,9 @@ func (c *Client) ScanProjectWithBindingEnvironment(
 	if err := writeProjectAppSlugPrefix(ctx, w); err != nil {
 		return PlanResponse{}, fmt.Errorf("build app name prefix field: %w", err)
 	}
+	if err := writeProjectLocalImages(ctx, w); err != nil {
+		return PlanResponse{}, fmt.Errorf("build local images field: %w", err)
+	}
 	if err := w.Close(); err != nil {
 		return PlanResponse{}, fmt.Errorf("close multipart writer: %w", err)
 	}
@@ -2278,6 +2281,9 @@ func (c *Client) applyProjectPlan(
 	}
 	if err := writeProjectTenantPolicy(w, platformTenantRequired); err != nil {
 		return ApplyResponse{}, fmt.Errorf("build tenant policy field: %w", err)
+	}
+	if err := writeProjectLocalImages(ctx, w); err != nil {
+		return ApplyResponse{}, fmt.Errorf("build local images field: %w", err)
 	}
 	if len(secrets) > 0 {
 		payload, err := json.Marshal(secrets)
@@ -2470,6 +2476,13 @@ func (c *Client) UpdateProjectEnvironment(ctx context.Context, projectSlug, envi
 // rejects production, protected, and environments with live releases.
 func (c *Client) DeleteProjectEnvironment(ctx context.Context, projectSlug, environmentSlug string) error {
 	path := "/v1/projects/" + url.PathEscape(projectSlug) + "/environments/" + url.PathEscape(environmentSlug)
+	return c.do(ctx, http.MethodDelete, path, nil, nil)
+}
+
+// DeleteProjectEnvironmentRetiringDeployments deletes the environment and
+// stops and removes its deployments in the same transaction (prod hunt r89).
+func (c *Client) DeleteProjectEnvironmentRetiringDeployments(ctx context.Context, projectSlug, environmentSlug string) error {
+	path := "/v1/projects/" + url.PathEscape(projectSlug) + "/environments/" + url.PathEscape(environmentSlug) + "?retire_deployments=true"
 	return c.do(ctx, http.MethodDelete, path, nil, nil)
 }
 
@@ -7110,6 +7123,13 @@ func (c *Client) CreateAppWebhook(ctx context.Context, slug string, req CreateAp
 func (c *Client) DeliverAppEvent(ctx context.Context, sourceApp string, req DeliverAppEventRequest) (DeliverAppEventResponse, error) {
 	var out DeliverAppEventResponse
 	return out, c.do(ctx, "POST", "/v1/apps/"+sourceApp+"/outbox", req, &out)
+}
+
+// TestAppWebhookDataChange queues a sample data_api.change delivery to a
+// webhook with data change rules (ADR-20261130140000).
+func (c *Client) TestAppWebhookDataChange(ctx context.Context, slug, id string, req DataAPIChangeWebhookTestRequest) (DeliverAppEventResponse, error) {
+	var out DeliverAppEventResponse
+	return out, c.do(ctx, "POST", "/v1/apps/"+slug+"/webhooks/"+id+"/data-change-test", req, &out)
 }
 
 // GetAppWebhook returns a single subscription by id.

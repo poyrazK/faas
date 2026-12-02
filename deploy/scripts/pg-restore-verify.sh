@@ -129,9 +129,11 @@ mapfile -t REMOTE_SUBDIRS < <(rclone lsd "${RCLONE_REMOTE}:${BASEBACKUP_PATH}" -
   | awk '{print $NF}' | sed 's:/$::' | sort)
 [[ ${#REMOTE_SUBDIRS[@]} -ge 1 ]] || fail "no subdirs under ${RCLONE_REMOTE}:${BASEBACKUP_PATH}"
 
-# Pick the newest subdir by rclone lsf -t (timestamp order). The
-# T_DAYS_BACK knob is reserved for a future PR — today we just take
-# the newest.
+# Always the newest subdir (names are timestamps, so sort order): the drill
+# exists to prove the latest recovery point, so it never falls back to an
+# older one. Through a crypt remote an older plaintext-only directory still
+# lists but reads as empty; the newest is encrypted once one encrypted push
+# has run, and an unreadable newest backup fails the fetch below.
 TGT_REMOTE_DIR="${REMOTE_SUBDIRS[-1]}"
 ok "picked newest remote basebackup: $TGT_REMOTE_DIR"
 

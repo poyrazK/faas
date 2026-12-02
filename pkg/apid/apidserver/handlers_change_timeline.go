@@ -1,7 +1,9 @@
 package apidserver
 
 import (
+	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -142,7 +144,22 @@ func (s *server) changeTimelineSources(acct state.Account, app state.App, since,
 			return s.healthChangeEvents(ctx, acct, app, now)
 		}},
 		{api.ChangeSourceActivity, func(ctx context.Context) ([]api.AppChangeEvent, error) {
-			return s.activityChangeEvents(ctx, app)
+			events, err := s.activityChangeEvents(ctx, app)
+			if err != nil {
+				return nil, err
+			}
+			// The audit rows add to org activity; an unreadable audit trail
+			// must not hide the activity already read (code review of r91).
+			audited, err := s.auditChangeEvents(ctx, acct, app, since, until, app.OrgID != "")
+			if err != nil {
+				if s.log != nil {
+					s.log.WarnContext(ctx, "change timeline audit read failed", "app_id", app.ID, "err", err)
+				}
+				if len(events) == 0 {
+					return nil, err
+				}
+			}
+			return append(events, audited...), nil
 		}},
 	}
 }
@@ -162,18 +179,48 @@ var deploymentChangeSummaries = map[string]string{
 	"deploy.canary_step_advanced": "Canary of deployment %s advanced",
 	"deploy.alert_rule_fired":     "Alert fired for deployment %s",
 	"deploy.scan_regressed":       "Vulnerability scan regressed for deployment %s",
+	"deploy.rollout_held":         "Rollout of deployment %s held by its health gate",
+}
+
+// rolledBackPhaseSummaries names what a deploy.rolled_back row records:
+// one kind covers a rollback's start, its outcome and a rollout abort, and
+// "Rollback recorded" on both deployments of a failed rollback read as if
+// the target served (prod hunt r94).
+var rolledBackPhaseSummaries = map[string]string{
+	"preparing":       "Rollback to deployment %s started",
+	"complete":        "Rollback to deployment %s completed",
+	"completed":       "Rollback to deployment %s completed",
+	"failed":          "Rollback to deployment %s failed; the serving release kept its traffic",
+	"abort":           "Rollout of deployment %s aborted and rolled back",
+	"abort_requested": "Rollback of deployment %s's rollout requested",
+}
+
+func deploymentChangeSummary(row state.AppChangeRow) string {
+	format, ok := deploymentChangeSummaries[row.Kind]
+	if row.Kind == string(state.DeployRolledBack) {
+		if phased, found := rolledBackPhaseSummaries[row.Phase]; found {
+			format = phased
+		}
+	}
+	if !ok && format == "" {
+		// A raw kind read as a log line ("deploy.rollout_held for ...",
+		// prod hunt r88): spell it as words.
+		format = strings.ReplaceAll(strings.TrimPrefix(row.Kind, "deploy."), "_", " ") + " for deployment %s"
+		format = strings.ToUpper(format[:1]) + format[1:]
+	}
+	summary := fmt.Sprintf(format, shortChangeID(row.DeploymentID))
+	if row.Phase == "failed" && row.ErrorCode != "" {
+		summary += " (" + row.ErrorCode + ")"
+	}
+	return summary
 }
 
 func deploymentChangeEvents(rows []state.AppChangeRow) []api.AppChangeEvent {
 	out := make([]api.AppChangeEvent, 0, len(rows))
 	for _, row := range rows {
-		format, ok := deploymentChangeSummaries[row.Kind]
-		if !ok {
-			format = row.Kind + " for deployment %s"
-		}
 		out = append(out, api.AppChangeEvent{
 			At: row.At.UTC(), Source: api.ChangeSourceDeployment, Kind: row.Kind,
-			DeploymentID: row.DeploymentID, Summary: fmt.Sprintf(format, shortChangeID(row.DeploymentID)),
+			DeploymentID: row.DeploymentID, Summary: deploymentChangeSummary(row),
 		})
 	}
 	return out
@@ -236,6 +283,13 @@ func (s *server) healthChangeEvents(ctx context.Context, acct state.Account, app
 		if err != nil {
 			continue
 		}
+		if healthConfidenceFlap(entry.PreviousStatus, entry.Assessment.Status) {
+			// healthy<->unknown is a confidence change (no traffic to
+			// sample, e.g. every park), not a change to the app; it filled
+			// the timeline and pushed real changes past its cap (prod hunt
+			// r84).
+			continue
+		}
 		summary := "Health recorded as " + entry.Assessment.Status
 		if entry.PreviousStatus != "" && entry.PreviousStatus != entry.Assessment.Status {
 			summary = fmt.Sprintf("Health changed from %s to %s", entry.PreviousStatus, entry.Assessment.Status)
@@ -247,6 +301,11 @@ func (s *server) healthChangeEvents(ctx context.Context, acct state.Account, app
 	return out, nil
 }
 
+// healthConfidenceFlap reports a transition between healthy and unknown.
+func healthConfidenceFlap(previous, current string) bool {
+	return (previous == "healthy" && current == "unknown") || (previous == "unknown" && current == "healthy")
+}
+
 // activityChangeSummaries is the closed set of org-activity kinds the
 // timeline shows. deploy.* activity is excluded because deployment_audit
 // already records it.
@@ -256,6 +315,88 @@ var activityChangeSummaries = map[string]string{
 	"domain.added":      "Domain %s added",
 	"domain.removed":    "Domain %s removed",
 	"domain.tls_issued": "TLS certificate issued for %s",
+}
+
+// auditChangeSummaries are the account audit kinds the timeline shows. Org
+// activity covered only org-owned apps, so a personal account's renames,
+// env changes, webhooks and parks were missing (prod hunt r84). Each format
+// takes the label auditChangeLabel picks.
+var auditChangeSummaries = map[string]string{
+	"env.set":                    "Environment variable %s set",
+	"env.deleted":                "Environment variable %s deleted",
+	"secret.set":                 "Secret %s set",
+	"secret.deleted":             "Secret %s deleted",
+	"app.renamed":                "App renamed %s",
+	"app.updated":                "App settings changed%s",
+	"app.scaling":                "Scaling changed%s",
+	"app.parked":                 "App parked%s",
+	"app.webhook_created":        "Webhook %s created",
+	"app.webhook_updated":        "Webhook %s updated",
+	"app.webhook_deleted":        "Webhook %s deleted",
+	"app.webhook_secret_rotated": "Webhook %s signing secret rotated",
+	"app.access_changed":         "Access settings changed%s",
+	"app.visibility_changed":     "Visibility changed%s",
+	"app.security_updated":       "Security settings changed%s",
+	"domain.added":               "Domain %s added",
+	"domain.removed":             "Domain %s removed",
+	"config.rollback":            "Configuration rolled back%s",
+}
+
+func (s *server) auditChangeEvents(ctx context.Context, acct state.Account, app state.App, since, until time.Time, orgActivity bool) ([]api.AppChangeEvent, error) {
+	lister, ok := s.store.(state.CustomerEventLister)
+	if !ok {
+		return nil, nil
+	}
+	rows, err := lister.ListCustomerEvents(ctx, state.CustomerEventFilter{AccountID: acct.ID, AppID: app.ID, Since: since, Until: until, Limit: state.CustomerEventLimitMax})
+	if err != nil {
+		return nil, err
+	}
+	var out []api.AppChangeEvent
+	for _, row := range rows {
+		format, ok := auditChangeSummaries[row.Kind]
+		if !ok {
+			continue
+		}
+		if _, dup := activityChangeSummaries[row.Kind]; dup && orgActivity {
+			continue // org activity already lists it
+		}
+		out = append(out, api.AppChangeEvent{
+			At: row.At.UTC(), Source: api.ChangeSourceActivity, Kind: row.Kind,
+			Summary: fmt.Sprintf(format, auditChangeLabel(row.Kind, row.Data)),
+		})
+	}
+	return out, nil
+}
+
+// auditChangeLabel picks the name an audit row's summary shows; formats
+// ending in a bare %s get a leading space or nothing.
+func auditChangeLabel(kind string, raw json.RawMessage) string {
+	var data struct {
+		Name      string   `json:"name"`
+		Names     []string `json:"names"`
+		From      string   `json:"from"`
+		To        string   `json:"to"`
+		WebhookID string   `json:"webhook_id"`
+		Domain    string   `json:"domain"`
+		Hostname  string   `json:"hostname"`
+		Fields    []string `json:"fields"`
+	}
+	_ = json.Unmarshal(raw, &data)
+	switch {
+	case kind == "app.renamed":
+		return data.From + " → " + data.To
+	case strings.HasPrefix(kind, "app.webhook_"):
+		return shortChangeID(data.WebhookID)
+	case strings.HasPrefix(kind, "domain."):
+		return cmp.Or(data.Domain, data.Hostname)
+	case data.Name != "":
+		return data.Name
+	case len(data.Names) > 0:
+		return strings.Join(data.Names, ", ")
+	case len(data.Fields) > 0:
+		return ": " + strings.Join(data.Fields, ", ")
+	}
+	return ""
 }
 
 func (s *server) activityChangeEvents(ctx context.Context, app state.App) ([]api.AppChangeEvent, error) {

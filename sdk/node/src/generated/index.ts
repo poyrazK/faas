@@ -371,6 +371,8 @@ export type { AppUsageSummaryResponse } from './models/AppUsageSummaryResponse.j
 export type { AppWakeHistoryPage } from './models/AppWakeHistoryPage.js';
 export type { AppWakeResponse } from './models/AppWakeResponse.js';
 export type { AppWakeTimelineResponse } from './models/AppWakeTimelineResponse.js';
+export type { AppWebhookDataChange } from './models/AppWebhookDataChange.js';
+export type { AppWebhookDataChangeRule } from './models/AppWebhookDataChangeRule.js';
 export type { AppWebhookDeliveryAttemptListResponse } from './models/AppWebhookDeliveryAttemptListResponse.js';
 export type { AppWebhookDeliveryAttemptResponse } from './models/AppWebhookDeliveryAttemptResponse.js';
 export type { AppWebhookDeliveryHealthResponse } from './models/AppWebhookDeliveryHealthResponse.js';
@@ -721,8 +723,17 @@ export type { DataAPIChangeEventBatch } from './models/DataAPIChangeEventBatch.j
 export type { DataAPIChangeEventBatchResponse } from './models/DataAPIChangeEventBatchResponse.js';
 export type { DataAPIChangeHookReport } from './models/DataAPIChangeHookReport.js';
 export type { DataAPIChangeHookStatus } from './models/DataAPIChangeHookStatus.js';
+export type { DataAPIChangeWebhookPayload } from './models/DataAPIChangeWebhookPayload.js';
+export type { DataAPIChangeWebhookTestRequest } from './models/DataAPIChangeWebhookTestRequest.js';
 export type { DataAPIConnectionBudgets } from './models/DataAPIConnectionBudgets.js';
+export type { DataAPIEmbeddingReport } from './models/DataAPIEmbeddingReport.js';
+export type { DataAPIEmbeddingStatus } from './models/DataAPIEmbeddingStatus.js';
+export type { DataAPIEmbeddingTableReport } from './models/DataAPIEmbeddingTableReport.js';
 export type { DataAPIInspectionResponse } from './models/DataAPIInspectionResponse.js';
+export type { DataAPIMCPRequest } from './models/DataAPIMCPRequest.js';
+export type { DataAPIMCPResponse } from './models/DataAPIMCPResponse.js';
+export type { DataAPIMCPSettingsRequest } from './models/DataAPIMCPSettingsRequest.js';
+export type { DataAPIMCPSettingsResponse } from './models/DataAPIMCPSettingsResponse.js';
 export type { DataAPIPoolEvidence } from './models/DataAPIPoolEvidence.js';
 export type { DataAPIRuntime } from './models/DataAPIRuntime.js';
 export type { DataAPIRuntimeConnectionReport } from './models/DataAPIRuntimeConnectionReport.js';
@@ -3069,6 +3080,9 @@ export type { ProjectEnvironmentStateWorkloadResponse } from './models/ProjectEn
 export type { ProjectEnvironmentVariableChangeResponse } from './models/ProjectEnvironmentVariableChangeResponse.js';
 export type { ProjectEnvironmentVariableResponse } from './models/ProjectEnvironmentVariableResponse.js';
 export type { ProjectEnvironmentWorkloadDiffResponse } from './models/ProjectEnvironmentWorkloadDiffResponse.js';
+export type { ProjectImageUploadID } from './models/ProjectImageUploadID.js';
+export type { ProjectImageUploadOffset } from './models/ProjectImageUploadOffset.js';
+export type { ProjectImageUploadRequest } from './models/ProjectImageUploadRequest.js';
 export type { ProjectInitialSecrets } from './models/ProjectInitialSecrets.js';
 export type { ProjectMigration } from './models/ProjectMigration.js';
 export type { ProjectMigrationBaselineVerification } from './models/ProjectMigrationBaselineVerification.js';

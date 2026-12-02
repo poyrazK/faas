@@ -59,6 +59,9 @@ class CreateAppTaskRequest:
     """Admit an interactive session. The command is required unless interactive."""
     tty: bool | Unset = False
     """Allocate a pseudo-terminal; requires interactive."""
+    environment: str | Unset = UNSET
+    """Run on the deployment serving this project environment (for example staging). Omit for production. Cannot be
+    combined with verification_deployment_id or smoke_deployment_id."""
 
     def to_dict(self) -> dict[str, Any]:
         verification_deployment_id: str | Unset = UNSET
@@ -83,6 +86,8 @@ class CreateAppTaskRequest:
 
         tty = self.tty
 
+        environment = self.environment
+
         field_dict: dict[str, Any] = {}
 
         field_dict.update({})
@@ -102,6 +107,8 @@ class CreateAppTaskRequest:
             field_dict["interactive"] = interactive
         if tty is not UNSET:
             field_dict["tty"] = tty
+        if environment is not UNSET:
+            field_dict["environment"] = environment
 
         return field_dict
 
@@ -134,6 +141,8 @@ class CreateAppTaskRequest:
 
         tty = d.pop("tty", UNSET)
 
+        environment = d.pop("environment", UNSET)
+
         create_app_task_request = cls(
             verification_deployment_id=verification_deployment_id,
             smoke_deployment_id=smoke_deployment_id,
@@ -143,6 +152,7 @@ class CreateAppTaskRequest:
             max_output_bytes=max_output_bytes,
             interactive=interactive,
             tty=tty,
+            environment=environment,
         )
 
         return create_app_task_request
