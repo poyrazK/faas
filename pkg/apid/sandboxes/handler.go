@@ -115,6 +115,11 @@ type Handler struct {
 	// plan (ADR-20261128180407 §3); nil or a disabled shape keeps today's
 	// caps.
 	EphemeralShape func(api.Plan) api.SandboxEphemeralShape
+	// DesktopBase is FAAS_SANDBOX_DESKTOP_BASE=1: preset desktop is a preset
+	// session booting the desktop base that agent-pool imaged stages
+	// (ADR-20261124075005 amendment 2). Off, the preset is
+	// sandbox_unsupported.
+	DesktopBase bool
 	// Files is the artifact store gregale_browser's screenshots are kept in
 	// (ADR-20261117065818 §5); nil: they cannot be read from this host.
 	Files storage.StorageBackend
@@ -190,6 +195,9 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request, acct state.Acco
 // the platform image, the plan, then the seller image and the template.
 func (h *Handler) createAdmission(ctx context.Context, acct state.Account, body *createBody) (agentstore.SandboxAdmission, *api.Problem) {
 	if prob := h.platformImage(body); prob != nil {
+		return agentstore.SandboxAdmission{}, prob
+	}
+	if prob := h.desktop(body); prob != nil {
 		return agentstore.SandboxAdmission{}, prob
 	}
 	admission, prob := h.admission(ctx, acct, *body)
@@ -494,7 +502,7 @@ func (h *Handler) viewUntil(acct state.Account, sb agentstore.Sandbox, withToken
 	out := api.Sandbox{ID: sb.ID, State: sb.State, Kind: sb.Kind, Preset: sb.Preset, RAMMB: sb.RAMMB,
 		Network: api.SandboxNetwork{Mode: sb.NetworkMode, Allow: sb.EgressAllow, Deny: sb.EgressDeny}, Tenant: sb.TenantID, IdleTimeoutS: sb.IdleTimeoutSec,
 		ExpiresAt: sb.ExpiresAt, Labels: sb.Labels, CloseRequestedAt: sb.CloseRequestedAt, CreatedAt: sb.CreatedAt,
-		UpdatedAt: sb.UpdatedAt, ClosedAt: sb.ClosedAt, SnapshotID: sb.WorkspaceSnapshotID, Browser: sb.Browser,
+		UpdatedAt: sb.UpdatedAt, ClosedAt: sb.ClosedAt, SnapshotID: sb.WorkspaceSnapshotID, Browser: sb.Browser, Resolution: sb.DesktopResolution,
 		VCPU: sb.VCPU, VolumeGB: sb.VolumeGB, PauseRequestedAt: sb.PauseRequestedAt, ResumeRequestedAt: sb.ResumeRequestedAt,
 		PausedAt: sb.PausedAt, Durability: sb.Durability, ResumedCold: sb.ResumedCold, ForkedFrom: sb.ForkedFrom, StoredBytes: sb.StoredBytes}
 	if name, ok := strings.CutPrefix(sb.ImageRef, api.SandboxTemplateRefPrefix); ok {

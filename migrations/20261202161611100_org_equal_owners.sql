@@ -1,4 +1,4 @@
--- filename: 20261201201442100_org_equal_owners.sql
+-- filename: 20261202161611100_org_equal_owners.sql
 -- migration-compat: contract
 -- ADR-20261201201442: an organization may have several equal owners, so the
 -- one-active-owner partial unique index goes. It is a contract change only in

@@ -12476,6 +12476,48 @@ var (
 	// screenshots outlive it (ADR-20261117065818 §5).
 	SandboxScreenshotMaxBytes     = 1 << 20
 	SandboxScreenshotRetentionSec = 86_400
+	// Sandbox desktops (ADR-20261124075005). SandboxDesktopEnabled admits
+	// preset desktop on the plan. A desktop has at least
+	// SandboxDesktopRAMMBMin and defaults to SandboxDesktopDefaultRAMMB, within
+	// the plan's RAM cap: an idle desktop resides near 500 MB and one with
+	// Chromium open near 950 MB, so the minimum leaves Chromium about 600 MB
+	// of headroom and the default room for a heavier page. Its screen
+	// is SandboxDesktopDefaultResolution unless the create names one from
+	// SandboxDesktopWidthMin x SandboxDesktopHeightMin to
+	// SandboxDesktopWidthMax x SandboxDesktopHeightMax. The desktop must be
+	// ready within SandboxDesktopReadyTimeoutSec, and one gregale-desktop type
+	// call enters at most SandboxDesktopTypeMaxChars.
+	SandboxDesktopEnabled           = [4]bool{false, false, true, true}
+	SandboxDesktopRAMMBMin          = 1536
+	SandboxDesktopDefaultRAMMB      = 2048
+	SandboxDesktopDefaultResolution = "1024x768"
+	SandboxDesktopWidthMin          = 640
+	SandboxDesktopHeightMin         = 480
+	SandboxDesktopWidthMax          = 1920
+	SandboxDesktopHeightMax         = 1080
+	SandboxDesktopReadyTimeoutSec   = 45
+	SandboxDesktopTypeMaxChars      = 8192
+	// A gregale_desktop action (ADR-20261124075005 amendment 4) types at
+	// most SandboxDesktopActionTypeMaxChars, which gregale-desktop's 8 ms a
+	// key enters well within SandboxBrowserActionTimeoutSec; waits at most
+	// SandboxDesktopSettleMaxMS after its input before the screenshot; and
+	// presses at most SandboxDesktopActionKeysMax keys or chords. Every
+	// desktop action, from gregale_desktop or the MCP act tool (amendment 3),
+	// scrolls at most SandboxDesktopScrollMax wheel clicks, launches a program
+	// with at most SandboxDesktopAppArgsMax arguments of at most
+	// SandboxDesktopArgMaxBytes each, and opens a target of at most
+	// SandboxDesktopTargetMaxBytes. The MCP act tool runs gregale-desktop
+	// through a 50 s exec rather than a 30 s action, so one call types up to
+	// SandboxDesktopMCPTypeMaxChars.
+	SandboxDesktopActionTypeMaxChars = 1000
+	SandboxDesktopMCPTypeMaxChars    = 4096
+	SandboxDesktopSettleMaxMS        = 5000
+	SandboxDesktopSettleDefaultMS    = 500
+	SandboxDesktopActionKeysMax      = 16
+	SandboxDesktopScrollMax          = 50
+	SandboxDesktopAppArgsMax         = 16
+	SandboxDesktopArgMaxBytes        = 1024
+	SandboxDesktopTargetMaxBytes     = 2048
 	// SandboxWebDistinctDomains bounds the registrable domains one web-mode
 	// session may reach (ADR-20261112121456 §4); vmmd grants no new one past
 	// it. A browser touches many domains per page, so it is above the per-run
@@ -21842,4 +21884,45 @@ const (
 	PostgresSchemaRunMaxBytes              = 1 << 20
 	PostgresSchemaRunDefaultTimeoutSeconds = 600
 	PostgresSchemaRunMaxTimeoutSeconds     = 1800
+)
+
+// Sandbox MCP tool limits are constants so the tools compare them with
+// any integer type.
+const (
+	// The management MCP's sandbox tools (ADR-20261128213000): a wait for a
+	// session waits at most SandboxMCPWaitMaxSec; a foreground command runs
+	// at most SandboxMCPForegroundMaxSec, a background one
+	// SandboxMCPBackgroundMaxSec; a command answers at most
+	// SandboxMCPOutputMaxBytes of output, a background command's read
+	// SandboxMCPStreamMaxBytes; a file read returns at most
+	// SandboxMCPReadMaxBytes and a write takes SandboxMCPWriteMaxBytes; a
+	// listing holds SandboxMCPListEntriesMax entries; a code cell is at most
+	// SandboxMCPCodeMaxBytes and answers values of
+	// SandboxMCPCodeValueMaxBytes; a command is at most
+	// SandboxMCPCommandArgsMax arguments of SandboxMCPCommandArgMaxBytes, or
+	// SandboxMCPShellMaxBytes of shell.
+	SandboxMCPWaitMaxSec         = 45
+	SandboxMCPForegroundMaxSec   = 60
+	SandboxMCPBackgroundMaxSec   = 3600
+	SandboxMCPOutputMaxBytes     = 96 << 10
+	SandboxMCPStreamMaxBytes     = 48 << 10
+	SandboxMCPReadMaxBytes       = 64 << 10
+	SandboxMCPWriteMaxBytes      = 256 << 10
+	SandboxMCPListEntriesMax     = 500
+	SandboxMCPCodeMaxBytes       = 64 << 10
+	SandboxMCPCodeValueMaxBytes  = 16 << 10
+	SandboxMCPCommandArgsMax     = 64
+	SandboxMCPCommandArgMaxBytes = 4096
+	SandboxMCPShellMaxBytes      = 16 << 10
+	// The MCP desktop tools (ADR-20261124075005 amendment 3) run each
+	// gregale-desktop command within SandboxDesktopMCPRunTimeoutSec, take a
+	// JPEG quality from SandboxDesktopMCPQualityMin to
+	// SandboxDesktopMCPQualityMax, answer a screenshot of at most
+	// SandboxDesktopMCPScreenshotMaxBytes as base64 and list at most
+	// SandboxDesktopMCPWindowsMax windows.
+	SandboxDesktopMCPRunTimeoutSec      = 50
+	SandboxDesktopMCPQualityMin         = 30
+	SandboxDesktopMCPQualityMax         = 95
+	SandboxDesktopMCPScreenshotMaxBytes = 3 << 20
+	SandboxDesktopMCPWindowsMax         = 100
 )

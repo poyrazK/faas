@@ -12,7 +12,7 @@ import re
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 from urllib.parse import urlsplit
 
 from .api import Api, ApiError, Transport, to_sandbox_error
@@ -33,7 +33,7 @@ from .errors import (
 from .filesystem import WORKSPACE, Filesystem, workspace_relative
 
 #: The harness presets a template name may be.
-PRESETS = {"codex", "opencode", "claude-code", "code-interpreter"}
+PRESETS = {"codex", "opencode", "claude-code", "code-interpreter", "desktop"}
 #: Template names E2B code commonly passes for the stock image.
 DEFAULT_TEMPLATES = {"base", "default"}
 
@@ -187,6 +187,7 @@ class Sandbox:
         kind: Optional[str] = None,
         volume_gb: Optional[int] = None,
         vcpu: Optional[int] = None,
+        resolution: Optional[Tuple[int, int]] = None,
         browser: bool = False,
         browser_profile: Optional[str] = None,
         browser_profile_mode: Optional[str] = None,
@@ -212,6 +213,7 @@ class Sandbox:
             kind=kind,
             volume_gb=volume_gb,
             vcpu=vcpu,
+            resolution=resolution,
         )
         body["browser"] = True if browser else None
         body["browser_profile"] = {"name": browser_profile, **({"mode": browser_profile_mode} if browser_profile_mode else {})} if browser_profile else None
@@ -619,6 +621,7 @@ def _create_body(
     kind: Optional[str] = None,
     volume_gb: Optional[int] = None,
     vcpu: Optional[int] = None,
+    resolution: Optional[Tuple[int, int]] = None,
 ) -> Dict[str, Any]:
     """The create request for these options, as POST /v1/sandboxes takes it."""
     name = template or "base"
@@ -637,6 +640,7 @@ def _create_body(
         "kind": kind,
         "volume_gb": volume_gb,
         "vcpu": vcpu,
+        "resolution": f"{resolution[0]}x{resolution[1]}" if resolution else None,
     }
 
 
