@@ -283,9 +283,11 @@ func (m *MemStore) checkOrgResourceMoveSchedulesLocked(req OrgResourceMoveReques
 		return nil
 	}
 	crons, rules := map[string]int{}, map[string]int{}
+	var schedules []Cron
 	for _, c := range m.crons {
 		if slices.Contains(ids, c.AppID) {
 			crons[c.AppID]++
+			schedules = append(schedules, c)
 		}
 	}
 	for _, r := range m.alertRules {
@@ -309,6 +311,12 @@ func (m *MemStore) checkOrgResourceMoveSchedulesLocked(req OrgResourceMoveReques
 			subject := subjectOf(appID)
 			if limit := m.orgResourceMoveSubjectLimitsLocked(subject).CronLimitPerApp; n > limit {
 				return refuse(subject, &CronQuotaError{Scope: CronQuotaScopeApp, Limit: limit, Observed: n})
+			}
+		}
+		for _, c := range schedules {
+			subject := subjectOf(c.AppID)
+			if err := CheckCronFrequency(m.orgResourceMoveSubjectLimitsLocked(subject), c.Schedule); err != nil {
+				return refuse(subject, err)
 			}
 		}
 		for subject := range subjects {

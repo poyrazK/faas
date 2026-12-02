@@ -72,6 +72,11 @@ SELECT plan FROM accounts WHERE id = $1 FOR UPDATE;
 SELECT a.account_id, a.slug, count(*)::integer AS crons FROM crons c JOIN apps a ON a.id = c.app_id
 WHERE c.app_id = ANY (sqlc.arg(app_ids)::uuid[]) GROUP BY a.account_id, a.slug ORDER BY 3 DESC, 2;
 
+-- name: MovedAppCronSchedules :many
+-- Every moving cron's schedule, for the plan's runs-per-hour cap.
+SELECT a.account_id, c.schedule FROM crons c JOIN apps a ON a.id = c.app_id
+WHERE c.app_id = ANY (sqlc.arg(app_ids)::uuid[]) ORDER BY a.slug, c.schedule;
+
 -- name: MovedAppAlertRules :many
 -- Alert rules per moving app with any.
 SELECT a.account_id, a.slug, count(*)::integer AS rules FROM alert_rules r JOIN apps a ON a.id = r.app_id

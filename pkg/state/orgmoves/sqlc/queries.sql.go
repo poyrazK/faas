@@ -355,6 +355,37 @@ func (q *Queries) MovedAppAlertRules(ctx context.Context, db DBTX, appIds []pgty
 	return items, nil
 }
 
+const movedAppCronSchedules = `-- name: MovedAppCronSchedules :many
+SELECT a.account_id, c.schedule FROM crons c JOIN apps a ON a.id = c.app_id
+WHERE c.app_id = ANY ($1::uuid[]) ORDER BY a.slug, c.schedule
+`
+
+type MovedAppCronSchedulesRow struct {
+	AccountID pgtype.UUID
+	Schedule  string
+}
+
+// Every moving cron's schedule, for the plan's runs-per-hour cap.
+func (q *Queries) MovedAppCronSchedules(ctx context.Context, db DBTX, appIds []pgtype.UUID) ([]MovedAppCronSchedulesRow, error) {
+	rows, err := db.Query(ctx, movedAppCronSchedules, appIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []MovedAppCronSchedulesRow
+	for rows.Next() {
+		var i MovedAppCronSchedulesRow
+		if err := rows.Scan(&i.AccountID, &i.Schedule); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const movedAppCrons = `-- name: MovedAppCrons :many
 SELECT a.account_id, a.slug, count(*)::integer AS crons FROM crons c JOIN apps a ON a.id = c.app_id
 WHERE c.app_id = ANY ($1::uuid[]) GROUP BY a.account_id, a.slug ORDER BY 3 DESC, 2

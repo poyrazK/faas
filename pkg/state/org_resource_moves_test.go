@@ -284,19 +284,19 @@ func exerciseOrgResourceMoves(t *testing.T, store state.Store, adopt func(orgID 
 			t.Fatalf("a refused move changed the app's org to %s", org)
 		}
 		// An organization that pays for its apps counts their crons on its
-		// own plan.
+		// own plan: Free runs a cron at most hourly (ADR-20261130160000).
 		empty, err := store.CreateOrg(ctx, state.Org{Slug: "moves-free-empty", Name: "Free", Plan: api.PlanFree, ResourceOwnershipEnabled: true})
 		if err != nil {
 			t.Fatal(err)
 		}
 		adopt(empty.ID)
-		if _, err := store.CreateCron(ctx, small.ID, "0 * * * *", "/hourly", true); err != nil {
+		if _, err := store.CreateCron(ctx, small.ID, "*/5 * * * *", "/often", true); err != nil {
 			t.Fatal(err)
 		}
 		_, err = move(state.OrgResourceMoveApp, small.ID, f.alicePersonal, empty.ID)
 		var crons *state.CronQuotaError
 		var subject *state.OrgResourceMovePlanError
-		if !errors.As(err, &crons) || crons.Limit != 0 || crons.Observed != 1 || !errors.As(err, &subject) || subject.Plan != api.PlanFree {
+		if !errors.As(err, &crons) || crons.Scope != state.CronQuotaScopeFrequency || crons.Limit != 1 || crons.Observed != 12 || !errors.As(err, &subject) || subject.Plan != api.PlanFree {
 			t.Fatalf("err = %v", err)
 		}
 		if org := appOrg("small-worker"); org != f.alicePersonal {

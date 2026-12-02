@@ -468,6 +468,16 @@ func checkOrgResourceMoveSchedulesTx(ctx context.Context, tx pgx.Tx, toOrgID str
 				return refuse(subject, &CronQuotaError{Scope: CronQuotaScopeApp, Limit: limit, Observed: int(c.Crons)})
 			}
 		}
+		schedules, err := q.MovedAppCronSchedules(ctx, tx, apps)
+		if err != nil {
+			return fmt.Errorf("state: read moving cron schedules: %w", err)
+		}
+		for _, c := range schedules {
+			subject := subjects.subject(toOrgID, pgUUIDString(c.AccountID))
+			if err := CheckCronFrequency(subjects.limits(subject), c.Schedule); err != nil {
+				return refuse(subject, err)
+			}
+		}
 		for _, subject := range subjects.billing {
 			n, err := countQuotaSubjectCronsTx(ctx, tx, subject)
 			if err != nil {
@@ -689,7 +699,7 @@ func mapOrgResourceMoveErr(err error) error {
 	if pgErr.Code == "40P01" || pgErr.Code == "40001" {
 		return ErrOrgResourceMoveChanged
 	}
-	if mapped := mapErr(err); mapped != err {
+	if mapped := mapErr(err); !errors.Is(mapped, err) {
 		return mapped
 	}
 	// An ownership trigger refused a row the move rewrote: what is bound
