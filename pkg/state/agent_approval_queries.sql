@@ -213,8 +213,7 @@ ON CONFLICT DO NOTHING;
 
 -- name: ListAgentApprovalChannelBindings :many
 -- One scope's bound channels, by name.
-SELECT c.id, c.account_id, c.name, c.kind, c.target_sealed, c.target_hint, c.pagerduty_region, c.email,
-       c.last_delivered_at, c.last_error, c.last_error_at, c.created_at, c.updated_at
+SELECT c.*
 FROM agent_approval_channel_bindings b
 JOIN notification_channels c ON c.id = b.channel_id
 WHERE b.account_id = sqlc.arg(account_id)::uuid AND b.org_id IS NOT DISTINCT FROM sqlc.narg(org_id)::uuid
@@ -223,8 +222,7 @@ ORDER BY c.name;
 -- name: NotificationChannelsForAgentApproval :many
 -- The channels a request reaches: those the connector bound for its own keys
 -- and those bound for the organization the key acts in (§3).
-SELECT DISTINCT c.id, c.account_id, c.name, c.kind, c.target_sealed, c.target_hint, c.pagerduty_region, c.email,
-       c.last_delivered_at, c.last_error, c.last_error_at, c.created_at, c.updated_at
+SELECT DISTINCT c.*
 FROM agent_approval_channel_bindings b
 JOIN notification_channels c ON c.id = b.channel_id
 WHERE (b.account_id = sqlc.arg(account_id)::uuid AND b.org_id IS NULL)

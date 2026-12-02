@@ -3487,13 +3487,11 @@ func ErrNotificationChannelInUseBy(rules, releases []string) *Problem {
 		WithDocs("https://gregale.dev/docs/alerts#notification-channels")
 }
 
-// ErrPagerDutyKeyHasOpenIncidents refuses replacing a PagerDuty routing key
-// while rules using the channel are firing (ADR-20261109153000): their
-// resolves would go to the new key's service and leave the incidents the
-// old key opened open for good.
+// ErrPagerDutyKeyHasOpenIncidents keeps a destination available until its
+// incidents have received their terminal events.
 func ErrPagerDutyKeyHasOpenIncidents(rules []string) *Problem {
 	return NewProblem(http.StatusConflict, CodeNotificationChannelInUse, "Channel has open incidents",
-		fmt.Sprintf("%d alert rule(s) using this channel are firing: %s. Their PagerDuty incidents were opened with the current routing key and are closed with it. Wait for them to recover, or disable the rules to close the incidents now, then replace the key.",
+		fmt.Sprintf("%d alert rule(s) have pending PagerDuty incidents on this channel: %s. Their resolves use the current routing key. Wait for those incidents to close before replacing the key or deleting the channel.",
 			len(rules), strings.Join(rules, ", "))).
 		WithDocs("https://gregale.dev/docs/alerts#notification-channels")
 }
