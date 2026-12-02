@@ -272,7 +272,7 @@ func readWAFEmergencyRule(path string) (string, error) {
 		b, err = io.ReadAll(io.LimitReader(os.Stdin, api.EdgeWAFEmergencyRuleBytes+1))
 	} else {
 		var f *os.File
-		if f, err = os.Open(path); err == nil {
+		if f, err = os.Open(path); err == nil { //nolint:forbidigo // path is an explicit, operator-supplied rule file.
 			defer func() { _ = f.Close() }()
 			b, err = io.ReadAll(io.LimitReader(f, api.EdgeWAFEmergencyRuleBytes+1))
 		}

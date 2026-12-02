@@ -74,7 +74,7 @@ func (s *PgStore) AddAppWAFEmergencyExclusion(ctx context.Context, appID, ruleID
 func (s *PgStore) RemoveAppWAFEmergencyExclusion(ctx context.Context, appID, ruleID string) (bool, error) {
 	app, err := parsePgUUID(appID)
 	if err != nil {
-		return false, nil
+		return false, nil //nolint:nilerr // a malformed id names no app, so there is nothing to remove.
 	}
 	n, err := sqlc.New().DeleteAppWAFEmergencyExclusion(ctx, s.pool, sqlc.DeleteAppWAFEmergencyExclusionParams{AppID: app, RuleID: ruleID})
 	if err != nil {
