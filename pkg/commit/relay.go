@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/onebox-faas/faas/pkg/api"
 )
@@ -222,6 +224,7 @@ func (r *Relay) tickRound(ctx context.Context, batch int, lease, delay time.Dura
 	var failures []error
 	for _, claimed := range events {
 		e := claimed.event
+		ordered := columns.groupHeads && e.GroupKey != ""
 		var receipt Receipt
 		var acceptErr error
 		if claimed.invalidRouting {
@@ -259,7 +262,7 @@ func (r *Relay) tickRound(ctx context.Context, batch int, lease, delay time.Dura
 			if errors.As(acceptErr, &permanent) && permanent.Code != "" {
 				code = permanent.Code
 			}
-			_, err := r.Pool.Exec(ctx, `UPDATE public.gregale_outbox SET lease_token=NULL,lease_until=NULL,
+			_, err := r.checkpoint(ctx, ordered, `UPDATE public.gregale_outbox SET lease_token=NULL,lease_until=NULL,
     next_attempt_at=clock_timestamp()+($3::bigint * interval '1 millisecond'),blocked_code=$4
     WHERE event_id=$1::uuid AND lease_token=$2::uuid AND accepted_at IS NULL`, e.ID, token, delay.Milliseconds(), code)
 			failures = append(failures, acceptErr)
@@ -271,12 +274,12 @@ func (r *Relay) tickRound(ctx context.Context, batch int, lease, delay time.Dura
 		var resultRows int64
 		var checkpointErr error
 		if receipt.Publication != nil {
-			tag, err := r.Pool.Exec(ctx, `UPDATE public.gregale_outbox SET accepted_at=clock_timestamp(),receipt_id=$3::uuid,
+			tag, err := r.checkpoint(ctx, ordered, `UPDATE public.gregale_outbox SET accepted_at=clock_timestamp(),receipt_id=$3::uuid,
     publication_acceptance_id=$4,invocation_id=NULL,operation_id=NULL,lease_token=NULL,lease_until=NULL
     WHERE event_id=$1::uuid AND lease_token=$2::uuid AND accepted_at IS NULL`, e.ID, token, receipt.ID, receipt.Publication.AcceptanceID)
 			resultRows, checkpointErr = tag.RowsAffected(), err
 		} else {
-			tag, err := r.Pool.Exec(ctx, `UPDATE public.gregale_outbox SET accepted_at=clock_timestamp(),
+			tag, err := r.checkpoint(ctx, ordered, `UPDATE public.gregale_outbox SET accepted_at=clock_timestamp(),
     receipt_id=$3::uuid,invocation_id=NULLIF($4,'')::uuid,operation_id=NULLIF($5,'')::uuid,lease_token=NULL,lease_until=NULL
     WHERE event_id=$1::uuid AND lease_token=$2::uuid AND accepted_at IS NULL`, e.ID, token, receipt.ID, receipt.InvocationID, receipt.OperationID)
 			resultRows, checkpointErr = tag.RowsAffected(), err
@@ -289,6 +292,26 @@ func (r *Relay) tickRound(ctx context.Context, batch int, lease, delay time.Dura
 		accepted += int(resultRows)
 	}
 	return len(events), accepted, errors.Join(failures...)
+}
+
+// Customer writers hold the ordering head until their transaction commits.
+// Bound that lock wait for each group so its checkpoint cannot consume the
+// poll deadline of the other groups already leased in this batch.
+func (r *Relay) checkpoint(ctx context.Context, ordered bool, query string, args ...any) (pgconn.CommandTag, error) {
+	if !ordered {
+		return r.Pool.Exec(ctx, query, args...)
+	}
+	// pgx sends both commands in one implicit transaction, so the lock
+	// timeout applies only to this checkpoint.
+	var tag pgconn.CommandTag
+	var batch pgx.Batch
+	batch.Queue("SET LOCAL lock_timeout = '100ms'")
+	batch.Queue(query, args...).Exec(func(result pgconn.CommandTag) error {
+		tag = result
+		return nil
+	})
+	err := r.Pool.SendBatch(ctx, &batch).Close()
+	return tag, err
 }
 
 // An old acceptance may predate the size limit. Recover it outside the

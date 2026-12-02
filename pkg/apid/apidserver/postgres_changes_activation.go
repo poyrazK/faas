@@ -7,10 +7,35 @@ import (
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/gregalemanifest"
 	"github.com/onebox-faas/faas/pkg/managedpostgres"
 	"github.com/onebox-faas/faas/pkg/platformflags"
 	"github.com/onebox-faas/faas/pkg/state"
 )
+
+func (s *server) prepareSourcePostgresChanges(ctx context.Context, acct state.Account, app state.App, manifest *gregalemanifest.Manifest, scope string) (sourceRefManifestStaged, *api.Problem) {
+	var staged sourceRefManifestStaged
+	if !state.IsProductionScope(scope) ||
+		!s.platformFlagFor(platformflags.PostgresChanges, appFlagSubject(acct, app)) ||
+		api.MustLimitsFor(acct.Plan).MaxQueueDepth == 0 {
+		return staged, nil
+	}
+	_, staged.reconcilePostgresChanges = s.store.(state.CommitChangesDeploymentStore)
+	if manifest == nil {
+		return staged, nil
+	}
+	// Resolve database references in the same app ownership scope at staging
+	// and activation, including apps in shared organizations.
+	ctx = managedpostgres.WithOwnership(ctx, app.OrgID, acct.ID)
+	var problem *api.Problem
+	staged.postgresChanges, problem = s.stageSourcePostgresChanges(ctx, acct, manifest.PostgresChanges)
+	return staged, problem
+}
+
+func (s *server) prepareBridgePostgresChanges(ctx context.Context, acct state.Account, app state.App, manifest *gregalemanifest.Manifest, scope string) (func(context.Context, state.Deployment) error, *api.Problem) {
+	staged, problem := s.prepareSourcePostgresChanges(ctx, acct, app, manifest, scope)
+	return s.stagePostgresChangesForBuild(acct, app, staged), problem
+}
 
 func (s *server) stagePostgresChangesForBuild(acct state.Account, app state.App, staged sourceRefManifestStaged) func(context.Context, state.Deployment) error {
 	if !staged.reconcilePostgresChanges {
@@ -35,7 +60,18 @@ func (s *server) stagePostgresChangesIntent(ctx context.Context, account, app, d
 }
 
 func (s *server) applyDeploymentPostgresChanges(ctx context.Context, store state.CommitChangesStore, acct state.Account, app state.App, deployment string, desired *api.PutPostgresChangesRequest) *api.Problem {
+	ctx = managedpostgres.WithOwnership(ctx, app.OrgID, acct.ID)
 	if deployment != "" {
+		if desired != nil && desired.Database != "" {
+			resolvedCtx, db, problem := s.postgresChangesDatabase(ctx, acct, desired.Database)
+			if problem != nil {
+				return problem
+			}
+			ctx = resolvedCtx
+			normalized := *desired
+			normalized.Database = db.ID
+			desired = &normalized
+		}
 		done, err := s.stagePostgresChangesIntent(ctx, acct.ID, app.ID, deployment, desired, true)
 		switch {
 		case errors.Is(err, state.ErrCommitChangesDeploymentStale):
@@ -57,7 +93,11 @@ func (s *server) reconcilePostgresChangesIntent(ctx context.Context, store state
 		problem = s.applyPostgresChanges(ctx, store, acct, app, *desired, deployment)
 	}
 	if problem == nil && deployment != "" && desired == nil {
-		if err := s.store.(state.CommitChangesDeploymentStore).ReconcileCommitChangesDeployment(ctx, deployment); err != nil {
+		err := s.store.(state.CommitChangesDeploymentStore).ReconcileCommitChangesDeployment(ctx, deployment)
+		if errors.Is(err, state.ErrCommitChangesDeploymentStale) {
+			return postgresChangesStaleDeploymentProblem()
+		}
+		if err != nil {
 			return api.ErrCapacity("record postgres changes activation")
 		}
 	}

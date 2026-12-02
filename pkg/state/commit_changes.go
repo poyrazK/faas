@@ -94,7 +94,9 @@ func lockCommitChangesDeployment(ctx context.Context, tx pgx.Tx, app, deployment
 	}
 	err = tx.QueryRow(ctx, `SELECT true FROM deployments d
  WHERE d.id=$1 AND d.app_id=$2 AND d.scope IN ('','default','production') AND d.deleted_at IS NULL
- AND ((`+servingCommitChangesDeployment+`) OR ($3::boolean AND d.status='superseded' AND d.commit_changes_reconciled_at IS NOT NULL))
+ AND `+commitChangesParticipatingProduction+`
+ AND `+productionServingCommitChanges+`
+ AND (NOT $3::boolean OR d.commit_changes_reconciled_at IS NOT NULL)
  AND `+latestCommitChangesDeployment+`
  FOR UPDATE OF d`, deployment, app, stagedActivation).Scan(&current)
 	if errors.Is(err, pgx.ErrNoRows) {

@@ -353,6 +353,9 @@ export class QueuesService {
      */
     slug: string,
     requestBody: PutPostgresChangesRequest,
+    /**
+     * Apply this capture configuration only after the specified deployment takes all production traffic.
+     */
     deploymentId?: string,
   }): CancelablePromise<PostgresChangesResponse> {
     return __request(this?.clientConfig ?? OpenAPI, {
@@ -402,6 +405,9 @@ export class QueuesService {
      * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
      */
     slug: string,
+    /**
+     * Stop manifest-managed capture only if this deployment serves all production traffic.
+     */
     deploymentId?: string,
   }): CancelablePromise<void> {
     return __request(this?.clientConfig ?? OpenAPI, {

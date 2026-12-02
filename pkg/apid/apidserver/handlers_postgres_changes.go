@@ -152,9 +152,11 @@ func (s *server) stageSourcePostgresChanges(ctx context.Context, acct state.Acco
 		return nil, api.ErrValidation("postgres_changes: " + err.Error())
 	}
 	if req.Database != "" {
-		if _, _, problem := s.postgresChangesDatabase(ctx, acct, req.Database); problem != nil {
+		_, db, problem := s.postgresChangesDatabase(ctx, acct, req.Database)
+		if problem != nil {
 			return nil, problem
 		}
+		req.Database = db.ID
 	}
 	return &req, nil
 }

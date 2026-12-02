@@ -57445,6 +57445,7 @@ paths:
         - $ref: '#/components/parameters/Slug'
         - name: deployment_id
           in: query
+          description: Apply this capture configuration only after the specified deployment takes all production traffic.
           required: false
           schema: { type: string, format: uuid }
       requestBody:
@@ -57476,6 +57477,7 @@ paths:
         - $ref: '#/components/parameters/Slug'
         - name: deployment_id
           in: query
+          description: Stop manifest-managed capture only if this deployment serves all production traffic.
           required: false
           schema: { type: string, format: uuid }
       responses:

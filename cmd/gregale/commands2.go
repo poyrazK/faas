@@ -4868,7 +4868,7 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 		if err := applyManifestScaling(); err != nil {
 			return err
 		}
-		if step := savedSession.record.PostgresChanges; step == nil || step.Done {
+		if !savedSession.record.PostgresChanges.pending() {
 			return nil
 		}
 		deployment, err := client.GetDeployment(ctx, savedSession.record.DeploymentID)

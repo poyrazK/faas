@@ -415,7 +415,7 @@ func (s *savedDeploySession) decorate(receipt *DeployReceipt) {
 			*receipt.ConfigurationComplete = false
 		}
 	}
-	if step := s.record.PostgresChanges; step != nil && !step.Done {
+	if s.record.PostgresChanges.pending() {
 		*receipt.ConfigurationComplete = false
 	}
 	for _, step := range s.record.Settings {

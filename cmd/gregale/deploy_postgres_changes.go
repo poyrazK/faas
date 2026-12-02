@@ -27,7 +27,9 @@ func readDeployPostgresChanges(dir string) (*deployPostgresChangesStep, error) {
 		return nil, err
 	}
 	if manifest == nil || manifest.PostgresChanges == nil {
-		return &deployPostgresChangesStep{}, nil
+		// Source intake stages retirement with the release. The CLI only
+		// journals an explicit declaration, including local BYO installation.
+		return nil, nil
 	}
 	if err := manifest.Validate(); err != nil {
 		return nil, err
@@ -41,7 +43,7 @@ func readDeployPostgresChanges(dir string) (*deployPostgresChangesStep, error) {
 
 func (s *savedDeploySession) applyActivatedPostgresChanges(ctx context.Context, client postgresChangesClient, deployment api.DeploymentResponse) error {
 	step := s.record.PostgresChanges
-	if step == nil || step.Done || deployment.Status != statusLive ||
+	if !step.pending() || deployment.Status != statusLive ||
 		!deploymentRolloutComplete(deployment) || deployment.TrafficPercent != 100 {
 		return nil
 	}
@@ -60,14 +62,13 @@ func (s *savedDeploySession) applyActivatedPostgresChanges(ctx context.Context, 
 	return nil
 }
 
+// Empty steps from older journals can be left to server-side retirement.
+func (step *deployPostgresChangesStep) pending() bool {
+	return step != nil && step.Desired != nil && !step.Done
+}
+
 func (step deployPostgresChangesStep) apply(ctx context.Context, client postgresChangesClient, slug, deployment string) (bool, error) {
-	var status api.PostgresChangesResponse
-	var err error
-	if step.Desired == nil {
-		err = client.DeletePostgresChanges(ctx, slug, deployment)
-	} else {
-		status, err = client.PutPostgresChanges(ctx, slug, *step.Desired, deployment)
-	}
+	status, err := client.PutPostgresChanges(ctx, slug, *step.Desired, deployment)
 	var response *api.APIError
 	if errors.As(err, &response) && (response.Problem.Code == "postgres_changes_unavailable" ||
 		response.Problem.Code == api.CodePlanFeatureGated) {
@@ -76,7 +77,7 @@ func (step deployPostgresChangesStep) apply(ctx context.Context, client postgres
 	if err != nil {
 		return false, fmt.Errorf("reconcile Postgres Changes for the live deployment: %w", err)
 	}
-	if step.Desired == nil || status.Managed || (status.PendingInstall == nil && status.Connected && status.CaptureID != "") {
+	if status.Managed || (status.PendingInstall == nil && status.Connected && status.CaptureID != "") {
 		return true, nil
 	}
 	if status.PendingInstall == nil {

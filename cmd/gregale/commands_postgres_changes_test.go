@@ -87,8 +87,8 @@ func TestDeployManifestPostgresChanges(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if done, err := absent.apply(ctx, client, "app", "dep"); err != nil || !done || len(client.deleted) != 1 {
-		t.Fatalf("removal: done=%t calls=%v err=%v", done, client.deleted, err)
+	if absent != nil || (&deployPostgresChangesStep{}).pending() || len(client.deleted) != 0 {
+		t.Fatalf("empty declarations and old retirement journal entries must leave retirement to the server")
 	}
 
 	selfManaged := writePostgresChangesManifest(t, `postgres_changes:

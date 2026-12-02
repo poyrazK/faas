@@ -530,6 +530,12 @@ func TestChangesRejectsStaleProductionDeployment(t *testing.T) {
 	installer := create()
 	stage(installer)
 	serve(installer)
+	// A no-triggers deployment can take traffic before the worker claims a
+	// participating release's intent.
+	serve(create())
+	if claims, err := e.store.ClaimCommitChangesDeployments(ctx); err != nil || len(claims) != 1 || claims[0].DeploymentID != installer.ID {
+		t.Fatalf("pending capture was lost under --no-triggers: %+v %v", claims, err)
+	}
 	cfg.DeploymentID = installer.ID
 	if err := e.store.ConfigureCommitChangesSource(ctx, e.account.ID, e.app.ID, e.source.Name, cfg, nil); err != nil {
 		t.Fatal(err)
@@ -549,6 +555,18 @@ func TestChangesRejectsStaleProductionDeployment(t *testing.T) {
 	}
 	if source, cfg, err := e.store.CommitChangesSourceForApp(ctx, e.account.ID, e.app.ID); err != nil || source.Enabled || cfg.PendingInstall != nil {
 		t.Fatalf("retired capture survived: %+v %+v %v", source, cfg, err)
+	}
+
+	if err := e.store.ReconcileCommitChangesDeployment(ctx, retirement.ID); err != nil {
+		t.Fatal(err)
+	}
+	serve(candidate)
+	if claims, err := e.store.ClaimCommitChangesDeployments(ctx); err != nil || len(claims) != 1 || claims[0].DeploymentID != candidate.ID {
+		t.Fatalf("rollback did not reclaim the restored capture intent: %+v %v", claims, err)
+	}
+	cfg.DeploymentID = candidate.ID
+	if err := e.store.ConfigureCommitChangesSource(ctx, e.account.ID, e.app.ID, e.source.Name, cfg, nil); err != nil {
+		t.Fatalf("rollback could not reconfigure capture: %v", err)
 	}
 }
 

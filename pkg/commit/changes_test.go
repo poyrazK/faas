@@ -830,3 +830,45 @@ func TestPostgresChangesBatchLeaseDoesNotWaitForWriterGroups(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestPostgresChangesBusyGroupDoesNotStopOtherCheckpoints(t *testing.T) {
+	pool, writerRole := changesFixture(t)
+	ctx := t.Context()
+	in := ChangesInstall{SourceID: uuid.NewString(), Feeds: []ChangeFeed{
+		{Name: "orders", Table: "public.orders", Columns: []string{"id", "status"}},
+	}}
+	if _, err := install(t, pool, in); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO public.orders(id,status) VALUES (1,'initial'),(2,'initial');
+ UPDATE public.gregale_outbox SET next_attempt_at=next_attempt_at - interval '10 seconds' WHERE group_key='orders:{"id": 1}'`); err != nil {
+		t.Fatal(err)
+	}
+	writer, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = writer.Rollback(ctx) }()
+	if _, err := writer.Exec(ctx, "SET LOCAL ROLE "+writerRole); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := writer.Exec(ctx, "UPDATE public.orders SET status='writer' WHERE id=1"); err != nil {
+		t.Fatal(err)
+	}
+
+	var groups []string
+	relay := Relay{Pool: pool, SourceID: in.SourceID, Batch: 2, Acceptor: acceptFunc(func(_ context.Context, event Event) (Receipt, error) {
+		groups = append(groups, event.GroupKey)
+		return Receipt{ID: uuid.NewString(), OperationID: uuid.NewString()}, nil
+	})}
+	poll, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	delivered, err := relay.Tick(poll)
+	if delivered != 1 || err == nil || poll.Err() != nil || len(groups) != 2 {
+		t.Fatalf("relay did not checkpoint the free group: delivered=%d groups=%q err=%v", delivered, groups, err)
+	}
+	var acceptedGroup string
+	if err := pool.QueryRow(ctx, `SELECT group_key FROM public.gregale_outbox WHERE accepted_at IS NOT NULL`).Scan(&acceptedGroup); err != nil || acceptedGroup != `orders:{"id": 2}` {
+		t.Fatalf("checkpointed group=%q err=%v", acceptedGroup, err)
+	}
+}

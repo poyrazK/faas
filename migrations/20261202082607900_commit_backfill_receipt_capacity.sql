@@ -2,6 +2,10 @@
 -- migration-compat: expand
 -- +goose NO TRANSACTION
 -- +goose Up
+-- The migrator's statement timeout covers the entire DO, including its
+-- commits. Bound lock waits in each batch and let the caller cancel the scan.
+SET statement_timeout = 0;
+
 -- New writes are already classified by the trigger. Retry an interrupted
 -- backfill from the same predicate without counting classified rows twice.
 -- +goose StatementBegin
@@ -30,6 +34,8 @@ BEGIN
 END;
 $$;
 -- +goose StatementEnd
+
+RESET statement_timeout;
 
 -- +goose Down
 SELECT 1;

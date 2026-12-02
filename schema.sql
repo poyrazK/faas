@@ -7540,6 +7540,39 @@ $$;
 
 
 --
+-- Name: commit_changes_note_promotion(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.commit_changes_note_promotion() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+ IF NEW.commit_changes_intent IS NULL OR NEW.scope NOT IN ('','default','production')
+    OR NEW.status <> 'live' OR NEW.traffic_percent <> 100
+    OR NEW.rollout_state IN ('aborted','rolling_out')
+    OR (NEW.canary_total_steps <> 0 AND NEW.rollout_state <> 'complete') THEN
+  RETURN NEW;
+ END IF;
+ IF TG_OP = 'UPDATE' AND OLD.scope IN ('','default','production')
+    AND OLD.status = 'live' AND OLD.traffic_percent = 100
+    AND OLD.rollout_state NOT IN ('aborted','rolling_out')
+    AND (OLD.canary_total_steps = 0 OR OLD.rollout_state = 'complete') THEN
+  IF OLD.commit_changes_intent IS NOT NULL THEN
+   RETURN NEW;
+  END IF;
+  -- A declaration saved after promotion still belongs to that promotion.
+  NEW.promoted_at := COALESCE(OLD.promoted_at, OLD.rollout_completed_at, OLD.created_at);
+ ELSE
+  NEW.promoted_at := clock_timestamp();
+ END IF;
+ NEW.commit_changes_reconciled_at := NULL;
+ NEW.commit_changes_attempt_at := NULL;
+ RETURN NEW;
+END;
+$$;
+
+
+--
 -- Name: commit_classify_receipt_capacity(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -88116,7 +88149,7 @@ CREATE INDEX deployments_canary_step_started_at_idx ON public.deployments USING 
 -- Name: deployments_commit_changes_unreconciled; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX deployments_commit_changes_unreconciled ON public.deployments USING btree (revision, id) WHERE ((status = 'live'::text) AND (commit_changes_intent IS NOT NULL) AND (commit_changes_reconciled_at IS NULL));
+CREATE INDEX deployments_commit_changes_unreconciled ON public.deployments USING btree (revision, id) WHERE ((commit_changes_intent IS NOT NULL) AND (commit_changes_reconciled_at IS NULL));
 
 
 --
@@ -100339,6 +100372,13 @@ CREATE TRIGGER deployments_build_registry_scope_guard BEFORE INSERT OR UPDATE OF
 --
 
 CREATE TRIGGER deployments_cancelled_release_fence BEFORE INSERT OR UPDATE OF status, traffic_percent, rollout_state, rollout_aborted_at, stage_state ON public.deployments FOR EACH ROW EXECUTE FUNCTION public.enforce_cancelled_deployment_release_fence();
+
+
+--
+-- Name: deployments deployments_commit_changes_note_promotion; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER deployments_commit_changes_note_promotion BEFORE INSERT OR UPDATE OF status, traffic_percent, rollout_state, scope, canary_total_steps, commit_changes_intent ON public.deployments FOR EACH ROW EXECUTE FUNCTION public.commit_changes_note_promotion();
 
 
 --

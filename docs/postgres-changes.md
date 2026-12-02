@@ -54,10 +54,13 @@ postgres_changes:
 | `feeds[].columns` | The only columns an event carries. The primary key must be listed. |
 | `feeds[].operations` | Any of `insert`, `update`, `delete` (default all three). |
 
-Postgres Changes is app-wide. Source deployments save the desired capture
-settings with the candidate release. Gregale applies them after that release
-takes all production traffic. Scheduled, failed, preview, and
-`--no-triggers` deployments leave the existing capture in place. Removing a
+Postgres Changes is app-wide. Source deployments, including production
+GitHub pushes, save the desired capture settings with the candidate release.
+Gregale applies those settings after the release takes all production traffic.
+Rolling production traffic back restores the earlier release's capture
+configuration. Scheduled, failed, and preview deployments leave capture in
+place. A `--no-triggers` deployment retains the last production release's
+capture settings, including a pending change. Removing a
 feed from the production manifest removes its trigger after rollout. Removing
 the whole block retires capture previously declared by a production
 deployment. Gregale removes managed database triggers and pauses self-managed
