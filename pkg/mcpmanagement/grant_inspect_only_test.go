@@ -42,4 +42,3 @@ func TestHostedGrantInspectOnlyIsStickyAndDrainsOldServer(t *testing.T) {
 		t.Fatal("changing effective permission should leave the OAuth grant identity and consent intact")
 	}
 }
-

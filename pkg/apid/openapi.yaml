@@ -63616,7 +63616,7 @@ paths:
       tags: [keys]
       operationId: reduceAgentConnectionAccess
       summary: Reduce access for a personal hosted agent connection.
-      description: Needs a recent browser session. Only removes authority; does not change the connection ID or lifetime. Availability is indicated by access_reduction in the connection list.
+      description: Requires a browser session and recent verification when the owner uses MFA. Only removes authority; does not change the connection ID or lifetime. Availability is indicated by access_reduction in the connection list.
       parameters:
         - name: id
           in: path

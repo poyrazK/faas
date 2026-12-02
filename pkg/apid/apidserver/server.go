@@ -5065,7 +5065,7 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("POST /v1/agent-connections/revoke_all", s.authLimited(s.requireMFA(s.requireScope(api.ScopesAdminOnly...)(agentconnections.RevokeAll(agentConnections)))))
 	// Keep dark until both apid and the MCP bridge are on the verified release.
 	if agentConnections.AccessReduction {
-		mux.HandleFunc("PATCH /v1/agent-connections/{id}/access", s.authLimited(s.requireMFA(s.requireScope(api.ScopesAdminOnly...)(s.requireStepUpStrict(5*time.Minute)(agentconnections.ReduceAccess(agentConnections))))))
+		mux.HandleFunc("PATCH /v1/agent-connections/{id}/access", s.authLimited(s.requireMFA(s.requireScope(api.ScopesAdminOnly...)(s.requireCustomerBrowserSession(5*time.Minute)(agentconnections.ReduceAccess(agentConnections))))))
 	}
 	// ADR-20261107220000: an agent's write requests, for the person who
 	// connected it and for the agent itself.
