@@ -258,7 +258,19 @@ func sandboxActionFromProto(a *scheddpb.SandboxRunAction) *sched.SandboxAction {
 	return &sched.SandboxAction{ID: a.GetActionId(), Kind: a.GetKind(), URL: a.GetUrl(), Ref: int(a.GetRef()), Text: a.GetText(),
 		Submit: a.GetSubmit(), Key: a.GetKey(), Direction: a.GetDirection(), MaxChars: int(a.GetMaxChars()),
 		Timeout: time.Duration(a.GetTimeoutMs()) * time.Millisecond, MaxOutputBytes: a.GetMaxOutputBytes(), Screenshot: a.GetScreenshot(),
-		Values: a.GetValues(), WaitFor: a.GetWaitFor(), WaitMS: a.GetWaitMs(), Paths: a.GetPaths(), Tab: int(a.GetTab())}
+		Values: a.GetValues(), WaitFor: a.GetWaitFor(), WaitMS: a.GetWaitMs(), Paths: a.GetPaths(), Tab: int(a.GetTab()),
+		Desktop: desktopActionFromProto(a.GetDesktop())}
+}
+
+// desktopActionFromProto is a desktop action's fields (ADR-20261124075005
+// amendment 4), or nil for a browser action.
+func desktopActionFromProto(d *scheddpb.SandboxRunDesktopAction) *sched.SandboxDesktopAction {
+	if d == nil {
+		return nil
+	}
+	return &sched.SandboxDesktopAction{X: int(d.GetX()), Y: int(d.GetY()), HasPoint: d.GetHasPoint(), ToX: int(d.GetToX()), ToY: int(d.GetToY()),
+		Button: d.GetButton(), Double: d.GetDouble(), Amount: int(d.GetAmount()), Keys: d.GetKeys(), App: d.GetApp(), AppArgs: d.GetAppArgs(),
+		Target: d.GetTarget(), SettleMS: int(d.GetSettleMs())}
 }
 
 // DeleteSandboxVolume removes a persistent session's workspace volume from

@@ -402,6 +402,10 @@ go-env: ## Machine setup (once, owner's call): bare go/gopls/golangci-lint use G
 trimpath-check: ## Static gate: no runtime.Caller(0) to find source files (module-relative under -trimpath; see GO_DEV_GOFLAGS)
 	@bash scripts/ci/check_trimpath_safe.sh $(CURDIR)
 
+.PHONY: node-trace-bundle
+node-trace-bundle: ## Rebuild pkg/sharedruntime/nodetrace/trace.cjs (ADR-20261130205742) from its lockfile; needs node + npm
+	cd pkg/sharedruntime/nodetrace && npm ci --no-audit --no-fund --ignore-scripts && node build.mjs
+
 .PHONY: clean-tmp
 clean-tmp: ## Free disk: remove go-build work dirs idle >2h in $$TMPDIR (left by killed builds); never clears the shared GOCACHE
 	@bash scripts/clean-tmp.sh
@@ -1266,6 +1270,10 @@ bootstrap-tenant-egress-gateway: ansible-preflight ## ADR-372: converge the tena
 .PHONY: bootstrap-agent-egress-gateway
 bootstrap-agent-egress-gateway: ansible-preflight ## ADR-20261117185346: converge the agent egress gateway, then register every compute node with it.
 	$(ANSIBLE_PLAYBOOK) -i $(ANSIBLE_INVENTORY) deploy/ansible/agent_egress_gateway.yml
+
+.PHONY: bootstrap-gateway-observability
+bootstrap-gateway-observability: ansible-preflight ## ADR-20261117185346 amendment 2026-11-19: wg-obs, Alloy and scrape targets for the egress gateway hosts.
+	$(ANSIBLE_PLAYBOOK) -i $(ANSIBLE_INVENTORY) deploy/ansible/gateway_observability.yml
 
 .PHONY: bootstrap-postgres-standby
 bootstrap-postgres-standby: ## ADR-1344 §8: seed and converge the warm-standby PostgreSQL replica (converge the control plane first).

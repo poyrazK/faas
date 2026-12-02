@@ -46,6 +46,9 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 		UbuntuBase:  strings.TrimSpace(getenv("FAAS_SANDBOX_UBUNTU_BASE")) == "1",
 		// ADR-20261128180407 §3: ephemeral caps from hot runtime config.
 		EphemeralShape: s.sandboxEphemeralShape,
+		// ADR-20261124075005 amendment 2: desktops are on once agent-pool
+		// imaged stages the desktop base and schedd enables it.
+		DesktopBase: strings.TrimSpace(getenv("FAAS_SANDBOX_DESKTOP_BASE")) == "1",
 		// ADR-20261122132055: persistent sessions are on once agentd,
 		// schedd and vmmd pause and resume them.
 		Persistent: strings.TrimSpace(getenv("FAAS_SANDBOX_PERSISTENT")) == "1",
@@ -109,6 +112,11 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 		// ADR-20261117065818 §3: gregale_browser opens its sessions the
 		// same way.
 		s.agentAPI.BrowserOpen = h.AdmitBrowserSession
+		// ADR-20261124075005 amendment 4: gregale_desktop, once desktops
+		// are on.
+		if h.DesktopBase {
+			s.agentAPI.DesktopOpen = h.AdmitDesktopSession
+		}
 	}
 	return nil
 }

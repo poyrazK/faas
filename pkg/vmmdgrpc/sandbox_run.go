@@ -317,8 +317,9 @@ func (s *Server) RunSandbox(stream vmmdpb.Vmmd_RunSandboxServer) error {
 		}
 	}()
 	// Any browser session takes actions: a web one on public pages, the
-	// others on the pages they serve themselves (ADR-20261128180713 §3).
-	if runner != nil && wake.Browser && task == nil {
+	// others on the pages they serve themselves (ADR-20261128180713 §3). A
+	// desktop takes desktop actions (ADR-20261124075005 amendment 4).
+	if runner != nil && (wake.Browser || storagekey.IsSandboxDesktopBase(wake.BaseKey)) && task == nil {
 		act.runAction = func(ctx context.Context, a *vmmdpb.RunSandboxAction) { s.runSandboxAction(ctx, runner, wake, act, a) }
 	}
 	if runner != nil && profile.GetMode() == "read_write" {
@@ -795,9 +796,10 @@ func sandboxStartFromProto(start *vmmdpb.RunSandboxStart) (fcvm.SandboxWakeReque
 		return fcvm.SandboxWakeRequest{}, invalid("image_key must be a job image or sandbox template artifact")
 	}
 	// Commands ride in sandbox.json on the private copy of an image drive;
-	// the platform sandbox layer carries none.
-	if (wake.StartCmd != "" || wake.ReadyCmd != "") && wake.ImageKey == "" {
-		return fcvm.SandboxWakeRequest{}, invalid("start_cmd and ready_cmd need image_key")
+	// the platform sandbox layer carries none. The desktop base's run after
+	// the boot or restore instead (ADR-20261124075005 amendment 2).
+	if (wake.StartCmd != "" || wake.ReadyCmd != "") && wake.ImageKey == "" && !storagekey.IsSandboxDesktopBase(wake.BaseKey) {
+		return fcvm.SandboxWakeRequest{}, invalid("start_cmd and ready_cmd need image_key or the desktop base")
 	}
 	if wake.Browser && wake.ImageKey != "" {
 		return fcvm.SandboxWakeRequest{}, invalid("browser goes with a preset session, not image_key")
@@ -1143,13 +1145,15 @@ func (s *Server) runSandboxAction(ctx context.Context, runner sandboxTaskRunner,
 
 func (s *Server) sandboxActionEnd(ctx context.Context, runner sandboxTaskRunner, wake fcvm.SandboxWakeRequest, act *sandboxActivity,
 	a *vmmdpb.RunSandboxAction) *vmmdpb.RunSandboxEvent {
-	argv, timeout, maxOutput, problem := sandboxActionCommand(a, wake.Plan, wake.Network)
+	argv, timeout, maxOutput, problem := sessionActionCommand(a, wake)
 	if problem != "" {
 		return actionDone(a.GetActionId(), problem)
 	}
 	// A recorded session's timeline names each action (ADR-20261201081510
-	// §5); only a guest whose recorder started knows the flag.
-	if act.uploadRecording != nil {
+	// §5); only a guest whose recorder started knows the flag. The flag goes
+	// at gregale-browser's argv position, so a desktop action never takes it
+	// (recordings are browser-only; gregale-desktop would refuse it).
+	if act.uploadRecording != nil && !slices.Contains(api.SandboxDesktopActionKinds, a.GetKind()) {
 		if _, err := uuid.Parse(a.GetActionId()); err == nil {
 			argv = append(argv[:3:3], append([]string{"--action-id", a.GetActionId()}, argv[3:]...)...)
 		}

@@ -1,0 +1,268 @@
+// adr: 20261124075005
+package mcpmanagement
+
+import (
+	"bytes"
+	"encoding/base64"
+	"encoding/json"
+	"image"
+	"image/jpeg"
+	"net/http"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/onebox-faas/faas/pkg/api"
+)
+
+// desktopFake answers gregale-desktop execs: screenshot with a 64x48 JPEG,
+// windows with two windows, and every other command with success.
+func desktopFake(t *testing.T) *sandboxAPI {
+	t.Helper()
+	var shot bytes.Buffer
+	if err := jpeg.Encode(&shot, image.NewRGBA(image.Rect(0, 0, 64, 48)), nil); err != nil {
+		t.Fatal(err)
+	}
+	f := newSandboxAPI()
+	f.execAnswer = func(body map[string]any) (int, any) {
+		argv, _ := body["cmd"].([]any)
+		if len(argv) < 2 || argv[0] != desktopCommand {
+			return http.StatusOK, map[string]any{"stdout": "", "stderr": "", "exit_code": 0}
+		}
+		switch argv[1] {
+		case "screenshot":
+			return http.StatusOK, map[string]any{"stdout": base64.StdEncoding.EncodeToString(shot.Bytes()) + "\n", "exit_code": 0}
+		case "windows":
+			return http.StatusOK, map[string]any{"stdout": "41943043\tmousepad.Mousepad\tUntitled 1\n41943050\tfirefox.Firefox\tGregale\n", "exit_code": 0}
+		case "window":
+			return http.StatusOK, map[string]any{"stdout": "41943050\t\tGregale\n", "exit_code": 0}
+		case "click":
+			if argv[2] == "1500" {
+				return http.StatusOK, map[string]any{"stderr": "gregale-desktop: x must be within the 1024-pixel screen; got 1500\n", "exit_code": 2}
+			}
+		}
+		return http.StatusOK, map[string]any{"stdout": "", "exit_code": 0}
+	}
+	return f
+}
+
+func desktopCall(t *testing.T, cs *mcp.ClientSession, name string, args map[string]any) (*mcp.CallToolResult, map[string]json.RawMessage) {
+	t.Helper()
+	res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: name, Arguments: args})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out map[string]json.RawMessage
+	raw, _ := json.Marshal(res.StructuredContent)
+	_ = json.Unmarshal(raw, &out)
+	return res, out
+}
+
+func resultImage(res *mcp.CallToolResult) *mcp.ImageContent {
+	for _, c := range res.Content {
+		if img, ok := c.(*mcp.ImageContent); ok {
+			return img
+		}
+	}
+	return nil
+}
+
+func TestDesktopToolsJoinTheSandboxToolset(t *testing.T) {
+	f := desktopFake(t)
+	cs, ctx := connectSandboxClient(t, f, Options{AllowWrites: true, Toolsets: []string{ToolsetSandbox}}, nil)
+	names := listedTools(t, ctx, cs)
+	for _, name := range desktopTools {
+		if !names[name] {
+			t.Fatalf("sandbox toolset misses %s", name)
+		}
+	}
+	cs, ctx = connectSandboxClient(t, f, Options{Toolsets: []string{ToolsetSandbox}}, nil)
+	names = listedTools(t, ctx, cs)
+	if !names["gregale_screenshot_sandbox_desktop"] || names["gregale_act_sandbox_desktop"] {
+		t.Fatalf("a read-only connection lists %v", names)
+	}
+	cs, ctx = connectSandboxClient(t, f, Options{AllowWrites: true, Toolsets: []string{ToolsetAll}, Org: "acme"}, nil)
+	for name := range listedTools(t, ctx, cs) {
+		if slices.Contains(desktopTools, name) {
+			t.Fatalf("an organization connection lists %s", name)
+		}
+	}
+}
+
+func TestScreenshotAnswersWithTheScreenAsAnImage(t *testing.T) {
+	f := desktopFake(t)
+	cs, _ := connectSandboxClient(t, f, Options{AllowWrites: true, Toolsets: []string{ToolsetSandbox}}, nil)
+
+	res, out := desktopCall(t, cs, "gregale_screenshot_sandbox_desktop", map[string]any{"sandbox_id": "sbx-desktop", "windows": true})
+	if res.IsError {
+		t.Fatalf("screenshot failed: %v", out)
+	}
+	img := resultImage(res)
+	if img == nil || img.MIMEType != "image/jpeg" {
+		t.Fatalf("content = %+v", res.Content)
+	}
+	if cfg, _, err := image.DecodeConfig(bytes.NewReader(img.Data)); err != nil || cfg.Width != 64 || cfg.Height != 48 {
+		t.Fatalf("image = %v %+v", err, cfg)
+	}
+	var shot struct {
+		Width, Height int
+		MIMEType      string `json:"mime_type"`
+	}
+	_ = json.Unmarshal(out["screenshot"], &shot)
+	if shot.Width != 64 || shot.Height != 48 || shot.MIMEType != "image/jpeg" {
+		t.Fatalf("screenshot = %s", out["screenshot"])
+	}
+	if !strings.Contains(string(out["windows"]), "firefox.Firefox") || string(out["focused_window"]) != `"41943050"` {
+		t.Fatalf("windows = %s focused = %s", out["windows"], out["focused_window"])
+	}
+	// The image rides only in the image content, not the JSON.
+	if strings.Contains(res.Content[0].(*mcp.TextContent).Text, base64.StdEncoding.EncodeToString(img.Data)[:40]) {
+		t.Fatal("the JSON repeats the image")
+	}
+	want := []any{desktopCommand, "screenshot", "--format", "jpeg", "--quality", "75", "--base64"}
+	if got := f.execs[0]["cmd"]; !reflect.DeepEqual(got, want) || f.execs[0]["env"].(map[string]any)["DISPLAY"] != ":0" {
+		t.Fatalf("exec = %v", f.execs[0])
+	}
+	if f.dataAuth[0] != "Bearer "+testSessionToken {
+		t.Fatalf("data plane auth = %q", f.dataAuth[0])
+	}
+}
+
+func TestActRunsTheActionThenAnswersWithTheScreen(t *testing.T) {
+	f := desktopFake(t)
+	cs, _ := connectSandboxClient(t, f, Options{AllowWrites: true, Toolsets: []string{ToolsetSandbox}}, nil)
+
+	res, out := desktopCall(t, cs, "gregale_act_sandbox_desktop", map[string]any{"sandbox_id": "sbx-desktop", "action": "scroll", "x": 100, "y": 200, "direction": "down", "settle_ms": 0})
+	if res.IsError || resultImage(res) == nil || stringField(t, out, "action") != "scroll" {
+		t.Fatalf("scroll = %v content=%+v", out, res.Content)
+	}
+	var argvs [][]any
+	for _, e := range f.execs {
+		argvs = append(argvs, e["cmd"].([]any)[1:])
+	}
+	want := [][]any{{"move", "100", "200"}, {"scroll", "down", "3"}, {"screenshot", "--format", "jpeg", "--quality", "75", "--base64"}}
+	if !reflect.DeepEqual(argvs, want) {
+		t.Fatalf("argvs = %v", argvs)
+	}
+
+	f.execs = nil
+	res, out = desktopCall(t, cs, "gregale_act_sandbox_desktop", map[string]any{"sandbox_id": "sbx-desktop", "action": "type", "text": "--help me", "screenshot": false})
+	if res.IsError || resultImage(res) != nil || len(f.execs) != 1 {
+		t.Fatalf("type = %v execs=%v", out, f.execs)
+	}
+	if got := f.execs[0]["cmd"].([]any)[1:]; !reflect.DeepEqual(got, []any{"type", "--", "--help me"}) {
+		t.Fatalf("type argv = %v", got)
+	}
+}
+
+func TestDesktopActionArgv(t *testing.T) {
+	n := func(v int) *int { return &v }
+	cases := []struct {
+		name string
+		args actSandboxDesktopArgs
+		want [][]string
+		err  string
+	}{
+		{"click", actSandboxDesktopArgs{Action: "click", X: n(1), Y: n(2)}, [][]string{{"click", "1", "2"}}, ""},
+		{"double", actSandboxDesktopArgs{Action: "double_click", X: n(1), Y: n(2)}, [][]string{{"click", "1", "2", "--double"}}, ""},
+		{"right", actSandboxDesktopArgs{Action: "right_click", X: n(1), Y: n(2)}, [][]string{{"click", "1", "2", "--button", "right"}}, ""},
+		{"drag", actSandboxDesktopArgs{Action: "drag", X: n(1), Y: n(2), ToX: n(3), ToY: n(4)}, [][]string{{"drag", "1", "2", "3", "4"}}, ""},
+		{"down", actSandboxDesktopArgs{Action: "mouse_down"}, [][]string{{"down", "--button", "left"}}, ""},
+		{"scroll in place", actSandboxDesktopArgs{Action: "scroll", Direction: "up", Amount: 5}, [][]string{{"scroll", "up", "5"}}, ""},
+		{"keys", actSandboxDesktopArgs{Action: "key", Keys: []string{"ctrl+l", "Return"}}, [][]string{{"key", "--", "ctrl+l", "Return"}}, ""},
+		{"launch", actSandboxDesktopArgs{Action: "launch", App: "firefox", Args: []string{"https://example.com"}}, [][]string{{"launch", "firefox", "--", "https://example.com"}}, ""},
+		{"open", actSandboxDesktopArgs{Action: "open", Target: "/workspace/a.pdf"}, [][]string{{"open", "/workspace/a.pdf"}}, ""},
+		{"click without point", actSandboxDesktopArgs{Action: "click", X: n(1)}, nil, "needs x and y"},
+		{"negative", actSandboxDesktopArgs{Action: "move", X: n(-1), Y: n(0)}, nil, "coordinates"},
+		{"click with text", actSandboxDesktopArgs{Action: "click", X: n(1), Y: n(2), Text: "a"}, nil, "text does not go with click"},
+		{"scroll half point", actSandboxDesktopArgs{Action: "scroll", Direction: "up", X: n(1)}, nil, "both x and y"},
+		{"scroll amount", actSandboxDesktopArgs{Action: "scroll", Direction: "up", Amount: 51}, nil, "amount"},
+		{"key flag", actSandboxDesktopArgs{Action: "key", Keys: []string{"--delay"}}, nil, "key name"},
+		{"type long", actSandboxDesktopArgs{Action: "type", Text: strings.Repeat("é", api.SandboxDesktopMCPTypeMaxChars+1)}, nil, "at most"},
+		{"launch path", actSandboxDesktopArgs{Action: "launch", App: "/bin/sh"}, nil, "program name"},
+		{"open flag", actSandboxDesktopArgs{Action: "open", Target: "--version"}, nil, "does not start with -"},
+		{"unknown", actSandboxDesktopArgs{Action: "zoom"}, nil, "action must be"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := desktopActionArgv(tc.args)
+			if tc.err != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.err) {
+					t.Fatalf("err = %v, want %q", err, tc.err)
+				}
+				return
+			}
+			if err != nil || !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("argv = %v err = %v", got, err)
+			}
+		})
+	}
+}
+
+func TestDesktopRefusalsAreActionable(t *testing.T) {
+	f := desktopFake(t)
+	cs, _ := connectSandboxClient(t, f, Options{AllowWrites: true, Toolsets: []string{ToolsetSandbox}}, nil)
+
+	_, out := desktopCall(t, cs, "gregale_act_sandbox_desktop", map[string]any{"sandbox_id": "sbx-desktop", "action": "click", "x": 1500, "y": 1})
+	if toolErrorCode(t, out) != "invalid_argument" {
+		t.Fatalf("off-screen click = %v", out)
+	}
+
+	f.execAnswer = func(map[string]any) (int, any) {
+		return 0, api.NewProblem(http.StatusUnprocessableEntity, api.CodeSandboxCommandStartFailed, "Command did not start", "no such file")
+	}
+	_, out = desktopCall(t, cs, "gregale_screenshot_sandbox_desktop", map[string]any{"sandbox_id": "sbx-ready"})
+	if toolErrorCode(t, out) != "sandbox_not_desktop" {
+		t.Fatalf("not a desktop = %v", out)
+	}
+
+	f.execAnswer = func(map[string]any) (int, any) {
+		return http.StatusOK, map[string]any{"stderr": "gregale-desktop: X server is not up\n", "exit_code": 1}
+	}
+	_, out = desktopCall(t, cs, "gregale_screenshot_sandbox_desktop", map[string]any{"sandbox_id": "sbx-desktop"})
+	if toolErrorCode(t, out) != "desktop_failed" || !strings.Contains(stringField(t, out, "message"), "X server is not up") {
+		t.Fatalf("failed = %v", out)
+	}
+
+	_, out = desktopCall(t, cs, "gregale_act_sandbox_desktop", map[string]any{"sandbox_id": "sbx-paused", "action": "key", "keys": []string{"Return"}})
+	if toolErrorCode(t, out) != "sandbox_paused" {
+		t.Fatalf("paused = %v", out)
+	}
+}
+
+func TestCreateSandboxPassesTheDesktopResolution(t *testing.T) {
+	f := newSandboxAPI()
+	cs, ctx := connectSandboxClient(t, f, Options{AllowWrites: true, Toolsets: []string{ToolsetSandbox}}, nil)
+	callTool(t, ctx, cs, "gregale_create_sandbox", map[string]any{"preset": "desktop", "resolution": "1280x800", "wait_seconds": 0}, false)
+	if len(f.created) != 1 || f.created[0].Preset != "desktop" || f.created[0].Resolution != "1280x800" {
+		t.Fatalf("create = %+v", f.created)
+	}
+	got := callTool(t, ctx, cs, "gregale_get_sandbox", map[string]any{"sandbox_id": "sbx-desktop"}, false)
+	if !strings.Contains(stringField(t, got, "next"), "gregale_screenshot_sandbox_desktop") {
+		t.Fatalf("desktop next = %v", got)
+	}
+}
+
+// TestDesktopToolTimeoutsCoverEveryRun: the act tool's budget covers two
+// action runs, the longest settle and a screenshot, each run up to
+// desktopActionTimeout; the screenshot tool's covers the screen and the
+// window list (ADR-20261124075005 amendment 3).
+func TestDesktopToolTimeoutsCoverEveryRun(t *testing.T) {
+	fallback := 30 * time.Second
+	act := managementToolTimeout("gregale_act_sandbox_desktop", fallback)
+	if act < 3*desktopActionTimeout+time.Duration(api.SandboxDesktopSettleMaxMS)*time.Millisecond {
+		t.Errorf("act tool timeout %s does not cover three runs and the settle", act)
+	}
+	if shot := managementToolTimeout("gregale_screenshot_sandbox_desktop", fallback); shot < 2*desktopActionTimeout {
+		t.Errorf("screenshot tool timeout %s does not cover two runs", shot)
+	}
+	if got := managementToolTimeout("gregale_run_sandbox_command", fallback); got != sandboxToolTimeout {
+		t.Errorf("run command timeout %s, want %s", got, sandboxToolTimeout)
+	}
+	if got := managementToolTimeout("gregale_list_sandboxes", fallback); got != fallback {
+		t.Errorf("list timeout %s, want the fallback", got)
+	}
+}

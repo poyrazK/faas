@@ -41,8 +41,23 @@ type sandboxSnapshot struct {
 	driveKey string
 }
 
-// sandboxSnapshotCaptureTimeout bounds one capture.
-const sandboxSnapshotCaptureTimeout = 3 * time.Minute
+// sandboxSnapshotCaptureTimeout bounds one capture. A desktop's takes
+// sandboxDesktopCaptureTimeout: its prewarm alone may take 120 s
+// (fcvm's sandboxDesktopPrewarmTimeout), the guest's cache drop 30 s more,
+// and the boot and a 2 GB memory write come on top (ADR-20261124075005
+// amendment 5).
+const (
+	sandboxSnapshotCaptureTimeout = 3 * time.Minute
+	sandboxDesktopCaptureTimeout  = 6 * time.Minute
+)
+
+// sandboxCaptureTimeout is the budget for capturing spec's warm snapshot.
+func sandboxCaptureTimeout(spec SandboxSpec) time.Duration {
+	if storagekey.IsSandboxDesktopBase(spec.BaseKey) {
+		return sandboxDesktopCaptureTimeout
+	}
+	return sandboxSnapshotCaptureTimeout
+}
 
 // sandboxDriveKey is the drive1 a session boots.
 func sandboxDriveKey(spec SandboxSpec) string {
@@ -115,7 +130,7 @@ func (r *AgentRunner) claimSandboxCapture(shape sandboxSnapshotShape, spec Sandb
 // instead of adding more.
 func (r *AgentRunner) captureSandbox(ctx context.Context, p AgentRunPlacement, spec SandboxSpec, shape sandboxSnapshotShape, release func()) {
 	defer release()
-	ctx, cancel := context.WithTimeout(ctx, sandboxSnapshotCaptureTimeout)
+	ctx, cancel := context.WithTimeout(ctx, sandboxCaptureTimeout(spec))
 	defer cancel()
 	capture := SandboxSpec{Instance: p.Instance, SandboxID: spec.SandboxID, AccountID: spec.AccountID, Plan: spec.Plan,
 		BaseKey: spec.BaseKey, LayerKey: spec.LayerKey, ImageKey: spec.ImageKey, VCPU: spec.VCPU, MemSizeMiB: spec.MemSizeMiB,

@@ -84,6 +84,7 @@ func TestSandboxBase(t *testing.T) {
 	}{
 		{agentstore.SandboxClaim{Preset: "ubuntu"}, "ubuntu"},
 		{agentstore.SandboxClaim{Preset: "ubuntu", ImageKey: "jobs/x.ext4"}, ""},
+		{agentstore.SandboxClaim{Preset: "desktop", DesktopResolution: "1280x800"}, "desktop"},
 		{agentstore.SandboxClaim{Preset: "image", ImageKey: "jobs/x.ext4"}, ""},
 		{agentstore.SandboxClaim{Preset: "codex"}, ""},
 		{agentstore.SandboxClaim{}, ""},

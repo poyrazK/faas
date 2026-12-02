@@ -17534,22 +17534,6 @@ type SandboxAction struct {
 	IdempotencyKey pgtype.Text
 }
 
-// ADR-20261202083459 CAPTCHAs browser sessions reached; agentd inserts, meterd delivers and records the outcome.
-type SandboxBrowserChallenge struct {
-	ID          pgtype.UUID
-	AccountID   pgtype.UUID
-	SandboxID   pgtype.UUID
-	Provider    string
-	PageOrigin  string
-	State       string
-	Attempts    int32
-	AvailableAt pgtype.Timestamptz
-	LeaseUntil  pgtype.Timestamptz
-	FinishedAt  pgtype.Timestamptz
-	LastError   pgtype.Text
-	CreatedAt   pgtype.Timestamptz
-}
-
 // ADR-20261128180713 §2 browser profiles; apid inserts rows, sets writer_session_id and delete_requested_at; agentd records saves and deletes rows.
 type SandboxBrowserProfile struct {
 	ID                pgtype.UUID
@@ -17621,20 +17605,6 @@ type SandboxEgressPolicy struct {
 	UpdatedAt  pgtype.Timestamptz
 }
 
-// ADR-20261202083459 customer egress proxies for web sandbox sessions; apid is the only writer.
-type SandboxEgressProxy struct {
-	ID            pgtype.UUID
-	AccountID     pgtype.UUID
-	Name          string
-	Host          string
-	Port          int32
-	Scheme        string
-	SealedUrl     []byte
-	AupAcceptedBy pgtype.UUID
-	AupAcceptedAt pgtype.Timestamptz
-	CreatedAt     pgtype.Timestamptz
-}
-
 // ADR-20261027090013 §11 exposed sandbox ports; apid inserts and deletes rows; gatewayd-internal caches them to route preview hosts.
 type SandboxPort struct {
 	SandboxID  pgtype.UUID
@@ -17704,8 +17674,8 @@ type SandboxSession struct {
 	BrowserProfileID   pgtype.UUID
 	BrowserProfileMode pgtype.Text
 	Record             bool
-	// ADR-20261202083459 the customer egress proxy a web session leaves through; a missing proxy fails the session.
-	EgressProxyID pgtype.UUID
+	// ADR-20261124075005: a desktop session's screen as WIDTHxHEIGHT; agentd starts gregale-desktop at it. NULL: not a desktop.
+	DesktopResolution pgtype.Text
 }
 
 type SandboxSessionCapture struct {

@@ -241,6 +241,23 @@ type SandboxAction struct {
 	WaitMS  int64
 	Paths   []string
 	Tab     int
+	// Desktop is a desktop_ kind's fields (ADR-20261124075005 amendment 4).
+	Desktop *SandboxDesktopAction
+}
+
+// SandboxDesktopAction is a desktop action's fields, relayed as agentd
+// sent them; vmmd validates them.
+type SandboxDesktopAction struct {
+	X, Y, ToX, ToY int
+	HasPoint       bool
+	Button         string
+	Double         bool
+	Amount         int
+	Keys           []string
+	App            string
+	AppArgs        []string
+	Target         string
+	SettleMS       int
 }
 
 // SandboxActionDone is a browser action's end as vmmd reports it.
@@ -681,8 +698,12 @@ func (r *AgentRunner) sandboxBaseKey(a SandboxAdmission) (string, error) {
 		return "", &AgentRunInvalidError{Reason: fmt.Sprintf("sandbox base %q is not enabled on this schedd", a.Base)}
 	case len(r.basePool) == 0:
 		return "", &AgentRunInvalidError{Reason: fmt.Sprintf("sandbox base %q has no node that stages it", a.Base)}
-	case a.ImageKey != "" || a.StartCmd != "" || a.Browser:
+	case a.ImageKey != "" || a.Browser:
 		return "", &AgentRunInvalidError{Reason: "a sandbox base goes with a preset session, without an image, template or browser"}
+	case (a.StartCmd != "" || a.ReadyCmd != "") && !storagekey.IsSandboxDesktopBase(key):
+		// Only the desktop's commands (agentd's constants) run on a base,
+		// after the boot or restore (ADR-20261124075005 amendment 2).
+		return "", &AgentRunInvalidError{Reason: fmt.Sprintf("sandbox base %q runs no start or ready commands", a.Base)}
 	}
 	return key, nil
 }
@@ -1021,7 +1042,8 @@ func sandboxControlFrame(req SandboxControl) *vmmdpb.RunSandboxRequest {
 			return &vmmdpb.RunSandboxRequest{Frame: &vmmdpb.RunSandboxRequest_Action{Action: &vmmdpb.RunSandboxAction{
 				ActionId: a.ID, Kind: a.Kind, Url: a.URL, Ref: int32(a.Ref), Text: a.Text, Submit: a.Submit, Key: a.Key,
 				Direction: a.Direction, MaxChars: int32(a.MaxChars), TimeoutMs: a.Timeout.Milliseconds(), MaxOutputBytes: a.MaxOutputBytes,
-				Screenshot: a.Screenshot, Values: a.Values, WaitFor: a.WaitFor, WaitMs: a.WaitMS, Paths: a.Paths, Tab: int32(a.Tab)}}}
+				Screenshot: a.Screenshot, Values: a.Values, WaitFor: a.WaitFor, WaitMs: a.WaitMS, Paths: a.Paths, Tab: int32(a.Tab),
+				Desktop: desktopActionToVMMD(a.Desktop)}}}
 		}
 	}
 	return nil
@@ -1103,4 +1125,15 @@ func browserProfileToVMMProto(p *SandboxBrowserProfile) *vmmdpb.RunSandboxBrowse
 	}
 	return &vmmdpb.RunSandboxBrowserProfile{ProfileId: p.ProfileID, Mode: p.Mode, StorageKey: p.StorageKey, SealedKey: p.SealedKey,
 		MaxBytes: p.MaxBytes}
+}
+
+// desktopActionToVMMD is a desktop action's fields on vmmd's stream, or nil
+// for a browser action.
+func desktopActionToVMMD(d *SandboxDesktopAction) *vmmdpb.RunSandboxDesktopAction {
+	if d == nil {
+		return nil
+	}
+	return &vmmdpb.RunSandboxDesktopAction{X: int32(d.X), Y: int32(d.Y), HasPoint: d.HasPoint, ToX: int32(d.ToX), ToY: int32(d.ToY), //nolint:gosec // G115: agentd bounds points to the screen.
+		Button: d.Button, Double: d.Double, Amount: int32(d.Amount), Keys: d.Keys, App: d.App, AppArgs: d.AppArgs, //nolint:gosec // G115: bounded scroll amount.
+		Target: d.Target, SettleMs: int32(d.SettleMS)} //nolint:gosec // G115: bounded settle wait.
 }

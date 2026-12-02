@@ -463,6 +463,9 @@ func (s *Sandboxes) drive(ctx context.Context, claim agentstore.SandboxClaim) {
 		s.requeue(ctx, claim, status.Error(codes.Unavailable, err.Error()))
 		return
 	}
+	if cmd, ready, timeout, ok := desktopCommands(claim); ok {
+		start.StartCmd, start.ReadyCmd, start.ReadyTimeoutMs = cmd, ready, timeout.Milliseconds()
+	}
 	if claim.VolumeGB > 0 {
 		// The session's /workspace is its volume, backed up while a
 		// persistent session runs (ADR-20261122132055 §4). A fork's starts
@@ -677,7 +680,7 @@ func (s *Sandboxes) receive(ctx context.Context, stream grpc.BidiStreamingClient
 			ss.mu.Unlock()
 			s.log.Info("agentd: sandbox ready", "sandbox_id", ss.claim.ID, "node", placed.GetNodeId(),
 				"method", ev.GetBooted().GetMethod(), "boot_ms", ev.GetBooted().GetBootMs())
-			if ev.GetBooted().GetActions() && ss.claim.Browser && ss.claim.Task == nil {
+			if ev.GetBooted().GetActions() && takesActions(ss.claim) {
 				s.actions.add(ss, send)
 			}
 		case ev.GetActivity() != nil:
@@ -1075,12 +1078,13 @@ func (s *Sandboxes) startTimes(ss *session, bootMs int64) sandboxStartTimes {
 }
 
 // sandboxBase is the platform base a session boots in place of the agent
-// base: "ubuntu" for an Ubuntu preset session, empty otherwise
-// (ADR-20261128180407 amendment 2). An Ubuntu session admitted through the
-// image path records preset "image" and boots its image instead.
+// base: "ubuntu" for an Ubuntu preset session (ADR-20261128180407
+// amendment 2), "desktop" for a desktop (ADR-20261124075005 amendment 2),
+// empty otherwise. An Ubuntu session admitted through the image path records
+// preset "image" and boots its image instead.
 func sandboxBase(c agentstore.SandboxClaim) string {
-	if c.Preset == api.SandboxPresetUbuntu && c.ImageKey == "" {
-		return api.SandboxPresetUbuntu
+	if (c.Preset == api.SandboxPresetUbuntu || c.Preset == api.SandboxPresetDesktop) && c.ImageKey == "" {
+		return c.Preset
 	}
 	return ""
 }

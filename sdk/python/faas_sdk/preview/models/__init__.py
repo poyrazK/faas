@@ -1898,6 +1898,8 @@ from .edge_rule_validate_parameters_query import EdgeRuleValidateParametersQuery
 from .edge_rule_waf_action import EdgeRuleWAFAction
 from .edge_rule_waf_action_mode import EdgeRuleWAFActionMode
 from .edge_waf_exclusions_request import EdgeWAFExclusionsRequest
+from .edge_waf_promotion import EdgeWAFPromotion
+from .edge_waf_promotion_mode import EdgeWAFPromotionMode
 from .edge_waf_review_group import EdgeWAFReviewGroup
 from .edge_waf_review_group_assessment import EdgeWAFReviewGroupAssessment
 from .edge_waf_review_group_rule_mode import EdgeWAFReviewGroupRuleMode
@@ -9701,6 +9703,8 @@ __all__ = (
     "EdgeRuleWAFAction",
     "EdgeRuleWAFActionMode",
     "EdgeWAFExclusionsRequest",
+    "EdgeWAFPromotion",
+    "EdgeWAFPromotionMode",
     "EdgeWAFReviewGroup",
     "EdgeWAFReviewGroupAssessment",
     "EdgeWAFReviewGroupRuleMode",
