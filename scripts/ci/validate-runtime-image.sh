@@ -207,6 +207,7 @@ if [[ "${runtime_image}" == sandbox-desktop ]]; then
   # the real desktop as the tenant uid with no network: ready, a screenshot,
   # input, an app window and both noVNC ports.
   docker run --rm --platform "${expected_platform}" --network none --read-only --user 1000:1000 \
+    --tmpfs /scratch:mode=1777 -e TMPDIR=/scratch \
     -v "${PWD}/images/sandbox-desktop:/tmp/desktop-src:ro" -w /tmp/desktop-src \
     --entrypoint /usr/bin/python3 "${image_ref}" -m unittest -v gregale_desktop_test
   bash images/sandbox-desktop/smoke.sh "${image_ref}" "${expected_platform}"

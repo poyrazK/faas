@@ -37,7 +37,8 @@ type DesktopStore interface {
 
 // AdmitDesktopSession admits a gregale_desktop session for an agent
 // thread's tool call (ADR-20261124075005 amendment 4): a desktop in web
-// mode at resolution, with the browser sessions' idle close and lifetime,
+// mode at resolution, with the browser sessions' idle close and the plan's
+// sandbox lifetime (ADR-20261201180101 §3),
 // driven by its actions rather than a preview. Its first action, first,
 // screenshots the desktop once it is ready.
 func (h *Handler) AdmitDesktopSession(ctx context.Context, acct state.Account, resolution string, first agentstore.SandboxActionArgs,
@@ -47,9 +48,9 @@ func (h *Handler) AdmitDesktopSession(ctx context.Context, acct state.Account, r
 		return sb, false, api.ErrCapacity("desktop sessions are unavailable on this control-plane host")
 	}
 	idx := acct.Plan.PlanIndex()
-	idle, lifetime := api.SandboxBrowserIdleCloseSec[idx], min(api.SandboxBrowserLifetimeSec[idx], api.SandboxMaxLifetimeSec[idx])
+	idle, lifetime := api.SandboxBrowserIdleCloseSec[idx], api.SandboxMaxLifetimeSec[idx]
 	if idle == 0 || lifetime == 0 {
-		return sb, false, api.ErrAgentLimit(acct.Plan, "SandboxBrowserLifetimeSec", 0, 1)
+		return sb, false, api.ErrAgentLimit(acct.Plan, "SandboxBrowserIdleCloseSec", 0, 1)
 	}
 	body := createBody{CreateSandboxRequest: api.CreateSandboxRequest{Preset: api.SandboxPresetDesktop, Resolution: resolution,
 		Network: &api.SandboxNetwork{Mode: api.SandboxNetworkWeb}, IdleTimeoutS: idle, LifetimeS: lifetime}}

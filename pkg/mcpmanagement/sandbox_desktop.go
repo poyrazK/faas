@@ -393,12 +393,13 @@ func (m *management) desktopWindows(ctx context.Context, id string) ([]map[strin
 		}
 		windows = append(windows, w)
 	}
-	focused, err := m.desktopRun(ctx, id, []string{"window"}, desktopTextOutputMax)
-	if err != nil {
-		// No focused window is not a failure of the screenshot.
-		return windows, "", nil
+	// No focused window is not a failure of the screenshot, so its error is
+	// dropped and the focus left empty.
+	focus := ""
+	if focused, err := m.desktopRun(ctx, id, []string{"window"}, desktopTextOutputMax); err == nil {
+		focus = strings.TrimSpace(strings.SplitN(focused, "\t", 2)[0])
 	}
-	return windows, strings.TrimSpace(strings.SplitN(focused, "\t", 2)[0]), nil
+	return windows, focus, nil
 }
 
 // desktopRun runs gregale-desktop with argv in the session and answers its
