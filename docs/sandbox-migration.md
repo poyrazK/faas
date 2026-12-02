@@ -149,6 +149,7 @@ await desktop.kill();
 - **Actions:** every SDK call runs `gregale-desktop` in the session: `screenshot`, `click X Y`, `move`, `down`/`up`, `drag`, `scroll`, `type -- TEXT`, `key ctrl+c`, `cursor`, `size`, `launch APP`, `open FILE_OR_URL`, `windows`, `window`. You can run it yourself through `commands.run` or `/exec`. Your own GUI programs need `DISPLAY=:0`.
 - **Live view:** the desktop exposes two private preview ports: 6080 (interactive) and 6081 (view only, its server ignores input). Each URL carries its own preview token, and a token opens only its port. A tab left open keeps the session from freezing; close it to let the session idle. `stream.stop()` unexposes both views; `stream.start()` brings them back.
 - **Pause and fork:** with `kind: 'persistent'`, a paused desktop resumes with its windows open, and forks start with the same screen.
+- **Record and replay:** create the desktop with `"record": true` (`Desktop.create({ record: true })`) to keep its screen, two frames a second and only when it changes, with a timeline of focused windows and `gregale-desktop act` actions. Recording pauses while anyone is connected to the interactive live view (6080), never for the view-only one, so what a person types there is not kept. It is read, replayed and limited like a browser recording (below).
 - **Start time:** a new desktop is ready in about 5 s; a resume or fork restores in about 2–3 s.
 
 ## Move workspaces

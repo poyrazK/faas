@@ -26,12 +26,19 @@ operation with an argv, never shell text:
                                                  windows, window or cursor
                                                  command, waits, then writes
                                                  the screen as a JPEG to PATH
+  record-on [--max-bytes N] [--fps N] [--segment-sec N] [--first-segment N] [--offset-ms N]
+  recording-take [--final] / recording-ack N...  the session recording's
+                                                 guest side, run by vmmd
+                                                 (ADR-20261124075005
+                                                 amendment 7)
 
 Bad input exits 2 with a message on stderr; a failed X call exits 1.
 """
 
 import argparse
 import base64
+import hashlib
+import json
 import os
 import re
 import shutil
@@ -248,15 +255,19 @@ def recv_exact(sock, n):
     return buf
 
 
-def x_capture(scr):
-    """The root window as RGB bytes, by one GetImage request in ZPixmap
-    format."""
+def x_capture_raw(scr):
+    """The root window's pixels as the X server holds them, by one GetImage
+    request in ZPixmap format."""
     scr.sock.sendall(struct.pack("<BBHIhhHHI", 73, 2, 5, scr.root, 0, 0, scr.width, scr.height, 0xFFFFFFFF))
     head = recv_exact(scr.sock, 32)
     if head[0] != 1:
         raise RuntimeError(f"GetImage failed with X error {head[1]}")
-    pixels = recv_exact(scr.sock, struct.unpack_from("<I", head, 4)[0] * 4)
-    return xrgb_to_rgb(pixels, scr.width * scr.height)
+    return recv_exact(scr.sock, struct.unpack_from("<I", head, 4)[0] * 4)
+
+
+def x_capture(scr):
+    """The root window as RGB bytes."""
+    return xrgb_to_rgb(x_capture_raw(scr), scr.width * scr.height)
 
 
 def xrgb_to_rgb(pixels, count):
@@ -428,6 +439,8 @@ def desktop_processes():
         ("x11vnc-viewonly", vnc + ["-viewonly", "-rfbport", str(VNC_VIEW_ONLY_PORT)]),
         ("novnc", web + [f"127.0.0.1:{VIEW_PORT}", f"127.0.0.1:{VNC_PORT}"]),
         ("novnc-viewonly", web + [f"127.0.0.1:{VIEW_ONLY_PORT}", f"127.0.0.1:{VNC_VIEW_ONLY_PORT}"]),
+        # Idle until record-on turns the session's recording on.
+        ("recorder", [sys.executable, "-I", os.path.realpath(__file__), "record-loop"]),
     ]
 
 
@@ -563,6 +576,343 @@ def cmd_prewarm(_args):
             os.unlink(path)
 
 
+# --- Session recording (ADR-20261124075005 amendment 7) ----------------------
+#
+# The same guest contract and area layout as gregale-browser's recorder
+# (ADR-20261201081510), so vmmd, agentd, apid and the player serve both:
+#   config.json        what record-on asked for; its presence turns recording on
+#   state.json         the next segment number, bytes written, truncated
+#   events.jsonl       timeline lines not yet in a segment (act appends too)
+#   current/           the open segment's frames, <ms>.jpg
+#   segments/NNNNNN/   closed segments: frames, events.jsonl, meta.json
+#   flush              recording-take --final asks for the open segment
+
+RECORDING_SEGMENT_MAX_BYTES = 4 << 20
+RECORDING_JPEG_QUALITY = 50
+RECORDING_MAX_SIZE = "1280x800>"
+WINDOW_TITLE_MAX = 512
+RECORD_FLAGS = {
+    "--max-mb": (1, 4096, "max_mb"),
+    "--max-bytes": (0, 4096 * 1024 * 1024, "max_bytes"),
+    "--fps": (1, 10, "fps"),
+    "--segment-sec": (1, 60, "segment_sec"),
+    "--first-segment": (1, 999_999, "first_segment"),
+    "--offset-ms": (0, 3650 * 86_400_000, "offset_ms"),
+}
+UUID_RE = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+
+
+def recording_area():
+    return os.environ.get("GREGALE_BROWSER_RECORDING_AREA") or "/run/faas/browser-recording"
+
+
+def now_ms():
+    return int(time.time() * 1000)
+
+
+def record_args(argv):
+    """record-on's flags. --max-bytes (what the recording may still store;
+    0 keeps the timeline only) wins over --max-mb. A session that boots a
+    new VM into a recording it already has continues it: --first-segment
+    numbers its next segment and --offset-ms continues its clock."""
+    out = {"max_mb": 100, "fps": 2, "segment_sec": 10, "first_segment": 1, "offset_ms": 0}
+    if len(argv) % 2:
+        raise UsageError("record-on flags each take a value")
+    for flag, raw in zip(argv[0::2], argv[1::2]):
+        if flag not in RECORD_FLAGS:
+            raise UsageError(f"record-on: unknown flag {flag}")
+        lo, hi, key = RECORD_FLAGS[flag]
+        if not re.fullmatch(r"[0-9]{1,13}", raw) or not lo <= int(raw) <= hi:
+            raise UsageError(f"record-on: {flag} needs an integer {lo}-{hi}")
+        out[key] = int(raw)
+    return out
+
+
+def segment_name(n):
+    return f"{n:06d}"
+
+
+def read_json(path, fallback):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return fallback
+
+
+def write_json_atomic(path, value):
+    tmp = f"{path}.{os.getpid()}"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump(value, f, separators=(",", ":"))
+    os.replace(tmp, path)
+
+
+def record_on(opts, area=None, now=None):
+    """Turns recording on: config.json is written once, so a session restored
+    from a capture keeps its recording's clock and settings."""
+    area = area or recording_area()
+    now = now_ms() if now is None else now
+    if not os.path.isdir(area):
+        raise RuntimeError("this guest has no recording area")
+    path = os.path.join(area, "config.json")
+    have = read_json(path, None)
+    if have:
+        return have
+    max_bytes = opts["max_bytes"] if "max_bytes" in opts else opts["max_mb"] * 1024 * 1024
+    cfg = {"max_bytes": max_bytes, "fps": opts["fps"], "segment_ms": opts["segment_sec"] * 1000,
+           "started_at": now - opts.get("offset_ms", 0)}
+    write_json_atomic(os.path.join(area, "state.json"),
+                      {"next": opts.get("first_segment", 1), "bytes": 0, "truncated": max_bytes == 0})
+    write_json_atomic(path, cfg)
+    return cfg
+
+
+def recording_config(area=None):
+    """config.json, or None while recording is off."""
+    c = read_json(os.path.join(area or recording_area(), "config.json"), None)
+    if (not isinstance(c, dict) or not isinstance(c.get("started_at"), int) or not isinstance(c.get("max_bytes"), int)
+            or c["max_bytes"] < 0 or not isinstance(c.get("fps"), int) or c["fps"] < 1
+            or not isinstance(c.get("segment_ms"), int) or c["segment_ms"] < 1):
+        return None
+    return c
+
+
+def record_event(kind, fields=None, area=None, now=None):
+    """Appends one timeline line, stamped with milliseconds since the
+    recording started. It does nothing while recording is off; a failure to
+    write loses the line, never the action."""
+    area = area or recording_area()
+    cfg = recording_config(area)
+    if not cfg:
+        return
+    now = now_ms() if now is None else now
+    line = json.dumps({"t": max(0, now - cfg["started_at"]), "type": kind, **(fields or {})}, separators=(",", ":"))
+    try:
+        fd = os.open(os.path.join(area, "events.jsonl"), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        with os.fdopen(fd, "a", encoding="utf-8") as f:
+            f.write(line + "\n")
+    except OSError:
+        pass
+
+
+def vnc_client_connected(port=VNC_PORT, tables=("/proc/net/tcp", "/proc/net/tcp6")):
+    """Whether a client is connected to the live view's input VNC port: the
+    desktop's counterpart of a held control lease."""
+    want = f"{port:04X}"
+    for table in tables:
+        try:
+            with open(table, encoding="ascii") as f:
+                next(f, None)
+                for line in f:
+                    fields = line.split()
+                    # sl local_address rem_address st ...; 01 is ESTABLISHED.
+                    if len(fields) > 3 and fields[1].rsplit(":", 1)[-1] == want and fields[3] == "01":
+                        return True
+        except OSError:
+            continue
+    return False
+
+
+class Recorder:
+    """Writes a recording's frames and closes its segments. Its clock and
+    control check are injected so tests drive it."""
+
+    def __init__(self, area=None, now=now_ms, human_control=vnc_client_connected):
+        self.area = area or recording_area()
+        self.now = now
+        self.human_control = human_control
+        self.cfg = recording_config(self.area)
+        st = read_json(os.path.join(self.area, "state.json"), {})
+        st = st if isinstance(st, dict) else {}
+        self.next = st["next"] if isinstance(st.get("next"), int) and st["next"] > 0 else 1
+        self.bytes = st["bytes"] if isinstance(st.get("bytes"), int) and st["bytes"] >= 0 else 0
+        self.truncated = st.get("truncated") is True
+        self.paused = False
+        self.last_frame_at = None
+        self.last_key = None
+        self.opened_at = self.t() if self.cfg else 0
+        os.makedirs(os.path.join(self.area, "current"), mode=0o700, exist_ok=True)
+        os.makedirs(os.path.join(self.area, "segments"), mode=0o700, exist_ok=True)
+        # A recorder started again (the supervisor restarts one that exits)
+        # adopts the open segment's frames.
+        current = [e for e in os.scandir(os.path.join(self.area, "current")) if e.name.endswith(".jpg")]
+        self.open_frames = len(current)
+        self.open_bytes = sum(e.stat().st_size for e in current)
+
+    def t(self):
+        return max(0, self.now() - self.cfg["started_at"])
+
+    def save_state(self):
+        write_json_atomic(os.path.join(self.area, "state.json"),
+                          {"next": self.next, "bytes": self.bytes, "truncated": self.truncated})
+
+    def frame(self, key, encode):
+        """Keeps one frame unless a person holds control, the recording is
+        past its size, it comes sooner than fps allows, or the screen has not
+        changed (key, a hash of its pixels, equals the last kept frame's).
+        encode returns the JPEG and runs only for a frame that is kept. It
+        reports whether the frame was kept."""
+        t = self.t()
+        if self.human_control():
+            if not self.paused:
+                self.paused = True
+                record_event("paused", {"reason": "human_control"}, self.area, self.now())
+            return False
+        if self.paused:
+            self.paused = False
+            record_event("resumed", {}, self.area, self.now())
+        if self.truncated or (self.last_frame_at is not None and t - self.last_frame_at < 1000 / self.cfg["fps"]):
+            return False
+        if key == self.last_key:
+            return False
+        body = encode()
+        if self.bytes + len(body) > self.cfg["max_bytes"]:
+            self.truncated = True
+            self.save_state()
+            record_event("truncated", {"reason": "max_bytes", "bytes": self.bytes}, self.area, self.now())
+            return False
+        path = os.path.join(self.area, "current", f"{t:010d}.jpg")
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "wb") as f:
+            f.write(body)
+        self.last_frame_at, self.last_key = t, key
+        self.bytes += len(body)
+        self.open_bytes += len(body)
+        self.open_frames += 1
+        return True
+
+    def tick(self):
+        """Closes the open segment when it is old or large enough, or when
+        recording-take --final asked (the flush file)."""
+        flush = os.path.exists(os.path.join(self.area, "flush"))
+        t = self.t()
+        if flush or t - self.opened_at >= self.cfg["segment_ms"] or self.open_bytes >= RECORDING_SEGMENT_MAX_BYTES:
+            self.close(t)
+        if flush:
+            try:
+                os.unlink(os.path.join(self.area, "flush"))
+            except FileNotFoundError:
+                pass
+
+    def close(self, t=None):
+        """Closes the open segment; one with neither frames nor events is not
+        closed."""
+        t = self.t() if t is None else t
+        events = os.path.join(self.area, "events.jsonl")
+        has_events = os.path.exists(events) and os.path.getsize(events) > 0
+        if self.open_frames == 0 and not has_events:
+            self.opened_at = t
+            return None
+        n = self.next
+        seg = os.path.join(self.area, "segments", segment_name(n))
+        os.rename(os.path.join(self.area, "current"), seg)
+        if has_events:
+            os.rename(events, os.path.join(seg, "events.jsonl"))
+        meta = {"n": n, "start_ms": self.opened_at, "end_ms": t, "frames": self.open_frames, "bytes": self.open_bytes,
+                "truncated": self.truncated}
+        write_json_atomic(os.path.join(seg, "meta.json"), meta)
+        os.makedirs(os.path.join(self.area, "current"), mode=0o700, exist_ok=True)
+        self.next, self.opened_at, self.open_bytes, self.open_frames = n + 1, t, 0, 0
+        self.save_state()
+        return meta
+
+
+def closed_segments(area=None):
+    """The closed segments' meta, oldest first."""
+    area = area or recording_area()
+    try:
+        names = sorted(n for n in os.listdir(os.path.join(area, "segments")) if re.fullmatch(r"[0-9]{6}", n))
+    except OSError:
+        return []
+    metas = (read_json(os.path.join(area, "segments", n, "meta.json"), None) for n in names)
+    return [m for m in metas if isinstance(m, dict) and isinstance(m.get("n"), int)]
+
+
+def cmd_record_on(args):
+    record_on(record_args(args.flags))
+
+
+def cmd_recording_take(args, wait_s=5.0):
+    """Prints the closed segments for vmmd to archive. With --final it first
+    asks the recorder to close the open segment and waits for it."""
+    area = recording_area()
+    cfg = recording_config(area)
+    if not cfg:
+        print(json.dumps({"recording": False, "segments": []}))
+        return
+    if args.final:
+        flush = os.path.join(area, "flush")
+        os.close(os.open(flush, os.O_WRONLY | os.O_CREAT, 0o600))
+        deadline = time.monotonic() + wait_s
+        while os.path.exists(flush) and time.monotonic() < deadline:
+            time.sleep(0.1)
+    st = read_json(os.path.join(area, "state.json"), {})
+    st = st if isinstance(st, dict) else {}
+    print(json.dumps({"recording": True, "started_at": cfg["started_at"], "bytes": st.get("bytes") or 0,
+                      "truncated": st.get("truncated") is True, "segments": closed_segments(area)}))
+
+
+def cmd_recording_ack(args):
+    """Removes segments vmmd has stored."""
+    area = recording_area()
+    for raw in args.segments:
+        if not re.fullmatch(r"[0-9]{1,6}", raw) or not 1 <= int(raw) <= 999_999:
+            raise UsageError("recording-ack: segment numbers are integers 1-999999")
+        shutil.rmtree(os.path.join(area, "segments", segment_name(int(raw))), ignore_errors=True)
+
+
+def focused_window():
+    """The focused window's class and title, or None."""
+    out = subprocess.run(["xdotool", "getactivewindow", "getwindowclassname", "getwindowname"], env=x_env(),
+                         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=False, timeout=5)
+    if out.returncode != 0:
+        return None
+    lines = out.stdout.decode(errors="replace").splitlines() + ["", ""]
+    return lines[0].strip()[:WINDOW_TITLE_MAX], lines[1].strip()[:WINDOW_TITLE_MAX]
+
+
+def recording_frame_jpeg():
+    return run(["import", "-silent", "-window", "root", "-resize", RECORDING_MAX_SIZE,
+                "-quality", str(RECORDING_JPEG_QUALITY), "jpeg:-"], capture=True)
+
+
+def cmd_record_loop(_args):
+    """start supervises this: once record-on wrote config.json it reads the
+    screen at most fps times a second, keeps the frames that changed, records
+    the focused window and closes segments. A frame or window it cannot read
+    is skipped; the desktop never waits on the recorder."""
+    area, rec, scr, window, window_at = recording_area(), None, None, None, 0.0
+    while True:
+        if rec is None:
+            if not recording_config(area):
+                time.sleep(0.5)
+                continue
+            rec = Recorder(area)
+            record_event("started", {}, area)
+        started = time.monotonic()
+        try:
+            rec.tick()
+            if started - window_at >= 1:
+                window_at, w = started, focused_window()
+                if w and w != window:
+                    window = w
+                    record_event("window", {"class": w[0], "title": w[1]}, area)
+            if scr is None:
+                scr = x_screen()
+            if scr.xrgb:
+                key = hashlib.blake2b(x_capture_raw(scr), digest_size=16).digest()
+                rec.frame(key, recording_frame_jpeg)
+            else:
+                image = recording_frame_jpeg()
+                rec.frame(hashlib.blake2b(image, digest_size=16).digest(), lambda image=image: image)
+        except (OSError, RuntimeError, subprocess.SubprocessError):
+            if scr is not None:
+                scr.sock.close()
+                scr = None
+        time.sleep(max(0.05, 1 / rec.cfg["fps"] - (time.monotonic() - started)))
+
+
 class Parser(argparse.ArgumentParser):
     def error(self, message):
         raise UsageError(message)
@@ -615,7 +965,15 @@ def parser():
     s = sub.add_parser("act")
     s.add_argument("--settle-ms", type=int, default=500)
     s.add_argument("--screenshot")
+    s.add_argument("--action-id")
     s.add_argument("command", nargs=argparse.REMAINDER)
+    s = sub.add_parser("record-on")
+    s.add_argument("flags", nargs=argparse.REMAINDER)
+    s = sub.add_parser("recording-take")
+    s.add_argument("--final", action="store_true")
+    s = sub.add_parser("recording-ack")
+    s.add_argument("segments", nargs="+")
+    sub.add_parser("record-loop")
     return p
 
 
@@ -628,10 +986,30 @@ def cmd_act(args):
         raise UsageError(f"settle-ms must be 0-{SETTLE_MAX_MS}; got {args.settle_ms}")
     if args.screenshot and not os.path.isabs(args.screenshot):
         raise UsageError("screenshot must be an absolute path")
+    if args.action_id is not None and not UUID_RE.match(args.action_id):
+        raise UsageError("action-id must be a UUID")
     inner = args.command[1:] if args.command and args.command[0] == "--" else args.command
+    if inner and inner[0] not in ACT_COMMANDS:
+        raise UsageError("act runs one of " + ", ".join(sorted(ACT_COMMANDS)))
+    # A recorded session's timeline names each action vmmd runs
+    # (ADR-20261124075005 amendment 7); apid joins it to sandbox_actions.
+    if args.action_id:
+        record_event("action", {"action_id": args.action_id, "kind": inner[0] if inner else "screenshot"})
+    code = 1
+    try:
+        act_run(args, inner)
+        code = 0
+    except UsageError:
+        code = 2
+        raise
+    finally:
+        if args.action_id:
+            record_event("action_end", {"action_id": args.action_id, "exit_code": code})
+
+
+def act_run(args, inner):
+    """act's command, settle wait and screenshot."""
     if inner:
-        if inner[0] not in ACT_COMMANDS:
-            raise UsageError("act runs one of " + ", ".join(sorted(ACT_COMMANDS)))
         dispatch(parse(inner))
         sys.stdout.flush()
     if args.screenshot:
@@ -648,7 +1026,8 @@ INPUT_COMMANDS = {"click", "move", "down", "up", "drag", "scroll", "type", "key"
 COMMANDS = {
     "start": cmd_start, "wait": cmd_wait, "prewarm": cmd_prewarm, "screenshot": cmd_screenshot, "cursor": cmd_cursor,
     "size": cmd_size, "launch": cmd_launch, "open": cmd_open, "windows": cmd_windows, "window": cmd_window,
-    "act": cmd_act,
+    "act": cmd_act, "record-on": cmd_record_on, "recording-take": cmd_recording_take,
+    "recording-ack": cmd_recording_ack, "record-loop": cmd_record_loop,
 }
 
 

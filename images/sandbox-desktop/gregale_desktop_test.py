@@ -229,5 +229,153 @@ class Act(unittest.TestCase):
         self.assertEqual(self.ran, [])
 
 
+class Recording(unittest.TestCase):
+    """The recorder's guest contract (ADR-20261124075005 amendment 7): the
+    same area layout and commands as gregale-browser's, which vmmd drives."""
+
+    def setUp(self):
+        import tempfile
+        self.tmp = tempfile.TemporaryDirectory()
+        self.area = self.tmp.name
+        self.saved_env = os.environ.get("GREGALE_BROWSER_RECORDING_AREA")
+        os.environ["GREGALE_BROWSER_RECORDING_AREA"] = self.area
+        self.clock = [1_000_000]
+        self.control = [False]
+
+    def tearDown(self):
+        if self.saved_env is None:
+            os.environ.pop("GREGALE_BROWSER_RECORDING_AREA", None)
+        else:
+            os.environ["GREGALE_BROWSER_RECORDING_AREA"] = self.saved_env
+        self.tmp.cleanup()
+
+    def recorder(self, **flags):
+        opts = gd.record_args([x for k, v in flags.items() for x in ("--" + k.replace("_", "-"), str(v))])
+        gd.record_on(opts, self.area, self.clock[0])
+        return gd.Recorder(self.area, now=lambda: self.clock[0], human_control=lambda: self.control[0])
+
+    def events(self, path=None):
+        import json
+        with open(path or os.path.join(self.area, "events.jsonl"), encoding="utf-8") as f:
+            return [json.loads(line) for line in f]
+
+    def test_record_args_bounds(self):
+        self.assertEqual(gd.record_args(["--max-bytes", "0", "--fps", "2", "--segment-sec", "10"])["max_bytes"], 0)
+        for bad in (["--fps", "0"], ["--fps", "11"], ["--segment-sec", "61"], ["--first-segment", "0"],
+                    ["--nope", "1"], ["--fps"], ["--max-mb", "-1"], ["--max-mb", "1e3"]):
+            with self.assertRaises(gd.UsageError, msg=bad):
+                gd.record_args(bad)
+
+    def test_record_on_writes_config_once(self):
+        first = gd.record_on(gd.record_args(["--max-bytes", "100", "--offset-ms", "5000"]), self.area, 10_000)
+        self.assertEqual(first["started_at"], 5_000)
+        again = gd.record_on(gd.record_args(["--max-bytes", "999"]), self.area, 20_000)
+        self.assertEqual(again, first)
+        with self.assertRaises(RuntimeError):
+            gd.record_on(gd.record_args([]), os.path.join(self.area, "missing"))
+
+    def test_frames_dedupe_and_fps(self):
+        rec = self.recorder(max_bytes=1 << 20, fps=2, segment_sec=10)
+        self.assertTrue(rec.frame(b"a", lambda: b"jpeg1"))
+        self.clock[0] += 100
+        self.assertFalse(rec.frame(b"b", lambda: self.fail("encoded too soon")))
+        self.clock[0] += 500
+        self.assertFalse(rec.frame(b"a", lambda: self.fail("encoded an unchanged screen")))
+        self.assertTrue(rec.frame(b"b", lambda: b"jpeg22"))
+        self.assertEqual(sorted(os.listdir(os.path.join(self.area, "current"))), ["0000000000.jpg", "0000000600.jpg"])
+
+    def test_human_control_pauses(self):
+        rec = self.recorder(max_bytes=1 << 20)
+        self.control[0] = True
+        self.assertFalse(rec.frame(b"a", lambda: self.fail("recorded while a person held control")))
+        self.assertFalse(rec.frame(b"b", lambda: b"x"))
+        self.control[0] = False
+        self.clock[0] += 1000
+        self.assertTrue(rec.frame(b"c", lambda: b"x"))
+        self.assertEqual([e["type"] for e in self.events()], ["paused", "resumed"])
+        self.assertEqual(self.events()[0]["reason"], "human_control")
+
+    def test_truncates_at_max_bytes(self):
+        rec = self.recorder(max_bytes=10)
+        self.assertTrue(rec.frame(b"a", lambda: b"12345678"))
+        self.clock[0] += 1000
+        self.assertFalse(rec.frame(b"b", lambda: b"123"))
+        self.assertTrue(rec.truncated)
+        self.assertEqual(self.events()[-1]["type"], "truncated")
+
+    def test_segments_close_take_and_ack(self):
+        import contextlib
+        import io
+        import json
+        rec = self.recorder(max_bytes=1 << 20, segment_sec=10)
+        rec.frame(b"a", lambda: b"jpeg")
+        gd.record_event("window", {"class": "Chromium", "title": "t"}, self.area, self.clock[0] + 50)
+        self.clock[0] += 10_000
+        rec.tick()
+        seg = os.path.join(self.area, "segments", "000001")
+        with open(os.path.join(seg, "meta.json"), encoding="utf-8") as f:
+            self.assertEqual(json.load(f), {"n": 1, "start_ms": 0, "end_ms": 10_000, "frames": 1, "bytes": 4,
+                                            "truncated": False})
+        self.assertEqual(self.events(os.path.join(seg, "events.jsonl"))[0]["type"], "window")
+        rec.tick()
+        self.assertFalse(os.path.exists(os.path.join(self.area, "segments", "000002")))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            gd.cmd_recording_take(gd.parse(["recording-take"]))
+        take = json.loads(out.getvalue())
+        self.assertTrue(take["recording"])
+        self.assertEqual([s["n"] for s in take["segments"]], [1])
+        self.assertEqual(gd.main(["recording-ack", "1"]), 0)
+        self.assertFalse(os.path.exists(seg))
+        self.assertEqual(gd.main(["recording-ack", "0"]), 2)
+
+    def test_take_when_off(self):
+        import contextlib
+        import io
+        import json
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(gd.main(["recording-take", "--final"]), 0)
+        self.assertEqual(json.loads(out.getvalue()), {"recording": False, "segments": []})
+
+    def test_restart_adopts_open_frames(self):
+        rec = self.recorder(max_bytes=1 << 20)
+        rec.frame(b"a", lambda: b"jpeg")
+        again = gd.Recorder(self.area, now=lambda: self.clock[0], human_control=lambda: False)
+        self.assertEqual((again.open_frames, again.open_bytes), (1, 4))
+
+    def test_act_records_its_action(self):
+        self.recorder(max_bytes=1 << 20)
+        saved = gd.run
+        gd.run = lambda argv, capture=False: b""
+        try:
+            aid = "0b9f3c2e-1d4a-4c8b-9e2f-123456789abc"
+            self.assertEqual(gd.main(["act", "--action-id", aid, "--", "key", "Return"]), 0)
+            self.assertEqual(gd.main(["act", "--action-id", "nope", "--", "key", "Return"]), 2)
+        finally:
+            gd.run = saved
+        ev = self.events()
+        self.assertEqual([(e["type"], e.get("kind"), e.get("exit_code")) for e in ev],
+                         [("action", "key", None), ("action_end", None, 0)])
+        self.assertEqual(ev[0]["action_id"], aid)
+
+    def test_vnc_client_connected(self):
+        table = os.path.join(self.area, "tcp")
+        header = "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n"
+        with open(table, "w", encoding="ascii") as f:
+            f.write(header + "   0: 0100007F:170C 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000\n")
+        self.assertFalse(gd.vnc_client_connected(5900, (table,)))
+        with open(table, "a", encoding="ascii") as f:
+            f.write("   1: 0100007F:170D 0100007F:9C40 01 00000000:00000000 00:00000000 00000000  1000\n")
+        self.assertFalse(gd.vnc_client_connected(5900, (table,)), "the view-only port does not pause")
+        with open(table, "a", encoding="ascii") as f:
+            f.write("   2: 0100007F:170C 0100007F:9C41 01 00000000:00000000 00:00000000 00000000  1000\n")
+        self.assertTrue(gd.vnc_client_connected(5900, (table,)))
+
+    def test_recorder_is_supervised(self):
+        procs = dict(gd.desktop_processes())
+        self.assertEqual(procs["recorder"][-1], "record-loop")
+
+
 if __name__ == "__main__":
     unittest.main()

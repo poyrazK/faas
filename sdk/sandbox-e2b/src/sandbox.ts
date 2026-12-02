@@ -61,6 +61,12 @@ export type SandboxOpts = ConnectionOpts & {
   vcpu?: number;
   /** A desktop's screen, [width, height] (template "desktop"; Desktop.create). */
   resolution?: [number, number];
+  /**
+   * Record a desktop's screen (Desktop.create): frames when it changes,
+   * paused while anyone holds the interactive view, and a timeline of
+   * windows and actions, kept for the plan's retention days.
+   */
+  record?: boolean;
 };
 
 export type ForkOpts = ConnectionOpts & Pick<SandboxOpts, 'portVisibility' | 'readyTimeoutMs'> & {
@@ -499,5 +505,6 @@ function createBody(opts: SandboxOpts): Record<string, unknown> {
     volume_gb: opts.volumeGb,
     vcpu: opts.vcpu,
     resolution: opts.resolution ? `${opts.resolution[0]}x${opts.resolution[1]}` : undefined,
+    record: opts.record || undefined,
   };
 }
