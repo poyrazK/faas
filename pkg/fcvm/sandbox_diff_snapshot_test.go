@@ -21,7 +21,7 @@ func TestDirtyTrackingLoadKey(t *testing.T) {
 // adr: 20261122132055 — only sandbox sessions on an enabled VMM track dirty
 // pages, and native recovery or sealed restores never do.
 func TestSandboxDiffLoadKeyFor(t *testing.T) {
-	session := RestoreSpec{sandboxSessionCapture: true}
+	session := RestoreSpec{sandboxTrackDirty: true}
 	cases := []struct {
 		name    string
 		enabled bool

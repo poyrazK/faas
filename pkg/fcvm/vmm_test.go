@@ -784,6 +784,55 @@ func TestAPICall_ContextCancellation(t *testing.T) {
 	}
 }
 
+// TestAPICall_NeverResendsAReceivedRequest: a request Firecracker received
+// is not sent again when its answer never comes. Resending /snapshot/create
+// after a client timeout made Firecracker rewrite a 2 GB memory file a
+// hundred times over 17 minutes.
+func TestAPICall_NeverResendsAReceivedRequest(t *testing.T) {
+	base := shortBase(t)
+	inst := "ir"
+	v := NewJailerVMM(base, time.Second)
+	var got atomic.Int32
+	bindTestSocket(t, v.socketPath(inst), http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		got.Add(1)
+		panic(http.ErrAbortHandler) // drop the connection without an answer
+	}))
+	if err := v.apiPut(context.Background(), inst, "/snapshot/create", map[string]any{"snapshot_type": "Full"}); err == nil {
+		t.Fatal("a dropped request succeeded")
+	}
+	if n := got.Load(); n != 1 {
+		t.Fatalf("Firecracker received the request %d times, want 1", n)
+	}
+}
+
+// TestFcClientFor_SnapshotCallsWaitLonger: snapshot create and load get
+// fcSnapshotAPITimeout on the cached client's transport; other calls keep
+// the cached client.
+func TestFcClientFor_SnapshotCallsWaitLonger(t *testing.T) {
+	v := NewJailerVMM(t.TempDir(), time.Second)
+	base := v.fcClient("i1")
+	for _, path := range []string{"/snapshot/create", "/snapshot/load"} {
+		c := v.fcClientFor("i1", path)
+		if c.Timeout != fcSnapshotAPITimeout || c.Transport != base.Transport || base.Timeout != 10*time.Second {
+			t.Errorf("%s: timeout %s, shared transport %v; cached client timeout %s", path, c.Timeout, c.Transport == base.Transport, base.Timeout)
+		}
+	}
+	if c := v.fcClientFor("i1", "/vm"); c != base {
+		t.Errorf("/vm got its own client")
+	}
+}
+
+// TestFcClient_NoKeepAlives: the Firecracker client never reuses a
+// connection, so a request can only fail to reach Firecracker at the dial,
+// the one failure apiCallWithClient retries.
+func TestFcClient_NoKeepAlives(t *testing.T) {
+	v := NewJailerVMM(t.TempDir(), time.Second)
+	tr, ok := v.fcClient("i1").Transport.(*http.Transport)
+	if !ok || !tr.DisableKeepAlives {
+		t.Fatalf("fcClient transport %T keeps connections alive", v.fcClient("i1").Transport)
+	}
+}
+
 // TestFcClient_Caches verifies two fcClient calls for the same instance
 // return the same pointer (so the http.Transport connection pool is reused).
 func TestFcClient_Caches(t *testing.T) {
