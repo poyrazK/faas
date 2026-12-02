@@ -1,0 +1,312 @@
+"""Wait for a fixed review window, then save it and report the CLI's gate."""
+
+import html
+import json
+import os
+import re
+import subprocess
+import tempfile
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+from urllib.parse import urlsplit
+from uuid import UUID
+
+
+SETTLEMENT_TIMEOUT = 300
+POLL_INTERVAL = 10
+CLI_TIMEOUT = 40
+DIGEST = re.compile(r"[0-9a-f]{64}")
+SLUG = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?")
+TIMESTAMP = re.compile(
+    r"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d{1,9}))?(Z|[+-]\d{2}:\d{2})"
+)
+VERDICT_LABELS = {
+    "regressed": "Regressed",
+    "within_policy": "Within policy",
+    "unknown": "Unknown",
+}
+
+
+class ReviewError(Exception):
+    pass
+
+
+def timestamp(value):
+    match = TIMESTAMP.fullmatch(value) if isinstance(value, str) else None
+    if not match:
+        raise ReviewError("The review needs exact RFC3339 start and end timestamps.")
+    seconds, fraction, zone = match.groups()
+    try:
+        instant = datetime.fromisoformat(
+            seconds + zone.replace("Z", "+00:00")
+        ).astimezone(timezone.utc)
+    except (ValueError, OverflowError):
+        raise ReviewError("The requested review timestamp is invalid.") from None
+    return instant, int((fraction or "").ljust(9, "0"))
+
+
+def validate_id(value):
+    try:
+        parsed = UUID(value)
+    except ValueError:
+        return False
+    return parsed.int != 0 and str(parsed) == value
+
+
+def valid_digest(value):
+    return isinstance(value, str) and DIGEST.fullmatch(value) is not None
+
+
+def required(name):
+    value = os.environ.get(name, "")
+    if not value.strip():
+        raise ReviewError(f"Missing {name} for the route release review.")
+    return value
+
+
+def write_outputs(**values):
+    if output := os.environ.get("GITHUB_OUTPUT"):
+        with open(output, "a", encoding="utf-8") as handle:
+            for name, value in values.items():
+                handle.write(f"{name.replace('_', '-')}={value}\n")
+
+
+def write_summary(text):
+    if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
+        with open(summary, "a", encoding="utf-8") as handle:
+            handle.write(text + "\n")
+    else:
+        print(text)
+
+
+def cli_json(command, timeout, operation, token, allow_gate_failure=False):
+    try:
+        result = subprocess.run(
+            command,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            timeout=timeout,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        raise ReviewError(
+            f"Gregale CLI timed out while trying to {operation}."
+        ) from None
+    except OSError:
+        raise ReviewError("Could not start the configured Gregale CLI.") from None
+    statuses = (0, 1) if allow_gate_failure else (0,)
+    if result.returncode not in statuses or token.encode() in result.stdout:
+        raise ReviewError(
+            f"Gregale CLI could not {operation}. Check the release pair and credential."
+        )
+    try:
+        data = json.loads(result.stdout)
+    except ValueError:
+        raise ReviewError(
+            f"Gregale CLI did not return JSON when trying to {operation}."
+        ) from None
+    if not isinstance(data, dict):
+        raise ReviewError(
+            f"Gregale CLI did not return a review when trying to {operation}."
+        )
+    return data, result.returncode
+
+
+def validate_selection(report, environment, baseline, candidate, start, end):
+    if (
+        report.get("scope") != environment
+        or report.get("baseline_deployment_id") != baseline
+        or report.get("candidate_deployment_id") != candidate
+        or not report.get("app_id")
+        or bool(report.get("environment_id")) != (environment != "default")
+        or timestamp(report.get("from")) != start
+    ):
+        raise ReviewError(
+            "The API returned a different release pair, environment, or window start."
+        )
+    observed_end = timestamp(report.get("until"))
+    if not start < observed_end <= end:
+        raise ReviewError(
+            "The API returned time bounds outside the requested canary window."
+        )
+    return observed_end
+
+
+def table_cell(value):
+    # Route labels and telemetry diagnostics come from the report. Keep them
+    # as table text, including labels containing Markdown or HTML.
+    escaped = html.escape(" ".join(str(value).split()))
+    return re.sub(r"[|\[\]`*_!~]", lambda match: f"&#{ord(match[0])};", escaped)
+
+
+def summarize(snapshot, release_url, blocked):
+    evidence = snapshot["evidence"]
+    status = "Blocked" if blocked else "Passed"
+    lines = [
+        "## Routes release review",
+        "",
+        f"**{status}** · [Candidate release]({release_url})",
+        "",
+        f"Baseline `{evidence['baseline_deployment_id']}` · Evidence `{snapshot['evidence_sha256']}`",
+        f"Window `{evidence['from']}` to `{evidence['until']}`",
+        "",
+        "| Route | Verdict | Evidence |",
+        "| --- | --- | --- |",
+    ]
+    for row in evidence["routes"]:
+        verdict = row["verdict"]
+        details = []
+        if verdict.get("reason"):
+            details.append(verdict["reason"].replace("_", " "))
+        for signal in verdict.get("signals") or []:
+            if signal.get("status") == "unknown" and signal.get("reason"):
+                details.append(
+                    f"{signal['metric'].replace('_', ' ')} ({signal['reason'].replace('_', ' ')})"
+                )
+        details.extend(
+            gap.replace("_", " ") for gap in verdict.get("telemetry_gaps") or []
+        )
+        route = table_cell(f"{row['method']} {row['path']}")
+        verdict_label = VERDICT_LABELS.get(verdict["status"], "Unknown")
+        lines.append(
+            f"| {route} | {verdict_label} | {table_cell(' · '.join(details)) or '—'} |"
+        )
+    return "\n".join(lines)
+
+
+def run():
+    app, environment = required("REVIEW_APP"), required("REVIEW_ENVIRONMENT")
+    baseline, candidate = required("REVIEW_BASELINE"), required("REVIEW_CANDIDATE")
+    if not SLUG.fullmatch(app) or not SLUG.fullmatch(environment):
+        raise ReviewError("Select an app slug and environment slug.")
+    if not validate_id(baseline) or not validate_id(candidate) or baseline == candidate:
+        raise ReviewError("Select two different canonical deployment UUIDs.")
+    start_raw, end_raw = required("REVIEW_FROM"), required("REVIEW_UNTIL")
+    start, end = timestamp(start_raw), timestamp(end_raw)
+    now = datetime.now(timezone.utc)
+    if not start < end <= (now.replace(microsecond=0), now.microsecond * 1000):
+        raise ReviewError("Select a closed window with a start earlier than its end.")
+    token = required("GREGALE_TOKEN")
+    try:
+        api = urlsplit(required("GREGALE_API_URL"))
+        if (
+            not api.hostname
+            or api.username is not None
+            or api.path not in ("", "/")
+            or api.query
+            or api.fragment
+        ):
+            raise ReviewError("Select a trusted Gregale HTTPS API origin.")
+        local = api.scheme == "http" and api.hostname in (
+            "127.0.0.1",
+            "::1",
+            "localhost",
+        )
+        if api.scheme != "https" and not local:
+            raise ReviewError("Select a trusted Gregale HTTPS API origin.")
+    except ValueError:
+        raise ReviewError("Select a trusted Gregale HTTPS API origin.") from None
+
+    release_url = f"https://gregale.dev/dashboard/apps/{app}/releases/{candidate}"
+    selector = (
+        ["--scope", "default"]
+        if environment == "default"
+        else ["--environment", environment]
+    )
+    if environment != "default":
+        release_url += f"?env={environment}"
+    write_outputs(release_url=release_url)
+    command = [
+        required("REVIEW_CLI"),
+        "api",
+        "route",
+        "compare",
+        app,
+        "--budgeted",
+        "--baseline",
+        baseline,
+        "--candidate",
+        candidate,
+        *selector,
+        "--since",
+        start_raw,
+        "--until",
+        end_raw,
+        "--json",
+    ]
+    deadline = time.monotonic() + SETTLEMENT_TIMEOUT
+    while (remaining := deadline - time.monotonic()) > 0:
+        report, _ = cli_json(
+            command, min(CLI_TIMEOUT, remaining), "read the review", token
+        )
+        observed_end = validate_selection(
+            report, environment, baseline, candidate, start, end
+        )
+        if report.get("reason") == "budgets_unconfigured":
+            raise ReviewError("The selected environment has no enabled route budgets.")
+        if observed_end == end and valid_digest(report.get("evidence_sha256")):
+            break
+        time.sleep(max(0, min(POLL_INTERVAL, deadline - time.monotonic())))
+    else:
+        raise ReviewError(
+            "The requested review window did not settle within five minutes."
+        )
+
+    snapshot, exit_code = cli_json(
+        [*command, "--save-review", "--fail-on-regression", "--fail-on-incomplete"],
+        CLI_TIMEOUT,
+        "save the review",
+        token,
+        allow_gate_failure=True,
+    )
+    evidence = snapshot.get("evidence")
+    digest = snapshot.get("evidence_sha256")
+    if (
+        not valid_digest(digest)
+        or not isinstance(evidence, dict)
+        or evidence.get("version") != 1
+        or evidence.get("app_id") != report["app_id"]
+        or evidence.get("environment_id") != report.get("environment_id")
+        or validate_selection(evidence, environment, baseline, candidate, start, end)
+        != end
+        or not isinstance(evidence.get("routes"), list)
+        or not evidence.get("routes")
+    ):
+        raise ReviewError(
+            "Gregale did not confirm a saved review for the exact canary window."
+        )
+    timestamp(snapshot.get("saved_at"))
+    try:
+        summary = summarize(snapshot, release_url, blocked=exit_code != 0)
+    except (AttributeError, KeyError, TypeError):
+        raise ReviewError(
+            "The saved review did not contain valid route verdicts."
+        ) from None
+    directory = Path(
+        tempfile.mkdtemp(
+            prefix="gregale-route-review-", dir=os.environ.get("RUNNER_TEMP")
+        )
+    )
+    path = directory / "route-review.json"
+    path.write_text(json.dumps(snapshot, indent=2) + "\n", encoding="utf-8")
+    write_outputs(
+        status="blocked" if exit_code else "passed",
+        evidence_sha256=digest,
+        evidence_path=path,
+    )
+    write_summary(summary)
+    return exit_code
+
+
+def main():
+    try:
+        return run()
+    except ReviewError as err:
+        write_outputs(status="failed")
+        write_summary(f"## Routes release review\n\n**Failed** · {err}")
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,36 @@
+# Gregale route release review
+
+Add this step to an app release job after the baseline and candidate have
+served traffic together. Supply the deployment IDs and RFC3339 bounds from
+the canary. The runner needs Python 3 and a trusted Gregale CLI that supports
+`api route compare --budgeted --save-review`.
+
+```yaml
+- name: Check budgeted routes
+  id: route-review
+  uses: poyrazK/faas/.github/actions/route-release-review@<pinned-commit>
+  with:
+    app: checkout
+    environment: staging
+    baseline: ${{ steps.canary.outputs.baseline-id }}
+    candidate: ${{ steps.canary.outputs.deployment-id }}
+    from: ${{ steps.canary.outputs.window-from }}
+    until: ${{ steps.canary.outputs.window-until }}
+    api-key: ${{ secrets.GREGALE_ROUTE_REVIEW_TOKEN }}
+```
+
+Use the outputs of your canary step or supply the same values explicitly. Use
+`environment: default` for a standalone app. Provide a credential authorized
+to read and save reviews for the app and environment. Use the optional
+`api-base` input for a trusted alternate API and `cli` for an installed
+executable outside the runner's PATH.
+
+The check polls for up to five minutes for the exact requested window to
+settle. It saves the review on the candidate release and applies both CLI
+gates for regression and incomplete evidence. The job summary links to the
+release and shows the verdict and reasons for each route.
+
+The `status` output is `passed`, `blocked`, or `failed`. Both `blocked`
+and `failed` fail the step. When Gregale saved a review, its
+`evidence-sha256` output and JSON artifact are available even if the gates
+blocked the release. The action uploads the JSON for 14 days.
