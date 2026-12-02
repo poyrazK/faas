@@ -303,7 +303,7 @@ func TestSavedPlanFirstDeployBeforeAppExists(t *testing.T) {
 	}))
 	t.Cleanup(backend.Close)
 	m := &management{
-		opts:   Options{APIBase: backend.URL, AllowWrites: true},
+		opts:   Options{APIBase: backend.URL, AllowWrites: true, planStore: &StateStore{}},
 		client: api.NewClient(backend.URL, testToken),
 		plans:  make(map[string]*releasePlan),
 	}
@@ -315,6 +315,9 @@ func TestSavedPlanFirstDeployBeforeAppExists(t *testing.T) {
 	m.plans[id] = p
 	args := getActionArgs{App: "alpha", PlanID: id}
 	review := savedAppReview(t, m, args)
+	if review.Durable {
+		t.Fatal("an unpersisted first-deploy plan claimed to be durable")
+	}
 	if bytes.Contains(review.Plan, []byte("must-not-expose")) || !bytes.Contains(review.Plan, []byte("reviewed")) {
 		t.Fatalf("bad projection: %s", review.Plan)
 	}

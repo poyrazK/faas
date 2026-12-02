@@ -75,6 +75,8 @@ func (m *management) getSavedPlan(ctx context.Context, args getActionArgs) (any,
 	if err != nil {
 		return nil, err
 	}
+	// Temporary local sources are not part of the normal durable plan store.
+	view.Durable = view.Durable && p.LocalSource == nil
 	guard := m.guardActionHistory(view, selector, target, diagnostics)
 	return m.guardSavedPlan(guard, p.ExpiresAt, func() bool { return m.plans[args.PlanID] == p && time.Now().Before(p.ExpiresAt) }), nil
 }
@@ -116,6 +118,8 @@ func (m *management) savedFirstDeployPlan(ctx context.Context, args getActionArg
 	if err != nil {
 		return nil, err
 	}
+	// Having a plan store does not make this temporary proposal durable.
+	view.Durable = false
 	return m.guardSavedPlan(&guardedRead{value: view, check: check}, p.ExpiresAt, func() bool {
 		return m.plans[args.PlanID] == p && time.Now().Before(p.ExpiresAt)
 	}), nil

@@ -414,7 +414,8 @@ If a new-app plan stops with `plan_limit_apps`, do not retry unchanged, delete
 anything, or silently deploy to a different app. Ask the owner to make space
 or have them explicitly choose a different target. An unexpired first-deploy
 proposal can be reopened by its original plan ID and slug even before the app
-exists; reopening does not grant apply permission.
+exists; reopening does not grant apply permission. Before apply, this temporary
+proposal is not guaranteed to survive an MCP server restart.
 
 ## Run the CLI non-interactively
 

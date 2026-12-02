@@ -109,22 +109,45 @@ func (m *management) planLocalDeploy(ctx context.Context, args planLocalDeployAr
 	return m.planDirDeploy(ctx, dir, args)
 }
 
-// planDirDeploy plans deploying dir as one app: a local project, or the
-// hosted bridge's sanitized copy of an upload (ADR-20261026195952).
-func (m *management) planDirDeploy(ctx context.Context, dir string, args planLocalDeployArgs) (any, error) {
+// directoryDeployTarget is the caller's observed deploy target. Hosted
+// planning resolves it before taking ownership of a single-use archive.
+type directoryDeployTarget struct {
+	account api.AccountResponse
+	app     api.AppResponse
+	newApp  bool
+}
+
+func (m *management) preflightDirectoryDeploy(ctx context.Context, args planLocalDeployArgs) (directoryDeployTarget, error) {
 	account, err := m.client.Whoami(ctx)
+	if err != nil {
+		return directoryDeployTarget{}, err
+	}
+	app, lookupErr := m.client.GetApp(ctx, args.App)
+	missing := notFound(lookupErr)
+	if lookupErr != nil && !missing {
+		return directoryDeployTarget{}, lookupErr
+	}
+	if missing && !args.CreateOnly {
+		if err := firstDeployCapacity(account); err != nil {
+			return directoryDeployTarget{}, err
+		}
+	}
+	return directoryDeployTarget{account: account, app: app, newApp: missing}, nil
+}
+
+// planDirDeploy plans a local directory after resolving the caller's target.
+func (m *management) planDirDeploy(ctx context.Context, dir string, args planLocalDeployArgs) (any, error) {
+	target, err := m.preflightDirectoryDeploy(ctx, args)
 	if err != nil {
 		return nil, err
 	}
-	app, lookupErr := m.client.GetApp(ctx, args.App)
-	if lookupErr != nil && !notFound(lookupErr) {
-		return nil, lookupErr
-	}
-	if notFound(lookupErr) && !args.CreateOnly {
-		if err := firstDeployCapacity(account); err != nil {
-			return nil, err
-		}
-	}
+	return m.planDirDeployWithTarget(ctx, dir, args, target)
+}
+
+// planDirDeployWithTarget plans a local directory or the hosted bridge's
+// sanitized copy of an upload. Apply always checks authority and live state.
+func (m *management) planDirDeployWithTarget(ctx context.Context, dir string, args planLocalDeployArgs, target directoryDeployTarget) (any, error) {
+	account, app := target.account, target.app
 	fingerprint, files, size, err := fingerprintTree(dir)
 	if err != nil {
 		return nil, err
@@ -138,7 +161,7 @@ func (m *management) planDirDeploy(ctx context.Context, dir string, args planLoc
 	}
 	source := &localSourcePlan{Uploaded: args.uploaded, Path: dir, Fingerprint: fingerprint, Files: files, Bytes: size, CreateOnly: args.CreateOnly, Shape: json.RawMessage(bytes.TrimSpace(shape))}
 	switch {
-	case notFound(lookupErr):
+	case target.newApp:
 		source.NewApp = true
 		effect := "Create app " + args.App + " and serve its first release."
 		if args.CreateOnly {
