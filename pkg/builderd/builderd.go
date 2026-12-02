@@ -38,6 +38,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/events"
 	"github.com/onebox-faas/faas/pkg/markers"
 	"github.com/onebox-faas/faas/pkg/safetext"
+	"github.com/onebox-faas/faas/pkg/sharedruntime"
 	"github.com/onebox-faas/faas/pkg/state"
 	"github.com/onebox-faas/faas/pkg/storage"
 	"github.com/onebox-faas/faas/pkg/storagekey"
@@ -1254,6 +1255,9 @@ func (b *Builderd) processClaimedBuild(ctx context.Context, build state.Build) (
 		Function:               app.Type == state.AppTypeFunction,
 		SharedRuntime:          sharedRuntime != "",
 		NextStandalone:         nextStandaloneBuild(sharedRuntime, os.Getenv),
+		NodeTrace:              nodeTraceBuild(sharedRuntime, os.Getenv),
+		StartCommand:           strings.TrimSpace(app.StartCommand),
+		ReleaseCommand:         sharedruntime.CommandLine(dep.ReleaseCommand),
 		DevWatchCommand:        watch.Command,
 		DevWatchHost:           watch.Host,
 		DependencyCacheKey:     dependencyCacheKey,

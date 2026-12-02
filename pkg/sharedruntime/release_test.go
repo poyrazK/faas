@@ -1,6 +1,82 @@
 package sharedruntime
 
-import "testing"
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+func TestReleaseNpxBins(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		command []string
+		want    []string
+	}{
+		{"npx shell", []string{"npx prisma migrate deploy"}, []string{"prisma"}},
+		{"npx argv", []string{"npx", "prisma", "migrate", "deploy"}, []string{"prisma"}},
+		{"quiet flag", []string{"npx -y drizzle-kit migrate"}, []string{"drizzle-kit"}},
+		{"two uses", []string{"npx prisma migrate deploy && npx tsx seed.ts && npx prisma db seed"}, []string{"prisma", "tsx"}},
+		{"sh -c argv", []string{"sh", "-c", "cd db && npx knex migrate:latest"}, []string{"knex"}},
+		{"env wrapper", []string{"/usr/bin/env", "NODE_ENV=production", "npx", "prisma", "migrate", "deploy"}, []string{"prisma"}},
+		{"npm too", []string{"npx prisma generate && npm run migrate"}, nil},
+		{"versioned", []string{"npx prisma@6 migrate deploy"}, nil},
+		{"scoped", []string{"npx @mikro-orm/cli migration:up"}, nil},
+		{"package flag", []string{"npx -p tsx tsx migrate.ts"}, nil},
+		{"bare npx", []string{"npx"}, nil},
+		{"no npx", []string{"node migrate.js"}, nil},
+	} {
+		got, ok := ReleaseNpxBins(tc.command)
+		if ok != (tc.want != nil) || !slices.Equal(got, tc.want) {
+			t.Errorf("%s: ReleaseNpxBins(%q) = %q, %v; want %q", tc.name, tc.command, got, ok, tc.want)
+		}
+	}
+}
+
+// The shim runs the nearest installed binary with its arguments and refuses
+// what npx would download.
+func TestNpxShim(t *testing.T) {
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("no sh")
+	}
+	dir := t.TempDir()
+	shim := filepath.Join(dir, "npx")
+	if err := os.WriteFile(shim, []byte(NpxShim), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(dir, "app", "node_modules", ".bin")
+	if err := os.MkdirAll(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bin, "prisma"), []byte("#!/bin/sh\necho \"prisma $*\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	sub := filepath.Join(dir, "app", "db")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		args []string
+		ok   bool
+		out  string
+	}{
+		{[]string{"prisma", "migrate", "deploy"}, true, "prisma migrate deploy"},
+		{[]string{"--yes", "prisma", "db seed"}, true, "prisma db seed"},
+		{[]string{"tsx", "seed.ts"}, false, "not installed"},
+		{[]string{"prisma@6", "migrate"}, false, "ships without npm"},
+		{[]string{"-p", "tsx", "tsx"}, false, "not available"},
+	} {
+		cmd := exec.Command(sh, append([]string{shim}, tc.args...)...)
+		cmd.Dir = sub
+		out, err := cmd.CombinedOutput()
+		if (err == nil) != tc.ok || !strings.Contains(string(out), tc.out) {
+			t.Errorf("npx %q = %v %q; want ok=%v containing %q", tc.args, err, out, tc.ok, tc.out)
+		}
+	}
+}
 
 func TestReleaseNeedsPackageManager(t *testing.T) {
 	for _, tc := range []struct {
