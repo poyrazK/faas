@@ -811,9 +811,14 @@ func authNextSteps(project authProject, result *authInitResult) []string {
 		steps = append(steps, `Add <script type="module" src="/gregale-auth.js"></script> to your pages and a <button data-gregale-sign-in>Sign in</button>`)
 	case "node":
 		env := authFirstNonEmpty(authEnvFileName(result), ".env")
-		run := fmt.Sprintf("Run it with the Auth URL from %[1]s: node --env-file=%[1]s <your entry file> (Node 20.6+), or put import 'dotenv/config' first in your entry file", env)
+		// The helper is .mjs in a CommonJS project, whose entry file can only require.
+		load := "import 'dotenv/config'"
+		if !project.ESM && !project.TypeScript {
+			load = "require('dotenv/config')"
+		}
+		run := fmt.Sprintf("Run it with the Auth URL from %[1]s: node --env-file=%[1]s <your entry file> (Node 20.6+), or put %[2]s first in your entry file", env, load)
 		if project.TypeScript {
-			run = fmt.Sprintf("Run it with the Auth URL from %[1]s: pass it to your TypeScript runner (for example tsx --env-file=%[1]s <your entry file>), or put import 'dotenv/config' first in your entry file", env)
+			run = fmt.Sprintf("Run it with the Auth URL from %[1]s: pass it to your TypeScript runner (for example tsx --env-file=%[1]s <your entry file>), or put %[2]s first in your entry file", env, load)
 		}
 		steps = append(steps, "Use requireUser (Express) or verifyRequest (fetch handlers) from the gregale-auth module on your API routes", run)
 	case "python":

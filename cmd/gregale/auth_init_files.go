@@ -173,7 +173,7 @@ export const config = { matcher: ['/dashboard/:path*'] }
 const nextSignIn = `'use client'
 // Signs people in on the Auth app's hosted pages, which return here with a
 // session (written by gregale auth init).
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { auth, syncSession } from '../../lib/gregale-auth'
 
 const nextKey = 'gregale-auth-next'
@@ -181,7 +181,12 @@ const bounceKey = 'gregale-auth-bounce'
 
 export default function SignInPage() {
   const [signInURL, setSignInURL] = useState«<string | null>»(null)
+  const started = useRef(false)
   useEffect(() => {
+    // Strict Mode runs effects twice in development; a second run would undo
+    // the first one's bounce record.
+    if (started.current) return
+    started.current = true
     const next = new URLSearchParams(location.search).get('next')
     if (next && /^\/(?![\/\\])/.test(next)) sessionStorage.setItem(nextKey, next)
     void (async () => {
@@ -325,7 +330,7 @@ const nodeVerifier = `// Verifies Gregale Auth access tokens (written by gregale
 import { AuthError, bearerToken, createVerifier«, type VerifiedClaims» } from '@gregale/auth/server'
 
 const authURL = process.env.GREGALE_AUTH_URL
-if (!authURL) throw new Error('GREGALE_AUTH_URL is not set: load the env file gregale auth init wrote (node --env-file on Node 20.6+, or import "dotenv/config" first in your entry file) or set it in the environment')
+if (!authURL) throw new Error('GREGALE_AUTH_URL is not set: load the env file gregale auth init wrote (node --env-file on Node 20.6+, or import/require "dotenv/config" first in your entry file) or set it in the environment')
 
 export const verifier = createVerifier({ url: authURL })
 

@@ -347,6 +347,28 @@ func TestWireAuthProjectSeesOtherExtensionsAndEdgeFiles(t *testing.T) {
 	}
 }
 
+func TestAuthNextStepsLoadTheEnvFileThisProjectCan(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		project main.AuthProject
+		want    string
+	}{
+		{"commonjs", main.AuthProject{Framework: "node"}, "require('dotenv/config')"},
+		{"esm", main.AuthProject{Framework: "node", ESM: true}, "node --env-file=.env"},
+		{"typescript", main.AuthProject{Framework: "node", TypeScript: true}, "tsx --env-file=.env"},
+		{"flask", main.AuthProject{Framework: "python"}, `load_dotenv(".env")`},
+		{"fastapi", main.AuthProject{Framework: "python", FastAPI: true}, "uvicorn --env-file .env"},
+	} {
+		steps := strings.Join(main.AuthNextSteps(tc.project, &main.AuthInitResult{URL: "https://shop-auth.gregale.app"}), "\n")
+		if !strings.Contains(steps, tc.want) {
+			t.Errorf("%s: next steps lack %q:\n%s", tc.name, tc.want, steps)
+		}
+	}
+	if steps := strings.Join(main.AuthNextSteps(main.AuthProject{Framework: "node"}, &main.AuthInitResult{URL: "https://shop-auth.gregale.app"}), "\n"); strings.Contains(steps, "import 'dotenv/config'") {
+		t.Errorf("commonjs project told to import: %s", steps)
+	}
+}
+
 func TestOverrideAuthProject(t *testing.T) {
 	next := main.OverrideAuthProjectBy(main.AuthProject{Framework: "next"}, true, true, 16, true, true)
 	if !next.TypeScript || next.Base != "src" || next.NextMajor != 16 || next.FastAPI || next.ESM {
