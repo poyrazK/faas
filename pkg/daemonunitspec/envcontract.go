@@ -814,6 +814,7 @@ var EnvContract = []EnvVar{
 	{Name: "FAAS_NODE_ID", Owners: []string{"shared"}, Source: EnvSourceGuest, Note: "platform-authored workload identity; injected by the scheduler and gateway, never customer-controlled"},
 	{Name: "FAAS_NODE_NAME", Owners: []string{"apid", "builderd", "gatewayd-internal", "gatewayd-public", "githubd", "imaged", "meterd", "realtimed", "schedd", "vmmd", "shared"}, Source: EnvSourceDropin},
 	{Name: "FAAS_NODE_PUBLIC_IP", Owners: []string{"gatewayd-public"}, Source: EnvSourceDefault},
+	{Name: "FAAS_NODE_TRACE", Owners: []string{"builderd", "shared"}, Source: EnvSourceDefault, Note: "0 turns off the Node dependency trace on this builder node (ADR-20261130205742); on by default"},
 	{Name: "FAAS_NONPAYMENT_DELETION_MANAGED_POSTGRES", Owners: []string{"apid", "meterd", "shared"}, Source: EnvSourceDefault, Default: "on", Note: "operator kill switch (ADR-20261024150500): off keeps non-payment deletion from including the account's managed PostgreSQL databases, so such accounts stay suspended and count in meterd_dunning_deletion_blocked_accounts; any other value or unset includes them"},
 	{Name: "FAAS_NOTIFICATIONS_UNSUBSCRIBE_URL", Owners: []string{"apid", "meterd", "shared"}, Source: EnvSourceDefault},
 	{Name: "FAAS_OBJECT_NODE_ACCESS_KEY_ID", Owners: []string{"shared"}, Source: EnvSourceDevOnly, Note: "private development node credential; supplied only by the operator or disposable qualifier, never to customers or production units"},
