@@ -1018,7 +1018,7 @@ func (s *server) applyBuildsForAddedChangedOrdered(
 	ctx context.Context, r *http.Request, acct state.Account, project state.Project,
 	scanDir string, workloads []reposcan.Workload, managed []reposcan.Managed, added, changed []state.App,
 	environment, overrideFreeze string,
-	cronPlans map[string]projectDeploymentCronPlan,
+	noTriggers bool, cronPlans map[string]projectDeploymentCronPlan,
 	references ...[]reposcan.Workload,
 ) []appliedBuild {
 	tracker := deploystaging.ProjectSubmissionFromContext(ctx)
@@ -1283,6 +1283,23 @@ func (s *server) applyBuildsForAddedChangedOrdered(
 				}
 			}
 		}
+		var capture sourceRefManifestStaged
+		if !noTriggers && (app.Manifest.ProjectImage == "" || localImage.uploadID != "") {
+			var problem *api.Problem
+			capture, problem = s.prepareSourcePostgresChanges(ctx, acct, app, manifest, environment)
+			if problem != nil {
+				_ = os.Remove(staged)
+				if rbErr := s.rollbackSourceRefManifest(context.WithoutCancel(ctx), settings); rbErr != nil {
+					s.log.Warn("apid: roll back project service settings", "app_id", app.ID, "err", rbErr)
+				}
+				res.Error = "Postgres Changes declaration rejected: " + problem.Detail
+				out = append(out, res)
+				continue
+			}
+			if capture.postgresChanges != nil && capture.postgresChanges.PutPostgresChangesRequest != nil {
+				capture.postgresChanges.OwnerEnv = manifest.PostgresChanges.ConnectionURLEnv
+			}
+		}
 		// Enqueue via the shared helper. The helper does CreateDeployment
 		// + build.log spool + UpdateDeploymentStatus(building) + CreateBuild
 		// + NotifyBuildQueued + (optional) NotifyDeploymentChanged for
@@ -1326,6 +1343,7 @@ func (s *server) applyBuildsForAddedChangedOrdered(
 		}
 		readinessCheck, livenessCheck := projectReadinessOverrides(app.Manifest, acct.Plan)
 		enqParams := apidsource.EnqueueParams{
+			PrepareBuild:              s.stagePostgresChangesForBuild(acct, app, capture),
 			ProjectDeployGroupID:      deployGroup,
 			TrafficPercentExplicit:    safe,
 			OperationID:               operationID,
@@ -1407,6 +1425,12 @@ func (s *server) applyBuildsForAddedChangedOrdered(
 			continue
 		}
 		res.DeploymentID = enqRes.DeploymentID
+		if capture.postgresChanges != nil && capture.postgresChanges.OwnerEnv != "" {
+			res.PostgresChanges = &api.ProjectPostgresChangesInstall{
+				OwnerEnv: capture.postgresChanges.OwnerEnv,
+				Request:  *capture.postgresChanges.PutPostgresChangesRequest,
+			}
+		}
 		if localImage.uploadID != "" {
 			s.recordProjectLocalImage(ctx, app, localImage, enqRes.DeploymentID, enqRes.BuildID)
 		}
@@ -2596,7 +2620,7 @@ func (s *server) scanService(
 		if prob != nil {
 			return resp, state.Project{}, nil, nil, nil, nil, prob
 		}
-		builds := s.applyBuildsForAddedChangedOrdered(r.Context(), r, acct, project, req.ScanDir, filteredW, filteredMc, nil, apps, req.Environment, req.OverrideFreeze, nil)
+		builds := s.applyBuildsForAddedChangedOrdered(r.Context(), r, acct, project, req.ScanDir, filteredW, filteredMc, nil, apps, req.Environment, req.OverrideFreeze, noTriggers, nil)
 		added, serving := serviceadditions.Partition(apps, req.SafeRelease)
 		return resp, project, added, serving, nil, builds, nil
 	}
@@ -3085,7 +3109,7 @@ func (s *server) scanService(
 	if !noTriggers {
 		buildChanged, cronPlans = s.planProjectDeploymentCrons(r.Context(), acct, selectedProjectManifestApps(filteredW, currentProjectApps), buildAdded, buildChanged, desiredCrons)
 	}
-	builds := s.applyBuildsForAddedChangedOrdered(withProjectLocalImages(r.Context(), req.LocalImages), r, acct, project, req.ScanDir, filteredW, filteredMc, buildAdded, buildChanged, req.Environment, req.OverrideFreeze, cronPlans, dependencyReferences)
+	builds := s.applyBuildsForAddedChangedOrdered(withProjectLocalImages(r.Context(), req.LocalImages), r, acct, project, req.ScanDir, filteredW, filteredMc, buildAdded, buildChanged, req.Environment, req.OverrideFreeze, noTriggers, cronPlans, dependencyReferences)
 	// ADR-124: surface the destructive subset on the response so the
 	// apply handler can render Removed in the same blast-radius
 	// envelope the preview offered. SoftDeleteAppCascade runs

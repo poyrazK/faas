@@ -94,10 +94,11 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     body: PutPostgresChangesConnectionBody,
 ) -> Response[Any | Problem]:
-    """Store the relay login for a database you run; credentials are never returned.
+    """Activate installed Postgres change capture for a database you run.
 
-     The URL must log in as the relay role the install created and verify TLS. Owner credentials are
-    refused.
+     Supply the capture marker committed by the installer. Include a relay URL when there is no stored
+    login or when replacing it. The URL must authenticate as the relay role and verify TLS. An existing
+    legacy install can rotate its login with a URL alone.
 
     Args:
         slug (str):
@@ -129,10 +130,11 @@ def sync(
     client: AuthenticatedClient | Client,
     body: PutPostgresChangesConnectionBody,
 ) -> Any | Problem | None:
-    """Store the relay login for a database you run; credentials are never returned.
+    """Activate installed Postgres change capture for a database you run.
 
-     The URL must log in as the relay role the install created and verify TLS. Owner credentials are
-    refused.
+     Supply the capture marker committed by the installer. Include a relay URL when there is no stored
+    login or when replacing it. The URL must authenticate as the relay role and verify TLS. An existing
+    legacy install can rotate its login with a URL alone.
 
     Args:
         slug (str):
@@ -159,10 +161,11 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     body: PutPostgresChangesConnectionBody,
 ) -> Response[Any | Problem]:
-    """Store the relay login for a database you run; credentials are never returned.
+    """Activate installed Postgres change capture for a database you run.
 
-     The URL must log in as the relay role the install created and verify TLS. Owner credentials are
-    refused.
+     Supply the capture marker committed by the installer. Include a relay URL when there is no stored
+    login or when replacing it. The URL must authenticate as the relay role and verify TLS. An existing
+    legacy install can rotate its login with a URL alone.
 
     Args:
         slug (str):
@@ -192,10 +195,11 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     body: PutPostgresChangesConnectionBody,
 ) -> Any | Problem | None:
-    """Store the relay login for a database you run; credentials are never returned.
+    """Activate installed Postgres change capture for a database you run.
 
-     The URL must log in as the relay role the install created and verify TLS. Owner credentials are
-    refused.
+     Supply the capture marker committed by the installer. Include a relay URL when there is no stored
+    login or when replacing it. The URL must authenticate as the relay role and verify TLS. An existing
+    legacy install can rotate its login with a URL alone.
 
     Args:
         slug (str):
