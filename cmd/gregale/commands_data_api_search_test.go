@@ -23,7 +23,7 @@ func TestDataAPISearchAddRendersAnRLSSafeMatchFunction(t *testing.T) {
 	sql := out.String()
 	for _, want := range []string{
 		`rel regclass := '"api"."docs"'::regclass;`,
-		`RAISE EXCEPTION 'pgvector is not enabled on this database; run gregale postgres extensions enable DATABASE vector';`,
+		`RAISE EXCEPTION 'pgvector is not enabled on this database; run gregale postgres extensions enable DATABASE vector on native PostgreSQL, or put CREATE EXTENSION IF NOT EXISTS vector in an earlier migration';`,
 		`EXECUTE format('ALTER TABLE %s ADD COLUMN IF NOT EXISTS %I %I.vector(1536)', rel, 'embedding', ext);`,
 		`USING hnsw (%I %I.vector_l2_ops)', 'docs_embedding_hnsw', rel, 'embedding', ext);`,
 		`CREATE OR REPLACE FUNCTION "api"."match_docs"(query_embedding double precision[], match_count integer DEFAULT 10)`,
@@ -38,7 +38,7 @@ func TestDataAPISearchAddRendersAnRLSSafeMatchFunction(t *testing.T) {
 			t.Fatalf("migration lacks %q:\n%s", want, sql)
 		}
 	}
-	if strings.Contains(sql, "SECURITY DEFINER") || strings.Contains(sql, "CREATE EXTENSION") {
+	if strings.Contains(sql, "SECURITY DEFINER") || strings.Contains(strings.ReplaceAll(sql, main.DataAPIPgvectorHint, ""), "CREATE EXTENSION") {
 		t.Fatalf("migration must run as the caller and leave enabling pgvector to the owner:\n%s", sql)
 	}
 }

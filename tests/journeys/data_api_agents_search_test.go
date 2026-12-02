@@ -17,7 +17,10 @@ import (
 
 // dataAPISearchSQL is the journey's own table: rows a server key may read
 // and write, seeded before search is added, so the backfill embeds them.
-const dataAPISearchSQL = `CREATE TABLE api.journey_docs (
+// It enables pgvector in SQL: `postgres extensions enable` is a native
+// PostgreSQL operation that provider-backed installations do not offer.
+const dataAPISearchSQL = `CREATE EXTENSION IF NOT EXISTS vector;
+CREATE TABLE api.journey_docs (
   id text PRIMARY KEY,
   title text NOT NULL,
   body text NOT NULL
@@ -97,7 +100,6 @@ func TestDataAPIAgentsAndSearch(t *testing.T) {
 	s := newStory(t)
 	s.step("features_enabled", func(t *testing.T) { featureEnabled(t, tg, "managed-postgres", "data-api", "ai-gateway") })
 	s.step("create_database", j.createDatabase)
-	s.step("enable_pgvector", j.enablePgvector)
 	s.step("write_migrations", j.writeMigrations)
 	s.step("create_api", j.createAPI)
 	s.step("add_ai_and_redeploy", j.addAIAndRedeploy)
@@ -128,14 +130,10 @@ func (j *dataAPIAgentsSearchJourney) createDatabase(t *testing.T) {
 	})
 }
 
-func (j *dataAPIAgentsSearchJourney) enablePgvector(t *testing.T) {
-	j.tg.ok(t, 5*time.Minute, "postgres", "extensions", "enable", j.database, "vector")
-}
-
 // writeMigrations starts from the starter's migrations, adds the journey's
 // table, then lets search add write the embedding migration after it.
 func (j *dataAPIAgentsSearchJourney) writeMigrations(t *testing.T) {
-	j.dir = filepath.Join(t.TempDir(), "project")
+	j.dir = filepath.Join(j.root.TempDir(), "project") // outlives this step: later steps deploy it
 	j.tg.ok(t, 2*time.Minute, "init", "--template", "data-api-starter", "--path", j.dir)
 	migrations := filepath.Join(j.dir, "migrations")
 	if err := os.WriteFile(filepath.Join(migrations, "sql", "0100_journey_docs.sql"), []byte(dataAPISearchSQL), 0o644); err != nil {

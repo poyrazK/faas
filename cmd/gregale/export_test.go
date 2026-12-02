@@ -3477,3 +3477,6 @@ func ComposeBootDatastoreURL(service, kind string, env map[string]string) string
 
 // ReadDockerEnvFile reads a boot env file as a Compose project boot does.
 func ReadDockerEnvFile(path string) ([]string, error) { return readDockerEnvFile(path) }
+
+// DataAPIPgvectorHint is the generated migration's pgvector hint.
+const DataAPIPgvectorHint = dataAPIPgvectorHint
