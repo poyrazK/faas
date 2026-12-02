@@ -1074,6 +1074,8 @@ type Querier interface {
 	CountRecentProfileCaptures(ctx context.Context, db DBTX, arg CountRecentProfileCapturesParams) (int64, error)
 	CountRecentUnclaimedAccountsFromNetwork(ctx context.Context, db DBTX, arg CountRecentUnclaimedAccountsFromNetworkParams) (CountRecentUnclaimedAccountsFromNetworkRow, error)
 	CountReservedAPIConsumerCreditGrants(ctx context.Context, db DBTX, buyerID pgtype.UUID) (int64, error)
+	// A link to a deleted app reaches nothing: it neither blocks deleting the
+	// group nor uses up the link limit, and purging the app removes it.
 	CountSecretGroupLinks(ctx context.Context, db DBTX, groupID pgtype.UUID) (int64, error)
 	// The group's key count and whether the written key is already one of them.
 	CountSecretGroupValues(ctx context.Context, db DBTX, arg CountSecretGroupValuesParams) (CountSecretGroupValuesRow, error)
@@ -9047,8 +9049,9 @@ type Querier interface {
 	// A key the group shares with another group already linked to the target.
 	SecretGroupLinkConflict(ctx context.Context, db DBTX, arg SecretGroupLinkConflictParams) ([]SecretGroupLinkConflictRow, error)
 	// The app scopes a group reaches and their booted instances; stale counts
-	// instances that booted before the group's latest value change, which still
-	// hold an older value until they boot again.
+	// instances that booted before what they should hold last changed: a group
+	// value set, a key unset (its retained 'delete' version), or the link that
+	// reaches the scope. They keep the older set until they boot again.
 	SecretGroupReach(ctx context.Context, db DBTX, arg SecretGroupReachParams) ([]SecretGroupReachRow, error)
 	SelectBaseImageProducer(ctx context.Context, db DBTX, arg SelectBaseImageProducerParams) error
 	SelectBaseImageScan(ctx context.Context, db DBTX, arg SelectBaseImageScanParams) error

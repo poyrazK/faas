@@ -98377,7 +98377,8 @@ SELECT (SELECT values_json FROM deployment_release_secret_snapshots WHERE deploy
         WHERE l.account_id=owner.account_id AND (
             (l.target_kind='environment' AND owner.inherits_project_environment AND l.project_id=owner.project_id
                 AND l.environment_slug=CASE WHEN owner.scope='default' THEN 'production' ELSE owner.scope END)
-            OR (l.target_kind='app' AND l.app_id=owner.app_id AND l.scope=owner.scope))),'[]'::jsonb)::jsonb AS group_secrets
+            OR (l.target_kind='app' AND l.app_id=owner.app_id
+                AND l.scope=CASE WHEN owner.scope IN ('', 'production') THEN 'default' ELSE owner.scope END))),'[]'::jsonb)::jsonb AS group_secrets
 FROM owner
 `
 

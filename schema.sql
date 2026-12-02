@@ -30492,17 +30492,30 @@ CREATE FUNCTION public.secret_group_link_stamp(l public.secret_group_links, chan
     AS $$
 BEGIN
     IF l.target_kind = 'app' THEN
+        -- Purging an app cascades to its links: there is nothing left to
+        -- stamp, and the change row would reference the removed app.
+        IF NOT EXISTS (SELECT 1 FROM apps WHERE id = l.app_id AND status <> 'deleted') THEN
+            RETURN;
+        END IF;
+        -- An app link's 'default' scope is the app's production lane, which
+        -- its deployments name 'default' or 'production'.
         INSERT INTO app_runtime_config_scope_changes (app_id, scope, changed_at)
-        VALUES (l.app_id, l.scope, changed)
+        SELECT l.app_id, s.scope, changed
+          FROM unnest(CASE WHEN l.scope = 'default' THEN ARRAY['default', 'production'] ELSE ARRAY[l.scope] END) AS s(scope)
         ON CONFLICT (app_id, scope) DO UPDATE
             SET changed_at = greatest(app_runtime_config_scope_changes.changed_at, excluded.changed_at);
         UPDATE snapshots SET stale = true
           FROM deployments d
          WHERE snapshots.deployment_id = d.id AND d.app_id = l.app_id
-           AND coalesce(nullif(d.scope, ''), 'default') = l.scope
+           AND CASE WHEN coalesce(nullif(d.scope, ''), 'default') = 'production' THEN 'default'
+                    ELSE coalesce(nullif(d.scope, ''), 'default') END = l.scope
            AND NOT snapshots.stale AND snapshots.created_at <= changed;
         RETURN;
     END IF;
+    -- The environment's inherited secret set changed: qualification evidence
+    -- taken against the old set no longer holds (ADR-20261104202808557).
+    UPDATE project_environments SET shared_secret_generation = shared_secret_generation + 1
+     WHERE project_id = l.project_id AND slug = l.environment_slug;
     WITH member AS (
         SELECT a.id FROM apps a
          WHERE a.project_id = l.project_id AND a.account_id = l.account_id AND a.status <> 'deleted'

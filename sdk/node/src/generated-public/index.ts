@@ -1249,6 +1249,9 @@ export type { ProjectEnvironmentConfigResponse } from './models/ProjectEnvironme
 export type { ProjectEnvironmentSharedSecret } from './models/ProjectEnvironmentSharedSecret.js';
 export type { ProjectEnvironmentSharedSecretResponse } from './models/ProjectEnvironmentSharedSecretResponse.js';
 export type { ProjectEnvironmentSharedSecretsResponse } from './models/ProjectEnvironmentSharedSecretsResponse.js';
+export type { ProjectImageUploadID } from './models/ProjectImageUploadID.js';
+export type { ProjectImageUploadOffset } from './models/ProjectImageUploadOffset.js';
+export type { ProjectImageUploadRequest } from './models/ProjectImageUploadRequest.js';
 export type { ProjectInitialSecrets } from './models/ProjectInitialSecrets.js';
 export type { ProjectMigrationBaselineVerification } from './models/ProjectMigrationBaselineVerification.js';
 export type { ProjectMigrationContract } from './models/ProjectMigrationContract.js';

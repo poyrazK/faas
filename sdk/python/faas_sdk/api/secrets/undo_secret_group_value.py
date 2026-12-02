@@ -93,7 +93,7 @@ def sync_detailed(
      Copies back the newest retained value that differs from the current
     one (or, for an unset key, the value it had), so every app the group
     reaches reads it at its next boot. The replaced value is retained in
-    turn, so undoing again goes back again. 404
+    turn, so undoing again swaps back: undo toggles between the last two values. 404
     `secret_version_not_retained` when nothing earlier is retained.
 
     Args:
@@ -131,7 +131,7 @@ def sync(
      Copies back the newest retained value that differs from the current
     one (or, for an unset key, the value it had), so every app the group
     reaches reads it at its next boot. The replaced value is retained in
-    turn, so undoing again goes back again. 404
+    turn, so undoing again swaps back: undo toggles between the last two values. 404
     `secret_version_not_retained` when nothing earlier is retained.
 
     Args:
@@ -164,7 +164,7 @@ async def asyncio_detailed(
      Copies back the newest retained value that differs from the current
     one (or, for an unset key, the value it had), so every app the group
     reaches reads it at its next boot. The replaced value is retained in
-    turn, so undoing again goes back again. 404
+    turn, so undoing again swaps back: undo toggles between the last two values. 404
     `secret_version_not_retained` when nothing earlier is retained.
 
     Args:
@@ -200,7 +200,7 @@ async def asyncio(
      Copies back the newest retained value that differs from the current
     one (or, for an unset key, the value it had), so every app the group
     reaches reads it at its next boot. The replaced value is retained in
-    turn, so undoing again goes back again. 404
+    turn, so undoing again swaps back: undo toggles between the last two values. 404
     `secret_version_not_retained` when nothing earlier is retained.
 
     Args:

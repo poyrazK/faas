@@ -94,4 +94,24 @@ func TestPersonalSecretGroupHistoryUndo(t *testing.T) {
 	if rec := e.Do(t, http.MethodGet, "/v1/secret-groups/missing/values/STRIPE_KEY/versions", nil, nil); rec.Code != http.StatusNotFound {
 		t.Fatalf("versions of a missing group = %d %s", rec.Code, rec.Body)
 	}
+
+	// A purge retried after the key is already gone still purges, as after a
+	// purge that failed once the key was removed.
+	set("sealed-3", "h3")
+	if rec := e.Do(t, http.MethodDelete, base, nil, nil); rec.Code != http.StatusNoContent {
+		t.Fatalf("unset = %d %s", rec.Code, rec.Body)
+	}
+	if got := replaced(); got != "sealed-3" {
+		t.Fatalf("unset kept %q, want sealed-3", got)
+	}
+	if rec := e.Do(t, http.MethodDelete, base+"?purge_history=true", nil, nil); rec.Code != http.StatusNoContent {
+		t.Fatalf("purge of a removed key = %d %s", rec.Code, rec.Body)
+	}
+	undo(http.StatusNotFound)
+	if rec := e.Do(t, http.MethodDelete, base, nil, nil); rec.Code != http.StatusNotFound {
+		t.Fatalf("unset of a removed key without purge = %d %s, want 404", rec.Code, rec.Body)
+	}
+	if rec := e.Do(t, http.MethodDelete, "/v1/secret-groups/missing/values/STRIPE_KEY?purge_history=true", nil, nil); rec.Code != http.StatusNotFound {
+		t.Fatalf("purge in a missing group = %d %s, want 404", rec.Code, rec.Body)
+	}
 }

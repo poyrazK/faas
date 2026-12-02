@@ -35,9 +35,13 @@ func (q *Queries) CompareAndSwapSecretGroupEnvelope(ctx context.Context, db DBTX
 }
 
 const countSecretGroupLinks = `-- name: CountSecretGroupLinks :one
-SELECT count(*)::bigint FROM secret_group_links WHERE group_id = $1::uuid
+SELECT count(*)::bigint FROM secret_group_links l
+LEFT JOIN apps a ON a.id = l.app_id
+WHERE l.group_id = $1::uuid AND (l.target_kind <> 'app' OR a.status <> 'deleted')
 `
 
+// A link to a deleted app reaches nothing: it neither blocks deleting the
+// group nor uses up the link limit, and purging the app removes it.
 func (q *Queries) CountSecretGroupLinks(ctx context.Context, db DBTX, groupID pgtype.UUID) (int64, error) {
 	row := db.QueryRow(ctx, countSecretGroupLinks, groupID)
 	var column_1 int64
@@ -320,6 +324,7 @@ FROM secret_group_links l
 LEFT JOIN projects p ON p.id = l.project_id
 LEFT JOIN apps a ON a.id = l.app_id
 WHERE l.group_id = $1::uuid AND l.account_id = $2::uuid
+  AND (l.target_kind <> 'app' OR a.status <> 'deleted')
 ORDER BY l.target_kind, project_slug, l.environment_slug, app_slug, l.scope
 `
 
@@ -719,23 +724,32 @@ const secretGroupReach = `-- name: SecretGroupReach :many
 WITH g AS (
     SELECT id FROM secret_groups WHERE account_id = $1::uuid AND name = $2::text
 ), latest AS (
-    SELECT max(v.updated_at) AS at FROM secret_group_values v WHERE v.group_id = (SELECT id FROM g)
-), reached AS (
-    SELECT a.id AS app_id, a.slug, l.scope
+    SELECT greatest(
+        (SELECT max(v.updated_at) FROM secret_group_values v WHERE v.group_id = (SELECT id FROM g)),
+        (SELECT max(h.replaced_at) FROM secret_group_value_versions h
+          WHERE h.group_id = (SELECT id FROM g) AND h.replaced_by = 'delete')) AS at
+), links AS (
+    SELECT a.id AS app_id, a.slug, s.scope, l.created_at
     FROM secret_group_links l JOIN apps a ON a.id = l.app_id AND a.status <> 'deleted'
+    CROSS JOIN LATERAL unnest(CASE WHEN l.scope = 'default' THEN ARRAY['default', 'production']
+        ELSE ARRAY[l.scope] END) AS s(scope)
     WHERE l.group_id = (SELECT id FROM g) AND l.target_kind = 'app'
-    UNION
-    SELECT a.id, a.slug, s.scope
+    UNION ALL
+    SELECT a.id, a.slug, s.scope, l.created_at
     FROM secret_group_links l
     JOIN apps a ON a.project_id = l.project_id AND a.account_id = l.account_id AND a.status <> 'deleted'
         AND coalesce(a.preview_of_slug, '') = ''
     CROSS JOIN LATERAL unnest(CASE WHEN l.environment_slug = 'production' THEN ARRAY['default', 'production']
         ELSE ARRAY[l.environment_slug] END) AS s(scope)
     WHERE l.group_id = (SELECT id FROM g) AND l.target_kind = 'environment'
+), reached AS (
+    SELECT links.app_id, links.slug, links.scope,
+        greatest(max(links.created_at), (SELECT at FROM latest)) AS changed_at
+    FROM links GROUP BY links.app_id, links.slug, links.scope
 )
 SELECT r.app_id, r.slug::text AS app_slug, r.scope::text AS scope,
     count(i.id)::bigint AS booted,
-    count(i.id) FILTER (WHERE i.started_at < (SELECT at FROM latest))::bigint AS stale
+    count(i.id) FILTER (WHERE i.started_at < r.changed_at)::bigint AS stale
 FROM reached r
 LEFT JOIN deployments d ON d.app_id = r.app_id AND coalesce(nullif(d.scope, ''), 'default') = r.scope
 LEFT JOIN instances i ON i.deployment_id = d.id AND i.state IN ('running', 'warm', 'frozen')
@@ -758,8 +772,9 @@ type SecretGroupReachRow struct {
 }
 
 // The app scopes a group reaches and their booted instances; stale counts
-// instances that booted before the group's latest value change, which still
-// hold an older value until they boot again.
+// instances that booted before what they should hold last changed: a group
+// value set, a key unset (its retained 'delete' version), or the link that
+// reaches the scope. They keep the older set until they boot again.
 func (q *Queries) SecretGroupReach(ctx context.Context, db DBTX, arg SecretGroupReachParams) ([]SecretGroupReachRow, error) {
 	rows, err := db.Query(ctx, secretGroupReach, arg.AccountID, arg.Name)
 	if err != nil {
