@@ -8269,6 +8269,20 @@ $$;
 
 
 --
+-- Name: delete_app_secret_group_links(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.delete_app_secret_group_links() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    DELETE FROM secret_group_links WHERE target_kind = 'app' AND app_id = NEW.id;
+    RETURN NULL;
+END;
+$$;
+
+
+--
 -- Name: delete_exclusive_broker_binding(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -104808,6 +104822,13 @@ CREATE TRIGGER scenario_worker_fault_guard BEFORE DELETE OR UPDATE ON public.sce
 --
 
 CREATE TRIGGER secret_group_link_runtime_change AFTER INSERT OR DELETE ON public.secret_group_links FOR EACH ROW EXECUTE FUNCTION public.secret_group_link_runtime_change();
+
+
+--
+-- Name: apps secret_group_links_follow_app; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER secret_group_links_follow_app AFTER UPDATE OF status ON public.apps FOR EACH ROW WHEN (((new.status = 'deleted'::text) AND (old.status IS DISTINCT FROM 'deleted'::text))) EXECUTE FUNCTION public.delete_app_secret_group_links();
 
 
 --

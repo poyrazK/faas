@@ -9051,7 +9051,9 @@ type Querier interface {
 	// The app scopes a group reaches and their booted instances; stale counts
 	// instances that booted before what they should hold last changed: a group
 	// value set, a key unset (its retained 'delete' version), or the link that
-	// reaches the scope. They keep the older set until they boot again.
+	// reaches the scope. They keep the older set until they boot again. The
+	// group's updated_at advances on every value write, so an unset still counts
+	// after its retained version is purged.
 	SecretGroupReach(ctx context.Context, db DBTX, arg SecretGroupReachParams) ([]SecretGroupReachRow, error)
 	SelectBaseImageProducer(ctx context.Context, db DBTX, arg SelectBaseImageProducerParams) error
 	SelectBaseImageScan(ctx context.Context, db DBTX, arg SelectBaseImageScanParams) error

@@ -722,9 +722,10 @@ func (q *Queries) SecretGroupLinkConflict(ctx context.Context, db DBTX, arg Secr
 
 const secretGroupReach = `-- name: SecretGroupReach :many
 WITH g AS (
-    SELECT id FROM secret_groups WHERE account_id = $1::uuid AND name = $2::text
+    SELECT id, updated_at FROM secret_groups WHERE account_id = $1::uuid AND name = $2::text
 ), latest AS (
     SELECT greatest(
+        (SELECT updated_at FROM g),
         (SELECT max(v.updated_at) FROM secret_group_values v WHERE v.group_id = (SELECT id FROM g)),
         (SELECT max(h.replaced_at) FROM secret_group_value_versions h
           WHERE h.group_id = (SELECT id FROM g) AND h.replaced_by = 'delete')) AS at
@@ -774,7 +775,9 @@ type SecretGroupReachRow struct {
 // The app scopes a group reaches and their booted instances; stale counts
 // instances that booted before what they should hold last changed: a group
 // value set, a key unset (its retained 'delete' version), or the link that
-// reaches the scope. They keep the older set until they boot again.
+// reaches the scope. They keep the older set until they boot again. The
+// group's updated_at advances on every value write, so an unset still counts
+// after its retained version is purged.
 func (q *Queries) SecretGroupReach(ctx context.Context, db DBTX, arg SecretGroupReachParams) ([]SecretGroupReachRow, error) {
 	rows, err := db.Query(ctx, secretGroupReach, arg.AccountID, arg.Name)
 	if err != nil {
