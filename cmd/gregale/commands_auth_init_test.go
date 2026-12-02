@@ -354,6 +354,7 @@ func TestAuthNextStepsLoadTheEnvFileThisProjectCan(t *testing.T) {
 		want    string
 	}{
 		{"commonjs", main.AuthProject{Framework: "node"}, "require('dotenv/config')"},
+		{"commonjs under src", main.AuthProject{Framework: "node", Base: "src"}, "import('./src/gregale-auth.mjs').then("},
 		{"esm", main.AuthProject{Framework: "node", ESM: true}, "node --env-file=.env"},
 		{"typescript", main.AuthProject{Framework: "node", TypeScript: true}, "tsx --env-file=.env"},
 		{"flask", main.AuthProject{Framework: "python"}, "load_dotenv()"},
