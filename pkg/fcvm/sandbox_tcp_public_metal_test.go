@@ -3,11 +3,15 @@
 // adr: 20261027090013 item 17 slice 2 — a sandbox session's public TCP port
 // end to end on a real VM: a client connects to gatewayd-public's tcpd
 // listener, sandboxtcp admits the connection from the session's route and
-// carries it over a vmmd port_connect SandboxCall (served over gRPC, as on a
-// node) to a guest port. Bytes arrive intact both ways with half-close, in
-// parallel; a guest port nothing listens on closes the connection; a session
-// whose VM was paused takes no bytes, and once the store says paused the
-// gateway refuses it without resuming the VM.
+// carries it over a vmmd port_connect SandboxCall (vmmdgrpc served over a
+// unix-socket gRPC server) to a guest port. Bytes arrive intact both ways with
+// half-close, in parallel; a guest port nothing listens on closes the
+// connection; a session whose VM was paused takes no bytes, and once the store
+// says paused the gateway refuses it before calling vmmd at all.
+//
+// The session boots and pauses through the manager, not vmmd's RunSandbox
+// and pause RPCs, so vmmd keeps no activity record for it: SandboxCall's
+// thaw and "pausing" branches are not covered here.
 package fcvm_test
 
 import (
@@ -22,8 +26,11 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -34,6 +41,7 @@ import (
 	vmmdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/vmmd/v1"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/fcvm"
+	"github.com/onebox-faas/faas/pkg/gateway/sandboxstream"
 	"github.com/onebox-faas/faas/pkg/gateway/sandboxtcp"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 	"github.com/onebox-faas/faas/pkg/storage"
@@ -68,16 +76,16 @@ func TestMetalSandboxTCPPublicPort(t *testing.T) {
 	startGuestEcho(t, m, instance, sandboxID)
 
 	client := serveVmmdOverGRPC(t, m)
-	echoPort, deadPort := freeTCPPort(t), freeTCPPort(t)
+	ports := reserveTCPPorts(t, 2)
+	echoPort, deadPort := ports.port(0), ports.port(1)
 	store := &tcpPublicStore{sandboxID: sandboxID, route: agentstore.SandboxPreviewRoute{
 		AccountID: account, Plan: string(api.PlanPro), State: agentstore.SandboxReady, NodeID: "node-1", InstanceID: instance,
 		Ports:    map[int]string{tcpEchoPort: "private", tcpDeadPort: "private"},
 		TCPPorts: map[int]int{tcpEchoPort: echoPort, tcpDeadPort: deadPort},
 	}}
-	startPublicTCP(t, store, client)
+	gw := startPublicTCP(t, store, client, ports)
 	echoAddr := "127.0.0.1:" + strconv.Itoa(echoPort)
 	deadAddr := "127.0.0.1:" + strconv.Itoa(deadPort)
-	waitDialable(t, echoAddr)
 
 	t.Run("echo", func(t *testing.T) {
 		got, err := tcpRoundTrip(echoAddr, []byte("hello"))
@@ -119,11 +127,17 @@ func TestMetalSandboxTCPPublicPort(t *testing.T) {
 		}
 	})
 	t.Run("guest port nothing listens on closes", func(t *testing.T) {
+		dials := gw.dials.Load()
 		assertNoEcho(t, deadAddr)
+		if n := gw.dials.Load() - dials; n != 1 {
+			t.Fatalf("the connection made %d port_connect calls, want 1", n)
+		}
+		gw.waitError(t, "nothing listens on the guest port")
 	})
 	t.Run("paused VM takes no bytes and is not resumed", func(t *testing.T) {
-		// The VM pauses before the store row says so: vmmd has no session
-		// to dial, so the connection ends with nothing echoed.
+		// The VM pauses before the store row says so: the gateway still
+		// calls vmmd, which has no session to dial, so the connection ends
+		// with nothing echoed.
 		_, kept, err := m.PauseSandbox(ctx, fcvm.SandboxPause{Instance: instance, SandboxID: sandboxID, AccountID: account, CaptureID: uuid.NewString()})
 		if err != nil || kept {
 			t.Fatalf("pause: %v (vm kept %v)", err, kept)
@@ -131,15 +145,24 @@ func TestMetalSandboxTCPPublicPort(t *testing.T) {
 		if m.LiveCount() != 0 {
 			t.Fatalf("%d VMs live after the pause", m.LiveCount())
 		}
+		dials := gw.dials.Load()
 		assertNoEcho(t, echoAddr)
+		if n := gw.dials.Load() - dials; n != 1 {
+			t.Fatalf("the connection made %d port_connect calls, want 1", n)
+		}
 		// The store says paused: Targets refuses before vmmd is called.
 		store.setState(agentstore.SandboxPaused)
 		time.Sleep(sandboxtcp.CacheTTL + 500*time.Millisecond)
+		dials = gw.dials.Load()
 		for range 3 {
 			assertNoEcho(t, echoAddr)
 		}
+		if n := gw.dials.Load() - dials; n != 0 {
+			t.Fatalf("the gateway made %d port_connect calls to a paused session", n)
+		}
+		gw.waitError(t, "sandbox session is paused")
 		if m.LiveCount() != 0 {
-			t.Fatalf("a public TCP connection resumed the paused session: %d VMs live", m.LiveCount())
+			t.Fatalf("%d VMs live while the session is paused", m.LiveCount())
 		}
 		dialCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		defer cancel()
@@ -232,17 +255,59 @@ func serveVmmdOverGRPC(t *testing.T, m *fcvm.Manager) vmmdpb.VmmdClient {
 	return vmmdpb.NewVmmdClient(conn)
 }
 
-// startPublicTCP runs gatewayd-public's sandbox TCP supervisor on loopback.
-func startPublicTCP(t *testing.T, store *tcpPublicStore, client vmmdpb.VmmdClient) {
+// publicTCP is a running sandbox TCP supervisor: dials counts port_connect
+// calls the forwarder made, errs what tcpd reported.
+type publicTCP struct {
+	dials atomic.Int64
+	mu    sync.Mutex
+	errs  []string
+}
+
+// waitError waits for tcpd to report an error containing want.
+func (g *publicTCP) waitError(t *testing.T, want string) {
 	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		g.mu.Lock()
+		errs := slices.Clone(g.errs)
+		g.mu.Unlock()
+		if slices.ContainsFunc(errs, func(e string) bool { return strings.Contains(e, want) }) {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("tcpd never reported %q; it reported %q", want, errs)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+// startPublicTCP runs gatewayd-public's sandbox TCP supervisor on loopback,
+// binding the reserved ports, and returns once every listener is bound.
+func startPublicTCP(t *testing.T, store *tcpPublicStore, client vmmdpb.VmmdClient, ports *heldPorts) *publicTCP {
+	t.Helper()
+	gw := &publicTCP{}
 	ctx, cancel := context.WithCancel(context.Background())
 	listeners := &sandboxtcp.Listeners{Store: store}
+	ready := make(chan struct{})
+	var readyOnce sync.Once
+	dial := func(ctx context.Context, c vmmdpb.VmmdClient, instance, sandboxID string, port int, onClose func()) (net.Conn, error) {
+		gw.dials.Add(1)
+		return sandboxstream.Dial(ctx, c, instance, sandboxID, port, onClose)
+	}
 	sup := &tcpd.Supervisor{
 		BindHost: "127.0.0.1", Source: listeners, Routes: listeners,
-		Targets:         &sandboxtcp.Targets{Store: store},
-		Forwarder:       &sandboxtcp.Forwarder{Nodes: tcpPublicNodes{client}, Limits: sandboxtcp.Limits{IdleTimeout: time.Minute, MaxBytes: 64 << 20}},
+		Targets: &sandboxtcp.Targets{Store: store},
+		Forwarder: &sandboxtcp.Forwarder{Nodes: tcpPublicNodes{client}, Dial: dial,
+			Limits: sandboxtcp.Limits{IdleTimeout: time.Minute, MaxBytes: 64 << 20}},
 		RefreshInterval: 500 * time.Millisecond, MaxConnections: 64,
-		OnError: func(err error) { t.Logf("tcpd: %v", err) },
+		Listen:  ports.listen,
+		OnReady: func() { readyOnce.Do(func() { close(ready) }) },
+		OnError: func(err error) {
+			t.Logf("tcpd: %v", err)
+			gw.mu.Lock()
+			gw.errs = append(gw.errs, err.Error())
+			gw.mu.Unlock()
+		},
 	}
 	done := make(chan error, 1)
 	go func() { done <- sup.Serve(ctx) }()
@@ -254,6 +319,14 @@ func startPublicTCP(t *testing.T, store *tcpPublicStore, client vmmdpb.VmmdClien
 			t.Error("the tcpd supervisor did not stop")
 		}
 	})
+	select {
+	case <-ready:
+	case err := <-done:
+		t.Fatalf("tcpd supervisor: %v", err)
+	case <-time.After(15 * time.Second):
+		t.Fatal("tcpd never bound its listeners")
+	}
+	return gw
 }
 
 type tcpPublicStore struct {
@@ -297,30 +370,48 @@ type nopCloser struct{}
 
 func (nopCloser) Close() error { return nil }
 
-func freeTCPPort(t *testing.T) int {
-	t.Helper()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = l.Close() }()
-	return l.Addr().(*net.TCPAddr).Port
+// heldPorts holds loopback ports open from reservation until tcpd binds
+// them, so no other process takes one and no two are the same.
+type heldPorts struct {
+	mu   sync.Mutex
+	held map[string]net.Listener
+	list []int
 }
 
-func waitDialable(t *testing.T, addr string) {
+func reserveTCPPorts(t *testing.T, n int) *heldPorts {
 	t.Helper()
-	deadline := time.Now().Add(15 * time.Second)
-	for {
-		conn, err := net.DialTimeout("tcp", addr, time.Second)
-		if err == nil {
-			_ = conn.Close()
-			return
+	h := &heldPorts{held: map[string]net.Listener{}}
+	for range n {
+		l, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
 		}
-		if time.Now().After(deadline) {
-			t.Fatalf("tcpd never bound %s: %v", addr, err)
-		}
-		time.Sleep(100 * time.Millisecond)
+		h.held[l.Addr().String()] = l
+		h.list = append(h.list, l.Addr().(*net.TCPAddr).Port)
 	}
+	t.Cleanup(func() {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		for _, l := range h.held {
+			_ = l.Close()
+		}
+	})
+	return h
+}
+
+func (h *heldPorts) port(i int) int { return h.list[i] }
+
+// listen is the supervisor's Listen: a reserved address is handed over
+// once; any later bind is a fresh one.
+func (h *heldPorts) listen(network, address string) (net.Listener, error) {
+	h.mu.Lock()
+	l, ok := h.held[address]
+	delete(h.held, address)
+	h.mu.Unlock()
+	if ok {
+		return l, nil
+	}
+	return net.Listen(network, address)
 }
 
 // tcpRoundTrip writes payload, half-closes and reads to the end.
@@ -349,15 +440,19 @@ func tcpRoundTrip(addr string, payload []byte) ([]byte, error) {
 	return got, nil
 }
 
-// assertNoEcho checks a connection to addr echoes nothing and ends.
+// assertNoEcho checks a connection to addr is accepted, echoes nothing and
+// ends.
 func assertNoEcho(t *testing.T, addr string) {
 	t.Helper()
+	// tcpd accepts every connection on a bound port, then ends one it
+	// refuses: a refused dial means the port is not served at all.
 	conn, err := net.DialTimeout("tcp", addr, 5*time.Second)
 	if err != nil {
-		return // refused outright
+		t.Fatalf("%s is not served: %v", addr, err)
 	}
 	defer func() { _ = conn.Close() }()
 	_ = conn.SetDeadline(time.Now().Add(20 * time.Second))
+	// The write may race the gateway's close; only what comes back counts.
 	_, _ = conn.Write([]byte("hello"))
 	got, err := io.ReadAll(conn)
 	var ne net.Error
