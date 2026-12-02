@@ -231,7 +231,8 @@ func (s *PgStore) ConfigureCommitChangesSource(ctx context.Context, account, app
 		}
 		tag, err := tx.Exec(ctx, `UPDATE commit_sources
  SET changes_pending_install = CASE
- WHEN changes_pending_install - 'capture_id' - 'deployment_id' = $4::jsonb - 'deployment_id'
+ WHEN NULLIF(changes_pending_install->>'capture_id','') IS NOT NULL
+ AND changes_pending_install - 'capture_id' - 'deployment_id' = $4::jsonb - 'capture_id' - 'deployment_id'
  THEN $4::jsonb || jsonb_build_object('capture_id',changes_pending_install->'capture_id')
  ELSE $4::jsonb || jsonb_build_object('capture_id',gen_random_uuid()) END,
  changes_manifest_managed=$5
