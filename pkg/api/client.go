@@ -6992,6 +6992,14 @@ func (c *Client) MoveIntoOrg(ctx context.Context, slug string, req OrgMoveReques
 	return out, c.do(ctx, "POST", "/v1/orgs/"+slug+"/moves", req, &out)
 }
 
+// AddOrgOwner makes an active member another owner (ADR-20261201201442).
+// The API takes it only from a signed-in browser session, so an API-key
+// client gets browser_session_required.
+func (c *Client) AddOrgOwner(ctx context.Context, slug string, req AddOrgOwnerRequest) (OrgMemberResponse, error) {
+	var out OrgMemberResponse
+	return out, c.do(ctx, "POST", "/v1/orgs/"+slug+"/owners", req, &out)
+}
+
 // GetOrgSecurityPolicy returns the organization's security policy, such
 // as whether members must use two-factor authentication.
 func (c *Client) GetOrgSecurityPolicy(ctx context.Context, slug string) (OrgSecurityPolicy, error) {

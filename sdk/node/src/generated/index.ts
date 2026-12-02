@@ -49,6 +49,7 @@ export type { AccountUsageResponse } from './models/AccountUsageResponse.js';
 export type { ActivateManagedPostgresMigrationRequest } from './models/ActivateManagedPostgresMigrationRequest.js';
 export type { ActivityActorResponse } from './models/ActivityActorResponse.js';
 export type { ActivityResourceResponse } from './models/ActivityResourceResponse.js';
+export type { AddOrgOwnerRequest } from './models/AddOrgOwnerRequest.js';
 export type { AddTenantHostnameRequest } from './models/AddTenantHostnameRequest.js';
 export type { AddTrustedSignerRequest } from './models/AddTrustedSignerRequest.js';
 export type { AdminRefundResponse } from './models/AdminRefundResponse.js';

@@ -202,3 +202,7 @@ func waitForOffboardingBlock(t *testing.T, pool *pgxpool.Pool, blocker int32) {
 		}
 	}
 }
+
+func TestPostgresOrgEqualOwners(t *testing.T) {
+	orgEqualOwners(t, state.NewPgStore(pgtest.OpenMigrated(t)))
+}

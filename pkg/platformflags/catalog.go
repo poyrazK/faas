@@ -160,6 +160,9 @@ const (
 	// OrgResourceMoves releases moving a project or a standalone app into
 	// another organization (ADR-20261129140000).
 	OrgResourceMoves = "org_resource_moves"
+	// OrgMultipleOwners releases adding more owners to an organization
+	// (ADR-20261201201442).
+	OrgMultipleOwners = "org_multiple_owners"
 )
 
 // EdgeFeatures are the edge rule features apid refuses to configure and
@@ -758,6 +761,17 @@ var catalog = []Spec{
 		Consumers:    []string{"apid"},
 		Attributes:   []Attribute{AttributeOrg, AttributePlan},
 		HealthRoutes: []string{"POST /v1/orgs/{slug}/moves"},
+	},
+	{
+		Key:   OrgMultipleOwners,
+		Label: "Several organization owners",
+		Description: "Let an organization's owner make another member an owner from a signed-in browser (POST /v1/orgs/{slug}/owners, " +
+			"gregale org owner grant). Owners are equal; the last one cannot step down, leave or be removed. Decided per organization. " +
+			"Off, the route answers 404 and organizations keep one owner; owners added while it was on stay owners.",
+		ADR:        "ADR-20261201201442",
+		Consumers:  []string{"apid"},
+		Attributes: []Attribute{AttributeOrg},
+		RetireBy:   "2027-06-30",
 	},
 }
 

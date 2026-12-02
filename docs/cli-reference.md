@@ -12323,7 +12323,7 @@ Remove a member
 
 ### org owner
 
-Transfer org ownership in your signed-in browser
+set · grant · revoke
 
 #### org owner set
 
@@ -12335,6 +12335,28 @@ Transfer org ownership in your signed-in browser
 |---|---|---|
 | `--org <SLUG>` | organization slug | required |
 | `--to <USER-ID>` | user ID of the new owner | required |
+
+#### org owner grant
+
+Make a member another owner in your signed-in browser
+
+`gregale org owner grant --org <SLUG> --member <USER-ID>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--org <SLUG>` | organization slug | required |
+| `--member <USER-ID>` | user ID of the member | required |
+
+#### org owner revoke
+
+Make an owner an admin in your signed-in browser
+
+`gregale org owner revoke --org <SLUG> --member <USER-ID>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--org <SLUG>` | organization slug | required |
+| `--member <USER-ID>` | user ID of the owner | required |
 
 ### org usage
 
@@ -12410,7 +12432,7 @@ Leave an org you are a member of
 |---|---|---|
 | `--yes` | leave without prompting |  |
 
-Owners transfer ownership first. Personal orgs cannot be left.
+The last owner adds another owner or transfers ownership first. Personal orgs cannot be left.
 
 ### org me
 

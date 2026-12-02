@@ -178,6 +178,12 @@ type OrgMoveResponse struct {
 	DryRun bool `json:"dry_run,omitempty"`
 }
 
+// AddOrgOwnerRequest is the POST /v1/orgs/{slug}/owners body: the active
+// member to make one more owner. Nobody is demoted.
+type AddOrgOwnerRequest struct {
+	AccountID string `json:"account_id"`
+}
+
 // SeatUsageResponse is the wire shape for GET
 // /v1/orgs/{slug}/seat_usage. Visibility-only (no billing / meterd
 // change); the dashboard renders "X of Y seats used" from these
