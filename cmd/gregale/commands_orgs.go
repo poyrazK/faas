@@ -55,7 +55,7 @@ var orgSlugRe = regexp.MustCompile(api.OrgSlugPattern)
 func cmdOrgs(args []string) int {
 	parent, _ := lookupCliCommand("orgs")
 	if len(args) == 0 {
-		PrintUsage(os.Stderr, "usage: gregale orgs <list|create|info|activity|update|rm|members|invitations|keys|agent-policy|support-access|transfer-ownership|leave|seat-usage> [args]", "orgs")
+		PrintUsage(os.Stderr, "usage: gregale orgs <list|create|info|activity|update|rm|members|invitations|keys|agent-policy|support-access|transfer-ownership|owner-add|owner-remove|leave|seat-usage> [args]", "orgs")
 		return 1
 	}
 	switch args[0] {
@@ -90,6 +90,10 @@ func cmdOrgs(args []string) int {
 		return cmdOrgsSupportAccess(args[1:])
 	case "transfer-ownership":
 		return cmdOrgsTransferOwnership(args[1:])
+	case "owner-add":
+		return cmdOrgsOwnerAdd(args[1:])
+	case "owner-remove":
+		return cmdOrgsOwnerRemove(args[1:])
 	case "leave":
 		return cmdOrgsLeave(args[1:])
 	case "seat-usage":
@@ -641,6 +645,36 @@ func cmdOrgsTransferOwnership(args []string) int {
 	}
 	return handOrgOwnerActionToBrowser(*slug, "/transfer?to="+url.QueryEscape(*to),
 		"Transferring ownership needs your signed-in browser. Confirm it on this page; you become an admin")
+}
+
+// cmdOrgsOwnerAdd and cmdOrgsOwnerRemove open the confirm page that adds
+// an owner or makes one an admin (ADR-20261201201442): like a transfer,
+// both need a signed-in browser.
+func cmdOrgsOwnerAdd(args []string) int {
+	return orgOwnerChange(args, "add", "/owners/add",
+		"Adding an owner needs your signed-in browser. Confirm it on this page; owners can do everything you can")
+}
+
+func cmdOrgsOwnerRemove(args []string) int {
+	return orgOwnerChange(args, "remove", "/owners/remove",
+		"Removing an owner needs your signed-in browser. Confirm it on this page; they become an admin")
+}
+
+func orgOwnerChange(args []string, verb, page, message string) int {
+	fs := newFlagSet("orgs owner "+verb, flag.ContinueOnError)
+	slug := fs.String("org", "", "org slug (required)")
+	member := fs.String("member", "", "user-id of the member (required)")
+	if err := fs.Parse(args); err != nil {
+		return 1
+	}
+	if rejectUnexpectedFlagArgs(fs) {
+		return 1
+	}
+	if *slug == "" || *member == "" {
+		PrintUsage(os.Stderr, "usage: gregale org owner "+verb+" --org <slug> --member <user-id>", "orgs")
+		return 1
+	}
+	return handOrgOwnerActionToBrowser(*slug, page+"?member="+url.QueryEscape(*member), message)
 }
 
 func cmdOrgsSeatUsage(args []string) int {

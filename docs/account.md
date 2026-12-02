@@ -195,7 +195,7 @@ invite people who only need to look, such as support staff or auditors, as
 
 | Role | Can |
 |---|---|
-| `owner` | Everything an admin can, plus change roles, remove members, change the plan, require two-factor authentication, transfer ownership and delete the organization. There is exactly one owner. |
+| `owner` | Everything an admin can, plus change roles, remove members, change the plan, require two-factor authentication, add or remove owners, transfer ownership and delete the organization. An organization can have several owners; they are equal. |
 | `admin` | Everything a developer can, plus delete apps and projects, change their access and security settings, manage databases and object storage, replay queue messages, invite members other than admins, and create or revoke organization API keys. |
 | `developer` | Read apps and logs, change app settings, deploy, manage secrets, approve releases, attach databases and storage, and send and consume queue messages. |
 | `viewer` | Read apps, logs, projects, databases, storage and queues. Changes nothing. |
@@ -229,24 +229,32 @@ also cancels the invitations you sent that were not yet accepted.
 
 ### Changing roles, removing members and ownership
 
-Only the owner changes roles and removes members:
+Only owners change roles and remove members:
 
 ```bash
 gregale org members update --org acme --user USER_ID --role viewer
 gregale org members rm --org acme --user USER_ID
-gregale org owner set --org acme --to USER_ID
+gregale org owner grant --org acme --member USER_ID   # another owner
+gregale org owner revoke --org acme --member USER_ID  # the owner becomes an admin
+gregale org owner set --org acme --to USER_ID         # hand over; you become an admin
 ```
 
-Nobody can be given the `owner` role directly. To transfer ownership,
-`gregale org owner set` hands it to an existing member, and the previous owner
-becomes an admin.
-Transferring ownership and deleting the organization need a signed-in browser,
-so an API key alone cannot do either. `gregale org owner set` and
-`gregale org delete SLUG` open a confirm page in your browser, where you type
-the organization's slug; the organization's page offers the same as **Make
-owner** next to each member and **delete the organization**. Delete an
-organization's apps before deleting it; a deleted organization cannot be
-restored. The last owner cannot be removed or leave (`409 org_last_owner`).
+An organization can have several owners, and every owner can do everything
+the others can, so add a second owner before the first is away. Invitations
+and `members update` cannot grant `owner`: an owner adds an existing member
+as an owner with `gregale org owner grant`. `gregale org owner set` transfers
+ownership: the member becomes an owner and you become an admin. Every owner is
+emailed when an owner is added, removed or changes.
+
+Adding, removing or demoting an owner, transferring ownership and deleting the
+organization need a signed-in browser, so an API key alone cannot do any of
+them. `gregale org owner grant|revoke|set` and `gregale org delete SLUG` open a
+confirm page in your browser, where you type the organization's slug; the
+organization's page offers the same as **Add as owner**, **Remove as owner**
+and **Make owner** next to each member, and **delete the organization**.
+Delete an organization's apps before deleting it; a deleted organization
+cannot be restored. The last owner cannot step down, be removed or leave
+(`409 org_last_owner`); another owner can leave with `gregale org leave`.
 
 ### Member limits
 
