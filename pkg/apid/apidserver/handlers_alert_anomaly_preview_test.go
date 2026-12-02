@@ -67,7 +67,7 @@ func TestAlertObserveOnlyEnvironmentRoute(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	at := snapshot.UpdatedAt.Add(-time.Second)
+	at := time.Now().UTC().Truncate(time.Microsecond)
 	evidence := api.AlertAnomalyEvaluation{
 		Reason: api.AlertAnomalyObservedBreach, BaselineDays: new(6),
 		Observed: new(5.0), Baseline: new(1.0), TriggerValue: new(3.0),

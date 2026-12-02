@@ -929,8 +929,8 @@ func TestAnomalyObservationRejectsTickScheduledBeforeSession(t *testing.T) {
 }
 
 type interruptedPagerDutyReceiptStore struct {
-	*state.MemStore
-	interrupt bool
+	*state.MemStore // teststorecheck:allow FinishDeferredAlertFire belongs to the optional deferred fire store and has no statetest dispatch
+	interrupt       bool
 }
 
 func (s *interruptedPagerDutyReceiptStore) FinishDeferredAlertFire(ctx context.Context, id string, now, until time.Time, failure string, delivered *state.NotificationChannel) (state.AlertDeliveryStatus, error) {

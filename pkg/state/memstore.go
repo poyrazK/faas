@@ -1654,6 +1654,10 @@ type MemStore struct {
 	projectEnvironmentApprovals               map[string]ProjectEnvironmentApproval
 	projectEnvironmentConfigs                 map[string][]ProjectEnvironmentConfig
 	projectEnvironmentSecrets                 map[string]ProjectEnvironmentSecret
+	secretGroups                              map[string]SecretGroup
+	secretGroupValues                         map[string]SecretGroupValue
+	secretGroupVersions                       map[string][]SecretGroupValueVersion
+	secretGroupLinks                          map[string]SecretGroupLink
 	projectSharedSecretGenerations            map[string]int64
 	projectAppStageAdmissions                 map[string]string
 	projectEnvironmentRoutePolicies           map[string]ProjectEnvironmentRoutePolicy
@@ -5449,6 +5453,11 @@ func (m *MemStore) ApplyProjectReconcile(
 		return ProjectReconcileResult{}, err
 	}
 	m.apps, m.crons = stagedApps, stagedCrons
+	for id, app := range stagedApps {
+		if app.Status == AppDeleted && beforeApps[id].Status != AppDeleted {
+			m.dropAppSecretGroupLinksLocked(id)
+		}
+	}
 	for _, spec := range stagedSpecs {
 		m.projectEnvironmentWorkloadSpecs[spec.ID] = spec
 		m.putWorkloadSpecHeadLocked(spec)
@@ -8564,6 +8573,7 @@ func (m *MemStore) SoftDeleteAppCascade(ctx context.Context, id string) (App, er
 		return App{}, err
 	}
 	m.apps[id] = a
+	m.dropAppSecretGroupLinksLocked(id)
 	m.cancelAppInvocationsLocked(id, now)
 	for _, memory := range sources {
 		touchGitOpsMemoryIntent(memory)
