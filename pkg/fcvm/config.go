@@ -447,9 +447,14 @@ type JobColdBootSpec struct {
 	// to the task's private drive1 before Firecracker starts and is never copied
 	// into JobManifest or persisted in job state.
 	SecretsEnvJSON []byte
-	VcpuCount      int
-	MemSizeMiB     int
-	Tap            string
+	// ServiceDiscoveryIP stages /etc/resolv.conf at the node resolver, as
+	// for an app guest. A job's egress is DNS-gated like an app's, so
+	// without a resolver it could open no outbound connection (prod hunt
+	// r87). Empty for qualification runs, which use pinned DNS.
+	ServiceDiscoveryIP string
+	VcpuCount          int
+	MemSizeMiB         int
+	Tap                string
 	// TaskTimeoutSec is the per-task wall-clock cap (already
 	// validated against api.JobTaskTimeoutSec[plan]).
 	TaskTimeoutSec int

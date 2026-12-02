@@ -63,7 +63,7 @@ func strInSlice(v string, s []string) bool {
 func cmdWebhooks(args []string) int {
 	parent, _ := lookupCliCommand("webhooks")
 	if len(args) == 0 {
-		PrintUsage(os.Stderr, "usage: gregale webhooks <list|add|info|update|rm|deliveries|retry|rotate-secret|account> [args]", "webhooks")
+		PrintUsage(os.Stderr, "usage: gregale webhooks <list|add|info|update|rm|deliveries|retry|rotate-secret|account|inbound> [args]", "webhooks")
 		return 1
 	}
 	switch args[0] {
@@ -90,6 +90,8 @@ func cmdWebhooks(args []string) int {
 		return cmdWebhookRotateSecret(args[1:])
 	case "account":
 		return cmdAccountReleaseWebhooks(args[1:])
+	case "inbound":
+		return cmdWebhooksInbound(args[1:])
 	}
 	printCommandValidation(os.Stderr, "unknown webhooks subcommand %q\n", args[0])
 	return unknownSubcommandChoices(os.Stderr, "webhooks", parent, args[0])

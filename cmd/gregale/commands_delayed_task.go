@@ -161,16 +161,16 @@ func cmdDelayedTaskAdd(args []string) int {
 	if *scheduledAt != "" {
 		when, err := time.Parse(time.RFC3339, *scheduledAt)
 		if err != nil {
-			return printErr("Invalid --scheduled-at", fmt.Errorf("--scheduled-at must be RFC 3339; got %q (%w)", *scheduledAt, err))
+			return printErr("Invalid --"+delayedTaskAtFlag, fmt.Errorf("--%s must be RFC 3339; got %q (%w)", delayedTaskAtFlag, *scheduledAt, err))
 		}
 		if !when.After(time.Now()) {
-			return printErr("Invalid --scheduled-at", fmt.Errorf("--scheduled-at must be in the future; got %s", when.Format(time.RFC3339)))
+			return printErr("Invalid --"+delayedTaskAtFlag, fmt.Errorf("--%s must be in the future; got %s", delayedTaskAtFlag, when.Format(time.RFC3339)))
 		}
 		req.ScheduledAt = when
 	} else {
 		d, err := time.ParseDuration(*delay)
 		if err != nil || d < time.Second || d%time.Second != 0 {
-			return printErr("Invalid --delay", fmt.Errorf("--delay must be a positive whole-second duration; got %q", *delay))
+			return printErr("Invalid --"+delayedTaskDelayFlag, fmt.Errorf("--%s must be a positive whole-second duration; got %q", delayedTaskDelayFlag, *delay))
 		}
 		req.DelaySeconds = int64(d / time.Second)
 	}
@@ -192,6 +192,11 @@ func cmdDelayedTaskAdd(args []string) int {
 	_, _ = fmt.Fprintf(osStdout, "Check its result: gregale cron get --one-off %s\n", resp.ID)
 	return 0
 }
+
+// delayedTaskAtFlag and delayedTaskDelayFlag are the timing flags errors
+// name: `cron create --at/--in` runs this command, and its errors named
+// --scheduled-at, a flag the user never typed (prod hunt r86).
+var delayedTaskAtFlag, delayedTaskDelayFlag = "scheduled-at", "delay"
 
 func delayedTaskRequestFromFlags(fs *flag.FlagSet, payload json.RawMessage, method, path string, headerValues []string, maxAttempts int, retryBaseSeconds, retryMaxSeconds, retryJitterSeconds float64, retention time.Duration, onSuccessWebhook, onFailureWebhook string) (api.DelayedTaskRequest, error) {
 	req := api.DelayedTaskRequest{Payload: payload, Method: method, Path: path}

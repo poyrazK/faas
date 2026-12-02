@@ -46807,8 +46807,16 @@ paths:
         without deleting the environment. Cancellation receipts are retained.
         If managed resources cannot be revoked immediately, cleanup is durably queued and
         retried; the deleted environment returns 202 while cleanup is pending.
+        With retire_deployments=true the environment's live deployments are
+        superseded and in-flight ones cancelled in the same transaction, so an
+        environment still serving a release can be torn down.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
+        - name: retire_deployments
+          in: query
+          required: false
+          description: Stop and remove the environment's deployments as part of the delete.
+          schema: { type: boolean }
       responses:
         '202': { description: Project environment deleted; managed-resource cleanup is queued for retry. }
         '204': { description: Project environment deleted. }
@@ -143214,6 +143222,7 @@ components:
         max_output_bytes: { type: integer, minimum: 0, maximum: 16777216, description: "Zero uses the 1 MiB default; non-zero values must be at least 1024. Must be omitted for interactive sessions." }
         interactive: { type: boolean, default: false, description: "Admit an interactive session. The command is required unless interactive." }
         tty: { type: boolean, default: false, description: "Allocate a pseudo-terminal; requires interactive." }
+        environment: { type: string, maxLength: 40, description: "Run on the deployment serving this project environment (for example staging). Omit for production. Cannot be combined with verification_deployment_id or smoke_deployment_id." }
 
     AppTaskAttachInfo:
       description: One-time attach credential for an interactive app task. Returned only in the create response.

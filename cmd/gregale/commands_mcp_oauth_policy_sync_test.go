@@ -110,7 +110,7 @@ func TestSyncExternalOAuthGatewayPolicy(t *testing.T) {
 					t.Fatalf("checks = %+v, want skipped", checks)
 				}
 			default:
-				if checks == nil || checks.Status != "failed" || len(checks.FixCommands) != 1 || checks.FixCommands[0] != "gregale mcp policy --path './my server' --name my-mcp" {
+				if checks == nil || checks.Status != "failed" || len(checks.FixCommands) != 1 || checks.FixCommands[0] != "gregale mcp server policy --path './my server' --name my-mcp" {
 					t.Fatalf("checks = %+v, want failed with a fix command", checks)
 				}
 			}

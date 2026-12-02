@@ -161,7 +161,7 @@ func cmdPostgresAttach(args []string) int {
 	args = normalizePostgresAttachArgs(args)
 	fs := newFlagSet("postgres attach", flag.ContinueOnError)
 	scope := fs.String("scope", "", "environment scope (defaults to linked project environment, otherwise default)")
-	environmentKey := fs.String("env", "DATABASE_URL", "environment variable name")
+	environmentKey := fs.String("env", "DATABASE_URL", "environment variable name (MIGRATION_DATABASE_URL with --access migration)")
 	fs.Var(newStringAlias(environmentKey), "environment-key", "environment variable name")
 	access := fs.String("access", "read_write", "backend-supported credential access")
 	if err := fs.Parse(args); err != nil {
@@ -177,6 +177,13 @@ func cmdPostgresAttach(args []string) int {
 	*scope = resolvedScope
 	if invalidPostgresChoice("postgres attach", "access", *access) {
 		return 1
+	}
+	// Prod hunt r95: migration credentials reach only the release task, so
+	// defaulting them to DATABASE_URL left that key pending forever for the
+	// running app. A migration binding gets its own key unless --env names one.
+	migrationKeyDefaulted := *access == "migration" && !flagWasSet(fs, "env") && !flagWasSet(fs, "environment-key")
+	if migrationKeyDefaulted {
+		*environmentKey = postgresMigrationEnvKey
 	}
 	if fs.NArg() != 2 || strings.TrimSpace(fs.Arg(0)) == "" || strings.TrimSpace(fs.Arg(1)) == "" ||
 		api.ValidateScope(*scope) != nil || api.ValidateEnvKey(*environmentKey) != nil || !postgresAccessOK(*access) {
@@ -202,7 +209,12 @@ func cmdPostgresAttach(args []string) int {
 	if err != nil {
 		return printErr("Could not attach managed PostgreSQL database", err)
 	}
-	ensurePostgresEgress(context.Background(), client, app)
+	announcePostgresEgress(app)
+	if migrationKeyDefaulted {
+		// Code review of r95: say which key the release task reads, since
+		// the default differs from the DATABASE_URL other bindings use.
+		_, _ = fmt.Fprintf(osStderr, "Migration binding key: %s (the release task reads it; pass --env to name another).\n", postgresMigrationEnvKey)
+	}
 	if jsonOutput {
 		return jsonOut(writeJSON(binding))
 	}
@@ -486,7 +498,7 @@ func cmdPostgresList(args []string) int {
 	tw := tabwriter.NewWriter(osStdout, 0, 4, 2, ' ', 0)
 	_, _ = fmt.Fprintln(tw, "ID\tNAME\tREGION\tCLASS\tSTATE\tSTORAGE")
 	for _, database := range resp.Items {
-		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", database.ID, database.Name, database.Region, database.ServiceClass, database.State, formatPostgresStorage(database.StorageLimitBytes))
+		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", database.ID, database.Name, database.Region, database.ServiceClass, postgresDisplayState(database), formatPostgresStorage(database.StorageLimitBytes))
 	}
 	_ = tw.Flush()
 	for _, database := range resp.Items {
@@ -1044,7 +1056,7 @@ func renderPostgresDatabase(w io.Writer, database api.ManagedPostgresDatabase) {
 	if database.RestoreReadiness == nil {
 		_, _ = fmt.Fprintf(w, "  restore_window:   %s\n", formatPostgresDuration(database.RestoreWindowSeconds))
 	}
-	_, _ = fmt.Fprintf(w, "  state:            %s\n", database.State)
+	_, _ = fmt.Fprintf(w, "  state:            %s\n", postgresDisplayState(database))
 	if database.RestorableUntil != "" {
 		_, _ = fmt.Fprintf(w, "  restorable_until: %s (gregale postgres recover %s)\n", database.RestorableUntil, database.Name)
 	}
