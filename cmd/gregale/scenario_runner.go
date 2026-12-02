@@ -176,6 +176,8 @@ type testBucket struct {
 }
 
 type testBucketRef struct {
+	// ID addresses the bucket in the API; Name is what the workload sees.
+	ID      string
 	Name    string
 	AppSlug string
 }
@@ -1467,12 +1469,16 @@ func runTestProfile(parent context.Context, client *Client, name string, scenari
 			return
 		}
 		receipt.Buckets = append(receipt.Buckets, bucket.Name)
-		bucketByName[spec.Name] = testBucketRef{Name: bucket.Name, AppSlug: owner.session.App.Slug}
+		if bucket, err = waitForTestBucketReady(ctx, client, owner.session.App.Slug, bucket); err != nil {
+			receipt.Error = fmt.Sprintf("create test bucket %s: %v", spec.Name, err)
+			return
+		}
+		bucketByName[spec.Name] = testBucketRef{ID: bucket.ID, Name: bucket.Name, AppSlug: owner.session.App.Slug}
 		permission := spec.Permission
 		if permission == "" {
 			permission = "read_write"
 		}
-		binding, err := client.CreateObjectStorageComputeBinding(ctx, owner.session.App.Slug, bucket.Name, api.CreateObjectStorageComputeBindingRequest{
+		binding, err := client.CreateObjectStorageComputeBinding(ctx, owner.session.App.Slug, bucket.ID, api.CreateObjectStorageComputeBindingRequest{
 			Permission: permission, Prefix: spec.Prefix,
 		})
 		if err != nil {
@@ -2610,6 +2616,40 @@ type testOutputClient interface {
 	ListBucketObjects(context.Context, string, string, string, string, int) (api.BucketObjectPage, error)
 }
 
+// testBucketLister reads an app's buckets.
+type testBucketLister interface {
+	ListObjectBuckets(context.Context, string) (api.ObjectBucketList, error)
+}
+
+// waitForTestBucketReady waits for a bucket whose create answered while
+// provisioning was still being retried (202): bindings need a ready bucket.
+func waitForTestBucketReady(ctx context.Context, client testBucketLister, slug string, bucket api.ObjectBucket) (api.ObjectBucket, error) {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	for bucket.State != "ready" {
+		select {
+		case <-ctx.Done():
+			return bucket, fmt.Errorf("bucket %s is still %s", bucket.Name, bucket.State)
+		case <-time.After(2 * time.Second):
+		}
+		list, err := client.ListObjectBuckets(ctx, slug)
+		if err != nil {
+			return bucket, err
+		}
+		found := false
+		for _, item := range list.Items {
+			if item.ID == bucket.ID {
+				bucket, found = item, true
+				break
+			}
+		}
+		if !found {
+			return bucket, fmt.Errorf("bucket %s disappeared while provisioning", bucket.Name)
+		}
+	}
+	return bucket, nil
+}
+
 func waitForTestOutputs(ctx context.Context, client testOutputClient, slugs []string, conditions testWaitFor, buckets map[string]testBucketRef, runID string) ([]testOutputEvidence, error) {
 	if !conditions.QueueIdle && len(conditions.Objects) == 0 {
 		return nil, nil
@@ -2644,7 +2684,7 @@ func waitForTestOutputs(ctx context.Context, client testOutputClient, slugs []st
 			output := testOutputEvidence{Bucket: bucket.Name, Prefix: prefix}
 			cursor := ""
 			for pages := 0; pages < 100; pages++ {
-				page, err := client.ListBucketObjects(ctx, bucket.AppSlug, bucket.Name, prefix, cursor, 100)
+				page, err := client.ListBucketObjects(ctx, bucket.AppSlug, bucket.ID, prefix, cursor, 100)
 				if err != nil {
 					return observed, fmt.Errorf("list bucket %s: %w", bucket.Name, err)
 				}
