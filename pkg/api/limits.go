@@ -12603,6 +12603,11 @@ var (
 	// (ADR-20261027090013): each is a platform-managed app that builds an
 	// image, counted in this pool instead of DeployedApps.
 	SandboxTemplatesMax = [4]int{0, 3, 20, 100}
+	// RedisCachesMax caps an account's managed Redis caches by plan
+	// (ADR-20261116192126): Free none, Hobby 1, Pro 3, Scale 10. Each is a
+	// platform-managed app counted in this pool instead of DeployedApps
+	// (amendment 4, owner 2026-12-01).
+	RedisCachesMax = [4]int{0, 1, 3, 10}
 	// SandboxTemplateReadyTimeoutSecMax bounds how long a template's ready
 	// command may hold a new session in starting.
 	SandboxTemplateReadyTimeoutSecMax = 600
