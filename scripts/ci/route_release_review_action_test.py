@@ -250,6 +250,68 @@ class RouteReleaseReviewActionTest(unittest.TestCase):
         self.cli.assert_not_called()
         self.assertIn("HTTPS API origin", self.summary.read_text())
 
+    def test_prepares_window_from_compact_deploy_id_after_settlement(self):
+        self.cli.side_effect = [
+            self.reply(dict(self.evidence, status="open_window")),
+            self.reply(dict(self.evidence, status="ready")),
+        ]
+        with patch.dict(
+            review.os.environ, {"REVIEW_CANDIDATE": CANDIDATE.replace("-", "")}
+        ):
+            self.assertEqual(review.main(review.prepare), 0)
+        self.sleep.assert_called_once()
+        for call in self.cli.call_args_list:
+            self.assertEqual(
+                call.args[0],
+                [
+                    "gregale",
+                    "api",
+                    "route",
+                    "reviews",
+                    "prepare",
+                    "checkout",
+                    "--candidate",
+                    CANDIDATE,
+                    "--environment",
+                    "staging",
+                    "--json",
+                ],
+            )
+        self.assertEqual(
+            self.outputs.read_text().splitlines(),
+            [
+                "status=ready",
+                f"baseline={BASELINE}",
+                f"candidate={CANDIDATE}",
+                f"from={FROM}",
+                f"until={UNTIL}",
+            ],
+        )
+
+    def test_preparation_reports_unavailable_or_ambiguous_windows_without_inputs(self):
+        for status in ("window_unavailable", "missing_baseline", "ambiguous_baseline"):
+            with self.subTest(status=status):
+                self.outputs.write_text("")
+                self.cli.reset_mock()
+                self.cli.return_value = self.reply(dict(self.evidence, status=status))
+                self.assertEqual(review.main(review.prepare), 1)
+                self.cli.assert_called_once()
+                self.assertEqual(self.outputs.read_text(), f"status={status}\n")
+
+    def test_preparation_times_out_with_open_window_status(self):
+        self.cli.return_value = self.reply(dict(self.evidence, status="open_window"))
+        with patch.object(review.time, "monotonic", side_effect=[0, 20, 299, 300]):
+            self.assertEqual(review.main(review.prepare), 1)
+        self.assertEqual(self.outputs.read_text(), "status=open_window\n")
+        self.sleep.assert_called_once_with(1)
+
+    def test_preparation_rejects_a_different_scope(self):
+        self.cli.return_value = self.reply(
+            dict(self.evidence, scope="production", status="ready")
+        )
+        self.assertEqual(review.main(review.prepare), 1)
+        self.assertEqual(self.outputs.read_text(), "status=failed\n")
+
 
 if __name__ == "__main__":
     unittest.main()

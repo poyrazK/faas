@@ -4684,7 +4684,12 @@ var cliCommands = []cliCommand{
 			{Name: "save-verdict", Short: "save the exact verdict and emit the saved artifact with --json"},
 			{Name: "save-review", Short: "save the budgeted route review and emit the saved artifact with --json"},
 			{Name: "budgeted", Short: "review all routes with a budget for --candidate"},
-		}}, {Name: "reviews", Short: "Read saved route evidence for a candidate release", Subcommands: []cliSub{
+		}}, {Name: "reviews", Short: "Prepare or read route evidence for a candidate release", Subcommands: []cliSub{
+			{Name: "prepare", Positionals: []string{"<slug>"}, Short: "Find the baseline and closed window for a canary review", Flags: []cliFlag{
+				{Name: "candidate", Value: "UUID", Short: "candidate deployment", Req: true},
+				{Name: "environment", Value: "ENV", Short: "registered environment slug"},
+				{Name: "scope", Value: "SCOPE", Short: "explicit default lane", ClosedSet: []string{"default"}},
+			}},
 			{Name: "list", Positionals: []string{"<slug>"}, Short: "List saved route reviews for a release", Flags: []cliFlag{
 				{Name: "candidate", Value: "UUID", Short: "candidate deployment", Req: true},
 				{Name: "environment", Value: "ENV", Short: "registered environment slug"},

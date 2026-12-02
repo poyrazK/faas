@@ -119,6 +119,38 @@ SELECT ranked.route_ordinal::bigint AS route_ordinal, deployment_id::text AS dep
 FROM ranked JOIN coverage USING (route_ordinal)
 GROUP BY ranked.route_ordinal,deployment_id,shared_minutes,shared_from,shared_until,unattributed;
 
+-- name: ReadRouteReleaseWindow :many
+-- Use whole minutes of ordinary traffic attributed to both releases. Two
+-- possible baselines are enough to report ambiguity without picking one.
+WITH candidate_minutes AS MATERIALIZED (
+  SELECT DISTINCT date_bin('1 minute', t.received_at, 'epoch'::timestamptz) AS bucket
+  FROM request_telemetry t
+  WHERE t.app_id=sqlc.arg(app_id)::uuid AND t.account_id=sqlc.arg(account_id)::uuid
+    AND t.deployment_id=sqlc.arg(candidate_id)::uuid
+    AND t.received_at>=sqlc.arg(window_from)::timestamptz AND t.received_at<sqlc.arg(window_until)::timestamptz
+    AND t.count>0 AND NOT t.deployment_pinned AND NOT t.platform_refusal AND NOT t.long_lived
+)
+SELECT d.id::text AS baseline_id, min(m.bucket)::timestamptz AS window_from,
+       (max(m.bucket) + interval '1 minute')::timestamptz AS window_until
+FROM request_telemetry t
+JOIN candidate_minutes m ON m.bucket=date_bin('1 minute', t.received_at, 'epoch'::timestamptz)
+JOIN deployments d ON d.id=t.deployment_id AND d.app_id=t.app_id
+WHERE t.app_id=sqlc.arg(app_id)::uuid AND t.account_id=sqlc.arg(account_id)::uuid
+  AND t.received_at>=sqlc.arg(window_from)::timestamptz AND t.received_at<sqlc.arg(window_until)::timestamptz
+  AND t.count>0 AND NOT t.deployment_pinned AND NOT t.platform_refusal AND NOT t.long_lived
+  AND d.id<>sqlc.arg(candidate_id)::uuid AND d.scope=sqlc.arg(scope)::text AND d.deleted_at IS NULL
+  AND m.bucket>=coalesce(d.rollout_started_at,d.promoted_at,d.created_at)
+  AND (m.bucket + interval '1 minute'<=d.serving_ended_at OR
+       (d.serving_ended_at IS NULL AND d.status='live' AND d.traffic_percent>0))
+  AND (d.scope='default' OR EXISTS (
+    SELECT 1 FROM project_environment_workload_deployment_specs ds
+    JOIN project_environment_workload_specs spec ON spec.id=ds.spec_id
+    WHERE ds.deployment_id=d.id AND spec.app_id=d.app_id
+      AND spec.environment_id=nullif(sqlc.arg(environment_id)::text,'')::uuid
+  ))
+GROUP BY d.id
+LIMIT 2;
+
 -- name: InsertRouteReleaseVerdictSnapshot :exec
 INSERT INTO route_release_verdict_snapshots(app_id,account_id,candidate_deployment_id,evidence_sha256,evidence)
 SELECT a.id,a.account_id,d.id,sqlc.arg(evidence_sha256),sqlc.arg(evidence)::jsonb

@@ -695,6 +695,83 @@ func (q *Queries) ReadRouteReleaseVerdictSnapshot(ctx context.Context, db DBTX, 
 	return i, err
 }
 
+const readRouteReleaseWindow = `-- name: ReadRouteReleaseWindow :many
+WITH candidate_minutes AS MATERIALIZED (
+  SELECT DISTINCT date_bin('1 minute', t.received_at, 'epoch'::timestamptz) AS bucket
+  FROM request_telemetry t
+  WHERE t.app_id=$1::uuid AND t.account_id=$2::uuid
+    AND t.deployment_id=$5::uuid
+    AND t.received_at>=$3::timestamptz AND t.received_at<$4::timestamptz
+    AND t.count>0 AND NOT t.deployment_pinned AND NOT t.platform_refusal AND NOT t.long_lived
+)
+SELECT d.id::text AS baseline_id, min(m.bucket)::timestamptz AS window_from,
+       (max(m.bucket) + interval '1 minute')::timestamptz AS window_until
+FROM request_telemetry t
+JOIN candidate_minutes m ON m.bucket=date_bin('1 minute', t.received_at, 'epoch'::timestamptz)
+JOIN deployments d ON d.id=t.deployment_id AND d.app_id=t.app_id
+WHERE t.app_id=$1::uuid AND t.account_id=$2::uuid
+  AND t.received_at>=$3::timestamptz AND t.received_at<$4::timestamptz
+  AND t.count>0 AND NOT t.deployment_pinned AND NOT t.platform_refusal AND NOT t.long_lived
+  AND d.id<>$5::uuid AND d.scope=$6::text AND d.deleted_at IS NULL
+  AND m.bucket>=coalesce(d.rollout_started_at,d.promoted_at,d.created_at)
+  AND (m.bucket + interval '1 minute'<=d.serving_ended_at OR
+       (d.serving_ended_at IS NULL AND d.status='live' AND d.traffic_percent>0))
+  AND (d.scope='default' OR EXISTS (
+    SELECT 1 FROM project_environment_workload_deployment_specs ds
+    JOIN project_environment_workload_specs spec ON spec.id=ds.spec_id
+    WHERE ds.deployment_id=d.id AND spec.app_id=d.app_id
+      AND spec.environment_id=nullif($7::text,'')::uuid
+  ))
+GROUP BY d.id
+LIMIT 2
+`
+
+type ReadRouteReleaseWindowParams struct {
+	AppID         pgtype.UUID
+	AccountID     pgtype.UUID
+	WindowFrom    pgtype.Timestamptz
+	WindowUntil   pgtype.Timestamptz
+	CandidateID   pgtype.UUID
+	Scope         string
+	EnvironmentID string
+}
+
+type ReadRouteReleaseWindowRow struct {
+	BaselineID  string
+	WindowFrom  pgtype.Timestamptz
+	WindowUntil pgtype.Timestamptz
+}
+
+// Use whole minutes of ordinary traffic attributed to both releases. Two
+// possible baselines are enough to report ambiguity without picking one.
+func (q *Queries) ReadRouteReleaseWindow(ctx context.Context, db DBTX, arg ReadRouteReleaseWindowParams) ([]ReadRouteReleaseWindowRow, error) {
+	rows, err := db.Query(ctx, readRouteReleaseWindow,
+		arg.AppID,
+		arg.AccountID,
+		arg.WindowFrom,
+		arg.WindowUntil,
+		arg.CandidateID,
+		arg.Scope,
+		arg.EnvironmentID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ReadRouteReleaseWindowRow{}
+	for rows.Next() {
+		var i ReadRouteReleaseWindowRow
+		if err := rows.Scan(&i.BaselineID, &i.WindowFrom, &i.WindowUntil); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const readRouteTraffic = `-- name: ReadRouteTraffic :one
 WITH route_rows AS (
   SELECT t.latency_ms, t.count, t.status, t.received_at,

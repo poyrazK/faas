@@ -11,6 +11,27 @@ type RouteReleaseReviewOptions struct {
 	Environment, Scope, Since, Until, BaselineDeployment string
 }
 
+const (
+	RouteReleaseWindowReady             = "ready"
+	RouteReleaseWindowOpen              = "open_window"
+	RouteReleaseWindowUnavailable       = "window_unavailable"
+	RouteReleaseWindowMissingBaseline   = "missing_baseline"
+	RouteReleaseWindowAmbiguousBaseline = "ambiguous_baseline"
+)
+
+// RouteReleaseReviewWindow identifies a closed comparison derived from retained canary traffic.
+// The baseline and time bounds are present when Status is ready.
+type RouteReleaseReviewWindow struct {
+	AppID               string     `json:"app_id"`
+	Scope               string     `json:"scope"`
+	EnvironmentID       string     `json:"environment_id,omitempty"`
+	CandidateDeployment string     `json:"candidate_deployment_id"`
+	Status              string     `json:"status"`
+	BaselineDeployment  string     `json:"baseline_deployment_id,omitempty"`
+	From                *time.Time `json:"from,omitempty"`
+	Until               *time.Time `json:"until,omitempty"`
+}
+
 type RouteReleaseReviewRow struct {
 	Method           string              `json:"method"`
 	Path             string              `json:"path"`
@@ -100,6 +121,20 @@ func (c *Client) ListAppRouteReleaseReviews(ctx context.Context, slug, deploymen
 		}
 	}
 	path := "/v1/apps/" + url.PathEscape(slug) + "/deployments/" + url.PathEscape(deploymentID) + "/route-reviews?" + query.Encode()
+	err := c.do(ctx, http.MethodGet, path, nil, &out)
+	return out, err
+}
+
+func (c *Client) GetAppRouteReleaseReviewWindow(ctx context.Context, slug, deploymentID, environment, scope string) (RouteReleaseReviewWindow, error) {
+	var out RouteReleaseReviewWindow
+	query := url.Values{}
+	if environment != "" {
+		query.Set("environment", environment)
+	}
+	if scope != "" {
+		query.Set("scope", scope)
+	}
+	path := "/v1/apps/" + url.PathEscape(slug) + "/deployments/" + url.PathEscape(deploymentID) + "/route-review-window?" + query.Encode()
 	err := c.do(ctx, http.MethodGet, path, nil, &out)
 	return out, err
 }

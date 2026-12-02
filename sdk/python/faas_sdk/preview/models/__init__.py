@@ -2661,6 +2661,7 @@ from .get_app_request_analytics_timeseries_method import GetAppRequestAnalyticsT
 from .get_app_request_execution_paths_method import GetAppRequestExecutionPathsMethod
 from .get_app_resource_inventory_kind import GetAppResourceInventoryKind
 from .get_app_route_release_review_scope import GetAppRouteReleaseReviewScope
+from .get_app_route_release_review_window_scope import GetAppRouteReleaseReviewWindowScope
 from .get_app_route_releases_scope import GetAppRouteReleasesScope
 from .get_app_route_traffic_compare import GetAppRouteTrafficCompare
 from .get_app_route_traffic_scope import GetAppRouteTrafficScope
@@ -6619,6 +6620,8 @@ from .route_release_review_reason import RouteReleaseReviewReason
 from .route_release_review_row import RouteReleaseReviewRow
 from .route_release_review_snapshot import RouteReleaseReviewSnapshot
 from .route_release_review_snapshot_page import RouteReleaseReviewSnapshotPage
+from .route_release_review_window import RouteReleaseReviewWindow
+from .route_release_review_window_status import RouteReleaseReviewWindowStatus
 from .route_release_traffic import RouteReleaseTraffic
 from .route_release_verdict import RouteReleaseVerdict
 from .route_release_verdict_evidence import RouteReleaseVerdictEvidence
@@ -10435,6 +10438,7 @@ __all__ = (
     "GetAppRequestExecutionPathsMethod",
     "GetAppResourceInventoryKind",
     "GetAppRouteReleaseReviewScope",
+    "GetAppRouteReleaseReviewWindowScope",
     "GetAppRouteReleasesScope",
     "GetAppRoutesScope",
     "GetAppRouteTrafficCompare",
@@ -14149,6 +14153,8 @@ __all__ = (
     "RouteReleaseReviewRow",
     "RouteReleaseReviewSnapshot",
     "RouteReleaseReviewSnapshotPage",
+    "RouteReleaseReviewWindow",
+    "RouteReleaseReviewWindowStatus",
     "RouteReleaseTraffic",
     "RouteReleaseVerdict",
     "RouteReleaseVerdictEvidence",

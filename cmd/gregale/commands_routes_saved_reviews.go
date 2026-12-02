@@ -10,12 +10,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
 func cmdRoutesSavedReviews(args []string) int {
-	const usage = "usage: gregale api route reviews <list|show> APP --candidate UUID (--environment ENV | --scope default) [--before CURSOR for list | --digest SHA256 for show]"
-	if len(args) == 0 || (args[0] != "list" && args[0] != "show") {
+	const usage = "usage: gregale api route reviews <prepare|list|show> APP --candidate UUID (--environment ENV | --scope default) [--before CURSOR for list | --digest SHA256 for show]"
+	if len(args) == 0 || (args[0] != "prepare" && args[0] != "list" && args[0] != "show") {
 		PrintUsage(osStderr, usage, "cli")
 		return 1
 	}
@@ -28,7 +29,7 @@ func cmdRoutesSavedReviews(args []string) int {
 	var before, digest string
 	if show {
 		fs.StringVar(&digest, "digest", "", "exact saved SHA256 evidence digest")
-	} else {
+	} else if args[0] == "list" {
 		fs.StringVar(&before, "before", "", "cursor from the previous page")
 	}
 	if err := fs.Parse(flags); err != nil {
@@ -38,7 +39,13 @@ func cmdRoutesSavedReviews(args []string) int {
 		PrintUsage(osStderr, usage, "cli")
 		return 1
 	}
-	if !canonicalRouteHealthID(*candidate) {
+	if args[0] == "prepare" && len(*candidate) == 32 {
+		// The deploy Action emits the compact form of the same UUID.
+		if id, err := uuid.Parse(*candidate); err == nil {
+			*candidate = id.String()
+		}
+	}
+	if !canonicalRouteHealthID(*candidate) || *candidate == uuid.Nil.String() {
 		return printErr("Invalid candidate", errors.New("provide --candidate with a canonical deployment UUID"))
 	}
 	if (*environment == "" && *scope != "default") ||
@@ -62,6 +69,9 @@ func cmdRoutesSavedReviews(args []string) int {
 	selectedScope := *scope
 	if *environment != "" {
 		selectedScope = *environment
+	}
+	if args[0] == "prepare" {
+		return prepareRouteReview(ctx, client, app, *candidate, *environment, *scope, selectedScope)
 	}
 	fetch := func(ctx context.Context, cursor string) ([]api.RouteReleaseReviewSnapshot, string, error) {
 		page, err := client.ListAppRouteReleaseReviews(ctx, app, *candidate, *environment, *scope, cursor)
@@ -92,6 +102,42 @@ func cmdRoutesSavedReviews(args []string) int {
 		return jsonOut(writeJSON(api.RouteReleaseReviewSnapshotPage{Items: items, NextBefore: next}))
 	}
 	renderSavedRouteReviewList(app, selectedScope, *candidate, items, next)
+	return 0
+}
+
+func prepareRouteReview(ctx context.Context, client *api.Client, app, candidate, environment, scope, selectedScope string) int {
+	window, err := client.GetAppRouteReleaseReviewWindow(ctx, app, candidate, environment, scope)
+	if err != nil {
+		return printErr("Could not prepare route review", err)
+	}
+	if window.AppID == "" || window.Scope != selectedScope || window.CandidateDeployment != candidate ||
+		(window.EnvironmentID != "") != (environment != "") {
+		return printErr("Invalid route review window", errors.New("response did not match the selected release and scope"))
+	}
+	var detail string
+	switch window.Status {
+	case api.RouteReleaseWindowReady:
+		if !canonicalRouteHealthID(window.BaselineDeployment) || window.BaselineDeployment == uuid.Nil.String() ||
+			window.BaselineDeployment == candidate || window.From == nil || window.Until == nil || !window.Until.After(*window.From) {
+			return printErr("Invalid route review window", errors.New("response did not include a valid release pair and closed window"))
+		}
+		detail = fmt.Sprintf("Baseline  %s\nWindow    %s to %s", window.BaselineDeployment,
+			window.From.Format(time.RFC3339Nano), window.Until.Format(time.RFC3339Nano))
+	case api.RouteReleaseWindowOpen:
+		detail = "The rollout window is open or its telemetry is still settling."
+	case api.RouteReleaseWindowUnavailable:
+		detail = "The release has no closed rollout window with whole minutes in retained telemetry."
+	case api.RouteReleaseWindowMissingBaseline:
+		detail = "No baseline served alongside the candidate in the retained window."
+	case api.RouteReleaseWindowAmbiguousBaseline:
+		detail = "Multiple releases served alongside the candidate. Supply an explicit baseline and window."
+	default:
+		return printErr("Invalid route review window", errors.New("response included an unrecognized window status"))
+	}
+	if jsonOutput {
+		return jsonOut(writeJSON(window))
+	}
+	_, _ = fmt.Fprintf(osStdout, "Route review window on %s (%s)\nCandidate %s\n%s\n", app, selectedScope, candidate, detail)
 	return 0
 }
 

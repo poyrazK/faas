@@ -79,6 +79,12 @@ func (s *PgStore) ReadRouteReleaseOverlap(ctx context.Context, arg sqlc.ReadRout
 	})
 }
 
+func (s *PgStore) ReadRouteReleaseWindow(ctx context.Context, arg sqlc.ReadRouteReleaseWindowParams) ([]sqlc.ReadRouteReleaseWindowRow, error) {
+	return routeAnalyticsRead(ctx, s, func(db sqlc.DBTX) ([]sqlc.ReadRouteReleaseWindowRow, error) {
+		return sqlc.New().ReadRouteReleaseWindow(ctx, db, arg)
+	})
+}
+
 // RequestTelemetryCompleteness checks retained gateway delivery intervals,
 // historical app gaps, and apid pending/lost rollup windows in [from, until).
 // Current node state cannot overwrite historical evidence. Missing proof is

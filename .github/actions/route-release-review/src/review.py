@@ -5,6 +5,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 import tempfile
 import time
 from datetime import datetime, timezone
@@ -183,22 +184,10 @@ def summarize(snapshot, release_url, mode, blocked):
     return "\n".join(lines)
 
 
-def run():
-    mode = os.environ.get("REVIEW_MODE", "strict")
-    if mode not in GATE_FLAGS:
-        raise ReviewError("Select report-only, regression-only, or strict mode.")
-    gate_flags = GATE_FLAGS[mode]
+def review_target():
     app, environment = required("REVIEW_APP"), required("REVIEW_ENVIRONMENT")
-    baseline, candidate = required("REVIEW_BASELINE"), required("REVIEW_CANDIDATE")
     if not SLUG.fullmatch(app) or not SLUG.fullmatch(environment):
         raise ReviewError("Select an app slug and environment slug.")
-    if not validate_id(baseline) or not validate_id(candidate) or baseline == candidate:
-        raise ReviewError("Select two different canonical deployment UUIDs.")
-    start_raw, end_raw = required("REVIEW_FROM"), required("REVIEW_UNTIL")
-    start, end = timestamp(start_raw), timestamp(end_raw)
-    now = datetime.now(timezone.utc)
-    if not start < end <= (now.replace(microsecond=0), now.microsecond * 1000):
-        raise ReviewError("Select a closed window with a start earlier than its end.")
     token = required("GREGALE_TOKEN")
     try:
         api = urlsplit(required("GREGALE_API_URL"))
@@ -220,12 +209,107 @@ def run():
     except ValueError:
         raise ReviewError("Select a trusted Gregale HTTPS API origin.") from None
 
-    release_url = f"https://gregale.dev/dashboard/apps/{app}/releases/{candidate}"
     selector = (
         ["--scope", "default"]
         if environment == "default"
         else ["--environment", environment]
     )
+    return app, environment, token, selector
+
+
+def prepare():
+    app, environment, token, selector = review_target()
+    supplied = required("REVIEW_CANDIDATE")
+    try:
+        parsed = UUID(supplied)
+    except ValueError:
+        raise ReviewError("Select a candidate deployment UUID.") from None
+    candidate = str(parsed)
+    if not parsed.int or supplied.lower() not in (candidate, parsed.hex):
+        raise ReviewError("Select a candidate deployment UUID.")
+    command = [
+        required("REVIEW_CLI"),
+        "api",
+        "route",
+        "reviews",
+        "prepare",
+        app,
+        "--candidate",
+        candidate,
+        *selector,
+        "--json",
+    ]
+    deadline = time.monotonic() + SETTLEMENT_TIMEOUT
+    report = None
+    while (remaining := deadline - time.monotonic()) > 0:
+        report, _ = cli_json(
+            command, min(CLI_TIMEOUT, remaining), "find the canary window", token
+        )
+        if (
+            not report.get("app_id")
+            or report.get("scope") != environment
+            or report.get("candidate_deployment_id") != candidate
+            or bool(report.get("environment_id")) != (environment != "default")
+        ):
+            raise ReviewError("The API returned a different candidate or environment.")
+        if report.get("status") != "open_window":
+            break
+        time.sleep(max(0, min(POLL_INTERVAL, deadline - time.monotonic())))
+    else:
+        write_outputs(status="open_window")
+        write_summary(
+            "The rollout window is still open or settling after five minutes."
+        )
+        return 1
+
+    status = report.get("status")
+    reasons = {
+        "window_unavailable": "The candidate has no closed rollout window within retained telemetry.",
+        "missing_baseline": "No baseline served alongside the candidate in the retained window.",
+        "ambiguous_baseline": "Multiple releases served alongside the candidate. Supply an explicit baseline and window.",
+    }
+    if isinstance(status, str) and status in reasons:
+        write_outputs(status=status)
+        write_summary(reasons[status])
+        return 1
+    if status != "ready":
+        raise ReviewError("Gregale returned an unrecognized canary window status.")
+
+    baseline = report.get("baseline_deployment_id")
+    start_raw, end_raw = report.get("from"), report.get("until")
+    start, end = timestamp(start_raw), timestamp(end_raw)
+    now = datetime.now(timezone.utc)
+    if (
+        not isinstance(baseline, str)
+        or not validate_id(baseline)
+        or baseline == candidate
+        or not start < end <= (now.replace(microsecond=0), now.microsecond * 1000)
+    ):
+        raise ReviewError("Gregale returned an invalid baseline or closed window.")
+    write_outputs(
+        status="ready",
+        baseline=baseline,
+        candidate=candidate,
+        **{"from": start_raw, "until": end_raw},
+    )
+    return 0
+
+
+def run():
+    mode = os.environ.get("REVIEW_MODE", "strict")
+    if mode not in GATE_FLAGS:
+        raise ReviewError("Select report-only, regression-only, or strict mode.")
+    gate_flags = GATE_FLAGS[mode]
+    app, environment, token, selector = review_target()
+    baseline, candidate = required("REVIEW_BASELINE"), required("REVIEW_CANDIDATE")
+    if not validate_id(baseline) or not validate_id(candidate) or baseline == candidate:
+        raise ReviewError("Select two different canonical deployment UUIDs.")
+    start_raw, end_raw = required("REVIEW_FROM"), required("REVIEW_UNTIL")
+    start, end = timestamp(start_raw), timestamp(end_raw)
+    now = datetime.now(timezone.utc)
+    if not start < end <= (now.replace(microsecond=0), now.microsecond * 1000):
+        raise ReviewError("Select a closed window with a start earlier than its end.")
+    release_url = f"https://gregale.dev/dashboard/apps/{app}/releases/{candidate}"
     if environment != "default":
         release_url += f"?env={environment}"
     write_outputs(release_url=release_url)
@@ -311,9 +395,9 @@ def run():
     return exit_code
 
 
-def main():
+def main(operation=run):
     try:
-        return run()
+        return operation()
     except ReviewError as err:
         write_outputs(status="failed")
         write_summary(f"## Routes release review\n\n**Failed** · {err}")
@@ -321,4 +405,4 @@ def main():
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(main(prepare if sys.argv[1:] == ["--prepare"] else run))

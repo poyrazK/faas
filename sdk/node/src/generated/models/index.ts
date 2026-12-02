@@ -3555,6 +3555,7 @@ export type { RouteReleaseReviewEvidence } from './RouteReleaseReviewEvidence.js
 export type { RouteReleaseReviewRow } from './RouteReleaseReviewRow.js';
 export type { RouteReleaseReviewSnapshot } from './RouteReleaseReviewSnapshot.js';
 export type { RouteReleaseReviewSnapshotPage } from './RouteReleaseReviewSnapshotPage.js';
+export type { RouteReleaseReviewWindow } from './RouteReleaseReviewWindow.js';
 export type { RouteReleaseTraffic } from './RouteReleaseTraffic.js';
 export type { RouteReleaseVerdict } from './RouteReleaseVerdict.js';
 export type { RouteReleaseVerdictEvidence } from './RouteReleaseVerdictEvidence.js';

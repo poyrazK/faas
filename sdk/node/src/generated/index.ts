@@ -3561,6 +3561,7 @@ export type { RouteReleaseReviewEvidence } from './models/RouteReleaseReviewEvid
 export type { RouteReleaseReviewRow } from './models/RouteReleaseReviewRow.js';
 export type { RouteReleaseReviewSnapshot } from './models/RouteReleaseReviewSnapshot.js';
 export type { RouteReleaseReviewSnapshotPage } from './models/RouteReleaseReviewSnapshotPage.js';
+export type { RouteReleaseReviewWindow } from './models/RouteReleaseReviewWindow.js';
 export type { RouteReleaseTraffic } from './models/RouteReleaseTraffic.js';
 export type { RouteReleaseVerdict } from './models/RouteReleaseVerdict.js';
 export type { RouteReleaseVerdictEvidence } from './models/RouteReleaseVerdictEvidence.js';

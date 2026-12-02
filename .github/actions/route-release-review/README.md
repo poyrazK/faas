@@ -1,30 +1,46 @@
 # Gregale route release review
 
-Add this step to an app release job after the baseline and candidate have
-served traffic together. Supply the deployment IDs and RFC3339 bounds from
-the canary. The runner needs Python 3 and a trusted Gregale CLI that supports
+Add these steps after a deploy step with `id: deploy` in a workflow whose
+candidate serves traffic alongside a baseline. The runner needs Python 3
+and a trusted Gregale CLI that supports `api route reviews prepare` and
 `api route compare --budgeted --save-review`.
 
 ```yaml
+- name: Prepare Routes review window
+  id: route-window
+  uses: poyrazK/faas/.github/actions/route-release-review/prepare@<pinned-commit>
+  with:
+    app: checkout
+    environment: staging
+    candidate: ${{ steps.deploy.outputs.deployment-id }}
+    api-key: ${{ secrets.GREGALE_ROUTE_REVIEW_TOKEN }}
+
 - name: Check budgeted routes
   id: route-review
   uses: poyrazK/faas/.github/actions/route-release-review@<pinned-commit>
   with:
     app: checkout
     environment: staging
-    baseline: ${{ steps.canary.outputs.baseline-id }}
-    candidate: ${{ steps.canary.outputs.deployment-id }}
-    from: ${{ steps.canary.outputs.window-from }}
-    until: ${{ steps.canary.outputs.window-until }}
+    baseline: ${{ steps.route-window.outputs.baseline }}
+    candidate: ${{ steps.route-window.outputs.candidate }}
+    from: ${{ steps.route-window.outputs.from }}
+    until: ${{ steps.route-window.outputs.until }}
     api-key: ${{ secrets.GREGALE_ROUTE_REVIEW_TOKEN }}
     mode: report-only
 ```
 
-Use the outputs of your canary step or supply the same values explicitly. Use
-`environment: default` for a standalone app. Provide a credential authorized
-to read and save reviews for the app and environment. Use the optional
-`api-base` input for a trusted alternate API and `cli` for an installed
-executable outside the runner's PATH.
+Use `environment: default` for a standalone app. Provide a credential
+authorized to read the window and save reviews for the app and environment.
+Either step accepts an optional `api-base` for a trusted alternate API and
+`cli` for an installed executable outside the runner's PATH.
+
+Preparation waits up to five minutes for the candidate's rollout to close
+and its telemetry to settle. It looks for one baseline with traffic attributed to both releases
+in whole minutes inside that rollout. It returns the bounds of those
+observed minutes. If the window is still open, unavailable, missing a
+baseline, or ambiguous, the step fails with the corresponding `status`.
+To make an explicit comparison, supply the deployment IDs and RFC3339
+bounds directly to the review step.
 
 The check polls for up to five minutes for the exact requested window to
 settle. It saves the review on the candidate release before applying the

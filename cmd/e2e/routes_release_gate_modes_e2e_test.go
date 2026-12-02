@@ -101,6 +101,25 @@ func TestE2E_RouteReleaseGateModes_Staging(t *testing.T) {
 		started := firstFrom.Add(-time.Duration(2-i) * time.Minute)
 		exec(`UPDATE deployments SET created_at=$2,promoted_at=$2,rollout_started_at=$2 WHERE id=$1`, dep.ID, started)
 	}
+	checkWindow := func(want string) api.RouteReleaseReviewWindow {
+		t.Helper()
+		window, err := client.GetAppRouteReleaseReviewWindow(ctx, app.Slug, candidate.ID, staging.Slug, "")
+		if err != nil || window.Status != want || window.Scope != staging.Slug ||
+			window.EnvironmentID != staging.ID || window.CandidateDeployment != candidate.ID {
+			t.Fatalf("staging review window = %+v, err = %v, want %s", window, err, want)
+		}
+		if want != api.RouteReleaseWindowReady && (window.BaselineDeployment != "" || window.From != nil || window.Until != nil) {
+			t.Fatalf("unready window included comparison inputs: %+v", window)
+		}
+		return window
+	}
+	checkWindow(api.RouteReleaseWindowOpen)
+	exec(`UPDATE deployments SET rollout_completed_at=$2 WHERE id=$1`, candidate.ID, secondUntil)
+	checkWindow(api.RouteReleaseWindowMissingBaseline)
+	if _, err := client.GetAppRouteReleaseReviewWindow(ctx, app.Slug, candidate.ID, "", "default"); err == nil {
+		t.Fatal("the default lane accepted a staging candidate")
+	}
+
 	exec(`INSERT INTO request_analytics_coverage_intervals(node_name,source_kind,covered_since,covered_until)
 		SELECT name,'raw',$1::timestamptz,$2::timestamptz FROM compute_nodes WHERE active AND created_at < $2
 		UNION ALL SELECT 'staging-gateway-fixture','raw',$1,$2`, firstFrom, secondUntil)
@@ -116,7 +135,26 @@ func TestE2E_RouteReleaseGateModes_Staging(t *testing.T) {
 		t.Fatalf("settled fixture coverage = %v, err = %v", gaps, err)
 	}
 
-	var snapshots []api.RouteReleaseReviewSnapshot
+	prepared := checkWindow(api.RouteReleaseWindowReady)
+	if prepared.BaselineDeployment != stable.ID || prepared.From == nil || prepared.Until == nil ||
+		!prepared.From.Equal(firstFrom) || !prepared.Until.Equal(secondUntil) {
+		t.Fatalf("staging preparation picked different releases or bounds: %+v", prepared)
+	}
+	compactID := strings.ReplaceAll(candidate.ID, "-", "")
+	prepareCmd, outputPath, summaryPath := routeReviewActionCommand(t, h.APIDURL, key, cli, app.Slug, staging.Slug, compactID, "--prepare")
+	if output, err := prepareCmd.CombinedOutput(); err != nil {
+		t.Fatalf("prepare the staging canary: %v\n%s\n%s", err, output, readRouteReviewActionFile(t, summaryPath))
+	}
+	outputs := readRouteReviewActionOutputs(t, outputPath)
+	if outputs["status"] != "ready" || outputs["baseline"] != stable.ID || outputs["candidate"] != candidate.ID ||
+		outputs["from"] != firstFrom.Format(time.RFC3339) || outputs["until"] != secondUntil.Format(time.RFC3339) {
+		t.Fatalf("prepare Action emitted wrong staged review inputs: %v", outputs)
+	}
+	preparedSnapshot := runRouteReleaseReviewAction(t, h.APIDURL, key, cli, canary, routeReviewActionCase{
+		environment: staging.Slug, mode: "report-only", from: outputs["from"], until: outputs["until"],
+		wantRows: []string{"GET /checkout | Regressed |", "GET /health | Within policy |", "GET /sparse | Unknown | insufficient requests"},
+	})
+	snapshots := []api.RouteReleaseReviewSnapshot{preparedSnapshot}
 	for _, window := range []struct {
 		name, checkout string
 		from, until    time.Time
@@ -151,7 +189,7 @@ func TestE2E_RouteReleaseGateModes_Staging(t *testing.T) {
 		})
 	}
 	saved, err := client.ListAppRouteReleaseReviews(ctx, app.Slug, candidate.ID, staging.Slug, "", "")
-	if err != nil || len(saved.Items) != 2 || saved.NextBefore != "" {
+	if err != nil || len(saved.Items) != len(snapshots) || saved.NextBefore != "" {
 		t.Fatalf("staging candidate should have one review per window: %+v, err = %v", saved, err)
 	}
 	for _, snapshot := range snapshots {
@@ -159,4 +197,12 @@ func TestE2E_RouteReleaseGateModes_Staging(t *testing.T) {
 			t.Fatalf("staging release is missing Action evidence %+v", snapshot)
 		}
 	}
+
+	// Another release with traffic in a shared whole minute makes the
+	// automated selection ambiguous regardless of deployment revision order.
+	other := createPromotionDeployment(t, store, app.ID, staging.Slug, strings.Repeat("3", 64), "3", "/artifacts/staging-other.ext4")
+	exec(`UPDATE deployments SET created_at=$2,promoted_at=$2,rollout_started_at=$2 WHERE id=$1`, other.ID, firstFrom.Add(-time.Minute))
+	exec(`INSERT INTO request_telemetry(account_id,app_id,deployment_id,method,route,status,latency_ms,count,received_at)
+		VALUES($1,$2,$3,'GET','/health',200,10,10,$4)`, owner.ID, app.ID, other.ID, firstFrom.Add(5*time.Second))
+	checkWindow(api.RouteReleaseWindowAmbiguousBaseline)
 }

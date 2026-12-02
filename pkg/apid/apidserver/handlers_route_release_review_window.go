@@ -1,0 +1,132 @@
+package apidserver
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/url"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/state/sqlc"
+)
+
+type routeReleaseWindowReader interface {
+	ReadRouteReleaseWindow(context.Context, sqlc.ReadRouteReleaseWindowParams) ([]sqlc.ReadRouteReleaseWindowRow, error)
+}
+
+func (s *server) getAppRouteReleaseReviewWindow(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	limits := api.MustLimitsFor(acct.Plan)
+	if !limits.DebugTelemetryEnabled {
+		api.WriteProblem(w, api.ErrPlanFeatureGated("analytics", acct.Plan))
+		return
+	}
+	selector, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil || !canonicalReviewDeploymentID(r.PathValue("id")) {
+		api.WriteProblem(w, api.ErrValidation("select a canonical candidate deployment UUID and valid query"))
+		return
+	}
+	target, ok := s.loadRouteReleaseReviewTarget(w, r, acct, selector)
+	if !ok {
+		return
+	}
+	out, problem := s.readRouteReleaseReviewWindow(r.Context(), acct, target, time.Now().UTC(),
+		time.Duration(limits.DebugTelemetryRetentionDays)*24*time.Hour)
+	if problem == nil {
+		problem = s.scopedTelemetryIdentity(r.Context(), acct, target.app, target.env)
+	}
+	if problem != nil {
+		api.WriteProblem(w, problem)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *server) readRouteReleaseReviewWindow(ctx context.Context, acct state.Account, target routeReleaseReviewTarget, now time.Time, retention time.Duration) (api.RouteReleaseReviewWindow, *api.Problem) {
+	d := target.candidate
+	out := api.RouteReleaseReviewWindow{AppID: target.app.ID, Scope: target.scope, EnvironmentID: target.env.ID, CandidateDeployment: d.ID}
+	storageScope := d.Scope
+	if storageScope == "" {
+		storageScope = api.DefaultEnvScope
+	}
+	if storageScope != target.scope && !(target.scope == "production" && storageScope == api.DefaultEnvScope) {
+		return out, api.NewProblem(http.StatusNotFound, api.CodeNotFound, "Release not found", "The candidate must belong to the selected environment")
+	}
+	if storageScope != api.DefaultEnvScope {
+		reader, ok := s.store.(state.DeploymentWorkloadSpecReader)
+		if !ok {
+			return out, api.ErrCapacity("could not verify the candidate's environment")
+		}
+		spec, err := reader.ProjectEnvironmentWorkloadSpecForDeployment(ctx, acct.ID, target.app.ProjectID, d.ID)
+		if err != nil && !errors.Is(err, state.ErrNotFound) {
+			return out, api.ErrCapacity("could not verify the candidate's environment")
+		}
+		if err != nil || spec.EnvironmentID != target.env.ID {
+			return out, api.NewProblem(http.StatusNotFound, api.CodeNotFound, "Release not found", "The candidate must belong to the selected environment")
+		}
+	}
+	from, until, status := routeReviewCanaryBounds(d, now, retention)
+	out.Status = status
+	if status != api.RouteReleaseWindowReady {
+		return out, nil
+	}
+	reader, ok := s.store.(routeReleaseWindowReader)
+	if !ok {
+		return out, api.ErrCapacity("canary traffic history is unavailable")
+	}
+	rows, err := reader.ReadRouteReleaseWindow(ctx, sqlc.ReadRouteReleaseWindowParams{
+		AccountID: stringToPgUUID(acct.ID), AppID: stringToPgUUID(target.app.ID),
+		CandidateID: stringToPgUUID(d.ID), Scope: storageScope, EnvironmentID: target.env.ID,
+		WindowFrom: pgtype.Timestamptz{Time: from, Valid: true}, WindowUntil: pgtype.Timestamptz{Time: until, Valid: true},
+	})
+	if err != nil {
+		return out, routeAnalyticsProblem(err, "canary traffic history")
+	}
+	switch len(rows) {
+	case 0:
+		out.Status = api.RouteReleaseWindowMissingBaseline
+	case 1:
+		row := rows[0]
+		out.BaselineDeployment = row.BaselineID
+		out.From, out.Until = new(row.WindowFrom.Time.UTC()), new(row.WindowUntil.Time.UTC())
+	default:
+		out.Status = api.RouteReleaseWindowAmbiguousBaseline
+	}
+	return out, nil
+}
+
+func routeReviewCanaryBounds(d state.Deployment, now time.Time, retention time.Duration) (time.Time, time.Time, string) {
+	var zero time.Time
+	if d.RolloutStartedAt == nil {
+		if d.Status != state.DeployLive && !d.Status.IsTerminal() {
+			return zero, zero, api.RouteReleaseWindowOpen
+		}
+		return zero, zero, api.RouteReleaseWindowUnavailable
+	}
+	end := d.RolloutCompletedAt
+	if d.ServingEndedAt != nil && (end == nil || d.ServingEndedAt.Before(*end)) {
+		end = d.ServingEndedAt
+	}
+	if end == nil && d.Status.IsTerminal() {
+		return zero, zero, api.RouteReleaseWindowUnavailable
+	}
+	if end == nil || end.After(now.Add(-api.RequestAnalyticsSettleLag)) {
+		return zero, zero, api.RouteReleaseWindowOpen
+	}
+	start := d.RolloutStartedAt.UTC()
+	if minimum := now.Add(-retention); retention > 0 && start.Before(minimum) {
+		start = minimum.UTC()
+	}
+	from := start.Truncate(time.Minute)
+	if from.Before(start) {
+		from = from.Add(time.Minute)
+	}
+	until := end.UTC().Truncate(time.Minute)
+	if !until.After(from) {
+		return zero, zero, api.RouteReleaseWindowUnavailable
+	}
+	return from, until, api.RouteReleaseWindowReady
+}

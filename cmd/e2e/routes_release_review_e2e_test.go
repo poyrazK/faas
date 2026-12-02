@@ -175,18 +175,8 @@ type routeReviewActionCase struct {
 
 func runRouteReleaseReviewAction(t *testing.T, apiURL, key, cli string, canary routeHealthCanary, check routeReviewActionCase) api.RouteReleaseReviewSnapshot {
 	t.Helper()
-	dir := t.TempDir()
-	outputPath, summaryPath := filepath.Join(dir, "outputs"), filepath.Join(dir, "summary.md")
-	script := filepath.Join(repoRoot(), ".github", "actions", "route-release-review", "src", "review.py")
-	ctx, cancel := context.WithTimeout(t.Context(), 6*time.Minute)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "python3", "-B", script)
-	cmd.Env = append(os.Environ(),
-		"GREGALE_API_URL="+apiURL, "GREGALE_TOKEN="+key,
-		"HOME="+dir, "XDG_CONFIG_HOME="+dir, "RUNNER_TEMP="+dir,
-		"GITHUB_OUTPUT="+outputPath, "GITHUB_STEP_SUMMARY="+summaryPath,
-		"REVIEW_CLI="+cli, "REVIEW_APP="+canary.slug, "REVIEW_ENVIRONMENT="+check.environment,
-		"REVIEW_BASELINE="+canary.stable.ID, "REVIEW_CANDIDATE="+canary.candidate.ID,
+	cmd, outputPath, summaryPath := routeReviewActionCommand(t, apiURL, key, cli, canary.slug, check.environment, canary.candidate.ID)
+	cmd.Env = append(cmd.Env, "REVIEW_BASELINE="+canary.stable.ID,
 		"REVIEW_FROM="+check.from, "REVIEW_UNTIL="+check.until, "REVIEW_MODE="+check.mode,
 	)
 	output, err := cmd.CombinedOutput()
@@ -194,21 +184,8 @@ func runRouteReleaseReviewAction(t *testing.T, apiURL, key, cli string, canary r
 		summary, _ := os.ReadFile(summaryPath)
 		t.Fatalf("route review Action %s should exit %d: %v\n%s\n%s", check.mode, check.wantExit, err, output, summary)
 	}
-	readFile := func(name string) []byte {
-		t.Helper()
-		body, err := os.ReadFile(name)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return body
-	}
-	summary := string(readFile(summaryPath))
-	outputs := make(map[string]string)
-	for line := range strings.SplitSeq(string(readFile(outputPath)), "\n") {
-		if key, value, ok := strings.Cut(line, "="); ok {
-			outputs[key] = value
-		}
-	}
+	summary := string(readRouteReviewActionFile(t, summaryPath))
+	outputs := readRouteReviewActionOutputs(t, outputPath)
 	wantStatus, wantLabel := "passed", "**Passed**"
 	switch {
 	case check.wantExit == 1:
@@ -224,7 +201,7 @@ func runRouteReleaseReviewAction(t *testing.T, apiURL, key, cli string, canary r
 		t.Fatalf("Action did not preserve the %s review: %v\n%s", wantStatus, outputs, summary)
 	}
 	var snapshot api.RouteReleaseReviewSnapshot
-	if err := json.Unmarshal(readFile(outputs["evidence-path"]), &snapshot); err != nil {
+	if err := json.Unmarshal(readRouteReviewActionFile(t, outputs["evidence-path"]), &snapshot); err != nil {
 		t.Fatalf("decode Action artifact: %v", err)
 	}
 	if outputs["evidence-sha256"] != snapshot.EvidenceSHA256 {
@@ -236,6 +213,43 @@ func runRouteReleaseReviewAction(t *testing.T, apiURL, key, cli string, canary r
 		}
 	}
 	return snapshot
+}
+
+func routeReviewActionCommand(t *testing.T, apiURL, key, cli, app, environment, candidate string, args ...string) (*exec.Cmd, string, string) {
+	t.Helper()
+	dir := t.TempDir()
+	outputPath, summaryPath := filepath.Join(dir, "outputs"), filepath.Join(dir, "summary.md")
+	script := filepath.Join(repoRoot(), ".github", "actions", "route-release-review", "src", "review.py")
+	ctx, cancel := context.WithTimeout(t.Context(), 6*time.Minute)
+	t.Cleanup(cancel)
+	cmd := exec.CommandContext(ctx, "python3", append([]string{"-B", script}, args...)...)
+	cmd.Env = append(os.Environ(),
+		"GREGALE_API_URL="+apiURL, "GREGALE_TOKEN="+key,
+		"HOME="+dir, "XDG_CONFIG_HOME="+dir, "RUNNER_TEMP="+dir,
+		"GITHUB_OUTPUT="+outputPath, "GITHUB_STEP_SUMMARY="+summaryPath,
+		"REVIEW_CLI="+cli, "REVIEW_APP="+app, "REVIEW_ENVIRONMENT="+environment, "REVIEW_CANDIDATE="+candidate,
+	)
+	return cmd, outputPath, summaryPath
+}
+
+func readRouteReviewActionFile(t *testing.T, path string) []byte {
+	t.Helper()
+	body, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return body
+}
+
+func readRouteReviewActionOutputs(t *testing.T, path string) map[string]string {
+	t.Helper()
+	outputs := make(map[string]string)
+	for line := range strings.SplitSeq(string(readRouteReviewActionFile(t, path)), "\n") {
+		if key, value, ok := strings.Cut(line, "="); ok {
+			outputs[key] = value
+		}
+	}
+	return outputs
 }
 
 func collectRouteReleaseSamples(t *testing.T, f *routesFixture, path string, candidateStatus, samples int, until time.Time) {

@@ -1,0 +1,42 @@
+package apidserver
+
+import (
+	"testing"
+	"time"
+
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/state"
+)
+
+func TestRouteReviewCanaryBounds(t *testing.T) {
+	now := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
+	started := now.Add(-11*time.Minute + time.Second)
+	completed := now.Add(-5*time.Minute - time.Second)
+	stopped := now.Add(-6*time.Minute - time.Second)
+	pendingEnd := now.Add(-time.Minute)
+	shortEnd := started.Add(30 * time.Second)
+	for _, tt := range []struct {
+		name     string
+		dep      state.Deployment
+		want     string
+		from, to time.Time
+	}{
+		{name: "pending deployment", dep: state.Deployment{Status: state.DeployPending}, want: api.RouteReleaseWindowOpen},
+		{name: "serving without a rollout", dep: state.Deployment{Status: state.DeployLive}, want: api.RouteReleaseWindowUnavailable},
+		{name: "in progress", dep: state.Deployment{Status: state.DeployLive, RolloutStartedAt: &started}, want: api.RouteReleaseWindowOpen},
+		{name: "still settling", dep: state.Deployment{RolloutStartedAt: &started, RolloutCompletedAt: &pendingEnd}, want: api.RouteReleaseWindowOpen},
+		{name: "whole minutes", dep: state.Deployment{RolloutStartedAt: &started, RolloutCompletedAt: &completed},
+			want: api.RouteReleaseWindowReady, from: now.Add(-10 * time.Minute), to: now.Add(-6 * time.Minute)},
+		{name: "traffic stopped before completion", dep: state.Deployment{RolloutStartedAt: &started, RolloutCompletedAt: &completed, ServingEndedAt: &stopped},
+			want: api.RouteReleaseWindowReady, from: now.Add(-10 * time.Minute), to: now.Add(-7 * time.Minute)},
+		{name: "partial minute only", dep: state.Deployment{RolloutStartedAt: &started, RolloutCompletedAt: &shortEnd}, want: api.RouteReleaseWindowUnavailable},
+		{name: "failed without closing marker", dep: state.Deployment{Status: state.DeployFailed, RolloutStartedAt: &started}, want: api.RouteReleaseWindowUnavailable},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			from, until, status := routeReviewCanaryBounds(tt.dep, now, 24*time.Hour)
+			if status != tt.want || !from.Equal(tt.from) || !until.Equal(tt.to) {
+				t.Fatalf("bounds = %s through %s (%s), want %s through %s (%s)", from, until, status, tt.from, tt.to, tt.want)
+			}
+		})
+	}
+}
