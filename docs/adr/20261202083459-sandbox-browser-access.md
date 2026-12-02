@@ -115,6 +115,9 @@ Checks:
 ### Implementation notes (2026-12-02)
 
 - The first CAPTCHA alert emails the account's own verified address only. Org owners and admins, and notification channels bound to the event, follow in a later change on the same rows.
+- Port 80 goes through the proxy as `CONNECT host:80` too, so the proxy must allow CONNECT to ports 80 and 443. Commercial proxy services do; a stock Squid allows only 443 (`deny CONNECT !SSL_ports`) and plain-HTTP fetches through it end `proxy_refused`. Sending port 80 as absolute-form HTTP would mean parsing every request on a kept-alive connection, which the gateway's byte splice does not do.
+- Fail-closed across versions: vmmd reports `egress_proxy` in `RunSandboxBooted` (schedd relays it in `AgentRunBooted`), and agentd fails a proxied session that boots without it, as with `egress_policy`. vmmd also requires `agentproxyd` to echo the proxy in its registration response and unregisters the VM if it does not, so an older gateway never sends a proxied VM out directly.
+- The proxy's own host is checked against the gateway's blocklist before it is dialed.
 - Slice 3 ships the HTTP API (`/v1/sandbox-egress-proxies`, `network.egress_proxy`). `egress_proxy` in the SDKs, the CLI and `gregale_browser` follows, as the account egress policy's did.
 
 ## Consequences

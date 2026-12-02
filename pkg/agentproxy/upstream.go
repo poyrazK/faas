@@ -95,6 +95,10 @@ func (u *Upstream) Display() string {
 // dialUpstream connects to target (host:port) through up, leaving from
 // egress. It answers the open tunnel, or the outcome that refused it.
 func (p *Proxy) dialUpstream(ctx context.Context, egress netip.Addr, up *Upstream, target string) (net.Conn, string) {
+	// The proxy is a destination too: a blocked host is never dialed.
+	if p.Blocklist.Blocks(up.Host) {
+		return nil, OutcomeBlocklist
+	}
 	ctx, cancel := context.WithTimeout(ctx, upstreamTimeout)
 	defer cancel()
 	addr, ok := p.upstreamAddr(ctx, up.Host)

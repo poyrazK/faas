@@ -295,7 +295,7 @@ func TestBrowserActionResultsReportAChallenge(t *testing.T) {
 		t.Fatalf("challenge %v", r["challenge"])
 	}
 	notice, _ := r["notice"].(string)
-	if !strings.Contains(notice, "a person has been asked to solve it") || strings.Contains(notice, "http") {
+	if !strings.Contains(notice, "it needs a person in the live view") || strings.Contains(notice, "http") {
 		t.Fatalf("notice %q", notice)
 	}
 }

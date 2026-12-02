@@ -1853,6 +1853,10 @@ message AgentRunBooted {
   // base echoes SandboxRunStart.base for the session schedd booted
   // (ADR-20261128180407 amendment 2).
   string base = 6;
+  // egress_proxy relays vmmd's RunSandboxBooted.egress_proxy
+  // (ADR-20261202083459 §1); agentd closes a session with a proxy that
+  // boots without it.
+  bool egress_proxy = 7;
 }
 
 message AgentRunOutput {

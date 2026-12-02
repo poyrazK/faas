@@ -3964,6 +3964,10 @@ message RunSandboxBooted {
   bool egress_policy = 4;
   // reattached: a start with reattach took over the running VM.
   bool reattached = 5;
+  // egress_proxy is set when the session's VM is registered with the agent
+  // egress gateway through its customer egress proxy (ADR-20261202083459
+  // §1); agentd closes a session with a proxy that boots without it.
+  bool egress_proxy = 6;
 }
 
 // RunSandboxActivity reports the session's calls, at most once a second

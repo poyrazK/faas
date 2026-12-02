@@ -6926,7 +6926,11 @@ type AgentRunBooted struct {
 	EgressPolicy bool `protobuf:"varint,4,opt,name=egress_policy,json=egressPolicy,proto3" json:"egress_policy,omitempty"`
 	// base echoes SandboxRunStart.base for the session schedd booted
 	// (ADR-20261128180407 amendment 2).
-	Base          string `protobuf:"bytes,6,opt,name=base,proto3" json:"base,omitempty"`
+	Base string `protobuf:"bytes,6,opt,name=base,proto3" json:"base,omitempty"`
+	// egress_proxy relays vmmd's RunSandboxBooted.egress_proxy
+	// (ADR-20261202083459 §1); agentd closes a session with a proxy that
+	// boots without it.
+	EgressProxy   bool `protobuf:"varint,7,opt,name=egress_proxy,json=egressProxy,proto3" json:"egress_proxy,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -7001,6 +7005,13 @@ func (x *AgentRunBooted) GetBase() string {
 		return x.Base
 	}
 	return ""
+}
+
+func (x *AgentRunBooted) GetEgressProxy() bool {
+	if x != nil {
+		return x.EgressProxy
+	}
+	return false
 }
 
 type AgentRunOutput struct {
@@ -12015,7 +12026,7 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"\x05frame\"E\n" +
 	"\x0eAgentRunPlaced\x12\x1a\n" +
 	"\binstance\x18\x01 \x01(\tR\binstance\x12\x17\n" +
-	"\anode_id\x18\x02 \x01(\tR\x06nodeId\"\xb4\x01\n" +
+	"\anode_id\x18\x02 \x01(\tR\x06nodeId\"\xd7\x01\n" +
 	"\x0eAgentRunBooted\x12\x16\n" +
 	"\x06method\x18\x01 \x01(\tR\x06method\x12\x17\n" +
 	"\aboot_ms\x18\x02 \x01(\x03R\x06bootMs\x12\x1e\n" +
@@ -12024,7 +12035,8 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"reattached\x12\x18\n" +
 	"\aactions\x18\x03 \x01(\bR\aactions\x12#\n" +
 	"\regress_policy\x18\x04 \x01(\bR\fegressPolicy\x12\x12\n" +
-	"\x04base\x18\x06 \x01(\tR\x04base\">\n" +
+	"\x04base\x18\x06 \x01(\tR\x04base\x12!\n" +
+	"\fegress_proxy\x18\a \x01(\bR\vegressProxy\">\n" +
 	"\x0eAgentRunOutput\x12\x16\n" +
 	"\x06stream\x18\x01 \x01(\tR\x06stream\x12\x14\n" +
 	"\x05chunk\x18\x02 \x01(\fR\x05chunk\"(\n" +

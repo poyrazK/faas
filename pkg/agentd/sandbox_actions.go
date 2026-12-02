@@ -11,7 +11,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/url"
-	"regexp"
 	"sync"
 	"time"
 
@@ -248,8 +247,10 @@ func actionChallenge(output []byte) (provider, origin string, ok bool) {
 	if json.Unmarshal(output, &snap) != nil || snap.Challenge == nil || snap.Challenge.Kind != "captcha" {
 		return "", "", false
 	}
+	// The guest prints the provider: only the ones gregale-browser names
+	// reach the metric's label and the row, so a tenant cannot mint series.
 	provider = snap.Challenge.Provider
-	if !challengeProvider.MatchString(provider) {
+	if !challengeProviders[provider] {
 		provider = "unknown"
 	}
 	if u, err := url.Parse(snap.URL); err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != "" {
@@ -261,7 +262,8 @@ func actionChallenge(output []byte) (provider, origin string, ok bool) {
 	return provider, origin, true
 }
 
-var challengeProvider = regexp.MustCompile(`^[a-z]{1,32}$`)
+var challengeProviders = map[string]bool{"cloudflare": true, "recaptcha": true, "hcaptcha": true, "arkose": true,
+	"datadome": true, "perimeterx": true}
 
 // endOpenActions ends a session's actions in states: running ones as a
 // fresh claim starts, since their VM is gone, and every open one as the

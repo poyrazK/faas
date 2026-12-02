@@ -7,10 +7,12 @@ import (
 	"bufio"
 	"context"
 	"encoding/base64"
+	"errors"
 	"io"
 	"log/slog"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"net/netip"
 	"strings"
 	"sync"
@@ -194,4 +196,40 @@ func waitFor(t *testing.T, logs *lockedBuffer, want string) {
 		}
 	}
 	t.Fatalf("log lacks %s: %s", want, logs.String())
+}
+
+// A gateway from before customer proxies answers 200 without the proxy:
+// the client fails closed and drops the registration it made.
+func TestClientRefusesAGatewayThatIgnoresTheProxy(t *testing.T) {
+	reg := NewRegistry(Slices{Tunnel: netip.MustParsePrefix("10.78.0.0/16"), NodePrefix: 22}, time.Minute, nil)
+	h := Handler(reg)
+	var deletes int
+	older := true
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.RemoteAddr = "10.78.8.1:40000" // node fsn-2's tunnel address
+		if r.Method == http.MethodDelete {
+			deletes++
+		} else if older {
+			// An older gateway: registers, and answers without upstream.
+			r.Body = io.NopCloser(strings.NewReader(`{"account_id":"acct","sandbox_id":"sb-1"}`))
+		}
+		h.ServeHTTP(w, r)
+	}))
+	defer srv.Close()
+	c, err := NewClient(srv.URL, srv.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	vm := netip.MustParseAddr("10.78.8.2")
+	if err := c.Register(t.Context(), vm, "acct", "sb-1", "http://proxy.customer.example:3128"); !errors.Is(err, ErrUpstreamIgnored) {
+		t.Fatalf("register = %v", err)
+	}
+	if _, ok := reg.Lookup(vm); ok || deletes != 1 {
+		t.Fatalf("registration kept: deletes=%d", deletes)
+	}
+	// The current gateway echoes the proxy.
+	older = false
+	if err := c.Register(t.Context(), vm, "acct", "sb-1", "http://proxy.customer.example:3128"); err != nil {
+		t.Fatal(err)
+	}
 }

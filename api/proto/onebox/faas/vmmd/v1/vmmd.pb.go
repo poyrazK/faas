@@ -17413,7 +17413,11 @@ type RunSandboxBooted struct {
 	// boots without it.
 	EgressPolicy bool `protobuf:"varint,4,opt,name=egress_policy,json=egressPolicy,proto3" json:"egress_policy,omitempty"`
 	// reattached: a start with reattach took over the running VM.
-	Reattached    bool `protobuf:"varint,5,opt,name=reattached,proto3" json:"reattached,omitempty"`
+	Reattached bool `protobuf:"varint,5,opt,name=reattached,proto3" json:"reattached,omitempty"`
+	// egress_proxy is set when the session's VM is registered with the agent
+	// egress gateway through its customer egress proxy (ADR-20261202083459
+	// §1); agentd closes a session with a proxy that boots without it.
+	EgressProxy   bool `protobuf:"varint,6,opt,name=egress_proxy,json=egressProxy,proto3" json:"egress_proxy,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -17479,6 +17483,13 @@ func (x *RunSandboxBooted) GetEgressPolicy() bool {
 func (x *RunSandboxBooted) GetReattached() bool {
 	if x != nil {
 		return x.Reattached
+	}
+	return false
+}
+
+func (x *RunSandboxBooted) GetEgressProxy() bool {
+	if x != nil {
+		return x.EgressProxy
 	}
 	return false
 }
@@ -27774,7 +27785,7 @@ const file_onebox_faas_vmmd_v1_vmmd_proto_rawDesc = "" +
 	"\x06domain\x18\x01 \x01(\tR\x06domain\x12\x18\n" +
 	"\arefused\x18\x02 \x01(\tR\arefused\x12\x1c\n" +
 	"\n" +
-	"at_unix_ms\x18\x03 \x01(\x03R\batUnixMs\"\xc3\x01\n" +
+	"at_unix_ms\x18\x03 \x01(\x03R\batUnixMs\"\xe6\x01\n" +
 	"\x10RunSandboxBooted\x127\n" +
 	"\x06method\x18\x01 \x01(\x0e2\x1f.onebox.faas.vmmd.v1.WakeMethodR\x06method\x12\x17\n" +
 	"\aboot_ms\x18\x02 \x01(\x03R\x06bootMs\x12\x18\n" +
@@ -27782,7 +27793,8 @@ const file_onebox_faas_vmmd_v1_vmmd_proto_rawDesc = "" +
 	"\regress_policy\x18\x04 \x01(\bR\fegressPolicy\x12\x1e\n" +
 	"\n" +
 	"reattached\x18\x05 \x01(\bR\n" +
-	"reattached\"r\n" +
+	"reattached\x12!\n" +
+	"\fegress_proxy\x18\x06 \x01(\bR\vegressProxy\"r\n" +
 	"\x12RunSandboxActivity\x12&\n" +
 	"\x0fcalls_in_flight\x18\x01 \x01(\x05R\rcallsInFlight\x124\n" +
 	"\x17last_call_ended_unix_ms\x18\x02 \x01(\x03R\x13lastCallEndedUnixMs\"\x12\n" +

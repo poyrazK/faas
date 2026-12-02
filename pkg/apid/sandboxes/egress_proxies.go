@@ -99,8 +99,14 @@ func (h *Handler) CreateEgressProxy(w http.ResponseWriter, r *http.Request, acct
 		return
 	}
 	if h.Audit != nil {
+		// Who accepted the AUP addendum: the API key, or the signed-in
+		// account.
+		acceptedBy := "account"
+		if pr, ok := httpkit.PrincipalFrom(r); ok && pr.Key != nil {
+			acceptedBy = "api_key:" + pr.Key.ID
+		}
 		h.Audit(r.Context(), "sandbox.egress_proxy.created", acct.ID, map[string]any{"name": p.Name, "host": p.Host,
-			"port": p.Port, "scheme": p.Scheme, "aup_accepted": true})
+			"port": p.Port, "scheme": p.Scheme, "aup_accepted": true, "aup_accepted_by": acceptedBy})
 	}
 	httpkit.WriteJSON(w, http.StatusCreated, egressProxyView(p))
 }

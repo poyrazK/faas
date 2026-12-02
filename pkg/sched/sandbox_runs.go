@@ -208,6 +208,9 @@ type SandboxBooted struct {
 	BootMs       int64
 	Actions      bool
 	EgressPolicy bool
+	// EgressProxy: the VM leaves through its customer egress proxy
+	// (ADR-20261202083459 §1).
+	EgressProxy bool
 	// Reattached: the running VM took the new stream (ADR-20261122132055
 	// §7); nothing booted.
 	Reattached bool
@@ -892,7 +895,7 @@ func receiveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandboxClient, ho
 			if hooks.Booted != nil {
 				b := event.GetBooted()
 				err = hooks.Booted(ctx, SandboxBooted{Method: b.GetMethod().String(), BootMs: b.GetBootMs(), Actions: b.GetActions(), EgressPolicy: b.GetEgressPolicy(),
-					Reattached: b.GetReattached()})
+					EgressProxy: b.GetEgressProxy(), Reattached: b.GetReattached()})
 			}
 		case event.GetActivity() != nil:
 			if hooks.Activity != nil {

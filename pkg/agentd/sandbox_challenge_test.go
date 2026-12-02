@@ -13,6 +13,7 @@ func TestActionChallengeKeepsTheProviderAndTheOriginOnly(t *testing.T) {
 		{`{"url":"https://shop.example/cart?token=secret","challenge":{"kind":"captcha","provider":"cloudflare"}}`, "cloudflare", "https://shop.example", true},
 		{`{"url":"about:blank","challenge":{"kind":"captcha","provider":"recaptcha"}}`, "recaptcha", "", true},
 		{`{"url":"https://a.example/","challenge":{"kind":"captcha","provider":"Evil Provider <script>"}}`, "unknown", "https://a.example", true},
+		{`{"url":"https://a.example/","challenge":{"kind":"captcha","provider":"abcdefghijklmnopqrstuvwxyzabcdef"}}`, "unknown", "https://a.example", true},
 		{`{"url":"https://a.example/"}`, "", "", false},
 		{`{"url":"https://a.example/","challenge":{"kind":"login"}}`, "", "", false},
 		{`not json`, "", "", false},

@@ -337,8 +337,8 @@ type browserSnapshot struct {
 
 // browserChallengeNotice is what the model reads when its page shows a
 // CAPTCHA. Agents get no live link (ADR-20261128180713 §1).
-const browserChallengeNotice = "A CAPTCHA is on the page. Gregale does not solve CAPTCHAs; a person has been asked to solve it " +
-	"in the live view. Do not try to solve it. Take a snapshot later to continue."
+const browserChallengeNotice = "A CAPTCHA is on the page. Gregale does not solve CAPTCHAs; it needs a person in the live view, " +
+	"and the account is alerted. Do not try to solve it. Take a snapshot later to continue, or tell the user it is waiting."
 
 // browserEndResult reads what the action left: the snapshot when the
 // command exited 0 with its JSON, and otherwise why it failed.

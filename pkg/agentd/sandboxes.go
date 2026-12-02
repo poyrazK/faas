@@ -639,6 +639,15 @@ func (s *Sandboxes) receive(ctx context.Context, stream grpc.BidiStreamingClient
 				}
 				continue
 			}
+			// A session with a customer egress proxy never runs from
+			// Gregale's own addresses: an older schedd or vmmd that dropped
+			// the proxy boots without saying so (fails closed).
+			if ss.claim.EgressProxyID != "" && !ev.GetBooted().GetEgressProxy() {
+				if ss.decide(agentstore.SandboxFailed, sandboxOutcomeEgressProxy, "the node could not send the session through its egress proxy") {
+					_ = send(&scheddpb.SandboxRunRequest{Frame: &scheddpb.SandboxRunRequest_Close{Close: &scheddpb.SandboxRunClose{}}})
+				}
+				continue
+			}
 			switch {
 			case ss.claim.Reattach != nil:
 				// The session is ready where it was; only its stream is new.

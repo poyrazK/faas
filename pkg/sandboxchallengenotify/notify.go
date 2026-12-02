@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 )
@@ -118,9 +119,9 @@ func Message(c agentstore.BrowserChallenge) (string, string) {
 		c.CreatedAt.UTC().Format("2006-01-02 15:04 MST"))
 	b.WriteString("Gregale does not solve CAPTCHAs. The agent driving the browser waits for a person: open the live view, ")
 	b.WriteString("take control, solve it and hand back.\n\n")
-	fmt.Fprintf(&b, "  gregale sandbox-browser watch %s --control\n\n", c.SandboxID)
+	fmt.Fprintf(&b, "  gregale sandbox-browser live %s --control\n\n", c.SandboxID)
 	fmt.Fprintf(&b, "Or open it from the API (POST /v1/sandboxes/%s/live) or an SDK.\n\n", c.SandboxID)
-	b.WriteString("You get at most one of these per session every 15 minutes.\n")
+	fmt.Fprintf(&b, "You get at most one of these per session every %d minutes.\n", api.SandboxBrowserChallengeNotifyIntervalSec/60)
 	return "A browser in your sandbox is waiting on a CAPTCHA", b.String()
 }
 
