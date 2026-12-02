@@ -282,7 +282,7 @@ func cmdDoctorWithImageInspector(args []string, inspector doctorImageInspector) 
 		return printErr("Could not read source directory", err)
 	}
 	if imageFlags.boot && composeFileIn(abs) == "" {
-		PrintUsage(osStderr, "--boot runs an image (--image REF) or a Compose project, and "+abs+" has no Compose file\n"+doctorUsage, "doctor")
+		PrintUsage(osStderr, "--boot requires an image (--image REF) or a Compose project, and "+abs+" has no Compose file\n"+doctorUsage, "doctor")
 		return 1
 	}
 	var report doctorReport

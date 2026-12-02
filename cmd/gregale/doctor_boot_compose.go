@@ -366,7 +366,7 @@ func readDockerEnvFile(path string) ([]string, error) {
 	if path == "" {
 		return nil, nil
 	}
-	f, err := os.Open(path) //nolint:gosec // the customer's own --env-file.
+	f, err := openCustomerFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("read env file: %w", err)
 	}

@@ -168,7 +168,7 @@ answers with the wrong platform or a malformed manifest is reported as is.
 ### Boot a Compose project locally
 
 In a directory with a Compose file, `--boot` checks the whole project with
-your local Docker (ADR-20261201213731):
+your local Docker:
 
 ```sh
 gregale doctor --boot                          # every service Gregale would deploy
