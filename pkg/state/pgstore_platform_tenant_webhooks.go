@@ -53,7 +53,7 @@ func (s *PgStore) CreatePlatformTenantWebhookIfUnderQuota(ctx context.Context, i
 			 event_filter, retry_policy, delivery_format, enabled)
 		values (null, $1::uuid, $2, 'platform_tenant', $3, $4, $5::text[], $6, $7, $8)
 		returning id, app_id::text, platform_tenant_id::text, account_id, scope, target_url, secret_sealed,
-		          event_filter, retry_policy, delivery_format, enabled, created_at, updated_at
+		          event_filter, retry_policy, delivery_format, enabled, created_at, updated_at, data_change_filter
 	`, in.PlatformTenantID, in.AccountID, in.TargetURL, in.SecretSealed, filter,
 		string(in.RetryPolicy), string(in.DeliveryFormat), in.Enabled)
 	hook, err := scanAppWebhook(row)

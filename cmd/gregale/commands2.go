@@ -3576,6 +3576,13 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 			return cmdDeployTarballToExisting(ctx, append([]string{"--project"}, args...), false)
 		}
 	}
+	if !projectRequested && !existingApp && !jsonOutput && sourceDir != "" {
+		if committedName := committedProjectName(sourceDir); committedName != "" {
+			// Prod hunt r89: a plain deploy made a standalone app although
+			// gregale.yaml names a project.
+			PrintProgress(osStderr, "gregale.yaml names project %s; this deploys one standalone app (use --project to deploy the project)", committedName)
+		}
+	}
 	// --project is an explicit, safe opt-in to project apply. Keep the
 	// existing single-app slug rules for --name and --path, while making
 	// tarball/template invocations intuitive by using their basename when
@@ -3590,9 +3597,14 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 		case *name == "" && linkedProject != "":
 			projectName = linkedProject
 		case *name == "":
+			// gregale.yaml `project: {name: X}` names the project first
+			// (prod hunt r89: `config explain` said it won, but deploy
+			// used the directory name and doubled the service slug).
 			// Compose names its project at the top level; a directory
 			// name that differs must not claim another project's apps.
-			if composeName := composeProjectName(sourceDir); composeName != "" {
+			if committedName := committedProjectName(sourceDir); committedName != "" {
+				projectName = committedName
+			} else if composeName := composeProjectName(sourceDir); composeName != "" {
 				projectName = composeName
 			}
 		}
@@ -3814,11 +3826,16 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 		// is best effort with a short timeout: a first deploy has no app
 		// yet, and an unreadable app only keeps the local-files warning, not
 		// a "not checked" note.
+		// A project deploy's slug names the project, not an app: reading its
+		// env asked apid for /v1/apps/<project>/secrets of an app that need
+		// not exist. The project plan checks each service.
 		var appEnv *doctorAppEnv
-		if *doctorStrict {
+		switch {
+		case projectRequested:
+		case *doctorStrict:
 			loaded := loadDoctorAppEnv(ctx, slug, sourceDir)
 			appEnv = &loaded
-		} else {
+		default:
 			quick, cancel := context.WithTimeout(ctx, doctorAppEnvQuickTimeout)
 			if loaded := loadDoctorAppEnv(quick, slug, sourceDir); loaded.Reason == "" {
 				appEnv = &loaded
@@ -5439,8 +5456,14 @@ func validateRollbackFlags(checked bool, to, current, reason string, wait bool, 
 }
 
 func cmdPark(args []string) int {
+	if len(args) == 0 {
+		// Prod hunt r85: a linked checkout names the app.
+		if linked, err := resolveAppFlagOrContext(""); err == nil && linked != "" {
+			args = []string{linked}
+		}
+	}
 	if len(args) != 1 {
-		PrintUsage(os.Stderr, "usage: gregale app park <slug>", "park-wake")
+		PrintUsage(os.Stderr, "usage: gregale app park [slug]", "park-wake")
 		return 1
 	}
 	client, err := authedClient()
@@ -5491,8 +5514,14 @@ func cmdWake(args []string) int {
 			slug = ""
 		}
 	}
+	if slug == "" && fs.NArg() == 0 {
+		// Prod hunt r85: a linked checkout names the app.
+		if linked, err := resolveAppFlagOrContext(""); err == nil {
+			slug = linked
+		}
+	}
 	if slug == "" || *waitTimeout <= 0 || *pollInterval < 100*time.Millisecond {
-		PrintUsage(os.Stderr, "usage: gregale app wake [--wait] [--timeout D] [--poll-interval D] <slug>", "park-wake")
+		PrintUsage(os.Stderr, "usage: gregale app wake [--wait] [--timeout D] [--poll-interval D] [slug]", "park-wake")
 		return 1
 	}
 	client, err := authedClient()

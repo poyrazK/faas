@@ -885,6 +885,18 @@ func sameNotificationRules(a, b []api.ObjectNotificationRule) bool {
 	return slices.Equal(canonical(a), canonical(b))
 }
 
+// applyWebhookSecretsEnv opts a deploy into replacing existing endpoints'
+// signing secrets with the values of their signing_secret_env variables.
+const applyWebhookSecretsEnv = "GREGALE_APPLY_WEBHOOK_SECRETS"
+
+func applyWebhookSecrets(getenv func(string) string) bool {
+	switch strings.ToLower(strings.TrimSpace(getenv(applyWebhookSecretsEnv))) {
+	case "1", "true", "yes":
+		return true
+	}
+	return false
+}
+
 // reconcileFunctionWebhooks creates missing endpoints and updates delivery
 // paths. Endpoints the manifest does not list are reported and kept: deleting
 // one would break the URL configured at the provider.
@@ -908,10 +920,29 @@ func reconcileFunctionWebhooks(ctx context.Context, client functionSetClient, ou
 			if current.Provider != hook.Provider {
 				return fmt.Errorf("endpoint %q uses provider %q, manifest says %q; a provider cannot change, so delete the endpoint first", hook.Name, current.Provider, hook.Provider)
 			}
+			var update api.UpdateInboundWebhookEndpointRequest
 			if hook.DeliveryPath != "" && current.DeliveryPath != hook.DeliveryPath {
 				deliveryPath := hook.DeliveryPath
-				if _, err := client.UpdateInboundWebhookEndpoint(ctx, slug, current.ID, api.UpdateInboundWebhookEndpointRequest{DeliveryPath: &deliveryPath}); err != nil {
+				update.DeliveryPath = &deliveryPath
+			}
+			// Prod hunt r91: a rotated secret exported for a redeploy was
+			// silently ignored. Code review: applying it on every deploy
+			// undid a rotation made with `webhook inbound update`, and the
+			// stored secret is never returned to compare. So a redeploy
+			// applies it only when asked and otherwise says how.
+			if secret := strings.TrimSpace(getenv(hook.SigningSecretEnv)); hook.SigningSecretEnv != "" && secret != "" {
+				if applyWebhookSecrets(getenv) {
+					update.SigningSecret = &secret
+				} else {
+					_, _ = fmt.Fprintf(out, "Webhook %s for %s: signing secret kept; set %s=1 to replace it with %s.\n", hook.Name, slug, applyWebhookSecretsEnv, hook.SigningSecretEnv)
+				}
+			}
+			if update.DeliveryPath != nil || update.SigningSecret != nil {
+				if _, err := client.UpdateInboundWebhookEndpoint(ctx, slug, current.ID, update); err != nil {
 					return fmt.Errorf("update endpoint %q: %w", hook.Name, err)
+				}
+				if update.SigningSecret != nil {
+					_, _ = fmt.Fprintf(out, "Webhook %s for %s: signing secret set from %s.\n", hook.Name, slug, hook.SigningSecretEnv)
 				}
 			}
 			continue

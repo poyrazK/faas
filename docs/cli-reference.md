@@ -232,11 +232,11 @@ Traffic: --rollout MODE. Retry failed: gregale release attempt retry SESSION_ID
 | `--secrets-file <PATH>` | seal KEY=VALUE pairs before the first deployment |  |
 | `--secret-scan <on|off>` | scan .env files before packing (default: on) | one of `on` · `off` |
 | `--diff` | alias of --dry-run |  |
-| `--preview` | preview local app defaults; no login needed |  |
+| `--preview` | print the local deploy plan (framework, port, resources); deploys nothing, no login, not a preview environment |  |
 | `--plan` | alias of --preview |  |
 | `--dry-run` | check against remote state without deploying |  |
 | `--postgres-capacity` | check PostgreSQL rollout overlap in an authenticated single-app dry run |  |
-| `--postgres-pool-max <N>` | assume N candidate connections per replica per bound database (1–1000) and enable --postgres-capacity |  |
+| `--postgres-pool-max <N>` | pool size per replica per database (1–1000); enables --postgres-capacity |  |
 | `--explain-files` | with --dry-run, inspect local payload files and exclusion rules without login or remote calls |  |
 | `--yes` | skip the apply confirmation prompt |  |
 | `--strict` | fail on schema/quota/env breaks (default with --dry-run, --diff, or --server-diff) |  |
@@ -4328,13 +4328,14 @@ Includes pre-auth blocks, validation failures and gate rejections by status.
 
 Simulate composed edge-rule outcomes and request policies
 
-`gregale edge rule trace [--config <file|->] [--app <slug>] [--url <URL>] [--method <method>] [--client-ip <IP>] [--country <CC>] [--asn <AS>] [--verified-bot] [--verified-ai-crawler] [--header <Name:Value>] [--body-file <path|->] [--proposal <file|->] [--add-rule <JSON|@FILE>] [--remove-rule <ID>]`
+`gregale edge rule trace [--config <file|->] [--app <slug>] [--url <URL>] [--path </path>] [--method <method>] [--client-ip <IP>] [--country <CC>] [--asn <AS>] [--verified-bot] [--verified-ai-crawler] [--header <Name:Value>] [--body-file <path|->] [--proposal <file|->] [--add-rule <JSON|@FILE>] [--remove-rule <ID>]`
 
 | Flag | Meaning | |
 |---|---|---|
 | `--config <file|->` | load a versioned JSON scenario (headers array; body or body_base64); - reads stdin and is exclusive with request flags |  |
 | `--app <slug>` | app slug (required unless --config is used) |  |
-| `--url <URL>` | absolute HTTP(S) request URL (required unless --config is used) |  |
+| `--url <URL>` | absolute HTTP(S) request URL (required unless --config or --path is used) |  |
+| `--path </path>` | request path (and query) on the app&#39;s own URL, instead of --url |  |
 | `--method <method>` | request method (default GET) |  |
 | `--client-ip <IP>` | simulated client IP for kind=ip rules |  |
 | `--country <CC>` | simulated ISO alpha-2 country for kind=geo rules |  |
@@ -5701,6 +5702,8 @@ gregale postgres sql orders --write "update orders set status = 'void' where id 
 
 Uses the same tunnel as `postgres connect` (credentials never print) and needs no local psql.
 
+Needs interactive sessions; where they are off, run schema changes in release.command with a --access migration binding, or one-off SQL with `gregale app exec &lt;app&gt; -- psql &#34;$DATABASE_URL&#34; -c &#39;&lt;sql&gt;&#39;`.
+
 Read-only by default: one statement in a READ ONLY transaction that is always rolled back, on a read_only binding when there is one.
 
 --write runs the text as a script on a writable binding; it commits. To try a destructive change first, run it on a copy-on-write branch: `gregale postgres branch &lt;database&gt; &lt;name&gt; --ttl 2h`.
@@ -5936,6 +5939,26 @@ Replace the complete tag set
 Remove all object tags
 
 `gregale bucket tags clear <app> <bucket-id> <key> [version-id|null]`
+
+### bucket purge
+
+Delete every object in a bucket or under a prefix
+
+`gregale bucket purge [--prefix <PREFIX>] [--yes] <app> <bucket>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--prefix <PREFIX>` | only delete objects whose key starts with PREFIX |  |
+| `--yes` | delete; without it the command counts what would go |  |
+
+Examples:
+
+```sh
+gregale bucket purge my-api uploads --yes
+gregale bucket purge my-api uploads --prefix tmp/ --yes
+```
+
+Without --yes it counts the objects and deletes nothing.
 
 ### bucket notifications
 
@@ -6378,7 +6401,7 @@ Delete one cron rule
 
 | Flag | Meaning | |
 |---|---|---|
-| `--yes` | accepted for scripts; crons rm does not prompt |  |
+| `--yes` | accepted for scripts; cron delete does not prompt |  |
 
 ### cron runs
 
@@ -6820,12 +6843,13 @@ gregale job wait my-job RUN_ID --timeout 10m --json
 
 Cancel a run
 
-`gregale job cancel [--dry-run] [--interactive] [<name>] [<run-id>]`
+`gregale job cancel [--dry-run] [--interactive] [--yes] [<name>] [<run-id>]`
 
 | Flag | Meaning | |
 |---|---|---|
 | `--dry-run` | inspect target status, task counts, and cancellation effects without cancelling |  |
 | `--interactive` | choose an unfinished run, review progress, and confirm cancellation |  |
+| `--yes` | accepted for consistency; cancel does not prompt |  |
 
 Examples:
 
@@ -8640,6 +8664,47 @@ Retry a failed delivery
 | Flag | Meaning | |
 |---|---|---|
 | `--app <slug>` | app slug | required |
+
+### webhook inbound
+
+List, re-key or delete a function&#39;s inbound webhook endpoints
+
+update reads the provider&#39;s new signing secret from stdin or a variable, never an argument.
+
+A redeploy also applies a changed signing_secret_env value.
+
+#### webhook inbound list
+
+List the app&#39;s inbound webhook endpoints
+
+`gregale webhook inbound list [--app <slug>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <slug>` | app slug (defaults to the linked one) |  |
+
+#### webhook inbound update
+
+Replace an endpoint&#39;s signing secret
+
+`gregale webhook inbound update [--app <slug>] [--from-stdin] [--secret-env <NAME>] <endpoint-id-or-name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <slug>` | app slug (defaults to the linked one) |  |
+| `--from-stdin` | read the new signing secret from stdin |  |
+| `--secret-env <NAME>` | read the new signing secret from this variable |  |
+
+#### webhook inbound delete
+
+Delete an endpoint; its URL then answers 404
+
+`gregale webhook inbound delete [--app <slug>] [--yes] <endpoint-id-or-name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <slug>` | app slug (defaults to the linked one) |  |
+| `--yes` | accepted for consistency; delete does not prompt |  |
 
 
 ## metric

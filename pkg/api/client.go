@@ -2479,6 +2479,13 @@ func (c *Client) DeleteProjectEnvironment(ctx context.Context, projectSlug, envi
 	return c.do(ctx, http.MethodDelete, path, nil, nil)
 }
 
+// DeleteProjectEnvironmentRetiringDeployments deletes the environment and
+// stops and removes its deployments in the same transaction (prod hunt r89).
+func (c *Client) DeleteProjectEnvironmentRetiringDeployments(ctx context.Context, projectSlug, environmentSlug string) error {
+	path := "/v1/projects/" + url.PathEscape(projectSlug) + "/environments/" + url.PathEscape(environmentSlug) + "?retire_deployments=true"
+	return c.do(ctx, http.MethodDelete, path, nil, nil)
+}
+
 // DeleteProjectsSlugEnvironmentsEnvironment is the route-shaped alias used by
 // the SDK coverage contract. Prefer DeleteProjectEnvironment for new callers.
 func (c *Client) DeleteProjectsSlugEnvironmentsEnvironment(ctx context.Context, projectSlug, environmentSlug string) error {
@@ -7108,6 +7115,13 @@ func (c *Client) CreateAppWebhook(ctx context.Context, slug string, req CreateAp
 func (c *Client) DeliverAppEvent(ctx context.Context, sourceApp string, req DeliverAppEventRequest) (DeliverAppEventResponse, error) {
 	var out DeliverAppEventResponse
 	return out, c.do(ctx, "POST", "/v1/apps/"+sourceApp+"/outbox", req, &out)
+}
+
+// TestAppWebhookDataChange queues a sample data_api.change delivery to a
+// webhook with data change rules (ADR-20261130140000).
+func (c *Client) TestAppWebhookDataChange(ctx context.Context, slug, id string, req DataAPIChangeWebhookTestRequest) (DeliverAppEventResponse, error) {
+	var out DeliverAppEventResponse
+	return out, c.do(ctx, "POST", "/v1/apps/"+slug+"/webhooks/"+id+"/data-change-test", req, &out)
 }
 
 // GetAppWebhook returns a single subscription by id.

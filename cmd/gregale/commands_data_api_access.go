@@ -24,7 +24,7 @@ func validateDataAPIAccess(record dataAPIRequestRecord) error {
 	if !dataAPIDiagnosticAllowed(a.Kind, "user", "anonymous", "server") || !dataAPIDiagnosticAllowed(record.Route, "rest", "rpc", "schema", "openapi") {
 		return errors.New("invalid access metadata")
 	}
-	if (a.Kind == "server") != (a.ServerKeySlot != "") || (a.ServerKeySlot != "" && !dataAPIDiagnosticAllowed(a.ServerKeySlot, "a", "b")) || (a.ServerKeyRestricted && a.Kind != "server") {
+	if (a.Kind == "server") != (a.ServerKeySlot != "") || (a.ServerKeySlot != "" && !dataAPIDiagnosticAllowed(a.ServerKeySlot, "a", "b", "m")) || (a.ServerKeyRestricted && a.Kind != "server") {
 		return errors.New("inconsistent server key metadata")
 	}
 	if a.Kind == "anonymous" && (record.Route != "rest" || !dataAPIDiagnosticAllowed(record.Method, "GET", "HEAD")) {

@@ -38,7 +38,9 @@ func (p *Provider) awaitRestoredBranchWithCreation(ctx context.Context, projectI
 				return managedpostgres.ObservedDatabase{}, custodyErr
 			}
 		}
+		verifyStarted := time.Now()
 		observed, err := p.verifyRestoredBranchAt(ctx, projectID, parentID, name, target, request, resolvedLSN)
+		managedpostgres.TimeStage(ctx, "neon_verify", verifyStarted)
 		if err == nil || !errors.Is(err, managedpostgres.ErrUnavailable) || !validProviderID.MatchString(id) || target.Name != name ||
 			(target.ParentID != "" && target.ParentID != parentID) ||
 			(target.ParentID != "" && target.ProjectID != "" && target.InitSource != "" &&
@@ -49,7 +51,10 @@ func (p *Provider) awaitRestoredBranchWithCreation(ctx context.Context, projectI
 			Branch branch `json:"branch"`
 		}
 		path := "/projects/" + url.PathEscape(projectID) + "/branches/" + url.PathEscape(id)
-		if err := p.doJSON(ctx, http.MethodGet, path, nil, nil, &response, http.StatusOK); err != nil {
+		getStarted := time.Now()
+		err = p.doJSON(ctx, http.MethodGet, path, nil, nil, &response, http.StatusOK)
+		managedpostgres.TimeStage(ctx, "neon_get_branch", getStarted)
+		if err != nil {
 			if ctx.Err() != nil || errors.Is(err, managedpostgres.ErrNotFound) {
 				err = managedpostgres.ErrUnavailable
 			}
@@ -59,6 +64,7 @@ func (p *Provider) awaitRestoredBranchWithCreation(ctx context.Context, projectI
 		if target.ParentID != "" && target.ParentTimestamp != "" && target.ProjectID != "" && target.InitSource != "" {
 			continue
 		}
+		waitStarted := time.Now()
 		timer := time.NewTimer(p.credentialPollInterval)
 		select {
 		case <-ctx.Done():
@@ -66,6 +72,7 @@ func (p *Provider) awaitRestoredBranchWithCreation(ctx context.Context, projectI
 			return managedpostgres.ObservedDatabase{}, managedpostgres.ErrUnavailable
 		case <-timer.C:
 		}
+		managedpostgres.TimeStage(ctx, "neon_poll_wait", waitStarted)
 	}
 }
 

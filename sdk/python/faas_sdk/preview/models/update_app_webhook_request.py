@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Any, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
@@ -19,6 +19,10 @@ from ..models.update_app_webhook_request_retry_policy import (
     check_update_app_webhook_request_retry_policy,
 )
 from ..types import UNSET, Unset
+
+if TYPE_CHECKING:
+    from ..models.app_webhook_data_change import AppWebhookDataChange
+
 
 T = TypeVar("T", bound="UpdateAppWebhookRequest")
 
@@ -44,6 +48,9 @@ class UpdateAppWebhookRequest:
     """Wire envelope for future deliveries; existing delivery rows are unchanged. Switching to datadog requires a
     new webhook_secret holding the Datadog API key."""
     enabled: bool | Unset = UNSET
+    data_change: AppWebhookDataChange | Unset = UNSET
+    """Data API row changes a webhook receives. A change is delivered when any rule matches; the delivery's payload
+    is the change event (id, type, time, data)."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -68,6 +75,10 @@ class UpdateAppWebhookRequest:
 
         enabled = self.enabled
 
+        data_change: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.data_change, Unset):
+            data_change = self.data_change.to_dict()
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update({})
@@ -83,11 +94,15 @@ class UpdateAppWebhookRequest:
             field_dict["delivery_format"] = delivery_format
         if enabled is not UNSET:
             field_dict["enabled"] = enabled
+        if data_change is not UNSET:
+            field_dict["data_change"] = data_change
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.app_webhook_data_change import AppWebhookDataChange
+
         d = dict(src_dict)
         target_url = d.pop("target_url", UNSET)
 
@@ -118,6 +133,13 @@ class UpdateAppWebhookRequest:
 
         enabled = d.pop("enabled", UNSET)
 
+        _data_change = d.pop("data_change", UNSET)
+        data_change: AppWebhookDataChange | Unset
+        if isinstance(_data_change, Unset):
+            data_change = UNSET
+        else:
+            data_change = AppWebhookDataChange.from_dict(_data_change)
+
         update_app_webhook_request = cls(
             target_url=target_url,
             webhook_secret=webhook_secret,
@@ -125,6 +147,7 @@ class UpdateAppWebhookRequest:
             retry_policy=retry_policy,
             delivery_format=delivery_format,
             enabled=enabled,
+            data_change=data_change,
         )
 
         update_app_webhook_request.additional_properties = d
