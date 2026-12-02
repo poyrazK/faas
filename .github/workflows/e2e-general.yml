@@ -49,8 +49,7 @@ jobs:
         include:
           - suite: normal-path
             run: '^TestE2E_NormalPath_'
-          # Three tests of about four minutes each: they wait for closed
-          # one-minute telemetry windows.
+          # Several tests wait for closed one-minute telemetry windows.
           - suite: routes
             run: '^TestE2E_Routes_'
           # A Compose project's services call each other by name, wake,
