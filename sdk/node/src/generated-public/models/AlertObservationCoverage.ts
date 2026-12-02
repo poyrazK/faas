@@ -4,9 +4,17 @@
 /* eslint-disable */
 import type { AlertObservationSkipCount } from './AlertObservationSkipCount.js';
 /**
- * Recorded live Observe only checks during the 24 hours before this response.
+ * Live Observe only coverage for the current observation session over the preceding 24 hours.
  */
 export type AlertObservationCoverage = {
+  /**
+   * Expected checks for the active session time at the evaluator cadence.
+   */
+  expected?: number;
+  /**
+   * Expected checks with no recorded attempt.
+   */
+  missed?: number;
   /**
    * Recorded checks including skipped checks.
    */
