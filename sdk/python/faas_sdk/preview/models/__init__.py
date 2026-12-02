@@ -5283,6 +5283,7 @@ from .plan_workload_action import PlanWorkloadAction
 from .plan_workload_class import PlanWorkloadClass
 from .plan_workload_depends_on_conditions import PlanWorkloadDependsOnConditions
 from .plan_workload_depends_on_conditions_additional_property import PlanWorkloadDependsOnConditionsAdditionalProperty
+from .plan_workload_image_source import PlanWorkloadImageSource
 from .plan_workload_tier import PlanWorkloadTier
 from .plan_workload_unset_env_key_reasons import PlanWorkloadUnsetEnvKeyReasons
 from .plan_workload_unset_env_key_reasons_additional_property import PlanWorkloadUnsetEnvKeyReasonsAdditionalProperty
@@ -5624,6 +5625,7 @@ from .programmatic_signup_magic_link_response_200_status import ProgrammaticSign
 from .progressive_rollout import ProgressiveRollout
 from .project_apply_request import ProjectApplyRequest
 from .project_apply_request_app_slugs import ProjectApplyRequestAppSlugs
+from .project_apply_request_local_images import ProjectApplyRequestLocalImages
 from .project_binding_verification_review import ProjectBindingVerificationReview
 from .project_binding_verification_review_members import ProjectBindingVerificationReviewMembers
 from .project_binding_verification_review_review_digests import ProjectBindingVerificationReviewReviewDigests
@@ -5784,6 +5786,7 @@ from .project_environment_variable_change_response import ProjectEnvironmentVari
 from .project_environment_variable_change_response_kind import ProjectEnvironmentVariableChangeResponseKind
 from .project_environment_variable_response import ProjectEnvironmentVariableResponse
 from .project_environment_workload_diff_response import ProjectEnvironmentWorkloadDiffResponse
+from .project_image_upload_request import ProjectImageUploadRequest
 from .project_initial_secrets import ProjectInitialSecrets
 from .project_initial_secrets_additional_property import ProjectInitialSecretsAdditionalProperty
 from .project_migration import ProjectMigration
@@ -5882,6 +5885,7 @@ from .project_safe_release import ProjectSafeRelease
 from .project_safe_release_status import ProjectSafeReleaseStatus
 from .project_scan_request import ProjectScanRequest
 from .project_scan_request_app_slugs import ProjectScanRequestAppSlugs
+from .project_scan_request_local_images import ProjectScanRequestLocalImages
 from .project_service_connections import ProjectServiceConnections
 from .project_service_connections_additional_property import ProjectServiceConnectionsAdditionalProperty
 from .project_source_ref_scan_request import ProjectSourceRefScanRequest
@@ -12851,6 +12855,7 @@ __all__ = (
     "PlanWorkloadClass",
     "PlanWorkloadDependsOnConditions",
     "PlanWorkloadDependsOnConditionsAdditionalProperty",
+    "PlanWorkloadImageSource",
     "PlanWorkloadTier",
     "PlanWorkloadUnsetEnvKeyReasons",
     "PlanWorkloadUnsetEnvKeyReasonsAdditionalProperty",
@@ -13170,6 +13175,7 @@ __all__ = (
     "ProgressiveRollout",
     "ProjectApplyRequest",
     "ProjectApplyRequestAppSlugs",
+    "ProjectApplyRequestLocalImages",
     "ProjectBindingVerificationReview",
     "ProjectBindingVerificationReviewMembers",
     "ProjectBindingVerificationReviewReviewDigests",
@@ -13302,6 +13308,7 @@ __all__ = (
     "ProjectEnvironmentVariableChangeResponseKind",
     "ProjectEnvironmentVariableResponse",
     "ProjectEnvironmentWorkloadDiffResponse",
+    "ProjectImageUploadRequest",
     "ProjectInitialSecrets",
     "ProjectInitialSecretsAdditionalProperty",
     "ProjectMigration",
@@ -13398,6 +13405,7 @@ __all__ = (
     "ProjectSafeReleaseStatus",
     "ProjectScanRequest",
     "ProjectScanRequestAppSlugs",
+    "ProjectScanRequestLocalImages",
     "ProjectServiceConnections",
     "ProjectServiceConnectionsAdditionalProperty",
     "ProjectSourceRefScanRequest",
