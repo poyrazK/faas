@@ -292,6 +292,69 @@ that serves itself, a `main.py` beside a `main:app` start, a Flask app with no
 gunicorn installed), the preview can still show the profile's server command
 instead of Railpack's.
 
+## Amendment 5 (2026-12-02): a Debian runner base for Node 22 source apps
+
+Status: Proposed.
+
+Amendment 1 kept Node 22 apps on their own base because runner-node22 is
+Alpine (musl), and Railpack's mise Node and every native addon it builds are
+glibc. So an app that declares Node 22 (`"engines": {"node": "^22"}`,
+`.nvmrc` `22`) gets neither the shared runtime nor the dependency trace
+(ADR-20261130205742). Many real apps pin 20 or 22. epic-stack as published
+(`^22.18.0`) ships a 1,153 MB app layer that only Scale holds; the same app
+declared for Node 24 ships 313 MB on the shared base with the trace
+(Hobby, metal, 2026-12-02).
+
+Decision: add a second Node 22 runner base, `runner-node22-debian`, used only
+by source-built container apps. Node 22 functions stay on Alpine
+runner-node22, so no deployed function, its layer or its snapshot changes
+(switching runner-node22 itself to Debian was rejected for that reason:
+function layers may carry musl native addons).
+
+1. **Image.** `images/runner-node22-debian.Dockerfile` is runner-node24's
+   Dockerfile on `node:22-trixie-slim` (digest-pinned in
+   `images/Dockerfile.lock`): the same tracing and profiling packages,
+   `libatomic1`, npm/npx/corepack removed, uid 1000 `app`, BusyBox debug
+   tools. It is a child of base-debian-parent (ADR-053), so a node stages
+   only its delta, about the size of runner-node24's. It carries no function
+   runner shim. CI builds, scans, smokes and publishes it with the other
+   runtime images; a release records its digest as
+   `FAAS_DEPLOY_BASE_REF_NODE22_DEBIAN`, rendered by the manifest and the
+   node roles like the other refs.
+2. **Runtime id.** `node22-debian`: imaged stages it as
+   `base/runner-node22-debian-<arch>.ext4` (a new `DefaultRuntimeBaseRefs`
+   row with `ParentRef: BaseRefDebianParent`), schedd boots it like any
+   shared runner base, and it is never an app's `runtime`.
+3. **Selection (builderd).** A Node declaration that picks `node22`
+   (`NodeRuntimeForSpec`) now picks `node22-debian` for a source app. The
+   builder pins Railpack's Node to 22 as today, so the app's declared major
+   is unchanged. `sharedruntime.MuslRunner` stays true for `node22`, which
+   is still never chosen for a source app.
+4. **Records.** `node22-debian` joins the runner bases a `source-app-layer`
+   record, a signed export claim and `deployments.runtime_base` may name. A
+   migration widens `source_build_rootfs_check1` and
+   `deployments_runtime_base_check` online and replaces the functions that
+   list the bases, as amendment 2's did.
+5. **Version skew.** builderd picks `node22-debian` only when the node's
+   imaged knows it: on a named node only when
+   `FAAS_DEPLOY_BASE_REF_NODE22_DEBIAN` is set (a release sets it in the same
+   step that ships the imaged and schedd that know the id); on an unnamed dev
+   or test node from the `:latest` default. Until then Node 22 apps keep
+   their own base as today. A previous-release schedd refuses an unknown
+   runtime base, and the deploy order (data, control plane, then node
+   units) keeps it from seeing one.
+6. **Hint.** The app-layer-too-large hint that tells Node 22 apps to declare
+   Node 24 goes away once the base is used; a Node 22 app over the cap gets
+   the same hint as a Node 24 app.
+
+Cost: one more staged base per compute node (the Node 22 delta over the
+Debian parent, about 150 MB on disk), staged once.
+
+Acceptance: `TestSharedRuntimeRollbackMetal` gains a Node 22 source app on
+`node22-debian` (cold boot and snapshot restore, rollback to its own-base
+deployment), and `TestNodeTraceRealAppsMetal` measures epic-stack as
+published; the expectation is about the 313 MB it measured on Node 24.
+
 ## Consequences
 
 - An eligible Node app layer is its source plus `node_modules`, a few MB for
