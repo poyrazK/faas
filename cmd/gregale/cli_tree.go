@@ -207,6 +207,7 @@ var cliTreeAliases = []cliTreeAlias{
 	{"environment env set", "projects environments env set"},
 	{"environment env push", "projects environments env push"},
 	{"environment env unset", "projects environments env unset"},
+	{"environment env history", "projects environments env history"},
 	{"domain default set", "domains set-default"},
 	{"domain", "domains"},
 	{"edge rule", "edge-rules"},
