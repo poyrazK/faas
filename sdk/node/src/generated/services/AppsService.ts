@@ -5189,7 +5189,7 @@ export class AppsService {
      */
     id: string,
     /**
-     * Registered environment slug. Mutually exclusive with scope.
+     * Registered environment whose canary traffic is inspected. Supply either environment or scope.
      */
     environment?: string,
     /**

@@ -29893,7 +29893,7 @@ paths:
           schema: { type: string, format: uuid }
         - name: environment
           in: query
-          description: Registered environment slug. Mutually exclusive with scope.
+          description: Registered environment whose canary traffic is inspected. Supply either environment or scope.
           schema: { type: string }
         - name: scope
           in: query

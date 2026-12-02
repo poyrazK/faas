@@ -29877,6 +29877,43 @@ paths:
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '503': { $ref: '#/components/responses/CapacityUnavailable' }
 
+  /v1/apps/{slug}/deployments/{id}/route-review-window:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      tags: [apps]
+      operationId: getAppRouteReleaseReviewWindow
+      summary: Prepare a closed canary window for a route review.
+      description: Select an environment or scope=default. Gregale uses retained requests attributed to the candidate and one baseline in whole shared minutes of the closed rollout. The bounds and baseline are returned when a unique comparison is ready.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Canonical candidate deployment UUID.
+          schema: { type: string, format: uuid }
+        - name: environment
+          in: query
+          description: Registered environment whose canary traffic is inspected. Supply either environment or scope.
+          schema: { type: string }
+        - name: scope
+          in: query
+          description: Explicit default lane. Mutually exclusive with environment.
+          schema: { type: string, enum: [default] }
+      responses:
+        '200':
+          description: The comparison window or its readiness status.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RouteReleaseReviewWindow' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/PlanFeatureGated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/CapacityUnavailable' }
+
   /v1/apps/{slug}/deployments/{id}/route-reviews:
     parameters:
       - $ref: '#/components/parameters/Slug'
@@ -139307,6 +139344,20 @@ components:
         routes:
           type: array
           items: { $ref: '#/components/schemas/RouteReleaseReviewRow' }
+
+    RouteReleaseReviewWindow:
+      type: object
+      description: Scoped candidate and readiness of the closed canary comparison.
+      required: [app_id, scope, candidate_deployment_id, status]
+      properties:
+        app_id: { type: string, format: uuid }
+        scope: { type: string }
+        environment_id: { type: string, format: uuid }
+        candidate_deployment_id: { type: string, format: uuid }
+        status: { type: string, enum: [ready, open_window, window_unavailable, missing_baseline, ambiguous_baseline] }
+        baseline_deployment_id: { type: string, format: uuid, description: Unique baseline when ready. }
+        from: { type: string, format: date-time, description: Inclusive start of the observed overlap when ready. }
+        until: { type: string, format: date-time, description: Exclusive end of the observed overlap when ready. }
 
     RouteReleaseReviewEvidence:
       type: object
