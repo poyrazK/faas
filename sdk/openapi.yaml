@@ -35571,6 +35571,37 @@ components:
           description: Plan fee plus every meter's projected usage charge for the month, in millicents. Present only when every meter has an available forecast; it excludes the components listed in missing_bill_components.
         bill_estimate_available: {type: boolean}
         missing_bill_components: {type: array, items: {type: string}}
+    PostgresChangeFeed:
+      description: Allowlisted columns of one table whose row changes are captured.
+      type: object
+      required: [name, table, columns]
+      properties:
+        name: {type: string, pattern: '^[a-z][a-z0-9_]{0,39}$', description: 'Appears in each event type, database.<name>.<operation>.'}
+        table: {type: string, maxLength: 256, description: Table name; unqualified names are in the public schema.}
+        columns:
+          type: array
+          minItems: 1
+          maxItems: 100
+          description: The only columns an event carries. The primary key must be listed.
+          items: {type: string, maxLength: 63}
+        operations:
+          type: array
+          description: Operations to capture; all three when omitted.
+          items: {type: string, enum: [insert, update, delete]}
+    PutPostgresChangesRequest:
+      description: Declares the app's Postgres change capture.
+      type: object
+      required: [queue_name, feeds]
+      properties:
+        database: {type: string, maxLength: 256, description: A managed database name or ID. Omit for a database you run.}
+        restore_source_id: {type: string, description: The original source UUID from a permanently deleted app in this account. Supply the same database to retain its pending changes and receipts.}
+        queue_name: {type: string, pattern: '^[a-z][a-z0-9-]{0,62}$', description: The app queue binding that receives the changes.}
+        poll_interval_seconds: {type: integer, minimum: 1, maximum: 600, description: 'How often the outbox is read; default 5. 300 or more lets an idle managed database suspend.'}
+        feeds:
+          type: array
+          minItems: 1
+          maxItems: 20
+          items: {$ref: '#/components/schemas/PostgresChangeFeed'}
     OutboundIntegrationOffer:
       type: object
       description: Account-owned managed integration metadata; never contains a provider key or gateway token.
@@ -51061,7 +51092,17 @@ components:
         build_status: {type: string, description: "Terminal build status added by wait-aware CLI responses."}
         configuration:
           $ref: '#/components/schemas/DeploymentConfigurationStatus'
+        postgres_changes:
+          $ref: '#/components/schemas/ProjectPostgresChangesInstall'
         error: {type: string, description: "Staging or enqueue error message; partial-failure rows carry this in lieu of IDs."}
+    ProjectPostgresChangesInstall:
+      description: Information the CLI uses to finish a workload’s self-managed capture after rollout.
+      type: object
+      required: [owner_env, request]
+      properties:
+        owner_env: {type: string, description: "Name of the local environment variable containing the owner connection URL."}
+        request:
+          $ref: '#/components/schemas/PutPostgresChangesRequest'
     AlertObservedIncident:
       description: An incident observed in live traffic or reconstructed during replay.
       type: object
