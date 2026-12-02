@@ -5767,6 +5767,9 @@ func (s *PgStore) CreateProject(ctx context.Context, p Project) (Project, error)
 	`, proj.AccountID, proj.ID); err != nil {
 		return Project{}, mapErr(err)
 	}
+	if err := insertNewProjectGitHubDeployPolicyTx(ctx, tx, proj); err != nil {
+		return Project{}, err
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return Project{}, fmt.Errorf("state: commit create project: %w", err)
 	}
@@ -6406,6 +6409,9 @@ func (s *PgStore) ApplyProjectPlan(
 		values ($1, $2, 'production', true)
 	`, insertedProject.AccountID, insertedProject.ID); err != nil {
 		return Project{}, nil, nil, mapErr(err)
+	}
+	if err := insertNewProjectGitHubDeployPolicyTx(ctx, tx, insertedProject); err != nil {
+		return Project{}, nil, nil, err
 	}
 
 	// 5. Insert apps one at a time, inside the same Tx, populating

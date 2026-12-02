@@ -4088,6 +4088,7 @@ func (m *MemStore) CreateProject(ctx context.Context, p Project) (Project, error
 		m.projectsByInstallRepo[installRepoKey{AccountID: p.AccountID, InstallID: p.InstallID, RepoFullName: p.RepoFullName}] = p.ID
 	}
 	m.seedProjectProductionEnvironmentLocked(p)
+	m.seedNewProjectGitHubDeployPolicyLocked(p, now)
 	return p, nil
 }
 
@@ -5035,6 +5036,7 @@ func (m *MemStore) ApplyProjectPlan(
 	}
 	m.projects[project.ID] = project
 	m.projectEnvironments[environment.ID] = environment
+	m.seedNewProjectGitHubDeployPolicyLocked(project, now)
 	for _, app := range insertedApps {
 		m.ensureServiceAddressIndexLocked(&app)
 		m.apps[app.ID] = app

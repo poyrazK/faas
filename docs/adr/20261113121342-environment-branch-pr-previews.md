@@ -165,6 +165,38 @@ The slice 4 trial (2026-11-28) found three gaps, now closed:
   there; otherwise, or if that fails, the build keeps the repository. gregale.yaml, release
   commands and the source checks are still read from the repository, as before.
 
+### Amendment 2026-12-03: branch previews are the default for new projects
+
+The production trials (2026-11-28 to 2026-12-02) passed: a PR build waits for its branch's
+data, a binding production adds later reaches the branch on the next PR build, and the branch
+idles out like any environment. Owner decisions for the default (slice 4):
+
+- **New projects only.** A project gets a GitHub deployment policy row with
+  `preview_mode = branch` in the transaction that makes it (`CreateProject`,
+  `ApplyProjectPlan`). Projects made before keep `app`: no migration moves them, and a
+  project with no policy row still reads `app`. Decision 1 above ("per-project opt-in") now
+  holds for existing projects only.
+- **Why not every project.** A branch preview runs the PR's code with production's
+  configuration and secrets; an app preview never gets production's values, only the app's
+  `pr-preview` scope, and the preview docs tell customers to keep test credentials there.
+  Moving existing projects would hand production secrets to every non-fork PR (and bot PRs
+  where enabled) the moment environment branches reach their account. Owners switch with
+  `gregale github setup --preview-mode branch`; setup prints that a branch preview carries
+  production's secrets, and `--preview-mode app` keeps them out.
+- **The account gate applies to the bridge.** `EnsurePullRequestBranch` now checks the
+  account's `environment-branches` capability, as the branch routes do. Before, only the
+  platform switches were checked, so a project on branch mode could make branches for an
+  account the capability flag left out.
+- **No branch, no reason.** When the platform or the account has no environment branches,
+  apid answers `ready = false` with no fallback reason, and githubd treats an older apid
+  (`Unimplemented`) or a missing bridge the same way: the PR gets an app preview with no
+  branch wording on its comment or check. A new project on such an account sees exactly
+  today's previews. Reasons that belong to the PR (the branch limit, a `pr-{N}` the user
+  made, a refused create) are still shown. An older githubd already treats an empty reason
+  as no reason, so the change needs no proto field.
+- Retiring app previews stays a later, separate step: they remain the fallback and the
+  choice for projects that keep production's secrets away from PRs.
+
 ## Consequences
 
 - A branch preview serves production's configuration and, per database, a copy of its data,
@@ -183,4 +215,4 @@ The slice 4 trial (2026-11-28) found three gaps, now closed:
 | 1 | Policy field and flag, bridge RPCs, branch-scoped PR builds, close and reopen, PR comment and check with the branch URL, fallback. |
 | 2 | Skip rebuilding workloads whose files did not change (as ADR-20261108150000 does for app previews); retire branches when previews are turned off or the repository is unbound. Built 2026-11-14 (above). |
 | 3 | Data follows each database's previews setting (amendment 2026-11-26). |
-| 4 | Production trial with a test repository (flag on for one account, then the PR journey); then branch mode becomes the default for projects and app previews are retired, each in its own PR. |
+| 4 | Production trial with a test repository (flag on for one account, then the PR journey); then branch mode becomes the default for new projects (amendment 2026-12-03); retiring app previews is a later step, in its own PR. |

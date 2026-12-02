@@ -147,11 +147,19 @@ Only a `live` branch can join private networks.
 ## Pull request previews
 
 A project connected to GitHub can preview each pull request as a branch of
-production instead of as preview apps:
+production instead of as preview apps. New projects start this way. A
+project made before 2026-12-03 keeps preview apps until you switch it:
 
 ```sh
-gregale github setup --preview-mode branch
+gregale github setup --preview-mode branch   # branch previews
+gregale github setup --preview-mode app      # back to preview apps
 ```
+
+A branch preview runs the pull request's code with production's
+configuration and secrets. Preview apps never get production's values, only
+the app's `pr-preview` scope ([preview environments](preview-environments.md#environment-values-and-secrets)).
+Choose `app` if people who can open a pull request must not reach
+production's secrets.
 
 - Opening a pull request makes branch `pr-<number>` of production. Each push
   builds the pull request's head into it. The branch keeps its data across
@@ -173,9 +181,11 @@ gregale github setup --preview-mode branch
 - Pull requests from forks are never previewed: a branch holds production's
   secrets.
 
-Branch previews are not yet available to every account. While they are not
-enabled, `--preview-mode branch` is refused with
-`409 environment_branch_unavailable`.
+Branch previews are not yet available to every account. While environment
+branches are off for your account, a project on branch previews gets
+preview apps, with nothing about branches on the pull request, and
+switching a project to `--preview-mode branch` is refused with
+`409 environment_branch_unavailable` while they are off on the platform.
 
 ## Plans and limits
 

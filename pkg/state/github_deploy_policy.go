@@ -137,6 +137,20 @@ func DefaultGitHubDeployPolicy(projectID, accountID string) GitHubDeployPolicy {
 	}
 }
 
+// NewProjectGitHubDeployPolicy is the policy a project is made with: the
+// defaults, with pull requests previewed as environment branches of
+// production (ADR-20261113121342 amendment 2026-12-03). A project made
+// before has no row, or one it saved, and keeps app previews: a branch
+// preview runs the pull request with production's secrets, which app
+// previews never get, so only a new project starts on it. Where the
+// platform or account has no environment branches, apid answers githubd
+// with no branch and no reason and the pull request gets an app preview.
+func NewProjectGitHubDeployPolicy(projectID, accountID string) GitHubDeployPolicy {
+	policy := DefaultGitHubDeployPolicy(projectID, accountID)
+	policy.PreviewMode = PreviewModeBranch
+	return policy
+}
+
 // GitHubDeployPolicyStore is deliberately optional on Store. Older embedders
 // can keep using the legacy GitHub binding surface and githubd will use the
 // default policy until the store implements this extension.
@@ -350,4 +364,31 @@ func (s *PgStore) UpsertGitHubDeployPolicy(ctx context.Context, policy GitHubDep
 		return GitHubDeployPolicy{}, fmt.Errorf("state: decode stored GitHub ignored_paths: %w", err)
 	}
 	return stored, nil
+}
+
+// insertNewProjectGitHubDeployPolicyTx stores a new project's policy in the
+// transaction that makes the project.
+func insertNewProjectGitHubDeployPolicyTx(ctx context.Context, tx pgx.Tx, project Project) error {
+	policy := NewProjectGitHubDeployPolicy(project.ID, project.AccountID)
+	if _, err := tx.Exec(ctx, `
+		insert into github_deploy_policies
+		    (project_id, account_id, preview_enabled, preview_ttl_hours, preview_service_policy,
+		     production_trigger, preview_bot_prs, preview_draft_prs, preview_mode)
+		values ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+		on conflict (project_id) do nothing
+	`, policy.ProjectID, policy.AccountID, policy.PreviewEnabled, policy.PreviewTTLHours, string(policy.PreviewServicePolicy),
+		string(policy.ProductionTrigger), policy.PreviewBotPRs, policy.PreviewDraftPRs, string(policy.PreviewMode)); err != nil {
+		return fmt.Errorf("state: new project GitHub deploy policy: %w", mapErr(err))
+	}
+	return nil
+}
+
+// seedNewProjectGitHubDeployPolicyLocked is the in-memory counterpart.
+func (m *MemStore) seedNewProjectGitHubDeployPolicyLocked(project Project, now time.Time) {
+	if _, ok := m.githubDeployPolicies[project.ID]; ok {
+		return
+	}
+	policy := NewProjectGitHubDeployPolicy(project.ID, project.AccountID)
+	policy.UpdatedAt = now
+	m.githubDeployPolicies[project.ID] = policy
 }
