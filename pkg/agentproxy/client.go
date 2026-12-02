@@ -40,8 +40,8 @@ func NewClient(base string, hc *http.Client) (*Client, error) {
 }
 
 // Register adds or renews addr's registration.
-func (c *Client) Register(ctx context.Context, addr netip.Addr, accountID, sandboxID string) error {
-	body, err := json.Marshal(RegistrationRequest{AccountID: accountID, SandboxID: sandboxID})
+func (c *Client) Register(ctx context.Context, addr netip.Addr, accountID, sandboxID, upstream string) error {
+	body, err := json.Marshal(RegistrationRequest{AccountID: accountID, SandboxID: sandboxID, Upstream: upstream})
 	if err != nil {
 		return fmt.Errorf("encode registration: %w", err)
 	}

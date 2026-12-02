@@ -24,6 +24,7 @@ type ConnRecord struct {
 	Host      string         // the SNI or Host name
 	Dest      netip.AddrPort // the address the VM dialed
 	Egress    netip.Addr     // the agent public address it left from
+	Via       string         // the customer proxy it went through, without credentials
 	BytesUp   int64          // VM to destination
 	BytesDown int64          // destination to VM
 	Outcome   string
@@ -49,6 +50,9 @@ func logConn(ctx context.Context, log *slog.Logger, rec *ConnRecord, end time.Ti
 	}
 	if rec.Host != "" {
 		attrs = append(attrs, slog.String("host", rec.Host))
+	}
+	if rec.Via != "" {
+		attrs = append(attrs, slog.String("via_proxy", rec.Via))
 	}
 	if rec.Egress.IsValid() {
 		attrs = append(attrs, slog.String("egress", rec.Egress.String()),

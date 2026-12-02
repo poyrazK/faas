@@ -131,6 +131,13 @@ type SandboxWakeRequest struct {
 	// /workspace. A warm snapshot has no such drive, so a session with a
 	// volume cold-boots unless it restores its own capture.
 	Volume string
+	// EgressProxy is a web session's customer egress proxy
+	// (ADR-20261202083459 §1): its URL sealed to the fleet recipient by
+	// apid, bound to EgressProxyID. vmmd opens it and hands it to the agent
+	// egress gateway's proxy with the VM's registration; it never enters
+	// the guest. A node without the agent gateway refuses the session.
+	EgressProxyID     string
+	EgressProxySealed []byte
 }
 
 // WakeSandbox cold-boots one sandbox session VM on the execution-only path
@@ -183,13 +190,17 @@ func (m *Manager) WakeSandbox(ctx context.Context, req SandboxWakeRequest) (*Ins
 	if req.Browser && (req.ImageKey != "" || req.StartCmd != "" || req.ReadyCmd != "") {
 		return nil, errors.New("fcvm: the sandbox browser goes with a preset session, without commands of its own")
 	}
+	upstream, err := m.sandboxEgressProxy(req)
+	if err != nil {
+		return nil, err
+	}
 	inst, err := m.Wake(ctx, WakeRequest{
 		Instance: req.Instance, ExecutionOnly: true, sandboxID: req.SandboxID, sandboxNetwork: network,
 		sandboxEgressAllow: req.EgressAllow, sandboxEgressDeny: req.EgressDeny,
 		sandboxManifest: manifest, AccountID: req.AccountID, Plan: req.Plan,
 		BaseKey: req.BaseKey, LayerKey: layer, VcpuCount: req.VcpuCount, MemSizeMiB: req.MemSizeMiB,
 		CPUMillicores: req.CPUMillicores, QuietPauseAfter: req.QuietPauseAfter, Snapshot: req.Snapshot,
-		sandboxVolume: req.Volume, sandboxSessionCapture: req.SessionCapture,
+		sandboxVolume: req.Volume, sandboxSessionCapture: req.SessionCapture, sandboxEgressProxy: upstream,
 	})
 	if err != nil {
 		return nil, err
