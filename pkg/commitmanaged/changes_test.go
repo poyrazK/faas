@@ -474,7 +474,7 @@ func TestChangesRejectsStaleProductionDeployment(t *testing.T) {
 	create := func() state.Deployment {
 		t.Helper()
 		d, err := e.store.CreateDeployment(ctx, state.Deployment{
-			AppID: e.app.ID, Kind: state.DeploymentKindTarball, Status: state.DeployPending, Scope: "production",
+			AppID: e.app.ID, Kind: state.DeploymentKindTarball, Status: state.DeployPending, Scope: "production", TrafficPercentExplicit: true,
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -503,7 +503,7 @@ func TestChangesRejectsStaleProductionDeployment(t *testing.T) {
 	if claims, err := e.store.ClaimCommitChangesDeployments(ctx); err != nil || len(claims) != 0 {
 		t.Fatalf("pending capture was claimed: %+v %v", claims, err)
 	}
-	cfg.DeploymentID, cfg.QueueName = candidate.ID, "candidate-queue"
+	cfg.DeploymentID, cfg.PollIntervalMS = candidate.ID, 5000
 	if err := e.store.ConfigureCommitChangesSource(ctx, e.account.ID, e.app.ID, e.source.Name, cfg, nil); !errors.Is(err, state.ErrCommitChangesDeploymentStale) {
 		t.Fatalf("pending deployment setup: %v", err)
 	}
@@ -523,28 +523,102 @@ func TestChangesRejectsStaleProductionDeployment(t *testing.T) {
 	}
 	withoutTriggers := create()
 	serve(withoutTriggers)
-	if err := e.store.CompleteCommitChangesInstall(ctx, e.account.ID, e.source.ID, staged.PendingInstall.CaptureID, nil); err != nil {
-		t.Fatalf("a full-traffic deployment without trigger intent stranded capture: %v", err)
+	if err := e.store.ClearDeployment(ctx, candidate.ID, e.account.ID); err != nil {
+		t.Fatal(err)
+	}
+	captureID := staged.PendingInstall.CaptureID
+	var feeds []commitwork.ChangeFeed
+	if err := json.Unmarshal(cfg.Feeds, &feeds); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := e.customer.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := commitwork.InstallChanges(ctx, tx, commitwork.ChangesInstall{
+		SourceID: e.source.ID, Feeds: feeds, PreserveRelayPassword: true, CaptureID: captureID,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.store.CompleteCommitChangesInstall(ctx, e.account.ID, e.source.ID, captureID, nil); err != nil {
+		t.Fatalf("clearing the release under --no-triggers stranded capture: %v", err)
+	}
+
+	unchanged := create()
+	stage(unchanged)
+	serve(unchanged)
+	cfg.DeploymentID = unchanged.ID
+	if err := e.store.ConfigureCommitChangesSource(ctx, e.account.ID, e.app.ID, e.source.Name, cfg, nil); err != nil {
+		t.Fatal(err)
+	}
+	src, active, err := e.store.CommitChangesSourceForApp(ctx, e.account.ID, e.app.ID)
+	if err != nil || !src.Enabled || active.CaptureID != captureID || active.PendingInstall != nil {
+		t.Fatalf("unchanged redeploy did not reuse capture: %+v %+v %v", src, active, err)
+	}
+
+	retirement := create()
+	stage(retirement)
+	serve(retirement)
+	if err := e.store.ReconcileMissingCommitChanges(ctx, e.account.ID, e.app.ID, retirement.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	src, retired, err := e.store.CommitChangesSourceForApp(ctx, e.account.ID, e.app.ID)
+	if err != nil || src.Enabled || !retired.Connected || retired.PendingInstall != nil || retired.CaptureID != "" {
+		t.Fatalf("retirement should disable delivery and retain the installation: %+v %+v %v", src, retired, err)
+	}
+	if _, err := e.store.SetCommitSourceEnabled(ctx, e.account.ID, e.source.ID, true); !errors.Is(err, state.ErrCommitChangesInstallRequired) {
+		t.Fatalf("direct resume bypassed manifest retirement: %v", err)
+	}
+	if err := e.store.ReconcileCommitChangesDeployment(ctx, retirement.ID); err != nil {
+		t.Fatal(err)
+	}
+	serve(unchanged)
+	if claims, err := e.store.ClaimCommitChangesDeployments(ctx); err != nil || len(claims) != 1 || claims[0].DeploymentID != unchanged.ID {
+		t.Fatalf("rollback did not reclaim the restored capture intent: %+v %v", claims, err)
+	}
+	if err := e.store.ConfigureCommitChangesSource(ctx, e.account.ID, e.app.ID, e.source.Name, cfg, nil); err != nil {
+		t.Fatalf("rollback could not reconfigure capture: %v", err)
+	}
+	src, active, err = e.store.CommitChangesSourceForApp(ctx, e.account.ID, e.app.ID)
+	if err != nil || !src.Enabled || !active.Connected || active.CaptureID != captureID || active.PendingInstall != nil {
+		t.Fatalf("rollback did not resume the previous installation: %+v %+v %v", src, active, err)
+	}
+	if _, err := e.customer.Exec(ctx, `INSERT INTO public.orders(id,status) VALUES (1,'restored')`); err != nil {
+		t.Fatal(err)
+	}
+	e.makeDue(t)
+	if err := e.manager.Tick(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if pending := e.pending(t); pending != 0 {
+		t.Fatalf("rollback left %d events undelivered", pending)
 	}
 
 	installer := create()
 	stage(installer)
 	serve(installer)
-	// A no-triggers deployment can take traffic before the worker claims a
-	// participating release's intent.
+	// The worker must still claim an eligible intent after the history
+	// entry is cleared and a no-triggers release has taken traffic.
 	serve(create())
-	if claims, err := e.store.ClaimCommitChangesDeployments(ctx); err != nil || len(claims) != 1 || claims[0].DeploymentID != installer.ID {
-		t.Fatalf("pending capture was lost under --no-triggers: %+v %v", claims, err)
+	if err := e.store.ClearDeployment(ctx, installer.ID, e.account.ID); err != nil {
+		t.Fatal(err)
 	}
-	cfg.DeploymentID = installer.ID
+	if claims, err := e.store.ClaimCommitChangesDeployments(ctx); err != nil || len(claims) != 1 || claims[0].DeploymentID != installer.ID {
+		t.Fatalf("pending capture was lost after clearing its release: %+v %v", claims, err)
+	}
+	cfg.DeploymentID, cfg.QueueName = installer.ID, "changed-queue"
 	if err := e.store.ConfigureCommitChangesSource(ctx, e.account.ID, e.app.ID, e.source.Name, cfg, nil); err != nil {
 		t.Fatal(err)
 	}
 	_, staged, err = e.store.CommitChangesSourceForApp(ctx, e.account.ID, e.app.ID)
 	if err != nil || staged.PendingInstall == nil {
-		t.Fatalf("missing next installation: %+v %v", staged, err)
+		t.Fatalf("changed configuration should stage an install: %+v %v", staged, err)
 	}
-	retirement := create()
+	retirement = create()
 	stage(retirement)
 	serve(retirement)
 	if err := e.store.CompleteCommitChangesInstall(ctx, e.account.ID, e.source.ID, staged.PendingInstall.CaptureID, nil); !errors.Is(err, state.ErrCommitChangesDeploymentStale) {
@@ -553,20 +627,9 @@ func TestChangesRejectsStaleProductionDeployment(t *testing.T) {
 	if err := e.store.ReconcileMissingCommitChanges(ctx, e.account.ID, e.app.ID, retirement.ID, nil); err != nil {
 		t.Fatal(err)
 	}
-	if source, cfg, err := e.store.CommitChangesSourceForApp(ctx, e.account.ID, e.app.ID); err != nil || source.Enabled || cfg.PendingInstall != nil {
-		t.Fatalf("retired capture survived: %+v %+v %v", source, cfg, err)
-	}
-
-	if err := e.store.ReconcileCommitChangesDeployment(ctx, retirement.ID); err != nil {
-		t.Fatal(err)
-	}
-	serve(candidate)
-	if claims, err := e.store.ClaimCommitChangesDeployments(ctx); err != nil || len(claims) != 1 || claims[0].DeploymentID != candidate.ID {
-		t.Fatalf("rollback did not reclaim the restored capture intent: %+v %v", claims, err)
-	}
-	cfg.DeploymentID = candidate.ID
-	if err := e.store.ConfigureCommitChangesSource(ctx, e.account.ID, e.app.ID, e.source.Name, cfg, nil); err != nil {
-		t.Fatalf("rollback could not reconfigure capture: %v", err)
+	src, retired, err = e.store.CommitChangesSourceForApp(ctx, e.account.ID, e.app.ID)
+	if err != nil || src.Enabled || retired.Connected || retired.PendingInstall != nil {
+		t.Fatalf("retirement reused an ambiguous pending installation: %+v %+v %v", src, retired, err)
 	}
 }
 

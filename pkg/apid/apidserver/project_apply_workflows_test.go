@@ -44,7 +44,7 @@ func TestProjectApplyDeploysWorkloadManifestWorkflows(t *testing.T) {
 		t.Fatal(err)
 	}
 	result := s.applyBuildsForAddedChangedOrdered(t.Context(), httptest.NewRequest("POST", "/v1/projects", nil), acct, state.Project{ID: first.ProjectID}, root,
-		[]reposcan.Workload{{Name: app.WorkloadName}}, nil, nil, []state.App{app}, "production", "", nil)
+		[]reposcan.Workload{{Name: app.WorkloadName}}, nil, nil, []state.App{app}, "production", "", false, nil)
 	if len(result) != 1 || result[0].Error != "" {
 		t.Fatalf("enqueue=%+v", result)
 	}

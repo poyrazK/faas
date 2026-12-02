@@ -60,7 +60,6 @@ func (s *PgStore) StageCommitChangesDeployment(ctx context.Context, account, app
 	err := s.pool.QueryRow(ctx, `UPDATE deployments d SET commit_changes_intent=$4::jsonb
  FROM apps a WHERE a.id=d.app_id AND a.account_id=$1::uuid AND a.status<>'deleted'
  AND d.app_id=$2::uuid AND d.id=$3::uuid AND d.deleted_at IS NULL AND d.scope IN ('','default','production')
- AND NOT (d.traffic_percent_explicit AND d.traffic_percent=0 AND d.canary_total_steps=0)
  AND d.status IN ('pending','building','imaging','snapshotting','live')
  AND (NOT $5::boolean OR (`+servingCommitChangesDeployment+`))
  AND (d.commit_changes_intent IS NULL OR d.commit_changes_intent=$4::jsonb)
@@ -76,7 +75,7 @@ func (s *PgStore) ClaimCommitChangesDeployments(ctx context.Context) ([]CommitCh
  SELECT d.id,a.account_id FROM deployments d JOIN apps a ON a.id=d.app_id
  WHERE d.commit_changes_reconciled_at IS NULL
  AND (d.commit_changes_attempt_at IS NULL OR d.commit_changes_attempt_at<statement_timestamp()-interval '1 minute')
- AND d.deleted_at IS NULL AND a.status<>'deleted'
+ AND a.status<>'deleted'
  AND `+commitChangesParticipatingProduction+`
  AND `+productionServingCommitChanges+`
  AND `+latestCommitChangesDeployment+`

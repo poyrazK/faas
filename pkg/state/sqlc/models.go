@@ -3701,6 +3701,7 @@ type CommitSource struct {
 	ChangesPendingInstall        []byte
 	ChangesCaptureID             pgtype.UUID
 	ChangesManifestManaged       bool
+	ChangesManifestPaused        bool
 }
 
 // Accounts given a paid plan without a subscription; not billed, held to the plan allowance; written only by apid (ADR-20261111140000).

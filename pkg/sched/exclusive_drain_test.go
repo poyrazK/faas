@@ -12,6 +12,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/exclusivework"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/state/statetest"
 )
 
 type exclusiveDrainGateway struct {
@@ -95,7 +96,7 @@ func TestExclusiveOperationDrainDispatchesAndCommitsUnderClaim(t *testing.T) {
 }
 
 type exclusiveLookupFailureStore struct {
-	*state.MemStore
+	MemStore           *state.MemStore
 	appErr, versionErr error
 }
 
@@ -148,7 +149,7 @@ func TestExclusiveOperationDrainClassifiesLookupFailures(t *testing.T) {
 			}
 			gateway := &exclusiveDrainGateway{}
 			drain.gateway = gateway
-			drain.store = &exclusiveLookupFailureStore{MemStore: store, appErr: failure.appErr, versionErr: failure.versionErr}
+			drain.store = statetest.NewMem(&exclusiveLookupFailureStore{MemStore: store, appErr: failure.appErr, versionErr: failure.versionErr})
 			drain.dispatchExclusiveOperation(ctx, store, op)
 			got, err := store.ExclusiveOperationByID(ctx, app.AccountID, op.ID)
 			if err != nil || got.State != failure.want || gateway.calls != 0 {

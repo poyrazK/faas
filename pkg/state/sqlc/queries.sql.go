@@ -10189,7 +10189,7 @@ func (q *Queries) CommitRelayObservationSummary(ctx context.Context, db DBTX, ar
 const commitSourceForManagedAdmission = `-- name: CommitSourceForManagedAdmission :one
 SELECT c.app_id::text, c.enabled, COALESCE(c.operation_policy,'')::text AS operation_policy,
  c.contract_version, c.allow_tenant_selection, c.destination, a.platform_tenant_required,
- (c.queue_name IS NOT NULL AND c.sealed_connection IS NULL)::boolean AS needs_changes_install
+ (c.queue_name IS NOT NULL AND (c.sealed_connection IS NULL OR c.changes_manifest_paused))::boolean AS needs_changes_install
 FROM commit_sources c JOIN apps a ON a.id=c.app_id AND a.account_id=c.account_id
 WHERE c.account_id=$1::text::uuid AND c.id=$2::text::uuid
 FOR UPDATE OF c FOR SHARE OF a

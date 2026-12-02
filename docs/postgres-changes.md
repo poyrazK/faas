@@ -55,12 +55,15 @@ postgres_changes:
 | `feeds[].operations` | Any of `insert`, `update`, `delete` (default all three). |
 
 Postgres Changes is app-wide. Source deployments, including production
-GitHub pushes, save the desired capture settings with the candidate release.
-Gregale applies those settings after the release takes all production traffic.
-Rolling production traffic back restores the earlier release's capture
-configuration. Scheduled, failed, and preview deployments leave capture in
-place. A `--no-triggers` deployment retains the last production release's
-capture settings, including a pending change. Removing a
+GitHub pushes and project source deployments, save the desired capture
+settings with the candidate release. Gregale applies those settings after the
+release takes all production traffic. Rolling back reapplies the restored
+release's saved capture settings. An unchanged self-managed installation can
+resume with its retained relay login. If the installed feeds differ or the
+login is unavailable, run the owner install to finish the rollback.
+Scheduled, failed, and preview deployments leave capture in place. A
+`--no-triggers` deployment retains the last production release's capture
+settings, including a pending change after its release is cleared. Removing a
 feed from the production manifest removes its trigger after rollout. Removing
 the whole block retires capture previously declared by a production
 deployment. Gregale removes managed database triggers and pauses self-managed
@@ -104,7 +107,8 @@ to Gregale; the owner URL never leaves your machine. The login can read the
 outbox, update its delivery columns and delete delivered rows, and nothing
 else. Gregale connects with verified TLS to your database's host name, which
 must resolve to public addresses and present a publicly trusted certificate.
-A declaration stages changes as `pending_install`. The existing capture and
+A changed declaration stages changes as `pending_install`. A redeploy with
+matching settings reuses a working installation. The existing capture and
 queue keep running while PostgreSQL has the previous configuration. The CLI
 serializes installs and uninstalls on the database, commits the new capture
 and its marker together, and then activates the matching queue and relay login

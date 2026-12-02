@@ -81,6 +81,8 @@ func validCommitChangesConfig(cfg CommitChangesConfig) bool {
 
 // lockCommitChangesDeployment serializes with cancellation and same-scope
 // supersession. Both production scopes share the app's capture configuration.
+// Clearing a superseded release hides its history but preserves the capture
+// intent that the currently serving production release may still inherit.
 func lockCommitChangesDeployment(ctx context.Context, tx pgx.Tx, app, deployment string, stagedActivation bool) error {
 	// Match deployment creation's app-then-deployment lock order. A source
 	// reservation can take a foreign-key lock on the app after this check.
@@ -93,7 +95,7 @@ func lockCommitChangesDeployment(ctx context.Context, tx pgx.Tx, app, deployment
 		return err
 	}
 	err = tx.QueryRow(ctx, `SELECT true FROM deployments d
- WHERE d.id=$1 AND d.app_id=$2 AND d.scope IN ('','default','production') AND d.deleted_at IS NULL
+ WHERE d.id=$1 AND d.app_id=$2 AND d.scope IN ('','default','production')
  AND `+commitChangesParticipatingProduction+`
  AND `+productionServingCommitChanges+`
  AND (NOT $3::boolean OR d.commit_changes_reconciled_at IS NOT NULL)
@@ -179,13 +181,14 @@ func (s *PgStore) ConfigureCommitChangesSource(ctx context.Context, account, app
 			return err
 		}
 	}
-	var previousDatabase, status, captureID string
-	var enabled, connected, sameConfig bool
-	err = tx.QueryRow(ctx, `SELECT COALESCE(managed_database_id::text,''),relay_status,enabled,sealed_connection IS NOT NULL,COALESCE(changes_capture_id::text,''),
- COALESCE(queue_name=$3 AND changes_feeds=$4::jsonb AND COALESCE(managed_database_id::text,'')=$5 AND poll_interval_ms=$6,false)
+	var source, previousDatabase, status, captureID string
+	var enabled, connected, sameConfig, pendingInstall, manifestPaused bool
+	err = tx.QueryRow(ctx, `SELECT id::text,COALESCE(managed_database_id::text,''),relay_status,enabled,sealed_connection IS NOT NULL,COALESCE(changes_capture_id::text,''),
+ COALESCE(queue_name=$3 AND changes_feeds=$4::jsonb AND COALESCE(managed_database_id::text,'')=$5 AND poll_interval_ms=$6,false),
+ changes_pending_install IS NOT NULL,changes_manifest_paused
  FROM commit_sources WHERE account_id=$1::uuid AND name=$2 AND app_id=$7::uuid AND queue_name IS NOT NULL FOR UPDATE`,
 		account, name, cfg.QueueName, []byte(cfg.Feeds), cfg.ManagedDatabaseID, cfg.PollIntervalMS, app).
-		Scan(&previousDatabase, &status, &enabled, &connected, &captureID, &sameConfig)
+		Scan(&source, &previousDatabase, &status, &enabled, &connected, &captureID, &sameConfig, &pendingInstall, &manifestPaused)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return err
 	}
@@ -193,6 +196,25 @@ func (s *PgStore) ConfigureCommitChangesSource(ctx context.Context, account, app
 	// if installation succeeded and the credential write was interrupted.
 	if err == nil && previousDatabase != cfg.ManagedDatabaseID {
 		return ErrCommitChangesDatabaseReplacement
+	}
+	// A release can retain its working self-managed installation without
+	// asking for an owner connection. An in-flight install may already have
+	// changed the customer's marker, so it still needs explicit completion.
+	if install == nil && cfg.DeploymentID != "" && sameConfig && !pendingInstall && connected && captureID != "" &&
+		(enabled || manifestPaused) && status != "credential_unavailable" && status != "source_binding_unqualified" {
+		if _, err := tx.Exec(ctx, `UPDATE commit_sources SET changes_manifest_managed=true,changes_manifest_paused=false
+ WHERE account_id=$1::uuid AND app_id=$2::uuid AND name=$3`, account, app, name); err != nil {
+			return err
+		}
+		if manifestPaused {
+			if err := sqlc.New().SetCommitSourceEnabled(ctx, tx, sqlc.SetCommitSourceEnabledParams{AccountID: account, SourceID: source, Enabled: true}); err != nil {
+				return err
+			}
+		}
+		if err := markCommitChangesDeploymentReconciled(ctx, tx, cfg.DeploymentID); err != nil {
+			return err
+		}
+		return tx.Commit(ctx)
 	}
 	if install == nil {
 		pending := CommitChangesPendingInstall{DeploymentID: cfg.DeploymentID, QueueName: cfg.QueueName, Feeds: cfg.Feeds, PollIntervalMS: cfg.PollIntervalMS}
@@ -202,7 +224,8 @@ func (s *PgStore) ConfigureCommitChangesSource(ctx context.Context, account, app
 		}
 		tag, err := tx.Exec(ctx, `UPDATE commit_sources
  SET changes_pending_install = CASE
- WHEN changes_pending_install - 'capture_id' = $4::jsonb - 'capture_id' THEN changes_pending_install
+ WHEN changes_pending_install - 'capture_id' - 'deployment_id' = $4::jsonb - 'deployment_id'
+ THEN $4::jsonb || jsonb_build_object('capture_id',changes_pending_install->'capture_id')
  ELSE $4::jsonb || jsonb_build_object('capture_id',gen_random_uuid()) END,
  changes_manifest_managed=$5
  WHERE account_id=$1::uuid AND app_id=$2::uuid AND name=$3 AND queue_name IS NOT NULL AND managed_database_id IS NULL`,
@@ -290,7 +313,7 @@ func (s *PgStore) CompleteCommitChangesInstall(ctx context.Context, account, sou
  SET queue_name=COALESCE(changes_pending_install->>'queue_name',queue_name),
  changes_feeds=COALESCE(changes_pending_install->'feeds',changes_feeds),
  poll_interval_ms=COALESCE((changes_pending_install->>'poll_interval_ms')::integer,poll_interval_ms),
- changes_capture_id=$3::uuid,changes_pending_install=NULL,enabled=true,
+ changes_capture_id=$3::uuid,changes_pending_install=NULL,changes_manifest_paused=false,enabled=true,
  sealed_connection=COALESCE(NULLIF($4::bytea,''::bytea),sealed_connection),
  credential_revision=credential_revision+1,relay_status='unconfigured',
  relay_next_poll_at='-infinity',relay_poll_backoff_ms=0,relay_poll_token=NULL,
@@ -369,12 +392,23 @@ func (s *PgStore) uninstallCommitChangesSource(ctx context.Context, account, app
 			return err
 		}
 	}
-	err = tx.QueryRow(ctx, `UPDATE commit_sources
- SET enabled=false, credential_revision=credential_revision+1, relay_poll_token=NULL, sealed_connection=NULL,
- changes_pending_install=NULL,changes_capture_id=NULL
- WHERE account_id=$1::uuid AND app_id=$2::uuid AND queue_name IS NOT NULL
- AND (NOT $3::boolean OR changes_manifest_managed)
- RETURNING id::text, COALESCE(managed_database_id::text,''), credential_revision`, account, app, deployment != "").
+	// A manifest retirement leaves self-managed triggers alone. Keep a
+	// known installation behind the disabled source so a rollback can reuse
+	// it. Explicit uninstall and ambiguous installations discard it.
+	err = tx.QueryRow(ctx, `WITH retiring AS (
+ SELECT id, ($3::boolean AND managed_database_id IS NULL AND (enabled OR changes_manifest_paused)
+   AND changes_pending_install IS NULL AND changes_capture_id IS NOT NULL AND sealed_connection IS NOT NULL
+   AND relay_status NOT IN ('credential_unavailable','source_binding_unqualified')) AS keep_installation
+ FROM commit_sources WHERE account_id=$1::uuid AND app_id=$2::uuid AND queue_name IS NOT NULL
+ AND (NOT $3::boolean OR changes_manifest_managed) FOR UPDATE
+ ) UPDATE commit_sources s
+ SET enabled=false, credential_revision=s.credential_revision+1, relay_poll_token=NULL,
+ sealed_connection=CASE WHEN retiring.keep_installation THEN s.sealed_connection END,
+ changes_pending_install=NULL,
+ changes_capture_id=CASE WHEN retiring.keep_installation THEN s.changes_capture_id END,
+ changes_manifest_paused=retiring.keep_installation
+ FROM retiring WHERE s.id=retiring.id
+ RETURNING s.id::text, COALESCE(s.managed_database_id::text,''), s.credential_revision`, account, app, deployment != "").
 		Scan(&id, &database, &revision)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
@@ -447,7 +481,7 @@ func (s *PgStore) CommitChangesSourceForApp(ctx context.Context, account, app st
 	var feeds, pending []byte
 	err := s.pool.QueryRow(ctx, `SELECT id::text, app_id::text, name, enabled, relay_status, last_checked_at, pending_events, blocked_events, oldest_pending_at,
  queue_name, changes_feeds, COALESCE(managed_database_id::text, ''), poll_interval_ms, sealed_connection IS NOT NULL,
- COALESCE(changes_capture_id::text,''),changes_pending_install
+ CASE WHEN changes_manifest_paused THEN '' ELSE COALESCE(changes_capture_id::text,'') END,changes_pending_install
  FROM commit_sources WHERE account_id = $1::uuid AND app_id = $2::uuid AND queue_name IS NOT NULL`, account, app).Scan(
 		&src.ID, &src.AppID, &src.Name, &src.Enabled, &src.RelayStatus, &src.LastCheckedAt, &src.PendingEvents, &src.BlockedEvents, &src.OldestPendingAt,
 		&cfg.QueueName, &feeds, &cfg.ManagedDatabaseID, &cfg.PollIntervalMS, &cfg.Connected, &cfg.CaptureID, &pending)
