@@ -518,6 +518,13 @@ func copyProjectEnvironmentRows(ctx context.Context, tx pgx.Tx, clone ProjectEnv
 			return result, mapErr(err)
 		}
 		result.SecretReferencesCopied = int(refsCopied)
+		// The stage is linked to its source's secret groups
+		// (ADR-20261130214124 amendment 1).
+		if _, err := sqlc.New().CopyProjectEnvironmentSecretGroupLinks(ctx, tx, sqlc.CopyProjectEnvironmentSecretGroupLinksParams{
+			AccountID: mustPgUUID(clone.AccountID), ProjectID: mustPgUUID(clone.ProjectID), SourceSlug: clone.SourceSlug, TargetSlug: clone.TargetSlug,
+		}); err != nil {
+			return result, mapErr(err)
+		}
 		if err := sqlc.New().CopyProjectEnvironmentSecretSuppressions(ctx, tx, sqlc.CopyProjectEnvironmentSecretSuppressionsParams{AccountID: mustPgUUID(clone.AccountID), ProjectID: mustPgUUID(clone.ProjectID), SourceSlug: clone.SourceSlug, TargetSlug: clone.TargetSlug, ValueScopes: clone.sourceValueScopesJSON}); err != nil {
 			return result, mapErr(err)
 		}

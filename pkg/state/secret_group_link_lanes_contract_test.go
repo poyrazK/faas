@@ -136,6 +136,41 @@ func testSecretGroupLinkLanes(t *testing.T, store secretGroupLinkTestStore) {
 	}
 }
 
+func TestMemSecretGroupCloneLinks(t *testing.T) {
+	testSecretGroupCloneLinks(t, state.NewMemStore())
+}
+
+// A clone of an environment is linked to the groups its source is linked to,
+// so its services boot with the same group keys (ADR-20261130214124
+// amendment 1); the source keeps its links.
+func testSecretGroupCloneLinks(t *testing.T, store secretGroupLinkTestStore) {
+	f := seedRuntimeAppEnv(t, store)
+	ctx := t.Context()
+	if _, err := store.CreateSecretGroup(ctx, state.SecretGroup{AccountID: f.account.ID, Name: "cloned"}, 10); err != nil {
+		t.Fatal(err)
+	}
+	stage := state.SecretGroupLinkTarget{Kind: state.SecretGroupTargetEnvironment, ProjectID: f.project.ID, EnvironmentSlug: "stage"}
+	if _, _, err := store.LinkSecretGroup(ctx, "cloned", state.SecretGroupLink{AccountID: f.account.ID, Target: stage}, 10); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := store.CloneProjectEnvironment(ctx, state.ProjectEnvironmentClone{
+		AccountID: f.account.ID, ProjectID: f.project.ID, SourceSlug: "stage", TargetSlug: "qa",
+	}, api.MustLimitsFor(api.PlanPro)); err != nil {
+		t.Fatal(err)
+	}
+	links, err := store.ListSecretGroupLinks(ctx, f.account.ID, "cloned")
+	if err != nil {
+		t.Fatal(err)
+	}
+	envs := map[string]bool{}
+	for _, link := range links {
+		envs[link.Target.EnvironmentSlug] = true
+	}
+	if len(links) != 2 || !envs["stage"] || !envs["qa"] {
+		t.Fatalf("links after cloning stage to qa = %+v; want stage and qa", links)
+	}
+}
+
 func TestMemSecretGroupRotateMustExist(t *testing.T) {
 	testSecretGroupRotateMustExist(t, state.NewMemStore())
 }
