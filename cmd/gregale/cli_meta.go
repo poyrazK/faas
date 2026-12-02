@@ -4684,6 +4684,19 @@ var cliCommands = []cliCommand{
 			{Name: "save-verdict", Short: "save the exact verdict and emit the saved artifact with --json"},
 			{Name: "save-review", Short: "save the budgeted route review and emit the saved artifact with --json"},
 			{Name: "budgeted", Short: "review all routes with a budget for --candidate"},
+		}}, {Name: "reviews", Short: "Read saved route evidence for a candidate release", Subcommands: []cliSub{
+			{Name: "list", Positionals: []string{"<slug>"}, Short: "List saved route reviews for a release", Flags: []cliFlag{
+				{Name: "candidate", Value: "UUID", Short: "candidate deployment", Req: true},
+				{Name: "environment", Value: "ENV", Short: "registered environment slug"},
+				{Name: "scope", Value: "SCOPE", Short: "explicit default lane", ClosedSet: []string{"default"}},
+				{Name: "before", Value: "CURSOR", Short: "cursor from the previous page"},
+			}},
+			{Name: "show", Positionals: []string{"<slug>"}, Short: "Read the exact saved route review by evidence digest", Flags: []cliFlag{
+				{Name: "candidate", Value: "UUID", Short: "candidate deployment", Req: true},
+				{Name: "environment", Value: "ENV", Short: "registered environment slug"},
+				{Name: "scope", Value: "SCOPE", Short: "explicit default lane", ClosedSet: []string{"default"}},
+				{Name: "digest", Value: "SHA256", Short: "exact saved evidence digest", Req: true},
+			}},
 		}}, {Name: "advise", Positionals: []string{"<slug>"}, Short: "Suggest cache, async and throttle rules from observed traffic", Notes: []string{"Includes what-if estimates."}, Examples: []string{"gregale api route advise my-api", "gregale api route advise my-api --cache-max-age 300", "gregale api route advise my-api --apply 3f9a1c2b7d4e"}, Flags: []cliFlag{
 			{Name: "since", Value: "DURATION", Short: "traffic window to analyze (default 7d; clamped to telemetry retention)"},
 			{Name: "until", Value: "RFC3339", Short: "end of the window (default now)"},

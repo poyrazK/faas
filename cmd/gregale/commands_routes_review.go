@@ -60,7 +60,7 @@ func cmdRouteReleaseReview(slug, candidate string, opts api.RouteReleaseReviewOp
 			return code
 		}
 	} else {
-		renderRouteReleaseReview(slug, review)
+		renderRouteReleaseReview(slug, review.Evidence(), review.Reason)
 		if savedDigest != "" {
 			_, _ = fmt.Fprintf(osStdout, "\nSaved review  %s\n", savedDigest)
 		}
@@ -109,14 +109,14 @@ func routeReleaseMeasurementAvailable(status, reason string) bool {
 		(status == "unknown" && reason == "candidate_exceeds_budget_without_regression")
 }
 
-func renderRouteReleaseReview(slug string, review api.RouteReleaseReview) {
+func renderRouteReleaseReview(slug string, review api.RouteReleaseReviewEvidence, reason string) {
 	_, _ = fmt.Fprintf(osStdout, "Budgeted routes on %s (%s)\n", slug, review.Scope)
 	_, _ = fmt.Fprintf(osStdout, "Window    %s to %s\n", review.From.Format(time.RFC3339Nano), review.Until.Format(time.RFC3339Nano))
 	_, _ = fmt.Fprintf(osStdout, "Candidate %s\n", review.CandidateDeployment)
 	if review.BaselineDeployment != "" {
 		_, _ = fmt.Fprintf(osStdout, "Baseline  %s\n", review.BaselineDeployment)
 	}
-	switch review.Reason {
+	switch reason {
 	case "baseline_unavailable":
 		_, _ = fmt.Fprintln(osStdout, "No previous serving release found. Select a baseline with --baseline.")
 	case "budgets_unconfigured":

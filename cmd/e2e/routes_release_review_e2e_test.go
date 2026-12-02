@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -22,14 +23,15 @@ import (
 )
 
 // TestE2E_Routes_ReleaseReviewAndSavedVerdict reads the advisory release
-// verdicts from real gateway traffic and checks that the CLI and the
-// candidate's saved evidence agree with the budgeted review.
+// verdicts from real gateway traffic and checks that the CLI, the Action
+// artifact and the candidate's saved evidence agree with the budgeted review.
 func TestE2E_Routes_ReleaseReviewAndSavedVerdict(t *testing.T) {
+	// Build before starting the fixture's serving and idle timers.
+	cli := buildGregaleCLI(t)
 	f := newRoutesFixture(t, "routes-release-review")
 	if f == nil {
 		return
 	}
-	cli := buildGregaleCLI(t)
 	client := api.NewClient(f.h.APIDURL, f.key)
 	canary := startRouteHealthCanary(t, f, f.app.Slug, f.app.ID, f.instance.DeploymentID, f.instance.ID, http.StatusInternalServerError)
 	f.respond("/sparse", http.StatusOK, "sparse:stable")
@@ -116,19 +118,31 @@ func TestE2E_Routes_ReleaseReviewAndSavedVerdict(t *testing.T) {
 		}
 	}
 
-	saveReview := append(slices.Clone(args), "--budgeted", "--save-review")
-	snapshot := runRouteReleaseCLI[api.RouteReleaseReviewSnapshot](t, f, cli, 1, append(saveReview, "--fail-on-regression")...)
+	snapshot := runRouteReleaseReviewAction(t, f, cli, canary, since, end)
 	if snapshot.EvidenceSHA256 == "" || snapshot.EvidenceSHA256 != review.EvidenceSHA256 ||
 		snapshot.SavedAt.IsZero() || !reflect.DeepEqual(snapshot.Evidence, review.Evidence()) {
 		t.Fatalf("saved review did not retain all verdicts and evidence: %+v", snapshot)
 	}
-	retry := runRouteReleaseCLI[api.RouteReleaseReviewSnapshot](t, f, cli, 1, append(saveReview, "--fail-on-incomplete")...)
-	if !reflect.DeepEqual(retry, snapshot) {
-		t.Fatalf("repeated review save = %+v, want original review %+v", retry, snapshot)
+	saveReview := append(slices.Clone(args), "--budgeted", "--save-review")
+	for _, gate := range []string{"--fail-on-regression", "--fail-on-incomplete"} {
+		retry := runRouteReleaseCLI[api.RouteReleaseReviewSnapshot](t, f, cli, 1, append(slices.Clone(saveReview), gate)...)
+		if !reflect.DeepEqual(retry, snapshot) {
+			t.Fatalf("repeated review save with %s = %+v, want original review %+v", gate, retry, snapshot)
+		}
 	}
 	reviews, err := client.ListAppRouteReleaseReviews(t.Context(), canary.slug, canary.candidate.ID, "", options.Scope, "")
 	if err != nil || len(reviews.Items) != 1 || reviews.NextBefore != "" || !reflect.DeepEqual(reviews.Items[0], snapshot) {
 		t.Fatalf("candidate's saved reviews = %+v, err = %v, want one copy of %+v", reviews, err, snapshot)
+	}
+	savedReviewArgs := []string{canary.slug, "--candidate", canary.candidate.ID, "--scope", options.Scope}
+	listArgs := append([]string{"api", "route", "reviews", "list"}, savedReviewArgs...)
+	if got := runRouteReleaseCLI[api.RouteReleaseReviewSnapshotPage](t, f, cli, 0, listArgs...); !reflect.DeepEqual(got, reviews) {
+		t.Fatalf("CLI saved review list = %+v, want %+v", got, reviews)
+	}
+	showArgs := append([]string{"api", "route", "reviews", "show"}, savedReviewArgs...)
+	showArgs = append(showArgs, "--digest", snapshot.EvidenceSHA256)
+	if got := runRouteReleaseCLI[api.RouteReleaseReviewSnapshot](t, f, cli, 0, showArgs...); !reflect.DeepEqual(got, snapshot) {
+		t.Fatalf("CLI saved review = %+v, want Action artifact %+v", got, snapshot)
 	}
 
 	saveArgs := append(slices.Clone(args), "--route", "GET /checkout", "--save-verdict", "--fail-on-incomplete")
@@ -148,6 +162,61 @@ func TestE2E_Routes_ReleaseReviewAndSavedVerdict(t *testing.T) {
 	if err != nil || len(page.Items) != 1 || page.NextBefore != "" || !reflect.DeepEqual(page.Items[0], saved) {
 		t.Fatalf("candidate's saved verdicts = %+v, err = %v, want one copy of %+v", page, err, saved)
 	}
+}
+
+func runRouteReleaseReviewAction(t *testing.T, f *routesFixture, cli string, canary routeHealthCanary, from, until string) api.RouteReleaseReviewSnapshot {
+	t.Helper()
+	dir := t.TempDir()
+	outputPath, summaryPath := filepath.Join(dir, "outputs"), filepath.Join(dir, "summary.md")
+	script := filepath.Join(repoRoot(), ".github", "actions", "route-release-review", "src", "review.py")
+	ctx, cancel := context.WithTimeout(t.Context(), 6*time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "python3", "-B", script)
+	cmd.Env = append(os.Environ(),
+		"GREGALE_API_URL="+f.h.APIDURL, "GREGALE_TOKEN="+f.key,
+		"HOME="+dir, "XDG_CONFIG_HOME="+dir, "RUNNER_TEMP="+dir,
+		"GITHUB_OUTPUT="+outputPath, "GITHUB_STEP_SUMMARY="+summaryPath,
+		"REVIEW_CLI="+cli, "REVIEW_APP="+canary.slug, "REVIEW_ENVIRONMENT=default",
+		"REVIEW_BASELINE="+canary.stable.ID, "REVIEW_CANDIDATE="+canary.candidate.ID,
+		"REVIEW_FROM="+from, "REVIEW_UNTIL="+until,
+	)
+	output, err := cmd.CombinedOutput()
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) || exitErr.ExitCode() != 1 {
+		t.Fatalf("route review Action should block with exit 1: %v\n%s", err, output)
+	}
+	readFile := func(name string) []byte {
+		t.Helper()
+		body, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return body
+	}
+	summary := string(readFile(summaryPath))
+	outputs := make(map[string]string)
+	for line := range strings.SplitSeq(string(readFile(outputPath)), "\n") {
+		if key, value, ok := strings.Cut(line, "="); ok {
+			outputs[key] = value
+		}
+	}
+	if outputs["status"] != "blocked" || outputs["evidence-path"] == "" || !strings.HasSuffix(outputs["release-url"], "/releases/"+canary.candidate.ID) {
+		t.Fatalf("Action outputs did not preserve the blocked review: %v\n%s", outputs, summary)
+	}
+	var snapshot api.RouteReleaseReviewSnapshot
+	if err := json.Unmarshal(readFile(outputs["evidence-path"]), &snapshot); err != nil {
+		t.Fatalf("decode Action artifact: %v", err)
+	}
+	if outputs["evidence-sha256"] != snapshot.EvidenceSHA256 {
+		t.Fatalf("Action digest output %q differs from its JSON artifact %q", outputs["evidence-sha256"], snapshot.EvidenceSHA256)
+	}
+	for _, want := range []string{"**Blocked**", outputs["release-url"], snapshot.EvidenceSHA256,
+		"GET /checkout | Regressed |", "GET /health | Within policy |", "GET /sparse | Unknown | insufficient requests"} {
+		if !strings.Contains(summary, want) {
+			t.Errorf("Action summary missing %q\n%s", want, summary)
+		}
+	}
+	return snapshot
 }
 
 func collectRouteReleaseSamples(t *testing.T, f *routesFixture, path string, candidateStatus, samples int, until time.Time) {
@@ -196,7 +265,7 @@ func runRouteReleaseCLI[T any](t *testing.T, f *routesFixture, bin string, wantC
 	defer cancel()
 	cmd := exec.CommandContext(ctx, bin, append([]string{"--json"}, args...)...)
 	home := t.TempDir()
-	cmd.Env = append(os.Environ(), "FAAS_API="+f.h.APIDURL, "FAAS_TOKEN="+f.key,
+	cmd.Env = append(os.Environ(), "GREGALE_API_URL="+f.h.APIDURL, "GREGALE_TOKEN="+f.key,
 		"HOME="+home, "XDG_CONFIG_HOME="+home)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr

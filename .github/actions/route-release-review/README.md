@@ -34,3 +34,12 @@ The `status` output is `passed`, `blocked`, or `failed`. Both `blocked`
 and `failed` fail the step. When Gregale saved a review, its
 `evidence-sha256` output and JSON artifact are available even if the gates
 blocked the release. The action uploads the JSON for 14 days.
+
+Use the exact candidate and evidence digest from the job summary to read
+the saved review after the artifact expires. Set `--scope default` for a
+standalone app.
+
+```sh
+gregale api route reviews list checkout --candidate "$CANDIDATE" --environment staging
+gregale api route reviews show checkout --candidate "$CANDIDATE" --environment staging --digest "$EVIDENCE_SHA256" --json
+```
