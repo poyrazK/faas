@@ -13,6 +13,7 @@ from ..types import UNSET, File, Unset
 
 if TYPE_CHECKING:
     from ..models.project_scan_request_app_slugs import ProjectScanRequestAppSlugs
+    from ..models.project_scan_request_local_images import ProjectScanRequestLocalImages
 
 
 T = TypeVar("T", bound="ProjectScanRequest")
@@ -30,6 +31,10 @@ class ProjectScanRequest:
     migration: bool | Unset = False
     """Preserve repository service identities and suggest project-prefixed app names. Requires no_triggers and no
     repository push binding; apply repeats the reviewed setting."""
+    local_images: ProjectScanRequestLocalImages | Unset = UNSET
+    """Services `gregale deploy --local-images` supplies from local Docker instead of a builder VM or registry
+    pull, mapped to empty upload IDs on a scan. The plan marks them `image_source: local_upload` and its token binds
+    the list. Multipart clients send this field as JSON."""
     app_slugs: ProjectScanRequestAppSlugs | Unset = UNSET
     """Exact repository service names mapped to Gregale app names. Existing project members retain their names.
     Names are checked for format, reservation and availability; they are never allocated by scan. Multipart clients
@@ -62,6 +67,10 @@ class ProjectScanRequest:
         release_config = self.release_config
 
         migration = self.migration
+
+        local_images: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.local_images, Unset):
+            local_images = self.local_images.to_dict()
 
         app_slugs: dict[str, Any] | Unset = UNSET
         if not isinstance(self.app_slugs, Unset):
@@ -96,6 +105,8 @@ class ProjectScanRequest:
             field_dict["release_config"] = release_config
         if migration is not UNSET:
             field_dict["migration"] = migration
+        if local_images is not UNSET:
+            field_dict["local_images"] = local_images
         if app_slugs is not UNSET:
             field_dict["app_slugs"] = app_slugs
         if project_slug is not UNSET:
@@ -129,6 +140,9 @@ class ProjectScanRequest:
 
         if not isinstance(self.migration, Unset):
             files.append(("migration", (None, str(self.migration).encode(), "text/plain")))
+
+        if not isinstance(self.local_images, Unset):
+            files.append(("local_images", (None, json.dumps(self.local_images.to_dict()).encode(), "application/json")))
 
         if not isinstance(self.app_slugs, Unset):
             files.append(("app_slugs", (None, json.dumps(self.app_slugs.to_dict()).encode(), "application/json")))
@@ -170,6 +184,7 @@ class ProjectScanRequest:
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.project_scan_request_app_slugs import ProjectScanRequestAppSlugs
+        from ..models.project_scan_request_local_images import ProjectScanRequestLocalImages
 
         d = dict(src_dict)
         source = File(payload=BytesIO(d.pop("source")))
@@ -177,6 +192,13 @@ class ProjectScanRequest:
         release_config = d.pop("release_config", UNSET)
 
         migration = d.pop("migration", UNSET)
+
+        _local_images = d.pop("local_images", UNSET)
+        local_images: ProjectScanRequestLocalImages | Unset
+        if isinstance(_local_images, Unset):
+            local_images = UNSET
+        else:
+            local_images = ProjectScanRequestLocalImages.from_dict(_local_images)
 
         _app_slugs = d.pop("app_slugs", UNSET)
         app_slugs: ProjectScanRequestAppSlugs | Unset
@@ -207,6 +229,7 @@ class ProjectScanRequest:
             source=source,
             release_config=release_config,
             migration=migration,
+            local_images=local_images,
             app_slugs=app_slugs,
             project_slug=project_slug,
             repo_full_name=repo_full_name,

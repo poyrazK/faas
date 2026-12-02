@@ -13,6 +13,7 @@ from ..types import UNSET, File, Unset
 
 if TYPE_CHECKING:
     from ..models.project_apply_request_app_slugs import ProjectApplyRequestAppSlugs
+    from ..models.project_apply_request_local_images import ProjectApplyRequestLocalImages
     from ..models.project_initial_secrets import ProjectInitialSecrets
 
 
@@ -34,6 +35,9 @@ class ProjectApplyRequest:
     migration: bool | Unset = False
     """Apply the reviewed migration naming mode, preserving repository service identities and project-prefixed app
     allocations. Automatic triggers and repository push bindings must be disabled."""
+    local_images: ProjectApplyRequestLocalImages | Unset = UNSET
+    """Each local-image service the plan names, mapped to its staged upload ID from POST /v1/projects/_image-
+    uploads. The names must equal the plan's local-image services. Multipart clients send this field as JSON."""
     app_slugs: ProjectApplyRequestAppSlugs | Unset = UNSET
     """Reviewed repository service-to-app allocations for this apply. Preserve existing project app names and
     repeat the exact selected names from review; multipart clients encode this object as JSON."""
@@ -68,6 +72,10 @@ class ProjectApplyRequest:
         release_config = self.release_config
 
         migration = self.migration
+
+        local_images: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.local_images, Unset):
+            local_images = self.local_images.to_dict()
 
         app_slugs: dict[str, Any] | Unset = UNSET
         if not isinstance(self.app_slugs, Unset):
@@ -108,6 +116,8 @@ class ProjectApplyRequest:
             field_dict["release_config"] = release_config
         if migration is not UNSET:
             field_dict["migration"] = migration
+        if local_images is not UNSET:
+            field_dict["local_images"] = local_images
         if app_slugs is not UNSET:
             field_dict["app_slugs"] = app_slugs
         if project_slug is not UNSET:
@@ -145,6 +155,9 @@ class ProjectApplyRequest:
 
         if not isinstance(self.migration, Unset):
             files.append(("migration", (None, str(self.migration).encode(), "text/plain")))
+
+        if not isinstance(self.local_images, Unset):
+            files.append(("local_images", (None, json.dumps(self.local_images.to_dict()).encode(), "application/json")))
 
         if not isinstance(self.app_slugs, Unset):
             files.append(("app_slugs", (None, json.dumps(self.app_slugs.to_dict()).encode(), "application/json")))
@@ -194,6 +207,7 @@ class ProjectApplyRequest:
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.project_apply_request_app_slugs import ProjectApplyRequestAppSlugs
+        from ..models.project_apply_request_local_images import ProjectApplyRequestLocalImages
         from ..models.project_initial_secrets import ProjectInitialSecrets
 
         d = dict(src_dict)
@@ -202,6 +216,13 @@ class ProjectApplyRequest:
         release_config = d.pop("release_config", UNSET)
 
         migration = d.pop("migration", UNSET)
+
+        _local_images = d.pop("local_images", UNSET)
+        local_images: ProjectApplyRequestLocalImages | Unset
+        if isinstance(_local_images, Unset):
+            local_images = UNSET
+        else:
+            local_images = ProjectApplyRequestLocalImages.from_dict(_local_images)
 
         _app_slugs = d.pop("app_slugs", UNSET)
         app_slugs: ProjectApplyRequestAppSlugs | Unset
@@ -241,6 +262,7 @@ class ProjectApplyRequest:
             source=source,
             release_config=release_config,
             migration=migration,
+            local_images=local_images,
             app_slugs=app_slugs,
             project_slug=project_slug,
             repo_full_name=repo_full_name,

@@ -38,6 +38,10 @@ func (s *server) registerOrganizationProjectRoutes(mux *http.ServeMux) {
 	// deployment-attempt header is tracked for company projects too.
 	mux.HandleFunc("POST /v1/orgs/{organization}/projects", s.authVerifiedLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.requireVerifiedEmail(s.projectApplySubmission)))))
 	mux.HandleFunc("POST /v1/orgs/{organization}/projects/scan", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.scanProject))))
+	mux.HandleFunc("POST /v1/orgs/{organization}/projects/_image-uploads", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.requireVerifiedEmail(s.handleStartProjectImageUpload)))))
+	mux.HandleFunc("GET /v1/orgs/{organization}/projects/_image-uploads", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.handleGetUpload))))
+	mux.HandleFunc("PATCH /v1/orgs/{organization}/projects/_image-uploads", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.handleAppendUpload))))
+	mux.HandleFunc("DELETE /v1/orgs/{organization}/projects/_image-uploads", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.handleCancelUpload))))
 	// Reviewed-plan, safe-release and connected-repository forms of the
 	// company scan and deploy (ADR-20261113090000). A company project's
 	// repository resolves through its organization's own GitHub installation.

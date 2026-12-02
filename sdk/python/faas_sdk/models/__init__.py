@@ -318,6 +318,10 @@ from .app_wake_response import AppWakeResponse
 from .app_wake_timeline_response import AppWakeTimelineResponse
 from .app_wake_timeline_response_trigger_class_histogram import AppWakeTimelineResponseTriggerClassHistogram
 from .app_wake_timeline_response_trigger_histogram import AppWakeTimelineResponseTriggerHistogram
+from .app_webhook_data_change import AppWebhookDataChange
+from .app_webhook_data_change_rule import AppWebhookDataChangeRule
+from .app_webhook_data_change_rule_ops_item import AppWebhookDataChangeRuleOpsItem
+from .app_webhook_data_change_rule_when import AppWebhookDataChangeRuleWhen
 from .app_webhook_delivery_attempt_list_response import AppWebhookDeliveryAttemptListResponse
 from .app_webhook_delivery_attempt_response import AppWebhookDeliveryAttemptResponse
 from .app_webhook_delivery_attempt_response_outcome import AppWebhookDeliveryAttemptResponseOutcome
@@ -660,6 +664,9 @@ from .custom_stage import CustomStage
 from .daily_usage_list_response import DailyUsageListResponse
 from .daily_usage_point import DailyUsagePoint
 from .daily_usage_response import DailyUsageResponse
+from .data_api_change_webhook_payload import DataAPIChangeWebhookPayload
+from .data_api_change_webhook_test_request import DataAPIChangeWebhookTestRequest
+from .data_api_change_webhook_test_request_op import DataAPIChangeWebhookTestRequestOp
 from .data_api_inspection_response import DataAPIInspectionResponse
 from .data_api_inspection_response_binding_identity import DataAPIInspectionResponseBindingIdentity
 from .data_api_inspection_response_binding_identity_status import DataAPIInspectionResponseBindingIdentityStatus
@@ -720,6 +727,8 @@ from .deleted_app_purge_response import DeletedAppPurgeResponse
 from .deleted_app_purge_response_pending_reason import DeletedAppPurgeResponsePendingReason
 from .deleted_app_summary import DeletedAppSummary
 from .deleted_app_summary_restore_blocker import DeletedAppSummaryRestoreBlocker
+from .deliver_app_event_response import DeliverAppEventResponse
+from .deliver_app_event_response_status import DeliverAppEventResponseStatus
 from .deploy_dev_source_body import DeployDevSourceBody
 from .deploy_dev_source_body_runtime import DeployDevSourceBodyRuntime
 from .deploy_token_response import DeployTokenResponse
@@ -2336,6 +2345,7 @@ from .plan_workload_action import PlanWorkloadAction
 from .plan_workload_class import PlanWorkloadClass
 from .plan_workload_depends_on_conditions import PlanWorkloadDependsOnConditions
 from .plan_workload_depends_on_conditions_additional_property import PlanWorkloadDependsOnConditionsAdditionalProperty
+from .plan_workload_image_source import PlanWorkloadImageSource
 from .plan_workload_tier import PlanWorkloadTier
 from .plan_workload_unset_env_key_reasons import PlanWorkloadUnsetEnvKeyReasons
 from .plan_workload_unset_env_key_reasons_additional_property import PlanWorkloadUnsetEnvKeyReasonsAdditionalProperty
@@ -2448,6 +2458,7 @@ from .programmatic_signup_magic_link_response_200 import ProgrammaticSignupMagic
 from .programmatic_signup_magic_link_response_200_status import ProgrammaticSignupMagicLinkResponse200Status
 from .project_apply_request import ProjectApplyRequest
 from .project_apply_request_app_slugs import ProjectApplyRequestAppSlugs
+from .project_apply_request_local_images import ProjectApplyRequestLocalImages
 from .project_delete_preview_response import ProjectDeletePreviewResponse
 from .project_deployment_check import ProjectDeploymentCheck
 from .project_deployment_check_request import ProjectDeploymentCheckRequest
@@ -2464,6 +2475,7 @@ from .project_environment_config_response_values import ProjectEnvironmentConfig
 from .project_environment_shared_secret import ProjectEnvironmentSharedSecret
 from .project_environment_shared_secret_response import ProjectEnvironmentSharedSecretResponse
 from .project_environment_shared_secrets_response import ProjectEnvironmentSharedSecretsResponse
+from .project_image_upload_request import ProjectImageUploadRequest
 from .project_initial_secrets import ProjectInitialSecrets
 from .project_initial_secrets_additional_property import ProjectInitialSecretsAdditionalProperty
 from .project_migration_baseline_verification import ProjectMigrationBaselineVerification
@@ -2528,6 +2540,7 @@ from .project_safe_release import ProjectSafeRelease
 from .project_safe_release_status import ProjectSafeReleaseStatus
 from .project_scan_request import ProjectScanRequest
 from .project_scan_request_app_slugs import ProjectScanRequestAppSlugs
+from .project_scan_request_local_images import ProjectScanRequestLocalImages
 from .project_source_ref_scan_request import ProjectSourceRefScanRequest
 from .project_source_ref_scan_request_app_slugs import ProjectSourceRefScanRequestAppSlugs
 from .project_submission_receipt import ProjectSubmissionReceipt
@@ -3753,6 +3766,10 @@ __all__ = (
     "AppWakeTimelineResponse",
     "AppWakeTimelineResponseTriggerClassHistogram",
     "AppWakeTimelineResponseTriggerHistogram",
+    "AppWebhookDataChange",
+    "AppWebhookDataChangeRule",
+    "AppWebhookDataChangeRuleOpsItem",
+    "AppWebhookDataChangeRuleWhen",
     "AppWebhookDeliveryAttemptListResponse",
     "AppWebhookDeliveryAttemptResponse",
     "AppWebhookDeliveryAttemptResponseOutcome",
@@ -4077,6 +4094,9 @@ __all__ = (
     "DailyUsageListResponse",
     "DailyUsagePoint",
     "DailyUsageResponse",
+    "DataAPIChangeWebhookPayload",
+    "DataAPIChangeWebhookTestRequest",
+    "DataAPIChangeWebhookTestRequestOp",
     "DataAPIInspectionResponse",
     "DataAPIInspectionResponseBindingIdentity",
     "DataAPIInspectionResponseBindingIdentityStatus",
@@ -4137,6 +4157,8 @@ __all__ = (
     "DeleteDeploymentScopeExclusionResponse200",
     "DeleteFinancialBudgetRequest",
     "DeleteSecretPrefer",
+    "DeliverAppEventResponse",
+    "DeliverAppEventResponseStatus",
     "DeployDevSourceBody",
     "DeployDevSourceBodyRuntime",
     "DeploymentAliasListResponse",
@@ -5611,6 +5633,7 @@ __all__ = (
     "PlanWorkloadClass",
     "PlanWorkloadDependsOnConditions",
     "PlanWorkloadDependsOnConditionsAdditionalProperty",
+    "PlanWorkloadImageSource",
     "PlanWorkloadTier",
     "PlanWorkloadUnsetEnvKeyReasons",
     "PlanWorkloadUnsetEnvKeyReasonsAdditionalProperty",
@@ -5711,6 +5734,7 @@ __all__ = (
     "ProgrammaticSignupMagicLinkResponse200Status",
     "ProjectApplyRequest",
     "ProjectApplyRequestAppSlugs",
+    "ProjectApplyRequestLocalImages",
     "ProjectDeletePreviewResponse",
     "ProjectDeploymentCheck",
     "ProjectDeploymentCheckRequest",
@@ -5727,6 +5751,7 @@ __all__ = (
     "ProjectEnvironmentSharedSecret",
     "ProjectEnvironmentSharedSecretResponse",
     "ProjectEnvironmentSharedSecretsResponse",
+    "ProjectImageUploadRequest",
     "ProjectInitialSecrets",
     "ProjectInitialSecretsAdditionalProperty",
     "ProjectMigrationBaselineVerification",
@@ -5789,6 +5814,7 @@ __all__ = (
     "ProjectSafeReleaseStatus",
     "ProjectScanRequest",
     "ProjectScanRequestAppSlugs",
+    "ProjectScanRequestLocalImages",
     "ProjectSourceRefScanRequest",
     "ProjectSourceRefScanRequestAppSlugs",
     "ProjectSubmissionReceipt",

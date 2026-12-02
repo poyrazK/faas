@@ -362,7 +362,9 @@ they turn it on.
 ## Export and deletion
 
 Export your data with `gregale account export -o export.json`
-(`--no-secrets` leaves out the sealed secret ciphertext). Exports are
+(`--no-secrets` leaves out the sealed secret ciphertext). Export needs your
+sign-in or an `admin` key: an `apps:read` or agent key cannot export, and
+reads only app-scoped audit events (no sign-ins, keys or members). Exports are
 rate-limited and produce an audit event; store the resulting archive securely
 and delete it when no longer needed.
 

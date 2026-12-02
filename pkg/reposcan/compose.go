@@ -273,8 +273,13 @@ func detectCompose(fsys fs.FS) ([]workloadSeed, []Managed, []string, error) {
 		// An included service interpolates with its own project's values
 		// (ADR-20261025090000).
 		serviceEnv := links.envFor(name, composeEnv)
+		raw := s
 		if err := interpolateComposeCandidate(&s, serviceEnv, src, name); err != nil {
-			return nil, nil, nil, err
+			datastore, skipped := skippedDatastoreCandidate(raw, serviceEnv, src, name, err)
+			if !skipped {
+				return nil, nil, nil, err
+			}
+			s = datastore
 		}
 		ctx, df, hasBuild, buildErr := buildFromAny(s.Build)
 		if buildErr != nil {

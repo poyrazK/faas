@@ -53,6 +53,10 @@ export type PlanWorkload = {
    */
   image?: string;
   /**
+   * local_upload when `gregale deploy --local-images` supplies this service's image from local Docker: it is neither built in a builder VM nor pulled from a registry.
+   */
+  image_source?: 'local_upload';
+  /**
    * Compose healthcheck override for prebuilt image workloads, captured per deployment.
    */
   image_healthcheck?: ComposeHealthcheck;
