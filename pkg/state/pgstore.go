@@ -17753,12 +17753,13 @@ func (s *PgStore) UpdateAlertDeliveryStatus(ctx context.Context, id string, stat
 		    update alert_deliveries d set status = $2, attempt_count = $3, last_status_code = $4,
 		        last_error = $5, delivered_at = coalesce($6, d.delivered_at)
 		      from locked_rule r where d.id = $1 and d.rule_id = r.id
-		    returning d.rule_id, d.fired_at, d.webhook_url, d.is_test, d.status
+		    returning d.rule_id, d.fired_at, d.webhook_url, d.is_test, d.status, d.webhook_recovered
 		), accepted as (
-		    update alert_episodes e set delivered_webhook_urls = array_append(e.delivered_webhook_urls, d.webhook_url)
+		    update alert_episodes e set webhook_fire_receipts = e.webhook_fire_receipts || jsonb_build_object(d.webhook_url, d.fired_at)
 		      from recorded d
-		     where d.status = 'delivered' and not d.is_test and d.webhook_url <> ''
-		       and not d.webhook_url = any(e.delivered_webhook_urls)
+		     where d.status = 'delivered' and not d.is_test and not d.webhook_recovered and d.webhook_url <> ''
+		       and ((e.webhook_fire_receipts->>d.webhook_url)::timestamptz is null
+		            or (e.webhook_fire_receipts->>d.webhook_url)::timestamptz < d.fired_at)
 		       and e.id = (select latest.id from alert_episodes latest
 		                     where latest.rule_id = d.rule_id and latest.opened_at <= d.fired_at
 		                       and (latest.resolved_at is null or latest.resolved_at >= d.fired_at)

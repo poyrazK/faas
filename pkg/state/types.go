@@ -4368,7 +4368,8 @@ type AlertDelivery struct {
 	FiredAt                 time.Time
 	DeliveredAt             time.Time // zero until status=delivered
 	webhookURL              *string   // nil for deliveries recorded before the destination was journaled
-	IsTest                  bool      // true iff row written by Dispatcher.DispatchTest
+	webhookRecovered        bool
+	IsTest                  bool // true iff row written by Dispatcher.DispatchTest
 }
 
 // AlertDeliveryRow embeds AlertDelivery with a pinned list return —

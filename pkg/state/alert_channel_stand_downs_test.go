@@ -518,6 +518,44 @@ func TestPgStore_AbandonedAnomalyDeliverySettlesAtomically(t *testing.T) {
 	}
 }
 
+func TestPgStore_AnomalyLegacyWebhookStandDownCapturesEpisode(t *testing.T) {
+	s, pool, ctx := pgStoreWithPool(t)
+	account, app, _ := seedLiveDeploy(t, s, ctx)
+	input := pgSampleAlertRule(account, app)
+	input.Metric, input.Comparison, input.Threshold = state.AlertMetricRequestCount, state.AlertAboveBaseline, 3
+	input.NotifyResolved = true
+	rule, err := s.CreateAlertRule(ctx, input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fireAt := rule.UpdatedAt.Add(time.Minute)
+	deliveryID, won, _, err := s.ClaimAlertFire(ctx, rule.ID, rule.ID+":legacy-stand-down", nil, 400, fireAt)
+	if err != nil || !won {
+		t.Fatalf("fire claim: won=%v err=%v", won, err)
+	}
+	if err := s.UpdateAlertDeliveryStatus(ctx, deliveryID, state.AlertDeliveryDelivered, 1, 200, "", &fireAt); err != nil {
+		t.Fatal(err)
+	}
+	at := fireAt.Add(time.Minute)
+	// The previous apid inserts the pre-edit route without the new metadata.
+	var noticeID string
+	if err := pool.QueryRow(ctx, `INSERT INTO alert_webhook_stand_downs
+		(rule_id, app_id, rule_name, metric, comparison, threshold, window_spec, environment_scope,
+		 webhook_url, webhook_secret_sealed, queued_at, next_attempt_at)
+		SELECT id, app_id, name, metric, comparison, threshold, window_spec, environment_scope,
+		       webhook_url, webhook_secret_sealed, $2, $2 FROM alert_rules WHERE id = $1
+		RETURNING id`, rule.ID, at).Scan(&noticeID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SetAlertRuleState(ctx, rule.ID, state.AlertStateOk, at); err != nil {
+		t.Fatal(err)
+	}
+	secret, leased, err := s.LeaseAlertWebhookStandDown(ctx, noticeID, at, at.Add(time.Minute))
+	if err != nil || !leased || !slices.Equal(secret, input.WebhookSecretSealed) {
+		t.Fatalf("legacy notice: leased=%v original credential=%v err=%v", leased, slices.Equal(secret, input.WebhookSecretSealed), err)
+	}
+}
+
 func TestPgStore_AnomalyStandDownLeases(t *testing.T) {
 	s, ctx := pgStore(t)
 	accountID, appID, _ := seedLiveDeploy(t, s, ctx)
@@ -617,7 +655,7 @@ func TestPgStore_AnomalyStandDownLeases(t *testing.T) {
 	if err := s.FinishAlertChannelStandDown(ctx, standDown, leaseUntil, time.Time{}, ""); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.FinishAlertWebhookStandDown(ctx, notice.ID, leaseUntil, time.Time{}); err != nil {
+	if err := s.FinishAlertWebhookStandDown(ctx, notice.ID, leaseUntil, time.Time{}, true); err != nil {
 		t.Fatal(err)
 	}
 }

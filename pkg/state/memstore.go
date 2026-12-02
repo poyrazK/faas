@@ -27611,7 +27611,7 @@ func (m *MemStore) UpdateAlertDeliveryStatus(_ context.Context, id string, statu
 			d.DeliveredAt = deliveredAt.UTC()
 		}
 		m.alertDeliveries[k] = d
-		if status == AlertDeliveryDelivered && !d.IsTest && d.webhookURL != nil && *d.webhookURL != "" {
+		if status == AlertDeliveryDelivered && !d.IsTest && !d.webhookRecovered && d.webhookURL != nil && *d.webhookURL != "" {
 			m.recordAlertWebhookReceiptLocked(d.RuleID, d.FiredAt, *d.webhookURL)
 		}
 		return nil

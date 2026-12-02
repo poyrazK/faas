@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"slices"
 	"sort"
 	"time"
 
@@ -30,7 +29,7 @@ type AlertWebhookStandDownStore interface {
 	DeleteAlertWebhookStandDown(ctx context.Context, id string) error
 	RetryAlertWebhookStandDown(ctx context.Context, id string, next time.Time) error
 	LeaseAlertWebhookStandDown(ctx context.Context, id string, now, until time.Time) ([]byte, bool, error)
-	FinishAlertWebhookStandDown(ctx context.Context, id string, lease, next time.Time) error
+	FinishAlertWebhookStandDown(ctx context.Context, id string, lease, next time.Time, sent bool) error
 }
 
 func (s *PgStore) DueAlertWebhookStandDowns(ctx context.Context, now time.Time, maxRows int) ([]AlertWebhookStandDown, error) {
@@ -118,14 +117,25 @@ func (s *PgStore) LeaseAlertWebhookStandDown(ctx context.Context, id string, now
 	return secret, err == nil, err
 }
 
-func (s *PgStore) FinishAlertWebhookStandDown(ctx context.Context, id string, lease, next time.Time) error {
+func (s *PgStore) FinishAlertWebhookStandDown(ctx context.Context, id string, lease, next time.Time, sent bool) error {
 	key, err := alertPgUUID(id)
 	if err != nil {
 		return err
 	}
-	return sqlc.New().FinishAlertWebhookStandDown(ctx, s.pool, sqlc.FinishAlertWebhookStandDownParams{
+	q := sqlc.New()
+	params := sqlc.FinishAlertWebhookStandDownParams{
 		ID: key, LeaseUntil: pgtype.Timestamptz{Time: lease, Valid: true},
 		NextAttemptAt: pgtype.Timestamptz{Time: next, Valid: !next.IsZero()},
+		Sent:          sent,
+	}
+	if !sent {
+		return q.FinishAlertWebhookStandDown(ctx, s.pool, params)
+	}
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if err := q.LockAlertWebhookStandDownRule(ctx, tx, key); err != nil {
+			return err
+		}
+		return q.FinishAlertWebhookStandDown(ctx, tx, params)
 	})
 }
 
@@ -170,7 +180,8 @@ func (m *MemStore) DueAlertWebhookStandDowns(_ context.Context, now time.Time, m
 	defer m.mu.Unlock()
 	var due []memWebhookStandDown
 	for _, notice := range m.alertWebhookStandDowns {
-		if !notice.next.After(now) && !notice.leasedUntil.After(now) && !m.alertFireLeasedLocked(notice.Rule.ID, "", notice.Rule.WebhookURL, now) {
+		if !notice.next.After(now) && !notice.leasedUntil.After(now) && !m.earlierWebhookStandDownLocked(notice) &&
+			!m.alertFireLeasedLocked(notice.Rule.ID, "", notice.Rule.WebhookURL, now) {
 			due = append(due, notice)
 		}
 	}
@@ -220,17 +231,31 @@ func (m *MemStore) alertEpisodeForFireLocked(ruleID string, firedAt time.Time) A
 
 func (m *MemStore) recordAlertWebhookReceiptLocked(ruleID string, firedAt time.Time, url string) {
 	latest := m.alertEpisodeForFireLocked(ruleID, firedAt)
-	if latest.ID != "" && !slices.Contains(latest.deliveredWebhookURLs, url) {
-		latest.deliveredWebhookURLs = append(latest.deliveredWebhookURLs, url)
-		m.alertEpisodes[latest.ID] = latest
+	if latest.ID == "" || !firedAt.After(latest.webhookFireReceipts[url]) {
+		return
 	}
+	if latest.webhookFireReceipts == nil {
+		latest.webhookFireReceipts = make(map[string]time.Time)
+	}
+	latest.webhookFireReceipts[url] = firedAt
+	m.alertEpisodes[latest.ID] = latest
+}
+
+func (m *MemStore) earlierWebhookStandDownLocked(notice memWebhookStandDown) bool {
+	for _, earlier := range m.alertWebhookStandDowns {
+		if earlier.Rule.ID == notice.Rule.ID && earlier.Rule.WebhookURL == notice.Rule.WebhookURL &&
+			(earlier.QueuedAt.Before(notice.QueuedAt) || earlier.QueuedAt.Equal(notice.QueuedAt) && earlier.ID < notice.ID) {
+			return true
+		}
+	}
+	return false
 }
 
 func (m *MemStore) LeaseAlertWebhookStandDown(_ context.Context, id string, now, until time.Time) ([]byte, bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	notice, exists := m.alertWebhookStandDowns[id]
-	if !exists || notice.next.After(now) || notice.leasedUntil.After(now) ||
+	if !exists || notice.next.After(now) || notice.leasedUntil.After(now) || m.earlierWebhookStandDownLocked(notice) ||
 		m.alertFireLeasedLocked(notice.Rule.ID, "", notice.Rule.WebhookURL, now) {
 		return nil, false, nil
 	}
@@ -250,13 +275,13 @@ func (m *MemStore) alertWebhookRecipientAcceptedLocked(notice memWebhookStandDow
 		return false
 	}
 	for _, episode := range m.alertEpisodes {
-		if episode.RuleID == notice.Rule.ID && episode.OpenedAt.Equal(notice.episodeOpenedAt) &&
-			slices.Contains(episode.deliveredWebhookURLs, notice.Rule.WebhookURL) {
+		if firedAt, ok := episode.webhookFireReceipts[notice.Rule.WebhookURL]; ok &&
+			episode.RuleID == notice.Rule.ID && episode.OpenedAt.Equal(notice.episodeOpenedAt) && !firedAt.After(notice.QueuedAt) {
 			return true
 		}
 	}
 	for _, delivery := range m.alertDeliveries {
-		if delivery.RuleID == notice.Rule.ID && delivery.Status == AlertDeliveryDelivered && !delivery.IsTest &&
+		if delivery.RuleID == notice.Rule.ID && delivery.Status == AlertDeliveryDelivered && !delivery.IsTest && !delivery.webhookRecovered &&
 			!delivery.FiredAt.Before(notice.episodeOpenedAt) && !delivery.FiredAt.After(notice.QueuedAt) &&
 			delivery.webhookURL != nil && *delivery.webhookURL == notice.Rule.WebhookURL {
 			return true
@@ -265,7 +290,7 @@ func (m *MemStore) alertWebhookRecipientAcceptedLocked(notice memWebhookStandDow
 	return false
 }
 
-func (m *MemStore) FinishAlertWebhookStandDown(_ context.Context, id string, lease, next time.Time) error {
+func (m *MemStore) FinishAlertWebhookStandDown(_ context.Context, id string, lease, next time.Time, sent bool) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	notice, exists := m.alertWebhookStandDowns[id]
@@ -274,12 +299,38 @@ func (m *MemStore) FinishAlertWebhookStandDown(_ context.Context, id string, lea
 	}
 	if next.IsZero() {
 		delete(m.alertWebhookStandDowns, id)
+		if sent {
+			m.consumeWebhookFireReceiptsLocked(notice)
+		}
 		return nil
 	}
 	notice.Attempts++
 	notice.next, notice.leasedUntil = next, time.Time{}
 	m.alertWebhookStandDowns[id] = notice
 	return nil
+}
+
+func (m *MemStore) consumeWebhookFireReceiptsLocked(notice memWebhookStandDown) {
+	ruleID, url := notice.Rule.ID, notice.Rule.WebhookURL
+	for _, episode := range m.alertEpisodes {
+		if firedAt, ok := episode.webhookFireReceipts[url]; ok && episode.RuleID == ruleID &&
+			episode.OpenedAt.Equal(notice.episodeOpenedAt) && !firedAt.After(notice.QueuedAt) {
+			delete(episode.webhookFireReceipts, url)
+		}
+	}
+	for key, delivery := range m.alertDeliveries {
+		if delivery.RuleID == ruleID && !delivery.IsTest && delivery.webhookURL != nil && *delivery.webhookURL == url &&
+			!delivery.FiredAt.Before(notice.episodeOpenedAt) && !delivery.FiredAt.After(notice.QueuedAt) {
+			delivery.webhookRecovered = true
+			m.alertDeliveries[key] = delivery
+		}
+	}
+	for key, later := range m.alertWebhookStandDowns {
+		if later.Rule.ID == ruleID && later.Rule.WebhookURL == url && later.episodeOpenedAt.Equal(notice.episodeOpenedAt) && later.recipientAccepted {
+			later.recipientAccepted = false
+			m.alertWebhookStandDowns[key] = later
+		}
+	}
 }
 
 var (

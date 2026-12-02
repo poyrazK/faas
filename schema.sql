@@ -982,12 +982,35 @@ CREATE FUNCTION public.alert_webhook_fire_accepted(rule_id uuid, episode_opened_
     AS $_$
     SELECT EXISTS (
         SELECT 1 FROM alert_episodes e WHERE e.rule_id = $1 AND e.opened_at = $2
-          AND $4 = ANY(e.delivered_webhook_urls)
+          AND (e.webhook_fire_receipts->>$4)::timestamptz <= $3
     ) OR EXISTS (
         SELECT 1 FROM alert_deliveries d WHERE d.rule_id = $1 AND d.status = 'delivered' AND NOT d.is_test
-          AND d.fired_at >= $2 AND d.fired_at <= $3 AND d.webhook_url = $4
+          AND NOT d.webhook_recovered AND d.fired_at >= $2 AND d.fired_at <= $3 AND d.webhook_url = $4
     );
 $_$;
+
+
+--
+-- Name: alert_webhook_stand_downs_capture_legacy_episode(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.alert_webhook_stand_downs_capture_legacy_episode() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    SELECT r.account_id, e.opened_at
+      INTO NEW.account_id, NEW.episode_opened_at
+      FROM alert_rules r
+      LEFT JOIN LATERAL (
+          SELECT opened_at FROM alert_episodes
+           WHERE rule_id = r.id AND opened_at <= NEW.queued_at
+             AND (resolved_at IS NULL OR resolved_at >= NEW.queued_at)
+           ORDER BY opened_at DESC LIMIT 1
+      ) e ON true
+     WHERE r.id = NEW.rule_id;
+    RETURN NEW;
+END;
+$$;
 
 
 --
@@ -33627,6 +33650,7 @@ CREATE TABLE public.alert_deliveries (
     readiness_destination text DEFAULT ''::text NOT NULL,
     readiness_failover_reason text DEFAULT ''::text NOT NULL,
     webhook_url text,
+    webhook_recovered boolean DEFAULT false NOT NULL,
     CONSTRAINT alert_deliveries_readiness_destination_check CHECK ((readiness_destination = ANY (ARRAY[''::text, 'primary'::text, 'fallback'::text]))),
     CONSTRAINT alert_deliveries_readiness_event_id_check CHECK (((readiness_event_id = ''::text) OR (readiness_event_id ~ '^[0-9a-f-]{36}$'::text))),
     CONSTRAINT alert_deliveries_readiness_failover_reason_check CHECK ((readiness_failover_reason = ANY (ARRAY[''::text, 'primary_failure_threshold'::text, 'incident_sticky_fallback'::text, 'recovery_to_primary'::text, 'primary_queue_blocked'::text]))),
@@ -33647,7 +33671,7 @@ CREATE TABLE public.alert_episodes (
     rule_name text,
     rule_metric text,
     app_id uuid,
-    delivered_webhook_urls text[] DEFAULT '{}'::text[] NOT NULL,
+    webhook_fire_receipts jsonb DEFAULT '{}'::jsonb NOT NULL,
     delivered_pagerduty_channel_ids uuid[] DEFAULT '{}'::uuid[] NOT NULL,
     legacy_pagerduty_channel_ids uuid[],
     CONSTRAINT alert_episodes_resolved_after_open CHECK (((resolved_at IS NULL) OR (resolved_at >= opened_at)))
@@ -97724,6 +97748,13 @@ CREATE TRIGGER alert_rules_keep_episodes BEFORE DELETE ON public.alert_rules FOR
 --
 
 CREATE TRIGGER alert_rules_scoped_state BEFORE UPDATE OF state ON public.alert_rules FOR EACH ROW EXECUTE FUNCTION public.guard_scoped_alert_rule_state();
+
+
+--
+-- Name: alert_webhook_stand_downs alert_webhook_stand_downs_capture_legacy_episode; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER alert_webhook_stand_downs_capture_legacy_episode BEFORE INSERT ON public.alert_webhook_stand_downs FOR EACH ROW WHEN ((new.recovery_due_at IS NULL)) EXECUTE FUNCTION public.alert_webhook_stand_downs_capture_legacy_episode();
 
 
 --

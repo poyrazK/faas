@@ -684,6 +684,7 @@ type AlertDelivery struct {
 	ReadinessDestination    string
 	ReadinessFailoverReason string
 	WebhookUrl              pgtype.Text
+	WebhookRecovered        bool
 }
 
 type AlertEpisode struct {
@@ -695,7 +696,7 @@ type AlertEpisode struct {
 	RuleName                     pgtype.Text
 	RuleMetric                   pgtype.Text
 	AppID                        pgtype.UUID
-	DeliveredWebhookUrls         []string
+	WebhookFireReceipts          []byte
 	DeliveredPagerdutyChannelIds []pgtype.UUID
 	LegacyPagerdutyChannelIds    []pgtype.UUID
 }

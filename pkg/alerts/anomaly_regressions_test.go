@@ -699,6 +699,40 @@ func TestAnomalyWebhookRecoveryRequiresAnAcceptedFire(t *testing.T) {
 	}
 }
 
+func TestAnomalyWebhookReattachmentRequiresNewFire(t *testing.T) {
+	store := state.NewMemStore()
+	rule, identity, _ := seedRule(t, store, state.AlertMetricRequestCount, state.AlertAboveBaseline, 3)
+	rule = updateHandoffRule(t, store, rule.ID, state.UpdateAlertRuleParams{NotifyResolved: new(true)})
+	var events []string
+	dispatch := handoffDispatchFunc(func(_ context.Context, target webhookout.Target, event webhookout.Event) webhookout.Result {
+		events = append(events, event.Payload["event"].(string)+" "+target.URL)
+		return webhookout.Result{StatusCode: 200}
+	})
+	options := alerts.EvaluatorOptions{
+		Store: store, Identity: func() *age.X25519Identity { return identity }, Dispatcher: dispatch,
+	}
+	tick := func(minutes int, count float64) {
+		t.Helper()
+		at := rule.UpdatedAt.Add(time.Duration(minutes+1) * time.Minute)
+		runAnomalyRegressionTick(t, options, at, at, count)
+	}
+	tick(0, 400)
+	updateHandoffRule(t, store, rule.ID, state.UpdateAlertRuleParams{WebhookURL: new("https://example.com/backup")})
+	tick(1, 400) // The first endpoint receives its route stand-down.
+	updateHandoffRule(t, store, rule.ID, state.UpdateAlertRuleParams{WebhookURL: &rule.WebhookURL})
+	tick(2, 100)
+	want := []string{"alert.fired " + rule.WebhookURL, "alert.resolved " + rule.WebhookURL}
+	if !slices.Equal(events, want) {
+		t.Fatalf("reattaching without a new fire delivered %v, want %v", events, want)
+	}
+	tick(3, 400)
+	tick(4, 100)
+	want = append(want, want...)
+	if !slices.Equal(events, want) {
+		t.Fatalf("later fire and recovery delivered %v, want %v", events, want)
+	}
+}
+
 func TestAnomalyChannelRecoveryDoesNotBlockEvaluation(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		store := state.NewMemStore()

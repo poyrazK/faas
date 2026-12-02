@@ -22,6 +22,42 @@ func TestPgStore_AlertRuleAnomalyEvaluation(t *testing.T) {
 	checkAlertAnomalyEvaluation(t, s, ctx, pgSampleAlertRule(acct, app))
 }
 
+func TestPgStore_AnomalyLegacyObservationAttemptsCoverSlots(t *testing.T) {
+	s, pool, ctx := pgStoreWithPool(t)
+	acct, app, _ := seedLiveDeploy(t, s, ctx)
+	input := pgSampleAlertRule(acct, app)
+	input.Comparison, input.Threshold, input.ObserveOnly = state.AlertAboveBaseline, 3, true
+	rule, err := s.CreateAlertRule(ctx, input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := rule.UpdatedAt.Add(time.Minute)
+	second := first.Add(time.Minute)
+	// The older evaluator omits the three schedule columns.
+	if _, err := pool.Exec(ctx, `INSERT INTO alert_observation_checks (rule_id, evaluated_at, skip_reason)
+		VALUES ($1, $2, ''), ($1, $3, '')`, rule.ID, first, second); err != nil {
+		t.Fatal(err)
+	}
+	check := func(rule state.AlertRule, asOf time.Time, expected int) {
+		t.Helper()
+		coverage, err := s.AlertObservationCoverage(ctx, rule, asOf)
+		if err != nil || coverage.Expected != expected || coverage.Completed != expected || coverage.Missed != 0 {
+			t.Fatalf("coverage at %v is %+v, want %d completed and zero missed, err=%v", asOf, coverage, expected, err)
+		}
+	}
+	check(rule, second, 2)
+	third := second.Add(time.Minute)
+	if accepted, err := s.RecordAlertObservation(state.WithAlertObservationSchedule(ctx, third), rule, third.Add(time.Second),
+		api.AlertAnomalyEvaluation{Reason: api.AlertAnomalyThresholdNotReached}); err != nil || !accepted {
+		t.Fatalf("modern observation: accepted=%v err=%v", accepted, err)
+	}
+	rule, err = s.AlertRuleByID(ctx, rule.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(rule, third.Add(time.Second), 3)
+}
+
 func TestMemStoreAnomalyRuleWritesAreFenced(t *testing.T) {
 	s, ctx, acct, app := alertFixture(t)
 	checkAnomalyRuleWrites(t, s, ctx, memSampleRule(acct.ID, app.ID))

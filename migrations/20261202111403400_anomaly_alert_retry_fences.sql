@@ -7,7 +7,8 @@ SET statement_timeout = 0;
 
 ALTER TABLE alert_deferred_fires ADD COLUMN IF NOT EXISTS superseded boolean NOT NULL DEFAULT false;
 ALTER TABLE alert_deliveries ADD COLUMN IF NOT EXISTS webhook_url text;
-ALTER TABLE alert_episodes ADD COLUMN IF NOT EXISTS delivered_webhook_urls text[] NOT NULL DEFAULT '{}';
+ALTER TABLE alert_deliveries ADD COLUMN IF NOT EXISTS webhook_recovered boolean NOT NULL DEFAULT false;
+ALTER TABLE alert_episodes ADD COLUMN IF NOT EXISTS webhook_fire_receipts jsonb NOT NULL DEFAULT '{}';
 ALTER TABLE alert_episodes ADD COLUMN IF NOT EXISTS delivered_pagerduty_channel_ids uuid[] NOT NULL DEFAULT '{}';
 ALTER TABLE alert_episodes ADD COLUMN IF NOT EXISTS legacy_pagerduty_channel_ids uuid[];
 
@@ -69,6 +70,31 @@ ALTER TABLE alert_webhook_stand_downs
     ADD COLUMN IF NOT EXISTS account_id uuid,
     ADD COLUMN IF NOT EXISTS recipient_accepted boolean NOT NULL DEFAULT false,
     ADD COLUMN IF NOT EXISTS pending_fire_delivery_ids uuid[] NOT NULL DEFAULT '{}';
+
+-- An older apid queues the pre-edit route while the episode is still open.
+-- Keep the episode and account on those rows after the backfill has run.
+-- +goose StatementBegin
+CREATE OR REPLACE FUNCTION alert_webhook_stand_downs_capture_legacy_episode() RETURNS trigger
+    LANGUAGE plpgsql AS $$
+BEGIN
+    SELECT r.account_id, e.opened_at
+      INTO NEW.account_id, NEW.episode_opened_at
+      FROM alert_rules r
+      LEFT JOIN LATERAL (
+          SELECT opened_at FROM alert_episodes
+           WHERE rule_id = r.id AND opened_at <= NEW.queued_at
+             AND (resolved_at IS NULL OR resolved_at >= NEW.queued_at)
+           ORDER BY opened_at DESC LIMIT 1
+      ) e ON true
+     WHERE r.id = NEW.rule_id;
+    RETURN NEW;
+END;
+$$;
+-- +goose StatementEnd
+CREATE OR REPLACE TRIGGER alert_webhook_stand_downs_capture_legacy_episode
+    BEFORE INSERT ON alert_webhook_stand_downs FOR EACH ROW
+    WHEN (NEW.recovery_due_at IS NULL)
+    EXECUTE FUNCTION alert_webhook_stand_downs_capture_legacy_episode();
 -- +goose StatementBegin
 DO $$
 BEGIN
@@ -126,12 +152,14 @@ BEGIN
                SELECT c.id FROM alert_rule_channels b JOIN notification_channels c ON c.id = b.channel_id
                 WHERE b.rule_id = e.rule_id AND c.kind = 'pagerduty' ORDER BY c.id
            ),
-           delivered_webhook_urls = ARRAY(
-               SELECT DISTINCT d.webhook_url FROM alert_deliveries d
-                WHERE d.rule_id = e.rule_id AND d.fired_at >= e.opened_at
-                  AND d.status = 'delivered' AND NOT d.is_test AND d.webhook_url <> ''
-               UNION SELECT unnest(e.delivered_webhook_urls)
-           )
+           webhook_fire_receipts = coalesce((
+               SELECT jsonb_object_agg(receipt.webhook_url, receipt.fired_at) FROM (
+                   SELECT d.webhook_url, max(d.fired_at) AS fired_at FROM alert_deliveries d
+                    WHERE d.rule_id = e.rule_id AND d.fired_at >= e.opened_at
+                      AND d.status = 'delivered' AND NOT d.is_test AND NOT d.webhook_recovered AND d.webhook_url <> ''
+                    GROUP BY d.webhook_url
+               ) receipt
+           ), '{}'::jsonb) || e.webhook_fire_receipts
          WHERE e.resolved_at IS NULL AND e.legacy_pagerduty_channel_ids IS NULL AND e.id IN (
                SELECT x.id FROM alert_episodes x JOIN alert_rules r ON r.id = x.rule_id
                 WHERE x.legacy_pagerduty_channel_ids IS NULL AND x.resolved_at IS NULL
@@ -186,10 +214,10 @@ CREATE OR REPLACE FUNCTION alert_webhook_fire_accepted(rule_id uuid, episode_ope
 RETURNS boolean LANGUAGE sql STABLE AS $$
     SELECT EXISTS (
         SELECT 1 FROM alert_episodes e WHERE e.rule_id = $1 AND e.opened_at = $2
-          AND $4 = ANY(e.delivered_webhook_urls)
+          AND (e.webhook_fire_receipts->>$4)::timestamptz <= $3
     ) OR EXISTS (
         SELECT 1 FROM alert_deliveries d WHERE d.rule_id = $1 AND d.status = 'delivered' AND NOT d.is_test
-          AND d.fired_at >= $2 AND d.fired_at <= $3 AND d.webhook_url = $4
+          AND NOT d.webhook_recovered AND d.fired_at >= $2 AND d.fired_at <= $3 AND d.webhook_url = $4
     );
 $$;
 -- +goose StatementEnd
@@ -315,9 +343,11 @@ DROP TRIGGER alert_episodes_capture_legacy_pagerduty ON alert_episodes;
 DROP FUNCTION alert_episodes_capture_legacy_pagerduty();
 DROP TRIGGER alert_deliveries_capture_legacy_route ON alert_deliveries;
 DROP FUNCTION alert_deliveries_capture_legacy_route();
+DROP TRIGGER alert_webhook_stand_downs_capture_legacy_episode ON alert_webhook_stand_downs;
+DROP FUNCTION alert_webhook_stand_downs_capture_legacy_episode();
 ALTER TABLE alert_webhook_stand_downs DROP COLUMN pending_fire_delivery_ids, DROP COLUMN recipient_accepted, DROP COLUMN account_id, DROP COLUMN episode_opened_at;
-ALTER TABLE alert_episodes DROP COLUMN legacy_pagerduty_channel_ids, DROP COLUMN delivered_pagerduty_channel_ids, DROP COLUMN delivered_webhook_urls;
-ALTER TABLE alert_deliveries DROP COLUMN webhook_url;
+ALTER TABLE alert_episodes DROP COLUMN legacy_pagerduty_channel_ids, DROP COLUMN delivered_pagerduty_channel_ids, DROP COLUMN webhook_fire_receipts;
+ALTER TABLE alert_deliveries DROP COLUMN webhook_recovered, DROP COLUMN webhook_url;
 ALTER TABLE alert_deferred_fires DROP COLUMN superseded;
 
 RESET lock_timeout;

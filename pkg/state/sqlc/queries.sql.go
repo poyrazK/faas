@@ -17709,6 +17709,11 @@ SELECT id, rule_id, app_id, rule_name, metric, comparison, threshold, window_spe
  WHERE coalesce(recovery_due_at, next_attempt_at) <= $1::timestamptz
    AND (leased_until IS NULL OR leased_until <= $1::timestamptz)
    AND NOT EXISTS (
+       SELECT 1 FROM alert_webhook_stand_downs earlier
+        WHERE earlier.rule_id = s.rule_id AND earlier.webhook_url = s.webhook_url
+          AND (earlier.queued_at, earlier.id) < (s.queued_at, s.id)
+   )
+   AND NOT EXISTS (
        SELECT 1 FROM alert_deferred_fires f JOIN alert_deliveries d ON d.id = f.delivery_id
         WHERE d.rule_id = s.rule_id AND f.webhook_url = s.webhook_url AND f.leased_until > $1::timestamptz
    )
@@ -24779,6 +24784,25 @@ const finishAlertWebhookStandDown = `-- name: FinishAlertWebhookStandDown :exec
 WITH removed AS (
     DELETE FROM alert_webhook_stand_downs WHERE id = $2::uuid
        AND leased_until = $3::timestamptz AND $1::timestamptz IS NULL
+    RETURNING id, rule_id, webhook_url, episode_opened_at, queued_at
+), acknowledged AS (
+    SELECT id, rule_id, webhook_url, episode_opened_at, queued_at FROM removed WHERE $4::boolean
+), recovered_episodes AS (
+    UPDATE alert_episodes e SET webhook_fire_receipts = e.webhook_fire_receipts - a.webhook_url
+      FROM acknowledged a
+     WHERE e.rule_id = a.rule_id AND e.opened_at = a.episode_opened_at
+       AND (e.webhook_fire_receipts->>a.webhook_url)::timestamptz <= a.queued_at
+), recovered_deliveries AS (
+    UPDATE alert_deliveries d SET webhook_recovered = true
+      FROM acknowledged a
+     WHERE d.rule_id = a.rule_id AND d.webhook_url = a.webhook_url AND NOT d.is_test AND NOT d.webhook_recovered
+       AND d.fired_at BETWEEN a.episode_opened_at AND a.queued_at
+), recovered_detached AS (
+    -- A rule deletion can snapshot the same receipt into multiple notices.
+    UPDATE alert_webhook_stand_downs s SET recipient_accepted = false
+      FROM acknowledged a
+     WHERE s.id <> a.id AND s.rule_id = a.rule_id AND s.webhook_url = a.webhook_url
+       AND s.episode_opened_at = a.episode_opened_at AND s.recipient_accepted
 )
 UPDATE alert_webhook_stand_downs
    SET attempts = attempts + 1, leased_until = NULL,
@@ -24792,10 +24816,16 @@ type FinishAlertWebhookStandDownParams struct {
 	NextAttemptAt pgtype.Timestamptz
 	ID            pgtype.UUID
 	LeaseUntil    pgtype.Timestamptz
+	Sent          bool
 }
 
 func (q *Queries) FinishAlertWebhookStandDown(ctx context.Context, db DBTX, arg FinishAlertWebhookStandDownParams) error {
-	_, err := db.Exec(ctx, finishAlertWebhookStandDown, arg.NextAttemptAt, arg.ID, arg.LeaseUntil)
+	_, err := db.Exec(ctx, finishAlertWebhookStandDown,
+		arg.NextAttemptAt,
+		arg.ID,
+		arg.LeaseUntil,
+		arg.Sent,
+	)
 	return err
 }
 
@@ -45824,6 +45854,11 @@ UPDATE alert_webhook_stand_downs s
    AND coalesce(recovery_due_at, next_attempt_at) <= $3::timestamptz
    AND (leased_until IS NULL OR leased_until <= $3::timestamptz)
    AND NOT EXISTS (
+       SELECT 1 FROM alert_webhook_stand_downs earlier
+        WHERE earlier.rule_id = s.rule_id AND earlier.webhook_url = s.webhook_url
+          AND (earlier.queued_at, earlier.id) < (s.queued_at, s.id)
+   )
+   AND NOT EXISTS (
        SELECT 1 FROM alert_deferred_fires f JOIN alert_deliveries d ON d.id = f.delivery_id
         WHERE d.rule_id = s.rule_id AND f.webhook_url = s.webhook_url AND f.leased_until > $3::timestamptz
    )
@@ -62189,6 +62224,17 @@ func (q *Queries) LockAlertRuleObservationMode(ctx context.Context, db DBTX, id 
 	var i LockAlertRuleObservationModeRow
 	err := row.Scan(&i.ObserveOnly, &i.EnvironmentScope)
 	return i, err
+}
+
+const lockAlertWebhookStandDownRule = `-- name: LockAlertWebhookStandDownRule :exec
+SELECT r.id FROM alert_webhook_stand_downs s JOIN alert_rules r ON r.id = s.rule_id
+ WHERE s.id = $1::uuid FOR UPDATE OF r
+`
+
+// Serialize receipt consumption with fire acknowledgments and rule deletion.
+func (q *Queries) LockAlertWebhookStandDownRule(ctx context.Context, db DBTX, id pgtype.UUID) error {
+	_, err := db.Exec(ctx, lockAlertWebhookStandDownRule, id)
+	return err
 }
 
 const lockAnomalyAlertEnvironment = `-- name: LockAnomalyAlertEnvironment :one

@@ -913,6 +913,7 @@
       "readiness_failover_reason",
       "rule_id",
       "status",
+      "webhook_recovered",
       "webhook_url"
     ],
     "kind": "operational"
@@ -923,14 +924,14 @@
       "account_id",
       "app_id",
       "delivered_pagerduty_channel_ids",
-      "delivered_webhook_urls",
       "id",
       "legacy_pagerduty_channel_ids",
       "opened_at",
       "resolved_at",
       "rule_id",
       "rule_metric",
-      "rule_name"
+      "rule_name",
+      "webhook_fire_receipts"
     ],
     "kind": "operational"
   },

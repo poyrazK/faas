@@ -153,6 +153,19 @@ func observationCoverage(rule AlertRule, checks []alertObservationCheck, asOf ti
 	cutoff := asOf.Add(-alertObservationCoverageWindow)
 	start, end := observationCoverageWindow(rule, asOf)
 	skips := map[api.AlertAnomalyEvaluationReason]int{}
+	anchor, cadence := rule.observationScheduleAt, observationCadence(rule)
+	// Older writers record an attempt without schedule metadata. Use the
+	// first known schedule for a legacy prefix, then carry the active phase
+	// forward until an attempt supplies a new schedule.
+	for _, check := range checks {
+		if check.at.After(asOf) {
+			break
+		}
+		if !check.anchor.IsZero() && check.cadence > 0 {
+			anchor, cadence = check.anchor, check.cadence
+			break
+		}
+	}
 	var scheduled []alertObservationCheck
 	for _, check := range checks {
 		if check.at.After(asOf) {
@@ -162,9 +175,17 @@ func observationCoverage(rule AlertRule, checks []alertObservationCheck, asOf ti
 		if check.at.After(cutoff) {
 			skips[check.skipReason]++
 		}
-		if !check.anchor.IsZero() && check.cadence > 0 {
-			scheduled = append(scheduled, check)
+		if check.anchor.IsZero() || check.cadence <= 0 {
+			if !check.scheduled.After(rule.observationStartedAt) {
+				continue
+			}
+			if anchor.IsZero() {
+				anchor = check.scheduled
+			}
+			check.anchor, check.cadence = anchor, cadence
 		}
+		anchor, cadence = check.anchor, check.cadence
+		scheduled = append(scheduled, check)
 	}
 	for reason, count := range skips {
 		addAlertObservationCoverage(&coverage, reason, count, coverage.LastCheckedAt)

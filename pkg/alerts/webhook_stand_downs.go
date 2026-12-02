@@ -73,18 +73,22 @@ func (e *Evaluator) sendWebhookStandDown(ctx, sendCtx context.Context, store sta
 		reason = state.StandDownDisabled
 	}
 	var next time.Time
+	var sent bool
 	// A nil secret from a successful lease means this receiver did not
 	// accept a fire for the episode. Settle the notice without sending.
 	if secret != nil {
 		if sentAt.Sub(notice.QueuedAt) > api.AlertChannelResolveRetryWindow {
 			e.log.Warn("alerts: gave up on a webhook recovery notice", "rule", notice.Rule.ID, "attempts", notice.Attempts)
-		} else if !e.sendResolve(attemptCtx, notice.Rule, notice.Observed, reason, notice.ID, notice.QueuedAt, sentAt, stats) {
-			next = sentAt.Add(resolveRetryBackoff(notice.Attempts + 1))
+		} else {
+			sent = e.sendResolve(attemptCtx, notice.Rule, notice.Observed, reason, notice.ID, notice.QueuedAt, sentAt, stats)
+			if !sent {
+				next = sentAt.Add(resolveRetryBackoff(notice.Attempts + 1))
+			}
 		}
 	}
 	writeCtx, cancel := context.WithTimeout(ctx, alertDeliveryWriteBudget)
 	defer cancel()
-	if err := store.FinishAlertWebhookStandDown(writeCtx, notice.ID, until, next); err != nil {
+	if err := store.FinishAlertWebhookStandDown(writeCtx, notice.ID, until, next, sent); err != nil {
 		e.log.Warn("alerts: finish webhook recovery notice", "rule", notice.Rule.ID, "err", err)
 	}
 }

@@ -23665,6 +23665,11 @@ SELECT id, rule_id, app_id, rule_name, metric, comparison, threshold, window_spe
  WHERE coalesce(recovery_due_at, next_attempt_at) <= sqlc.arg(now)::timestamptz
    AND (leased_until IS NULL OR leased_until <= sqlc.arg(now)::timestamptz)
    AND NOT EXISTS (
+       SELECT 1 FROM alert_webhook_stand_downs earlier
+        WHERE earlier.rule_id = s.rule_id AND earlier.webhook_url = s.webhook_url
+          AND (earlier.queued_at, earlier.id) < (s.queued_at, s.id)
+   )
+   AND NOT EXISTS (
        SELECT 1 FROM alert_deferred_fires f JOIN alert_deliveries d ON d.id = f.delivery_id
         WHERE d.rule_id = s.rule_id AND f.webhook_url = s.webhook_url AND f.leased_until > sqlc.arg(now)::timestamptz
    )
@@ -23677,6 +23682,11 @@ UPDATE alert_webhook_stand_downs s
  WHERE s.id = sqlc.arg(id)::uuid
    AND coalesce(recovery_due_at, next_attempt_at) <= sqlc.arg(now)::timestamptz
    AND (leased_until IS NULL OR leased_until <= sqlc.arg(now)::timestamptz)
+   AND NOT EXISTS (
+       SELECT 1 FROM alert_webhook_stand_downs earlier
+        WHERE earlier.rule_id = s.rule_id AND earlier.webhook_url = s.webhook_url
+          AND (earlier.queued_at, earlier.id) < (s.queued_at, s.id)
+   )
    AND NOT EXISTS (
        SELECT 1 FROM alert_deferred_fires f JOIN alert_deliveries d ON d.id = f.delivery_id
         WHERE d.rule_id = s.rule_id AND f.webhook_url = s.webhook_url AND f.leased_until > sqlc.arg(now)::timestamptz
@@ -23696,10 +23706,34 @@ UPDATE alert_webhook_stand_downs
    SET webhook_secret_sealed = sqlc.arg(webhook_secret_sealed)::bytea
  WHERE rule_id = sqlc.arg(rule_id)::uuid AND webhook_url = sqlc.arg(webhook_url)::text;
 
+-- name: LockAlertWebhookStandDownRule :exec
+-- Serialize receipt consumption with fire acknowledgments and rule deletion.
+SELECT r.id FROM alert_webhook_stand_downs s JOIN alert_rules r ON r.id = s.rule_id
+ WHERE s.id = sqlc.arg(id)::uuid FOR UPDATE OF r;
+
 -- name: FinishAlertWebhookStandDown :exec
 WITH removed AS (
     DELETE FROM alert_webhook_stand_downs WHERE id = sqlc.arg(id)::uuid
        AND leased_until = sqlc.arg(lease_until)::timestamptz AND sqlc.narg(next_attempt_at)::timestamptz IS NULL
+    RETURNING id, rule_id, webhook_url, episode_opened_at, queued_at
+), acknowledged AS (
+    SELECT * FROM removed WHERE sqlc.arg(sent)::boolean
+), recovered_episodes AS (
+    UPDATE alert_episodes e SET webhook_fire_receipts = e.webhook_fire_receipts - a.webhook_url
+      FROM acknowledged a
+     WHERE e.rule_id = a.rule_id AND e.opened_at = a.episode_opened_at
+       AND (e.webhook_fire_receipts->>a.webhook_url)::timestamptz <= a.queued_at
+), recovered_deliveries AS (
+    UPDATE alert_deliveries d SET webhook_recovered = true
+      FROM acknowledged a
+     WHERE d.rule_id = a.rule_id AND d.webhook_url = a.webhook_url AND NOT d.is_test AND NOT d.webhook_recovered
+       AND d.fired_at BETWEEN a.episode_opened_at AND a.queued_at
+), recovered_detached AS (
+    -- A rule deletion can snapshot the same receipt into multiple notices.
+    UPDATE alert_webhook_stand_downs s SET recipient_accepted = false
+      FROM acknowledged a
+     WHERE s.id <> a.id AND s.rule_id = a.rule_id AND s.webhook_url = a.webhook_url
+       AND s.episode_opened_at = a.episode_opened_at AND s.recipient_accepted
 )
 UPDATE alert_webhook_stand_downs
    SET attempts = attempts + 1, leased_until = NULL,

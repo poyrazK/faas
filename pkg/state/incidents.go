@@ -19,7 +19,7 @@ type AlertEpisode struct {
 	RuleState                    AlertState
 	OpenedAt                     time.Time
 	ResolvedAt                   *time.Time
-	deliveredWebhookURLs         []string
+	webhookFireReceipts          map[string]time.Time
 	deliveredPagerDutyChannelIDs []string
 }
 
