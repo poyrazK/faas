@@ -7,6 +7,9 @@ package api
 // SecLang itself.
 
 import (
+	"bytes"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"regexp"
 	"strconv"
@@ -14,6 +17,10 @@ import (
 
 	"github.com/google/uuid"
 )
+
+// EdgeWAFEmergencyRulesKey is the hot runtime config key holding the rule
+// set; every gatewayd-internal applies it.
+const EdgeWAFEmergencyRulesKey = "edge_waf_emergency_rules"
 
 // Emergency rule modes. Observe records matches and refuses nothing; block
 // answers 403; off keeps the rule in the set without running it (the kill
@@ -115,4 +122,22 @@ func (s EdgeWAFEmergencyRuleSet) Validate() *Problem {
 		}
 	}
 	return nil
+}
+
+// ParseEdgeWAFEmergencyRuleSet decodes and validates a runtime config value.
+// Unknown fields are refused, so a misspelt mode or rule is not dropped.
+func ParseEdgeWAFEmergencyRuleSet(raw json.RawMessage) (EdgeWAFEmergencyRuleSet, error) {
+	var set EdgeWAFEmergencyRuleSet
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&set); err != nil {
+		return EdgeWAFEmergencyRuleSet{}, fmt.Errorf("%s: %w", EdgeWAFEmergencyRulesKey, err)
+	}
+	if dec.More() {
+		return EdgeWAFEmergencyRuleSet{}, errors.New(EdgeWAFEmergencyRulesKey + ": trailing data after the rule set")
+	}
+	if prob := set.Validate(); prob != nil {
+		return EdgeWAFEmergencyRuleSet{}, errors.New(prob.Detail)
+	}
+	return set, nil
 }

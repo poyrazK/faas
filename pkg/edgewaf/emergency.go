@@ -8,11 +8,15 @@ package edgewaf
 // disrupts here, the gateway decides from the rule's mode.
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
+	"time"
 
 	coreruleset "github.com/corazawaf/coraza-coreruleset/v4"
 	"github.com/corazawaf/coraza/v3"
@@ -54,6 +58,8 @@ type EmergencyEngine struct {
 	waf    coraza.WAF
 	byID   map[int]api.EdgeWAFEmergencyRule
 	active int
+	// body is set when an active rule runs in phase 2 (the request body).
+	body bool
 }
 
 // Active is the number of rules in observe or block.
@@ -74,7 +80,8 @@ func CompileEmergency(set api.EdgeWAFEmergencyRuleSet) (*EmergencyEngine, error)
 	e := &EmergencyEngine{byID: map[int]api.EdgeWAFEmergencyRule{}}
 	var rules []string
 	for _, r := range set.Rules {
-		if err := checkEmergencyFrame(r); err != nil {
+		phase, err := checkEmergencyFrame(r)
+		if err != nil {
 			return nil, fmt.Errorf("%s: %w", r.ID, err)
 		}
 		if !r.Active() {
@@ -82,6 +89,7 @@ func CompileEmergency(set api.EdgeWAFEmergencyRuleSet) (*EmergencyEngine, error)
 		}
 		e.byID[r.SecLangID()] = r
 		e.active++
+		e.body = e.body || phase == 2
 		rules = append(rules, r.Rule)
 	}
 	if e.active == 0 {
@@ -131,64 +139,69 @@ func (e *EmergencyEngine) Check(s gateway.WAFSample, exclude []string) ([]Emerge
 // checkEmergencyFrame checks that r.Rule is one SecRule (with its chain)
 // whose first link carries id r.SecLangID() and phase 1 or 2, and that
 // every link uses only emergencyActions and emergencyOperators.
-func checkEmergencyFrame(r api.EdgeWAFEmergencyRule) error {
+func checkEmergencyFrame(r api.EdgeWAFEmergencyRule) (phase int, err error) {
 	directives, err := seclangDirectives(r.Rule)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	if len(directives) == 0 {
-		return errors.New("rule has no SecRule")
+		return 0, errors.New("rule has no SecRule")
 	}
 	chained := false
 	for i, d := range directives {
 		if i > 0 && !chained {
-			return errors.New("one SecRule per emergency rule: a second rule must be chained to the first")
+			return 0, errors.New("one SecRule per emergency rule: a second rule must be chained to the first")
 		}
 		args, err := seclangArgs(d)
 		if err != nil {
-			return err
+			return 0, err
 		}
 		if len(args) == 0 || !strings.EqualFold(args[0], "SecRule") {
-			return fmt.Errorf("only SecRule is allowed, not %q", firstWord(d))
+			return 0, fmt.Errorf("only SecRule is allowed, not %q", firstWord(d))
 		}
 		if len(args) < 3 || len(args) > 4 {
-			return errors.New("SecRule takes variables, an operator and actions")
+			return 0, errors.New("SecRule takes variables, an operator and actions")
 		}
 		if err := checkEmergencyOperator(args[2]); err != nil {
-			return err
+			return 0, err
 		}
 		actions := map[string]string{}
 		if len(args) == 4 {
 			if actions, err = seclangActions(args[3]); err != nil {
-				return err
+				return 0, err
 			}
 		}
 		for name := range actions {
 			if !emergencyActions[name] {
-				return fmt.Errorf("action %q is not allowed: the rule's mode decides what a match does", name)
+				return 0, fmt.Errorf("action %q is not allowed: the rule's mode decides what a match does", name)
 			}
 		}
 		_, chained = actions["chain"]
 		if i == 0 {
 			if got, want := actions["id"], strconv.Itoa(r.SecLangID()); got != want {
-				return fmt.Errorf("the SecRule's id must be %s for %s (got %q)", want, r.ID, got)
+				return 0, fmt.Errorf("the SecRule's id must be %s for %s (got %q)", want, r.ID, got)
 			}
-			if p := strings.Trim(actions["phase"], "'"); p != "1" && p != "2" {
-				return fmt.Errorf("phase must be 1 or 2 (request headers or body), got %q", actions["phase"])
+			switch strings.Trim(actions["phase"], "'") {
+			case "1":
+				phase = 1
+			case "2":
+				phase = 2
+			default:
+				return 0, fmt.Errorf("phase must be 1 or 2 (request headers or body), got %q", actions["phase"])
 			}
 			continue
 		}
 		if _, ok := actions["id"]; ok {
-			return errors.New("a chained rule carries no id")
+			return 0, errors.New("a chained rule carries no id")
 		}
 		if _, ok := actions["phase"]; ok {
-			return errors.New("a chained rule carries no phase")
+			return 0, errors.New("a chained rule carries no phase")
 		}
 	}
 	if chained {
-		return errors.New("the last rule of the chain still says chain")
+		return 0, errors.New("the last rule of the chain still says chain")
 	}
-	return nil
+	return phase, nil
 }
 
 func checkEmergencyOperator(op string) error {
@@ -321,4 +334,111 @@ func firstWord(s string) string {
 		return f[0]
 	}
 	return ""
+}
+
+// EmergencyRules holds the compiled WAF emergency rule set. The runtime
+// config watcher sets it and an Inspector reads it, so it can be made before
+// either exists. The zero value has no rules.
+type EmergencyRules struct {
+	engine atomic.Pointer[EmergencyEngine]
+	log    *slog.Logger
+}
+
+// NewEmergencyRules returns an empty set that logs each apply to log.
+func NewEmergencyRules(log *slog.Logger) *EmergencyRules {
+	if log == nil {
+		log = slog.Default()
+	}
+	return &EmergencyRules{log: log}
+}
+
+// Set compiles the edge_waf_emergency_rules runtime config value and makes
+// it the set checks run. A value that does not compile is refused whole and
+// the previous set stays, so the gateway's apply receipt reports the failure
+// (ADR-20261202210153 decision 4).
+func (r *EmergencyRules) Set(raw json.RawMessage) error {
+	set, err := api.ParseEdgeWAFEmergencyRuleSet(raw)
+	if err != nil {
+		return err
+	}
+	e, err := CompileEmergency(set)
+	if err != nil {
+		return err
+	}
+	r.engine.Store(e)
+	if r.log != nil {
+		r.log.Info("edge waf emergency rules applied", "rules", len(set.Rules), "active", e.Active())
+	}
+	return nil
+}
+
+func (r *EmergencyRules) load() *EmergencyEngine {
+	if r == nil {
+		return nil
+	}
+	return r.engine.Load()
+}
+
+// WithEmergencyRules makes the Inspector check rules in-path
+// (gateway.WAFEmergencyChecker).
+func (i *Inspector) WithEmergencyRules(r *EmergencyRules) *Inspector {
+	i.emergency = r
+	return i
+}
+
+// EmergencyRulesActive implements gateway.WAFEmergencyChecker.
+func (i *Inspector) EmergencyRulesActive() (active, body bool) {
+	e := i.emergency.load()
+	if e.Active() == 0 {
+		return false, false
+	}
+	return true, e.body
+}
+
+// CheckEmergency implements gateway.WAFEmergencyChecker. It shares the
+// in-path check slots and the app's inline budget with kind=waf checks: a
+// check either cannot afford is skipped and the request passes.
+func (i *Inspector) CheckEmergency(s gateway.WAFSample, exclude []string) gateway.WAFEmergencyResult {
+	e := i.emergency.load()
+	if e.Active() == 0 {
+		return gateway.WAFEmergencyResult{Outcome: gateway.WAFInlineClean}
+	}
+	if len(s.Body) > api.EdgeWAFMaxInlineBodyBytes {
+		s.Body, s.BodyTruncated = s.Body[:api.EdgeWAFMaxInlineBodyBytes], true
+	}
+	if b, cut := boundBodyFields(s.Body, s.Header.Get("Content-Type"), api.EdgeWAFMaxInlineBodyFields); cut {
+		s.Body, s.BodyTruncated = b, true
+	}
+	estimate := estimateInline(len(s.Body))
+	if !i.admitInline(s.AppID, estimate) {
+		return gateway.WAFEmergencyResult{Outcome: gateway.WAFInlineSkipped, SkipReason: gateway.WAFInlineSkipBudget}
+	}
+	start := time.Now()
+	tenant := inlineTenant(s)
+	if ok, overShare := i.inlineSlots.acquire(tenant, i.inlineWait); !ok {
+		i.settleInline(s.AppID, estimate, 0)
+		reason := gateway.WAFInlineSkipBusy
+		if overShare {
+			reason = gateway.WAFInlineSkipAccountShare
+		}
+		return gateway.WAFEmergencyResult{Outcome: gateway.WAFInlineSkipped, SkipReason: reason}
+	}
+	defer i.inlineSlots.release(tenant)
+	checkStart := time.Now()
+	matches, err := e.Check(s, exclude)
+	i.settleInline(s.AppID, estimate, time.Since(checkStart))
+	out := gateway.WAFEmergencyResult{Seconds: time.Since(start).Seconds(), Outcome: gateway.WAFInlineClean}
+	switch {
+	case err != nil:
+		out.Outcome = gateway.WAFInlineError
+	case len(matches) > 0:
+		out.Outcome = gateway.WAFInlineDetected
+		for _, m := range matches {
+			out.Matches = append(out.Matches, gateway.WAFEmergencyMatch{
+				ID: m.Rule.ID, Title: m.Rule.Title, Reference: m.Rule.Reference, Mode: m.Rule.Mode,
+				RuleUUID: m.UUID, SecLangID: m.Rule.SecLangID(),
+			})
+		}
+	}
+	return out
 }

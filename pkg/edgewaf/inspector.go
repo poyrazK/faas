@@ -58,6 +58,10 @@ type Inspector struct {
 	baselineInlineEngine lazyEngine
 
 	engines [api.MaxEdgeWAFParanoiaLevel + 1]lazyEngine
+
+	// emergency is the WAF emergency rule set (ADR-20261202210153); nil
+	// checks none.
+	emergency *EmergencyRules
 }
 
 // job is a queued sample with the worker time charged for it on admission.

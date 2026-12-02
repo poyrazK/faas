@@ -73,7 +73,13 @@ as quickly.
    as for `kind=waf` block. The latency gate is measured before rollout:
    with the full 50-rule set, the added p95 must stay under 0.3 ms at 500
    req/s on the reference test box. With no rule in observe or block the
-   check is skipped entirely.
+   check is skipped entirely. A body is read (the same in-path prefix
+   `kind=waf` reads, once per request) only while an active rule is in
+   phase 2. `FAAS_EDGE_WAF_INLINE_DISABLED=1` turns emergency checks off
+   with the other in-path checks. Signals:
+   `gateway_waf_emergency_checks_total{outcome}`,
+   `gateway_waf_emergency_matches_total{app,rule,action}` and
+   `gateway_waf_emergency_check_seconds`.
 
 6. **Customers see emergency matches and can exclude a rule.** A match is
    recorded as a WAF event (`detected` in observe, `blocked` in block)

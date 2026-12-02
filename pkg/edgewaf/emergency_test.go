@@ -1,6 +1,8 @@
 package edgewaf
 
 import (
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -146,5 +148,121 @@ func TestEmergencyRuleSetValidate(t *testing.T) {
 	}
 	if a, b := api.EdgeWAFEmergencyRuleUUID("GM-0001"), api.EdgeWAFEmergencyRuleUUID("GM-0002"); a == b || a != api.EdgeWAFEmergencyRuleUUID("GM-0001") {
 		t.Errorf("uuids not stable and distinct: %s %s", a, b)
+	}
+}
+
+func emergencyJSON(t testing.TB, rules ...api.EdgeWAFEmergencyRule) json.RawMessage {
+	t.Helper()
+	raw, err := json.Marshal(api.EdgeWAFEmergencyRuleSet{Rules: rules})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+// adr: 20261202210153 decision 4 — a value a gateway cannot compile is
+// refused whole and the previous set stays.
+func TestEmergencyRulesSet(t *testing.T) {
+	rules := NewEmergencyRules(nil)
+	i := New(&recordingObserver{}, nil).WithEmergencyRules(rules)
+	if active, _ := i.EmergencyRulesActive(); active {
+		t.Fatal("active before any value applied")
+	}
+	if err := rules.Set(emergencyJSON(t, emergencyRule("GM-0001", api.EdgeWAFEmergencyModeBlock, jndiRule))); err != nil {
+		t.Fatal(err)
+	}
+	if active, body := i.EmergencyRulesActive(); !active || body {
+		t.Fatalf("active=%v body=%v, want a phase-1 rule active", active, body)
+	}
+	for name, raw := range map[string]json.RawMessage{
+		"bad SecLang":   emergencyJSON(t, emergencyRule("GM-0001", api.EdgeWAFEmergencyModeBlock, `SecRule ARGS "@rx x" "id:10001,phase:1,deny"`)),
+		"unknown field": json.RawMessage(`{"rules":[],"mode":"block"}`),
+		"not json":      json.RawMessage(`{`),
+	} {
+		if err := rules.Set(raw); err == nil {
+			t.Errorf("%s: applied, want an error", name)
+		}
+	}
+	if res := i.CheckEmergency(emergencySample(map[string]string{"User-Agent": "${jndi:x}"}, "/", ""), nil); len(res.Matches) != 1 {
+		t.Fatalf("after refused values, matches = %+v, want the previous set's", res.Matches)
+	}
+	body := `SecRule ARGS_POST "@contains ../" "id:10002,phase:2"`
+	if err := rules.Set(emergencyJSON(t, emergencyRule("GM-0002", api.EdgeWAFEmergencyModeObserve, body))); err != nil {
+		t.Fatal(err)
+	}
+	if _, body := i.EmergencyRulesActive(); !body {
+		t.Error("a phase-2 rule does not ask for the body")
+	}
+	if err := rules.Set(emergencyJSON(t, emergencyRule("GM-0002", api.EdgeWAFEmergencyModeOff, body))); err != nil {
+		t.Fatal(err)
+	}
+	if active, _ := i.EmergencyRulesActive(); active {
+		t.Error("off rule still active")
+	}
+}
+
+// adr: 20261202210153 decision 5 — the check shares the in-path slots and
+// the app's budget, and fails open when it cannot afford to run.
+func TestCheckEmergency(t *testing.T) {
+	rules := NewEmergencyRules(nil)
+	if err := rules.Set(emergencyJSON(t, emergencyRule("GM-0001", api.EdgeWAFEmergencyModeBlock, jndiRule))); err != nil {
+		t.Fatal(err)
+	}
+	attack := emergencySample(map[string]string{"User-Agent": "${jndi:ldap://x/a}"}, "/", "")
+
+	i := New(&recordingObserver{}, nil).WithEmergencyRules(rules)
+	res := i.CheckEmergency(attack, nil)
+	if res.Outcome != gateway.WAFInlineDetected || len(res.Matches) != 1 || res.Seconds <= 0 {
+		t.Fatalf("result = %+v, want one timed match", res)
+	}
+	if m := res.Matches[0]; m.ID != "GM-0001" || m.Mode != api.EdgeWAFEmergencyModeBlock || m.SecLangID != 10001 ||
+		m.RuleUUID != api.EdgeWAFEmergencyRuleUUID("GM-0001") || m.Reference != "CVE-2026-0001" {
+		t.Errorf("match = %+v", m)
+	}
+	if res := i.CheckEmergency(attack, []string{"GM-0001"}); res.Outcome != gateway.WAFInlineClean {
+		t.Errorf("excluded = %+v, want clean", res)
+	}
+	if res := New(&recordingObserver{}, nil).CheckEmergency(attack, nil); res.Outcome != gateway.WAFInlineClean {
+		t.Errorf("no rules = %+v, want clean", res)
+	}
+
+	busy := New(&recordingObserver{}, nil).WithEmergencyRules(rules)
+	fillInlineSlots(busy)
+	if res := busy.CheckEmergency(attack, nil); res.Outcome != gateway.WAFInlineSkipped || res.SkipReason != gateway.WAFInlineSkipBusy {
+		t.Errorf("no slot = %+v, want skipped (busy)", res)
+	}
+
+	broke, _ := newClockedInspector(&recordingObserver{})
+	broke.WithEmergencyRules(rules)
+	for broke.admitInline(attack.AppID, estimateInline(0)) {
+	}
+	if res := broke.CheckEmergency(attack, nil); res.Outcome != gateway.WAFInlineSkipped || res.SkipReason != gateway.WAFInlineSkipBudget {
+		t.Errorf("budget spent = %+v, want skipped (budget)", res)
+	}
+}
+
+// BenchmarkCheckEmergency50 is decision 5's latency gate: 50 active rules
+// (half reading the body) over a benign form POST. p95 must stay under
+// 0.3 ms on the reference node.
+func BenchmarkCheckEmergency50(b *testing.B) {
+	var rules []api.EdgeWAFEmergencyRule
+	for n := 1; n <= api.EdgeWAFEmergencyRulesMax; n++ {
+		id := fmt.Sprintf("GM-%04d", n)
+		rule := fmt.Sprintf(`SecRule REQUEST_HEADERS|REQUEST_URI "@rx (?i)\$\{(?:jndi|env|sys)%d:" "id:%d,phase:1,t:none,t:urlDecodeUni"`, n, 10000+n)
+		if n%2 == 0 {
+			rule = fmt.Sprintf(`SecRule ARGS "@contains ../exploit%d" "id:%d,phase:2,t:none,t:urlDecodeUni"`, n, 10000+n)
+		}
+		rules = append(rules, emergencyRule(id, api.EdgeWAFEmergencyModeBlock, rule))
+	}
+	e, err := CompileEmergency(api.EdgeWAFEmergencyRuleSet{Rules: rules})
+	if err != nil {
+		b.Fatal(err)
+	}
+	s := emergencySample(map[string]string{"User-Agent": "Mozilla/5.0", "Accept": "text/html"}, "/api/orders?page=2", "sku=A-100&qty=2&note=leave+at+the+door")
+	b.ReportAllocs()
+	for b.Loop() {
+		if m, err := e.Check(s, nil); err != nil || len(m) != 0 {
+			b.Fatalf("%v %v", m, err)
+		}
 	}
 }
