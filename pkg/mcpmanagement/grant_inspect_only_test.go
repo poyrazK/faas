@@ -14,7 +14,11 @@ func TestHostedGrantInspectOnlyIsStickyAndDrainsOldServer(t *testing.T) {
 		capabilities: []string{api.ScopeEnvWrite}, server: new(mcp.Server), inflight: 1,
 		client: api.NewClient("https://api.gregale.test", "fixture"),
 	}
-	r := &remoteServer{}
+	r := &remoteServer{opts: HTTPOptions{AllowWrites: true, AllowToolPublishing: true, AllowToolInvocation: true, AllowPrivateToolInvocation: true}}
+	initial := r.grantOptions(g, nil, nil)
+	if !initial.AllowWrites || !initial.AllowToolPublishing || !initial.AllowToolInvocation || !initial.AllowPrivateToolInvocation {
+		t.Fatal("test fixture must expose write and invocation tools before reduction")
+	}
 	if err := observeInspectOnlyLocked(g, nil); err != nil || g.inspectOnly {
 		t.Fatalf("omitted scopes should not imply a reduction: %v", err)
 	}
@@ -38,3 +42,4 @@ func TestHostedGrantInspectOnlyIsStickyAndDrainsOldServer(t *testing.T) {
 		t.Fatal("changing effective permission should leave the OAuth grant identity and consent intact")
 	}
 }
+
