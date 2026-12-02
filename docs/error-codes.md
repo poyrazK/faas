@@ -2110,7 +2110,7 @@ See [Account and organization management](account.md#invitations).
 
 ### `org_last_owner`
 
-HTTP 409 Conflict · Cannot remove the last owner; Owner cannot leave
+HTTP 409 Conflict · Cannot remove the last owner
 
 See [Account and organization management](account.md#changing-roles-removing-members-and-ownership).
 
