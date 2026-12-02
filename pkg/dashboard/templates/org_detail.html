@@ -191,7 +191,7 @@
                 <td>{{.Email}}</td>
                 <td>{{.Role}}</td>
                 <td>{{.JoinedAt}}</td>
-                {{if eq $d.CallersRole "owner"}}<td>{{if ne .Role "owner"}}<a href="/dashboard/orgs/{{$d.Org.Slug}}/transfer?to={{.AccountID}}">Make owner</a>{{end}}</td>{{end}}
+                {{if eq $d.CallersRole "owner"}}<td>{{if ne .Role "owner"}}<a href="/dashboard/orgs/{{$d.Org.Slug}}/transfer?to={{.AccountID}}">Make owner</a>{{if $d.MultipleOwners}} · <a href="/dashboard/orgs/{{$d.Org.Slug}}/owners/add?member={{.AccountID}}">Add as owner</a>{{end}}{{else if $d.RemovableOwners}}<a href="/dashboard/orgs/{{$d.Org.Slug}}/owners/remove?member={{.AccountID}}">Remove as owner</a>{{end}}</td>{{end}}
               </tr>
             {{end}}
           </tbody>
@@ -227,7 +227,7 @@
       {{end}}
 
       {{if eq $d.CallersRole "owner"}}
-        <p class="muted">As the owner you can hand the organization to a member (<strong>Make owner</strong> above, or <code>gregale org owner set --org {{$d.Org.Slug}} --to USER_ID</code>) or <a href="/dashboard/orgs/{{$d.Org.Slug}}/delete">delete the organization</a> once its apps are gone.</p>
+        <p class="muted">As the owner you can hand the organization to a member (<strong>Make owner</strong> above, or <code>gregale org owner set --org {{$d.Org.Slug}} --to USER_ID</code>){{if $d.MultipleOwners}}, add another owner (<strong>Add as owner</strong>, or <code>gregale org owner grant --org {{$d.Org.Slug}} --member USER_ID</code>){{end}} or <a href="/dashboard/orgs/{{$d.Org.Slug}}/delete">delete the organization</a> once its apps are gone.</p>
       {{end}}
     {{end}}
   </main>

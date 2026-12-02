@@ -21005,6 +21005,65 @@
     "kind": "platform_configuration"
   },
   {
+    "table": "secret_groups",
+    "columns": [
+      "account_id",
+      "created_at",
+      "created_by",
+      "id",
+      "name",
+      "updated_at"
+    ],
+    "kind": "account_identity"
+  },
+  {
+    "table": "secret_group_values",
+    "columns": [
+      "account_id",
+      "ciphertext",
+      "created_at",
+      "group_id",
+      "key",
+      "kid",
+      "secret_version",
+      "updated_at",
+      "value_hash"
+    ],
+    "kind": "account_identity"
+  },
+  {
+    "table": "secret_group_links",
+    "columns": [
+      "account_id",
+      "app_id",
+      "created_at",
+      "created_by",
+      "environment_slug",
+      "group_id",
+      "id",
+      "project_id",
+      "scope",
+      "target_kind"
+    ],
+    "kind": "account_identity"
+  },
+  {
+    "table": "secret_group_value_versions",
+    "columns": [
+      "account_id",
+      "ciphertext",
+      "group_id",
+      "id",
+      "key",
+      "kid",
+      "replaced_at",
+      "replaced_by",
+      "secret_version",
+      "value_hash"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "secret_grants",
     "columns": [
       "app_id",

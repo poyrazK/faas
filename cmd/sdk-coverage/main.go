@@ -693,6 +693,34 @@ var sdkMethodExclude = map[string]bool{
 //
 // Key = "<METHOD> <path>"; value = SDK method name.
 var methodRouteMap = map[string]string{
+	// Secret groups (ADR-20261130214124): one client method serves the
+	// personal and organization routes; org selects the owner.
+	"GET /v1/secret-groups":                                                  "ListSecretGroups",
+	"POST /v1/secret-groups":                                                 "CreateSecretGroup",
+	"GET /v1/secret-groups/{name}":                                           "GetSecretGroup",
+	"DELETE /v1/secret-groups/{name}":                                        "DeleteSecretGroup",
+	"PUT /v1/secret-groups/{name}/values/{key}":                              "SetSecretGroupValue",
+	"DELETE /v1/secret-groups/{name}/values/{key}":                           "DeleteSecretGroupValue",
+	"POST /v1/secret-groups/{name}/values/{key}/rotate":                      "RotateSecretGroupValue",
+	"GET /v1/secret-groups/{name}/values/{key}/versions":                     "ListSecretGroupValueVersions",
+	"POST /v1/secret-groups/{name}/values/{key}/undo":                        "UndoSecretGroupValue",
+	"GET /v1/secret-groups/{name}/links":                                     "ListSecretGroupLinks",
+	"POST /v1/secret-groups/{name}/links":                                    "LinkSecretGroup",
+	"DELETE /v1/secret-groups/{name}/links/{link}":                           "UnlinkSecretGroup",
+	"GET /v1/secret-groups/{name}/reach":                                     "SecretGroupReach",
+	"GET /v1/orgs/{organization}/secret-groups":                              "ListSecretGroups",
+	"POST /v1/orgs/{organization}/secret-groups":                             "CreateSecretGroup",
+	"GET /v1/orgs/{organization}/secret-groups/{name}":                       "GetSecretGroup",
+	"DELETE /v1/orgs/{organization}/secret-groups/{name}":                    "DeleteSecretGroup",
+	"PUT /v1/orgs/{organization}/secret-groups/{name}/values/{key}":          "SetSecretGroupValue",
+	"DELETE /v1/orgs/{organization}/secret-groups/{name}/values/{key}":       "DeleteSecretGroupValue",
+	"POST /v1/orgs/{organization}/secret-groups/{name}/values/{key}/rotate":  "RotateSecretGroupValue",
+	"GET /v1/orgs/{organization}/secret-groups/{name}/values/{key}/versions": "ListSecretGroupValueVersions",
+	"POST /v1/orgs/{organization}/secret-groups/{name}/values/{key}/undo":    "UndoSecretGroupValue",
+	"GET /v1/orgs/{organization}/secret-groups/{name}/links":                 "ListSecretGroupLinks",
+	"POST /v1/orgs/{organization}/secret-groups/{name}/links":                "LinkSecretGroup",
+	"DELETE /v1/orgs/{organization}/secret-groups/{name}/links/{link}":       "UnlinkSecretGroup",
+	"GET /v1/orgs/{organization}/secret-groups/{name}/reach":                 "SecretGroupReach",
 	// API sandbox management and scoped partner workflows.
 	"DELETE /v1/apps/{slug}/api-sandbox-scenarios/{scenario}":                              "DeleteAPISandboxLibraryScenario",
 	"DELETE /v1/apps/{slug}/deployments/{deployment}/api-sandboxes/{sandbox}":              "EndReleaseAPISandbox",
@@ -3268,6 +3296,7 @@ var methodRouteMap = map[string]string{
 	"PATCH /v1/orgs/{slug}/members/{user_id}":    "ChangeOrgMemberRole",
 	"DELETE /v1/orgs/{slug}/members/{user_id}":   "RemoveOrgMember",
 	"POST /v1/orgs/{slug}/transfer_ownership":    "TransferOrgOwnership",
+	"POST /v1/orgs/{slug}/owners":                "AddOrgOwner",
 	"GET /v1/orgs/{slug}/security-policy":        "GetOrgSecurityPolicy", // literal hyphen; follows operationId getOrgSecurityPolicy (ADR-20261114170352)
 	"PUT /v1/orgs/{slug}/security-policy":        "PutOrgSecurityPolicy", // follows operationId putOrgSecurityPolicy
 	"GET /v1/invitations/{token}":                "PeekInvitation",
@@ -3478,6 +3507,7 @@ func (r *reportT) print() {
 // Convenience aliases share a route with its checked path-shaped method.
 // An alias is accounted for only while that route still exists in the spec.
 var methodAliasRoutes = map[string]string{
+	"DeleteSecretGroupValuePurgingHistory": "DELETE /v1/secret-groups/{name}/values/{key}",
 	"ResumeProjectRollback":                "POST /v1/projects/{slug}/rollbacks/{operation}/resume",
 	"StreamExecutionPipeline":              "GET /v1/execution-pipelines/{id}/events",
 	"WatchExecutionPipeline":               "GET /v1/execution-pipelines/{id}/events",

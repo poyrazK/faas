@@ -547,6 +547,8 @@ func run(args []string) (status int) {
 		return cmdPipeline(args[1:])
 	case "data-api":
 		return cmdDataAPI(args[1:])
+	case "secret-group":
+		return cmdSecretGroup(args[1:])
 	case "auth":
 		if !applicationAuthCLI() {
 			return unknownCommand(args[0])

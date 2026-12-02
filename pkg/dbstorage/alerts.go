@@ -130,8 +130,11 @@ func deliverToAlertOwner(ctx context.Context, pool *pgxpool.Pool, a alertDeliver
 		SELECT a.id::text, CASE WHEN o.personal_org THEN '' ELSE o.id::text END, a.plan, a.email
 		FROM managed_postgres_databases d JOIN orgs o ON o.id = d.org_id
 		JOIN accounts a ON a.id = CASE WHEN o.personal_org THEN o.personal_owner_account_id ELSE (
+			-- An organization may have several owners (ADR-20261201201442):
+			-- the earliest to join receives the alert.
 			SELECT m.account_id FROM org_memberships m
 			WHERE m.org_id = o.id AND m.role = 'owner' AND m.removed_at IS NULL
+			ORDER BY m.joined_at, m.account_id LIMIT 1
 		) END
 		WHERE d.id = $1::uuid AND d.provider_resource_id = d.id::text AND d.state IN ('ready', 'updating')
 			AND d.clone_resource_role = 'target' AND NOT o.deleted_pending AND o.deletion_requested_at IS NULL

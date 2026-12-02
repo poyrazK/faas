@@ -161,7 +161,7 @@ func (m *MemStore) UpdateOrgMemberRoleWithActivity(ctx context.Context, orgID, a
 	if !ok {
 		return OrgMembership{}, 0, ErrNotFound
 	}
-	if current.Role == OrgRoleOwner && role != OrgRoleOwner && current.RemovedAt == nil {
+	if current.Role == OrgRoleOwner && role != OrgRoleOwner && current.RemovedAt == nil && m.otherOrgOwnersLocked(orgID, accountID) == 0 {
 		return OrgMembership{}, 0, ErrOrgLastOwner
 	}
 	if current.Role == role {
@@ -199,7 +199,7 @@ func (m *MemStore) RemoveOrgMemberWithActivity(ctx context.Context, orgID, accou
 	if !ok {
 		return OrgMembership{}, 0, ErrNotFound
 	}
-	if current.Role == OrgRoleOwner && current.RemovedAt == nil {
+	if current.Role == OrgRoleOwner && current.RemovedAt == nil && m.otherOrgOwnersLocked(orgID, accountID) == 0 {
 		return OrgMembership{}, 0, ErrOrgLastOwner
 	}
 	if current.RemovedAt != nil {
@@ -208,8 +208,12 @@ func (m *MemStore) RemoveOrgMemberWithActivity(ctx context.Context, orgID, accou
 	now := time.Now().UTC()
 	removed := current
 	removed.RemovedAt = &now
+	if removed.Role == OrgRoleOwner {
+		// Mirrors org_memberships_removed_role_chk: a removed row is never an owner.
+		removed.Role = OrgRoleAdmin
+	}
 	data := m.pauseDepartedMemberIntegrationsLocked(orgID, accountID).activityData()
-	data["role"] = string(removed.Role)
+	data["role"] = string(current.Role)
 	activity, err := withOrgActivityData(activity, data)
 	if err != nil {
 		return OrgMembership{}, 0, err
