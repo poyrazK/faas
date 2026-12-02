@@ -23,6 +23,9 @@ class CommitReportTest(unittest.TestCase):
             'ordinary output containing password',
             '{"Action":"pass","Test":"passing-test"}',
             '{"Action":"output","Package":"github.com/onebox-faas/faas/cmd/e2e","Test":"TestE2E_CommitHTTPConsumerCrashRecovery/private-customer","Output":"    commit_consumer_e2e_test.go:182: postgres://private"}',
+            json.dumps({"Action": "output", "Package": commit_report.PROCESS_TEST_PACKAGE,
+                        "Test": "TestE2E_CommitHTTPConsumerCrashRecovery/private-customer",
+                        "Output": '    commit_consumer_e2e_test.go:182: Commit operation diagnostic: state=failed attempts=1 error="secret"\n'}),
             '{"Action":"output","Package":"github.com/onebox-faas/faas/cmd/e2e","Test":"TestE2E_CommitHTTPConsumerCrashRecovery/private-customer","Output":"    private-customer.go:182: secret"}',
             '{"Action":"fail","Package":"github.com/onebox-faas/faas/cmd/e2e","Test":"TestE2E_CommitHTTPConsumerCrashRecovery/private-customer","Output":"postgres://secret"}',
             '{"Action":"fail","Package":"github.com/onebox-faas/faas/cmd/e2e"}',
@@ -31,7 +34,8 @@ class CommitReportTest(unittest.TestCase):
         self.assertEqual(counts, {"failed_tests": 2, "skipped_tests": 1, "failed_packages": 2})
         self.assertEqual(failures, [
             {"action": "fail", "package": "github.com/onebox-faas/faas/cmd/e2e",
-             "test": "TestE2E_CommitHTTPConsumerCrashRecovery", "locations": ["commit_consumer_e2e_test.go:182"]},
+             "test": "TestE2E_CommitHTTPConsumerCrashRecovery", "locations": ["commit_consumer_e2e_test.go:182"],
+             "operation": {"state": "failed", "attempts": 1, "reason": "other"}},
             {"action": "fail", "package": "github.com/onebox-faas/faas/cmd/e2e"},
         ])
 
