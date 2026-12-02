@@ -88,6 +88,12 @@ func planLocalImageDeploy(name, archive string, explicit map[string]bool) (*loca
 	if name == "" && archive == "" {
 		return nil, 0
 	}
+	return newLocalImageDeploy(name, archive), 0
+}
+
+// newLocalImageDeploy is the plan for a name or archive that already passed
+// localImageFlagProblem.
+func newLocalImageDeploy(name, archive string) *localImageDeploy {
 	if name != "" && !localImageIDPattern.MatchString(name) {
 		name = ociarchive.WithDefaultTag(name) // save one image, not every tag of the repository
 	}
@@ -98,7 +104,7 @@ func planLocalImageDeploy(name, archive string, explicit map[string]bool) (*loca
 			display = localImageFallbackName
 		}
 	}
-	return &localImageDeploy{sourceName: name, sourceArchive: archive, imageName: name, displayName: display}, 0
+	return &localImageDeploy{sourceName: name, sourceArchive: archive, imageName: name, displayName: display}
 }
 
 // prepare saves (for --local-image) and converts the image. The cleanup

@@ -489,7 +489,7 @@ them, but stays `deleting` with `credential_unavailable` until source cleanup ca
 finish. Restore the encryption key or rotate the connection to resume cleanup;
 pending cleanup continues to hold the pipeline's capacity allocation.
 After a resync that changes the schema, run
-`gregale data-api refresh orders-data --wait`. Regenerate client types before
+`gregale data-api advanced refresh orders-data --wait`. Regenerate client types before
 using new columns. Supported approved additions use the automatic refresh below.
 
 Verification is resumable across worker restarts and is no longer limited to

@@ -572,6 +572,10 @@ const (
 	// sandbox templates (their build apps) than Limits.SandboxTemplatesMax
 	// (ADR-20261027090013).
 	QuotaErrorKindSandboxTemplates QuotaErrorKind = "sandbox_templates"
+	// QuotaErrorKindRedisCaches trips when an account would hold more managed
+	// Redis caches (their apps) than api.RedisCachesMax (ADR-20261116192126
+	// amendment 4).
+	QuotaErrorKindRedisCaches QuotaErrorKind = "redis_caches"
 )
 
 type QuotaError struct {
@@ -601,6 +605,8 @@ func (e *QuotaError) Error() string {
 			return fmt.Sprintf("state: cron runs too often for the plan (limit=%d/hour, observed=%d/hour)", e.Limit, e.Observed)
 		}
 		return fmt.Sprintf("state: cron quota exceeded (limit=%d, observed=%d)", e.Limit, e.Observed)
+	case QuotaErrorKindRedisCaches:
+		return fmt.Sprintf("state: Redis cache quota exceeded (limit=%d, observed=%d)", e.Limit, e.Observed)
 	case QuotaErrorKindOpenAPIImports:
 		if e.NotAllowed {
 			return "state: openapi_imports not allowed on this plan"
@@ -7156,7 +7162,14 @@ type CustomerEventFilter struct {
 	KindPrefix       string
 	AppID            string
 	Since            time.Time
-	Limit            int
+	// Until, when set, is the exclusive upper bound on event time, so a
+	// past window is not crowded out by newer events.
+	Until time.Time
+	Limit int
+	// AppScopedOnly keeps events that carry data.app_id and are not
+	// sign-in (auth.*) events, inside the query so the limit counts only
+	// them (prod hunt r90: a caller without admin reads app events only).
+	AppScopedOnly bool
 }
 
 const (

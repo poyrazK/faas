@@ -128,8 +128,9 @@ type BrowserStore interface {
 // (ADR-20261117065818 §3): a browser session on web egress, admitted like
 // POST /v1/sandboxes with browser: true and network web, so the same
 // switches, plan limits and concurrency apply. It closes after the plan's
-// SandboxBrowserIdleCloseSec without an action and lives at most
-// SandboxBrowserLifetimeSec. A call already linked returns its session
+// SandboxBrowserIdleCloseSec without an action and lives at most the
+// plan's SandboxMaxLifetimeSec (ADR-20261201180101 §3). A call already
+// linked returns its session
 // with existing set.
 func (h *Handler) AdmitBrowserSession(ctx context.Context, acct state.Account, url string, maxChars int, record bool,
 	call agentstore.SandboxTaskCall) (sb agentstore.Sandbox, existing bool, prob *api.Problem) {
@@ -141,9 +142,9 @@ func (h *Handler) AdmitBrowserSession(ctx context.Context, acct state.Account, u
 		return sb, false, api.ErrValidation("url must be an http or https URL of a public host on port 80 or 443, without credentials, at most 2048 bytes")
 	}
 	idx := acct.Plan.PlanIndex()
-	idle, lifetime := api.SandboxBrowserIdleCloseSec[idx], min(api.SandboxBrowserLifetimeSec[idx], api.SandboxMaxLifetimeSec[idx])
+	idle, lifetime := api.SandboxBrowserIdleCloseSec[idx], api.SandboxMaxLifetimeSec[idx]
 	if idle == 0 || lifetime == 0 {
-		return sb, false, api.ErrAgentLimit(acct.Plan, "SandboxBrowserLifetimeSec", 0, 1)
+		return sb, false, api.ErrAgentLimit(acct.Plan, "SandboxMaxLifetimeSec", 0, 1)
 	}
 	a, prob := h.admission(ctx, acct, createBody{CreateSandboxRequest: api.CreateSandboxRequest{Preset: agentpresets.Names()[0],
 		Browser: true, Record: record, Network: &api.SandboxNetwork{Mode: api.SandboxNetworkWeb}, IdleTimeoutS: idle, LifetimeS: lifetime}})

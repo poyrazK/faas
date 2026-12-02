@@ -3137,6 +3137,7 @@
       "app_id",
       "created_at",
       "created_by_account_id",
+      "data_change_filter",
       "delivery_format",
       "enabled",
       "event_filter",
@@ -5556,6 +5557,26 @@
       "requests",
       "window_end",
       "window_start"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "data_api_embedding_reports",
+    "columns": [
+      "app_id",
+      "reported_at",
+      "report"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "data_api_mcp_keys",
+    "columns": [
+      "app_id",
+      "sealed_key",
+      "subject",
+      "read_only",
+      "updated_at"
     ],
     "kind": "operational"
   },

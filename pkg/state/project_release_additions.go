@@ -109,7 +109,7 @@ func (m *MemStore) StageProjectReleaseAdditions(ctx context.Context, accountID, 
 	// Preflight the entire batch before the first app mutation.
 	creates, observed := 0, 0
 	for _, app := range m.apps {
-		if app.AccountID == accountID && app.Status != AppDeleted && app.PreviewOfSlug == "" {
+		if app.AccountID == accountID && app.Status != AppDeleted && app.PreviewOfSlug == "" && !app.ManagedCache {
 			observed++
 		}
 	}

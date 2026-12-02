@@ -280,6 +280,7 @@ func newManagementServer(client *api.Client, opts Options) (*mcp.Server, *manage
 	registerFlagChanges(s, m)
 	registerCommandRuns(s, m)
 	registerPostgresQueries(s, m)
+	registerDataAPI(s, m)
 	registerPostgresActivity(s, m)
 	registerPostgresDiagnosis(s, m)
 	registerPostgresIncident(s, m)

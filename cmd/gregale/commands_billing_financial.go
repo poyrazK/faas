@@ -97,12 +97,25 @@ func printFinancialCosts(w io.Writer, response api.FinancialCostsResponse) {
 	_, _ = fmt.Fprintf(w, "Usage period: %s to %s (UTC)\nKnown usage: %s\nAs of: %s\n", response.PeriodStart.Format("2006-01-02"), response.PeriodEnd.Format("2006-01-02"), financialMoney(response.KnownUsageMillicents), response.AsOf.Format(time.RFC3339))
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 	_, _ = fmt.Fprintln(tw, "METER\tAPPLICATION / JOB\tQUANTITY\tNET COST")
+	caches := map[string]bool{}
+	for _, id := range response.RedisCacheAppIDs {
+		caches[id] = true
+	}
+	var cacheNet int64
 	for _, meter := range response.Meters {
 		for _, row := range financialCostRows(meter) {
-			_, _ = fmt.Fprintf(tw, "%s\t%s\t%d %s\t%s\n", meter.Meter, row.name, row.quantity, row.unit, financialMoney(row.net))
+			name := row.name
+			if caches[row.appID] {
+				name += " (Redis cache)"
+				cacheNet += row.net
+			}
+			_, _ = fmt.Fprintf(tw, "%s\t%s\t%d %s\t%s\n", meter.Meter, name, row.quantity, row.unit, financialMoney(row.net))
 		}
 	}
 	_ = tw.Flush()
+	if len(caches) > 0 {
+		_, _ = fmt.Fprintf(w, "Redis caches: %s of the known usage (billed as their VMs' running time)\n", financialMoney(cacheNet))
+	}
 	for _, meter := range response.Meters {
 		if !meter.Coverage.Complete {
 			_, _ = fmt.Fprintf(w, "%s coverage: %s\n", meter.Meter, strings.Join(meter.Coverage.Reasons, ", "))
@@ -112,8 +125,8 @@ func printFinancialCosts(w io.Writer, response api.FinancialCostsResponse) {
 }
 
 type financialCostRow struct {
-	key, name, unit string
-	quantity, net   int64
+	key, name, unit, appID string
+	quantity, net          int64
 }
 
 // financialCostRows is one row per application or job and unit. The
@@ -148,7 +161,7 @@ func financialCostRows(meter api.FinancialMeterCosts) []financialCostRow {
 			if !ok {
 				i = len(rows)
 				index[key] = i
-				rows = append(rows, financialCostRow{key: key, name: name, unit: contract.Price.Unit})
+				rows = append(rows, financialCostRow{key: key, name: name, unit: contract.Price.Unit, appID: a.AppID})
 			}
 			rows[i].quantity += allocation.Quantity
 			rows[i].net += allocation.NetMillicents

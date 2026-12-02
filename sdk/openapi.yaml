@@ -15746,6 +15746,61 @@ paths:
   # the optional `plan_token` query parameter on /v1/projects, which
   # lets the CLI pass back the dry-run token to skip the second
   # extract on the interactive flow.
+  /v1/projects/_image-uploads:
+    post:
+      tags: [projects]
+      operationId: startProjectImageUpload
+      summary: Stage a local image for one service of a project apply.
+      description: "Opens a resumable image-archive upload session for a Compose service of a project that `gregale deploy --local-images` supplies from local Docker. Chunks use the /v1/uploads protocol, addressed with `upload_id`. The session cannot be committed on its own: the project apply names it in `local_images` and deploys it. Requires the local_image_deploys capability."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ProjectImageUploadRequest'}
+      responses:
+        '201': {$ref: '#/components/responses/ProjectImageUploadOpened'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+    get:
+      tags: [projects]
+      operationId: getProjectImageUpload
+      summary: Read the offset and state of a staged image upload for a project.
+      parameters:
+        - $ref: '#/components/parameters/ProjectImageUploadID'
+      responses:
+        '200': {$ref: '#/components/responses/ProjectImageUploadState'}
+        '404': {$ref: '#/components/responses/NotFound'}
+    patch:
+      tags: [projects]
+      operationId: appendProjectImageUpload
+      summary: Append a chunk to a staged image upload for a project.
+      parameters:
+        - $ref: '#/components/parameters/ProjectImageUploadID'
+        - $ref: '#/components/parameters/ProjectImageUploadOffset'
+      requestBody:
+        required: true
+        content:
+          application/offset+octet-stream:
+            schema: {type: string, format: binary}
+      responses:
+        '200': {$ref: '#/components/responses/ProjectImageUploadAppended'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '410': {$ref: '#/components/responses/Gone'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+    delete:
+      tags: [projects]
+      operationId: cancelProjectImageUpload
+      summary: Cancel a staged image upload for a project.
+      parameters:
+        - $ref: '#/components/parameters/ProjectImageUploadID'
+      responses:
+        '204': {$ref: '#/components/responses/ProjectImageUploadCancelled'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
   /v1/projects/scan:
     post:
       tags: [projects]
@@ -18722,6 +18777,36 @@ paths:
               example:
                 rotated_at: "2026-08-06T12:00:00Z"
                 webhook_secret_sealed_masked: "***"
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/PlanWebhooksNotAllowed'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/apps/{slug}/webhooks/{id}/data-change-test:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - $ref: '#/components/parameters/Id32'
+    post:
+      tags: [webhooks]
+      operationId: testAppWebhookDataChange
+      summary: Send a sample Data API change to a webhook.
+      description: |
+        Queues a data_api.change delivery describing a sample change that
+        one of the webhook's data_change rules matches.
+        It is signed, retried and logged like a real delivery and its
+        payload carries "test": true. Table and op default to the first
+        rule and its first operation.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/DataAPIChangeWebhookTestRequest'}
+      responses:
+        '202':
+          description: The test delivery was queued.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DeliverAppEventResponse'}
+        '400': {$ref: '#/components/responses/AppWebhookInvalid'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '402': {$ref: '#/components/responses/PlanWebhooksNotAllowed'}
         '404': {$ref: '#/components/responses/NotFound'}
@@ -28084,6 +28169,63 @@ paths:
         '409': {$ref: '#/components/responses/Conflict'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
         '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /v1/orgs/{organization}/projects/_image-uploads:
+    parameters:
+      - $ref: '#/components/parameters/OrgProjectOrganization'
+    post:
+      tags: [projects]
+      operationId: startOrgProjectImageUpload
+      summary: Stage a local image for one service of an organization project apply.
+      description: "Opens a resumable image-archive upload session for a Compose service of an organization project that `gregale deploy --local-images` supplies from local Docker. Chunks use the /v1/uploads protocol, addressed with `upload_id`. The session cannot be committed on its own: the project apply names it in `local_images` and deploys it. Requires the local_image_deploys capability."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ProjectImageUploadRequest'}
+      responses:
+        '201': {$ref: '#/components/responses/ProjectImageUploadOpened'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+    get:
+      tags: [projects]
+      operationId: getOrgProjectImageUpload
+      summary: Read the offset and state of a staged image upload for an organization project.
+      parameters:
+        - $ref: '#/components/parameters/ProjectImageUploadID'
+      responses:
+        '200': {$ref: '#/components/responses/ProjectImageUploadState'}
+        '404': {$ref: '#/components/responses/NotFound'}
+    patch:
+      tags: [projects]
+      operationId: appendOrgProjectImageUpload
+      summary: Append a chunk to a staged image upload for an organization project.
+      parameters:
+        - $ref: '#/components/parameters/ProjectImageUploadID'
+        - $ref: '#/components/parameters/ProjectImageUploadOffset'
+      requestBody:
+        required: true
+        content:
+          application/offset+octet-stream:
+            schema: {type: string, format: binary}
+      responses:
+        '200': {$ref: '#/components/responses/ProjectImageUploadAppended'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '410': {$ref: '#/components/responses/Gone'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+    delete:
+      tags: [projects]
+      operationId: cancelOrgProjectImageUpload
+      summary: Cancel a staged image upload for an organization project.
+      parameters:
+        - $ref: '#/components/parameters/ProjectImageUploadID'
+      responses:
+        '204': {$ref: '#/components/responses/ProjectImageUploadCancelled'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
   /v1/orgs/{organization}/projects/scan:
     parameters:
       - $ref: '#/components/parameters/OrgProjectOrganization'
@@ -29538,6 +29680,18 @@ components:
         type: string
         example: '</v1/uploads>; rel="successor-version", <https://github.com/poyrazK/faas/blob/main/docs/adr/115-local-tarball-deploy-trust-root.md>; rel="deprecation"'
   parameters:
+    ProjectImageUploadID:
+      name: upload_id
+      in: query
+      required: true
+      schema: {type: string}
+      description: The staged image upload's id, from the response that opened it.
+    ProjectImageUploadOffset:
+      name: Upload-Offset
+      in: header
+      required: true
+      schema: {type: integer, minimum: 0}
+      description: Byte offset of this chunk in the staged image archive; it must equal the server's current offset.
     StoredWorkflowEnvironment:
       name: environment
       in: query
@@ -34759,6 +34913,10 @@ components:
         invoices: {type: array, items: {$ref: '#/components/schemas/Invoice'}}
         invoice_reconciliation: {type: string, enum: [not_reconciled]}
         missing_bill_components: {type: array, items: {type: string}}
+        redis_cache_app_ids:
+          type: array
+          items: {type: string}
+          description: The account's managed Redis cache apps among the report's applications, so a listing can show caches on their own lines. Their cost is already in the meters. Omitted when the account has none.
     FinancialForecastResponse:
       type: object
       description: Meter projections; a complete bill forecast requires all bill components.
@@ -40515,6 +40673,17 @@ components:
     # Issue #1182 §P1 PR-1 — resumable upload protocol (server-only).
     # PR-2 wires the CLI; PR-3 deprecates the legacy single-shot
     # source-tarball endpoint with RFC 9745/RFC 8594 lifecycle headers.
+    ProjectImageUploadRequest:
+      description: "Body of POST /v1/projects/_image-uploads: a local image staged for one Compose service of a project apply. `total_size` must be within the plan's image cap."
+      type: object
+      required: [project_slug, workload, total_size]
+      properties:
+        project_slug: {type: string, pattern: '^[a-z0-9][a-z0-9-]{0,62}$'}
+        workload: {type: string, pattern: '^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,62}$', description: "The Compose service name."}
+        total_size: {type: integer, minimum: 1, maximum: 1073741824}
+        sha256_hex: {type: string, pattern: '^[a-f0-9]{64}$'}
+        image_name: {type: string, description: "The local repository tag, informational only."}
+        reuse_image_base: {type: boolean, description: "The archive leaves out layers of the service app's image base (GET /v1/apps/{app}/image-base); the apply rebuilds the full archive from it."}
     UploadStartRequest:
       description: "Body of POST /v1/uploads. `total_size` must be ≤ the per-plan SourceTarballMaxMB cap (Free/Hobby 100 MB, Pro/Scale 250 MB); the handler returns 413 + `source_too_large` otherwise. `sha256_hex` is recorded for the build_provenance audit row only — the server does NOT re-verify it at commit time (trust boundary)."
       type: object
@@ -48043,6 +48212,10 @@ components:
           type: boolean
           default: false
           description: "Preserve repository service identities and suggest project-prefixed app names. Requires no_triggers and no repository push binding; apply repeats the reviewed setting."
+        local_images:
+          type: object
+          additionalProperties: {type: string}
+          description: "Services `gregale deploy --local-images` supplies from local Docker instead of a builder VM or registry pull, mapped to empty upload IDs on a scan. The plan marks them `image_source: local_upload` and its token binds the list. Multipart clients send this field as JSON."
         app_slugs:
           type: object
           additionalProperties: {type: string}
@@ -49115,6 +49288,10 @@ components:
           type: boolean
           default: false
           description: "Apply the reviewed migration naming mode, preserving repository service identities and project-prefixed app allocations. Automatic triggers and repository push bindings must be disabled."
+        local_images:
+          type: object
+          additionalProperties: {type: string}
+          description: "Each local-image service the plan names, mapped to its staged upload ID from POST /v1/projects/_image-uploads. The names must equal the plan's local-image services. Multipart clients send this field as JSON."
         app_slugs:
           type: object
           additionalProperties: {type: string}
@@ -49283,6 +49460,10 @@ components:
           type: string
           description: "Normalized prebuilt OCI image for a workload without build. Tags are resolved and pinned by the image worker before materialization; stateful images remain managed requirements. Image deployments return a deployment_id without a build_id."
           example: docker.io/library/nginx:1.27
+        image_source:
+          type: string
+          enum: [local_upload]
+          description: "local_upload when `gregale deploy --local-images` supplies this service's image from local Docker: it is neither built in a builder VM nor pulled from a registry."
         image_healthcheck:
           $ref: '#/components/schemas/ComposeHealthcheck'
           description: "Compose healthcheck override for prebuilt image workloads, captured per deployment."
@@ -56868,7 +57049,7 @@ components:
         app_id: {type: string, pattern: '^[a-f0-9]{32}$'}
         deployment_id: {type: string, pattern: '^[a-f0-9]{32}$'}
         deployment_scope: {type: string}
-        kind: {type: string, enum: [manual, release, cron]}
+        kind: {type: string, enum: [manual, release, cron, schema]}
         command:
           type: array
           minItems: 1
@@ -58642,6 +58823,63 @@ components:
         status: {type: string, enum: [accepted, ignored, signaled, unmatched]}
         duplicate: {type: boolean, description: True when this endpoint already accepted the same provider event ID.}
         accepted_at: {type: string, format: date-time}
+    AppWebhookDataChange:
+      type: object
+      description: Data API row changes a webhook receives. A change is delivered when any rule matches; the delivery's payload is the change event (id, type, time, data).
+      required: [rules]
+      additionalProperties: false
+      properties:
+        rules:
+          type: array
+          minItems: 1
+          maxItems: 16
+          items:
+            $ref: '#/components/schemas/AppWebhookDataChangeRule'
+    AppWebhookDataChangeRule:
+      type: object
+      description: One table's changes. Ops omitted matches every operation.
+      required: [table]
+      additionalProperties: false
+      properties:
+        table:
+          type: string
+          description: SCHEMA.TABLE, for example api.orders.
+          pattern: '^[A-Za-z_][A-Za-z0-9_$]{0,62}\.[A-Za-z_][A-Za-z0-9_$]{0,62}$'
+        ops:
+          type: array
+          description: Operations to receive; omit for all.
+          uniqueItems: true
+          items: {type: string, enum: [insert, update, delete]}
+        changed:
+          type: array
+          description: Updates are delivered only when one of these columns changed; inserts and deletes are unaffected.
+          maxItems: 32
+          uniqueItems: true
+          items: {type: string, pattern: '^[A-Za-z_][A-Za-z0-9_$]{0,62}$'}
+        when:
+          type: object
+          description: 'Column values the row must hold: the new row for inserts and updates, the old row for deletes. Numbers compare by value; a row the event left out (keys-only payloads, truncated rows) matches none.'
+          maxProperties: 8
+          additionalProperties:
+            type: [string, number, boolean, 'null']
+    DataAPIChangeWebhookTestRequest:
+      type: object
+      description: Which rule a test delivery samples; both default to the webhook's first rule and its first operation.
+      additionalProperties: false
+      properties:
+        table: {type: string, description: 'SCHEMA.TABLE of one of the webhook''s rules.'}
+        op: {type: string, enum: [insert, update, delete]}
+    DataAPIChangeWebhookPayload:
+      type: object
+      description: Payload of a data_api.change webhook delivery, the change event the Data API published. Delivery is at least once; deduplicate by id.
+      required: [id, type, data]
+      properties:
+        id: {type: string, format: uuid, description: Stable change event ID.}
+        type: {type: string, description: 'SCHEMA.TABLE.inserted, .updated or .deleted.'}
+        time: {type: string, format: date-time}
+        data:
+          description: 'The change: schema, table, op, key, new, old, changed, sequence and txid.'
+        test: {type: boolean, description: 'Set on a sample delivery from data-change-test; it describes no real change.'}
     AppWebhookResponse:
       description: |
         An outbound webhook subscription. Carries the masked HMAC secret;
@@ -58678,7 +58916,7 @@ components:
           enum:
             - '***'
         event_filter:
-          description: Subscribed events; an empty filter selects standard platform events. app.health.changed requires explicit selection.
+          description: Subscribed events; an empty filter selects standard platform events. app.health.changed and data_api.change require explicit selection.
           type: array
           items:
             type: string
@@ -58738,6 +58976,7 @@ components:
               - stored_workflow.recovery_health_alert
               - stored_workflow.recovery_health_recovered
               - stored_workflow.recovery_polling_status
+              - data_api.change
           maxItems: 32
         retry_policy:
           type: string
@@ -58759,6 +58998,8 @@ components:
         updated_at:
           type: string
           format: date-time
+        data_change:
+          $ref: '#/components/schemas/AppWebhookDataChange'
       example:
         id: 0123456789abcdef0123456789abcdef
         app_id: fedcba9876543210fedcba9876543210
@@ -59184,7 +59425,7 @@ components:
           minLength: 1
           maxLength: 256
         event_filter:
-          description: Events to subscribe to; omit or leave empty for standard platform events. Select app.health.changed explicitly to enable health notifications.
+          description: Events to subscribe to; omit or leave empty for standard platform events. Select app.health.changed explicitly to enable health notifications, and data_api.change with data_change for Data API row changes.
           type: array
           items:
             type: string
@@ -59244,6 +59485,7 @@ components:
               - stored_workflow.recovery_health_alert
               - stored_workflow.recovery_health_recovered
               - stored_workflow.recovery_polling_status
+              - data_api.change
           maxItems: 32
         retry_policy:
           type: string
@@ -59263,6 +59505,8 @@ components:
         enabled:
           type: boolean
           default: true
+        data_change:
+          $ref: '#/components/schemas/AppWebhookDataChange'
       example:
         target_url: https://example.com/hook
         webhook_secret: shh
@@ -59295,6 +59539,18 @@ components:
         retry_policy: "default"
         delivery_format: "cloudevents"
         enabled: true
+    DeliverAppEventResponse:
+      description: Durable receipt for an accepted outbound webhook delivery.
+      type: object
+      additionalProperties: false
+      required: [id, webhook_id, destination, event, status, status_url]
+      properties:
+        id: {type: string}
+        webhook_id: {type: string}
+        destination: {type: string, format: uri}
+        event: {type: string, minLength: 1, maxLength: 256}
+        status: {type: string, enum: [pending]}
+        status_url: {type: string}
     UpdateAppWebhookRequest:
       type: object
       description: |
@@ -59371,6 +59627,7 @@ components:
               - stored_workflow.recovery_health_alert
               - stored_workflow.recovery_health_recovered
               - stored_workflow.recovery_polling_status
+              - data_api.change
           maxItems: 32
         retry_policy:
           type: string
@@ -59387,6 +59644,8 @@ components:
           description: "Wire envelope for future deliveries; existing delivery rows are unchanged. Switching to datadog requires a new webhook_secret holding the Datadog API key."
         enabled:
           type: boolean
+        data_change:
+          $ref: '#/components/schemas/AppWebhookDataChange'
       example:
         target_url: https://example.com/hook2
         delivery_format: cloudevents
@@ -67336,6 +67595,24 @@ components:
         grant_token: {type: string, writeOnly: true}
         path: {type: string, minLength: 1, maxLength: 256}
   responses:
+    ProjectImageUploadOpened:
+      description: Staged image upload opened.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/UploadStartResponse'}
+    ProjectImageUploadState:
+      description: The staged image upload's state and offset.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/UploadSessionResponse'}
+    ProjectImageUploadAppended:
+      description: Chunk appended to the staged image upload.
+      headers:
+        Upload-Offset:
+          schema: {type: integer, minimum: 0}
+          description: The staged image archive's offset after this chunk.
+    ProjectImageUploadCancelled:
+      description: Staged image upload cancelled and its bytes removed.
     APISandboxProblem:
       description: The sandbox operation returned an HTTP problem.
       content:

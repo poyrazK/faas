@@ -14,7 +14,7 @@ Use application JWTs signed with RS256 or ES256, with a subject and expiration.
 
 Schema changes belong in migration release tasks. Serving startup performs no
 DDL. Define row-level policies using the subject in `request.jwt.claims` before
-exposing user data. Use `gregale data-api refresh NAME` after migrations to
+exposing user data. Use `gregale data-api advanced refresh NAME` after migrations to
 request a fresh restart, then regenerate the client types.
 
 Type export includes named PostgreSQL composites in exposed schemas with schema

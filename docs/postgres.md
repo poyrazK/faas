@@ -311,6 +311,14 @@ To review the extra replica that can start alongside a serving release, use the
 
 ## Connect from your laptop
 
+> `postgres connect` and `postgres query` run through an interactive session
+> in a task VM of the bound app. Where the installation has interactive
+> sessions off, they answer "Interactive sessions unavailable". Two paths
+> always work there: put schema changes in `release.command` with a
+> `--access migration` binding (`MIGRATION_DATABASE_URL`), and run one-off
+> SQL with `gregale app exec <app> -- psql "$DATABASE_URL" -c '<sql>'` when
+> the app's image has `psql`.
+
 `gregale postgres connect` opens `psql` on your machine against a managed
 database, through an app that is bound to it:
 
@@ -373,7 +381,8 @@ may not be `PORT` or start with `GREGALE_` or `FAAS_`, which the platform sets.
 
 Run migrations as a release task, with a Procfile `release: npm run migrate` or
 `release.command` in `gregale.yaml`, and point the migration tool at a
-`migration` binding:
+`migration` binding (its key defaults to `MIGRATION_DATABASE_URL`, so it never
+takes the running app's `DATABASE_URL`):
 
 ```sh
 gregale postgres attach orders my-api --access migration --env MIGRATION_DATABASE_URL

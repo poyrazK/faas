@@ -1816,7 +1816,7 @@ See [Event-driven workloads](event-driven.md).
 
 ### `managed_cache_app`
 
-HTTP 409 Conflict · Managed Redis cache
+HTTP 409 Conflict · Redis-compatible cache
 
 ### `managed_postgres_ambiguous`
 
@@ -1890,11 +1890,11 @@ HTTP 409 Conflict · Cache missing
 
 ### `managed_redis_limit`
 
-HTTP 403 Forbidden · Managed Redis cache limit reached
+HTTP 403 Forbidden · Redis cache limit reached
 
 ### `managed_redis_not_in_plan`
 
-HTTP 403 Forbidden · Managed Redis is not included in this plan
+HTTP 403 Forbidden · Redis-compatible caches are not included in this plan
 
 ### `max_min_instances_exceeded`
 
@@ -3482,7 +3482,7 @@ HTTP 409 Conflict · Release cannot be scheduled
 
 ### `release_outcome_uncertain`
 
-HTTP 422 Unprocessable Entity
+HTTP 409 Conflict · Release outcome unknown
 
 See [Safe releases](releases.md).
 

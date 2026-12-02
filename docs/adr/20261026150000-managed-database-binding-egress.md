@@ -112,3 +112,15 @@ which schedd stamps when it creates the row, before vmmd builds the
 namespace. A serving row still decides, app tasks and job tasks still get no
 booting identity, and an older vmmd or any error keeps the bridge answer.
 Validation: `TestServiceAddressLookupAnswersBootingCaller`.
+
+## Amendment 2026-12-01 (2): attach no longer widens the app's ports
+
+Item 4 kept `postgres attach` (and `databases:` in gregale.yaml) adding 5432
+to `apps.egress_ports` on plans that allow it. That opened the port toward
+every host, although the binding already opens it toward its own database on
+every plan (prod hunt r95). Attach and manifest bindings now leave
+`apps.egress_ports` alone and say the binding carries the port; an owner who
+wants 5432 toward other hosts adds it with `gregale app egress-ports add`.
+`data-api create` and `auth init` still set it on the single-purpose apps they
+create. Validation: `TestAnnouncePostgresEgressLeavesPortsAlone`,
+`TestDeployManifestPostgresBindingsLeavesEgressPortsAlone`.

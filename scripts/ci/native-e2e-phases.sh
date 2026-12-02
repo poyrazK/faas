@@ -95,6 +95,7 @@ native_e2e_phase_files() {
       shared_runtime_rollback_metal_test.go \
       shared_runtime_python_metal_test.go \
       js_framework_free_metal_test.go \
+      node_trace_real_apps_metal_test.go \
       secrets_image_deploy_e2e_test.go \
       object_storage_native_metal_test.go \
       managed_postgres_database_node_metal_test.go \
@@ -343,7 +344,7 @@ native_e2e_lane_tests() {
     js-frameworks-free-only)
       # ADR-20261124160000: Next.js standalone and Bun builds that fit the
       # Free plan, without the whole deploy phase.
-      grep -hoE '^func Test[A-Za-z0-9_]+\(' "${root}/cmd/e2e/js_framework_free_metal_test.go" |
+      grep -hoE '^func Test[A-Za-z0-9_]+\(' "${root}/cmd/e2e/js_framework_free_metal_test.go" "${root}/cmd/e2e/node_trace_real_apps_metal_test.go" |
         sed -E 's/^func //; s/\($//' | sort -u
       ;;
     route-resource-peaks-only)

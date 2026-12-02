@@ -816,6 +816,9 @@ func (s *server) buildJob(acct state.Account, req api.CreateJobRequest) (state.J
 		return state.Job{}, api.NewProblem(http.StatusBadRequest, api.CodeValidation,
 			"Invalid image_ref", "image_ref is required")
 	}
+	if prob := validateJobImageDigest(req.ImageRef); prob != nil {
+		return state.Job{}, prob
+	}
 	if len(req.Command) > 64 {
 		return state.Job{}, api.NewProblem(http.StatusBadRequest, api.CodeValidation,
 			"Invalid command", "command array may contain at most 64 entries")
@@ -1016,6 +1019,12 @@ func (s *server) updateJob(w http.ResponseWriter, r *http.Request, acct state.Ac
 	// ceiling. JobUpdate is the only path through which a
 	// customer can raise a field above the previous value.
 	idx := acct.Plan.PlanIndex()
+	if req.ImageRef != nil {
+		if prob := validateJobImageDigest(*req.ImageRef); prob != nil {
+			api.WriteProblem(w, prob)
+			return
+		}
+	}
 	if req.RAMMB != nil {
 		if prob := api.ValidateJobRAMMB(*req.RAMMB); prob != nil {
 			api.WriteProblem(w, prob)

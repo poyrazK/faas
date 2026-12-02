@@ -265,7 +265,8 @@ This ADR keeps the owner's cache-only choice for those.
   the plan's compute allowance and overage. **Parked** caches cost snapshot
   storage only, counted in the existing snapshot storage allowance. No new
   meter.
-- Counts are provisional, to be checked against the COGS model.
+- Counts were confirmed by the owner on 2026-12-01 (amendment 4); a cache
+  does not take an app slot.
 - An account that falls below its plan has its extra caches stopped
   (snapshot dropped) and deleted after 30 days through the delete grace
   period. CPU-abuse rules apply to cache VMs as to apps.
@@ -539,6 +540,34 @@ closed by a later slice:
   does not reveal which caches exist. The authorizer requires the same owner
   (`servicebinding.NewAuthorizer`) before any cache grant applies.
 
+- **Amendment 4 (2026-12-01): GA product calls.** Owner decisions:
+  - **Availability.** The `managed_redis` flag goes to every Hobby, Pro and
+    Scale account as a preview once the merged Redis work (#8205, #8219,
+    #8251, #8294, #8327) is released and passes the prod checks.
+  - **Name.** The CLI noun stays `redis` and the binding variable
+    `REDIS_URL`, which is what people and agents look for. The product is
+    titled "Redis-compatible cache (Valkey)", not "Managed Redis", in the
+    docs, the capability catalog, CLI help and error titles. The
+    `managed-redis` capability id, the `managed_redis` flag and the
+    `managed_redis_*` error codes are identifiers and stay. Legal looks at
+    the wording before GA.
+  - **Counts.** Hobby 1, Pro 3, Scale 10 stay, now `api.RedisCachesMax` in
+    pkg/api/limits.go. A cache no longer takes one of the plan's app slots:
+    like sandbox templates, its app counts in its own pool. Admission marks
+    the cache's app (`App.ManagedCache`), so `CreateAppIfUnderQuota` checks
+    it against the cache limit inside its transaction, and the app counts
+    leave out every app with a `managed_valkey_caches` row. On a smaller
+    plan the oldest caches within the new limit keep waking; the rest are
+    refused with `managed_redis_limit` (`state.AppsOverPlan`).
+  - **Billing.** Unchanged: a running cache is billed as its VM's RAM plus
+    8 MB per second against the plan's GB-h, like an app. The cost report
+    (`gregale billing costs`, `GET /v1/billing/costs`) names caches
+    (`redis_cache_app_ids`) and shows them on their own lines with a
+    subtotal, and `redis create` and `redis get` print the VM size and the
+    GB-h a month if the cache never parks (`api.ManagedValkeyAlwaysOnGBHours`).
+    Invoices carry totals only, with no line items, so a cache line on the
+    invoice waits for invoice line items.
+
 ## Rejected alternatives
 
 - **Database nodes (first draft of this ADR).** Owner chose compute nodes.
@@ -570,8 +599,8 @@ closed by a later slice:
 
 ## Open questions
 
-- Product name: the CLI noun `redis` and "Redis-compatible" wording are
-  descriptive use. Legal should confirm, or rename the noun to `kv`/`cache`.
-- Plan cache counts and the 7-day parked snapshot lifetime are provisional.
+- Product name: decided in amendment 4 (`redis` noun, "Redis-compatible
+  cache (Valkey)" title); legal still confirms before GA.
+- The 7-day parked snapshot lifetime is provisional.
 - Whether park snapshots of caches are stored off-node (survive node loss)
   depends on the snapshot store in use when this ships.

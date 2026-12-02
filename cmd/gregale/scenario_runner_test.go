@@ -377,7 +377,8 @@ func TestWaitForTestOutputsChecksEveryWorkloadQueue(t *testing.T) {
 }
 
 func (f *testOutputFakeClient) ListBucketObjects(_ context.Context, _, bucket, prefix, cursor string, _ int) (api.BucketObjectPage, error) {
-	if bucket != "exports-123" || prefix != "reports/run-123/" || cursor != "" {
+	// The API addresses a bucket by its ID, never its name.
+	if bucket != "6f1c3f0e-6a4b-4b58-9f1d-1d0f5d0b2a11" || prefix != "reports/run-123/" || cursor != "" {
 		return api.BucketObjectPage{}, fmt.Errorf("unexpected object lookup %q %q %q", bucket, prefix, cursor)
 	}
 	if f.polls < 2 {
@@ -393,7 +394,7 @@ func TestWaitForTestOutputsPollsQueueAndObjects(t *testing.T) {
 	outputs, err := main.WaitForTestOutputs(ctx, client, []string{"test-app"}, main.TestWaitFor{
 		QueueIdle: true,
 		Objects:   []main.TestObjectOutput{{Bucket: "exports", Prefix: "reports/${GREGALE_TEST_RUN_ID}/", MinCount: 1, MinTotalBytes: 1}},
-	}, map[string]main.TestBucketRef{"exports": {Name: "exports-123", AppSlug: "test-app"}}, "run-123")
+	}, map[string]main.TestBucketRef{"exports": {ID: "6f1c3f0e-6a4b-4b58-9f1d-1d0f5d0b2a11", Name: "exports-123", AppSlug: "test-app"}}, "run-123")
 	if err != nil {
 		t.Fatal(err)
 	}
