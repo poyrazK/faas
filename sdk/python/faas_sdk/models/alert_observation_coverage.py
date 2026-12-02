@@ -18,8 +18,12 @@ T = TypeVar("T", bound="AlertObservationCoverage")
 
 @_attrs_define
 class AlertObservationCoverage:
-    """Recorded live Observe only checks during the 24 hours before this response."""
+    """Live Observe only coverage for the current observation session over the preceding 24 hours."""
 
+    expected: int
+    """Expected checks for the active session time at the evaluator cadence."""
+    missed: int
+    """Expected checks with no recorded attempt."""
     attempted: int
     """Recorded checks including skipped checks."""
     completed: int
@@ -31,6 +35,10 @@ class AlertObservationCoverage:
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
+        expected = self.expected
+
+        missed = self.missed
+
         attempted = self.attempted
 
         completed = self.completed
@@ -50,6 +58,8 @@ class AlertObservationCoverage:
         field_dict.update(self.additional_properties)
         field_dict.update(
             {
+                "expected": expected,
+                "missed": missed,
                 "attempted": attempted,
                 "completed": completed,
             }
@@ -66,6 +76,10 @@ class AlertObservationCoverage:
         from ..models.alert_observation_skip_count import AlertObservationSkipCount
 
         d = dict(src_dict)
+        expected = d.pop("expected")
+
+        missed = d.pop("missed")
+
         attempted = d.pop("attempted")
 
         completed = d.pop("completed")
@@ -87,6 +101,8 @@ class AlertObservationCoverage:
             last_checked_at = datetime.datetime.fromisoformat(_last_checked_at)
 
         alert_observation_coverage = cls(
+            expected=expected,
+            missed=missed,
             attempted=attempted,
             completed=completed,
             skipped=skipped,

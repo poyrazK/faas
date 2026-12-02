@@ -23273,7 +23273,7 @@ SELECT r.id, c.id, sqlc.arg(observed)::double precision, sqlc.arg(resolved_at)::
   JOIN alert_rule_channels b ON b.rule_id = r.id
   JOIN notification_channels c ON c.id = b.channel_id
  WHERE r.id = sqlc.arg(rule_id)::uuid AND c.kind = 'pagerduty'
-   AND c.id = ANY(e.delivered_pagerduty_channel_ids)
+   AND (c.id = ANY(e.delivered_pagerduty_channel_ids) OR c.id = ANY(e.legacy_pagerduty_channel_ids))
    AND NOT EXISTS (
        SELECT 1 FROM alert_channel_stand_downs s WHERE s.rule_id = r.id AND s.channel_id = c.id
    )
@@ -23373,7 +23373,7 @@ WITH rule AS (
      WHERE EXISTS (SELECT 1 FROM alert_episodes e WHERE e.rule_id = r.id AND e.resolved_at IS NULL)
        AND (r.comparison NOT IN ('above_baseline', 'below_baseline') OR (
            r.anomaly_episode_channels IS DISTINCT FROM false AND (
-               bound.kind <> 'pagerduty' OR r.anomaly_episode_channels IS NULL
+               bound.kind <> 'pagerduty'
                OR alert_pagerduty_fire_accepted_or_active(r.id, b.channel_id, sqlc.arg(at)::timestamptz))))
     UNION
     SELECT x.channel_id FROM alert_channel_resolve_retries x WHERE x.rule_id = sqlc.arg(rule_id)::uuid
@@ -23684,6 +23684,12 @@ UPDATE alert_webhook_stand_downs s
 RETURNING (CASE WHEN s.recipient_accepted
     OR alert_webhook_fire_accepted(s.rule_id, s.episode_opened_at, s.queued_at, s.webhook_url)
     THEN s.webhook_secret_sealed END)::bytea AS webhook_secret_sealed;
+
+-- name: SettleDetachedAlertWebhookFire :execrows
+UPDATE alert_webhook_stand_downs
+   SET recipient_accepted = recipient_accepted OR sqlc.arg(accepted)::boolean,
+       pending_fire_delivery_ids = array_remove(pending_fire_delivery_ids, sqlc.arg(delivery_id)::uuid)
+ WHERE sqlc.arg(delivery_id)::uuid = ANY(pending_fire_delivery_ids);
 
 -- name: RotateAlertWebhookStandDownSecrets :exec
 UPDATE alert_webhook_stand_downs

@@ -26339,30 +26339,35 @@ func (m *MemStore) deleteAlertRulesLocked(match func(AlertRule) bool) {
 
 // deleteAlertRuleLocked preserves episode history and confirmed recoveries.
 func (m *MemStore) deleteAlertRuleLocked(id string) {
+	deletedAt := time.Now().UTC()
 	// The alert_rules_channel_stand_downs trigger: a deleted rule still owes
 	// its channels the recovery notice of an open episode
 	// (ADR-20261104142830), unless its account is being deleted too.
 	if rule, ok := m.alertRules[id]; ok {
 		if _, live := m.accounts[rule.AccountID]; live {
-			m.queueDeletedAlertChannelStandDownsLocked(rule, time.Now().UTC())
+			m.queueDeletedAlertChannelStandDownsLocked(rule, deletedAt)
 		}
 	}
-	m.keepDeletedRuleEpisodesLocked(m.alertRules[id], time.Now().UTC())
+	m.keepDeletedRuleEpisodesLocked(m.alertRules[id], deletedAt)
 	m.clearAlertChannelResolveRetriesLocked(func(k alertChannelRetryKey) bool { return k.rule == id })
 	delete(m.alertRules, id)
 	for key, notice := range m.alertWebhookStandDowns {
 		if notice.Rule.ID != id {
 			continue
 		}
-		if !m.alertWebhookRecipientAcceptedLocked(notice) {
+		notice.recipientAccepted = m.alertWebhookRecipientAcceptedLocked(notice)
+		for _, fire := range m.alertDeferredFires {
+			if fire.RuleID == id && fire.WebhookURL == notice.Rule.WebhookURL && fire.LeaseUntil.After(deletedAt) &&
+				!fire.FiredAt.Before(notice.episodeOpenedAt) && !fire.FiredAt.After(notice.QueuedAt) {
+				notice.pendingFireDeliveryIDs = append(notice.pendingFireDeliveryIDs, fire.DeliveryID)
+				if fire.LeaseUntil.After(notice.next) {
+					notice.next = fire.LeaseUntil
+				}
+			}
+		}
+		if !notice.recipientAccepted && len(notice.pendingFireDeliveryIDs) == 0 {
 			delete(m.alertWebhookStandDowns, key)
 			continue
-		}
-		notice.recipientAccepted = true
-		for _, fire := range m.alertDeferredFires {
-			if fire.RuleID == id && fire.WebhookURL == notice.Rule.WebhookURL && fire.LeaseUntil.After(notice.next) {
-				notice.next = fire.LeaseUntil
-			}
 		}
 		m.alertWebhookStandDowns[key] = notice
 	}
@@ -27610,6 +27615,20 @@ func (m *MemStore) UpdateAlertDeliveryStatus(_ context.Context, id string, statu
 			m.recordAlertWebhookReceiptLocked(d.RuleID, d.FiredAt, *d.webhookURL)
 		}
 		return nil
+	}
+	if status == AlertDeliveryDelivered || status == AlertDeliveryFailed {
+		var settled bool
+		for key, notice := range m.alertWebhookStandDowns {
+			if i := slices.Index(notice.pendingFireDeliveryIDs, id); i >= 0 {
+				notice.pendingFireDeliveryIDs = slices.Delete(notice.pendingFireDeliveryIDs, i, i+1)
+				notice.recipientAccepted = notice.recipientAccepted || status == AlertDeliveryDelivered
+				m.alertWebhookStandDowns[key] = notice
+				settled = true
+			}
+		}
+		if settled {
+			return nil
+		}
 	}
 	return ErrNotFound
 }

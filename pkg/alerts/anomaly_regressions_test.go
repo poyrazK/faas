@@ -177,60 +177,69 @@ func TestAnomalyFireLeaseStartsAfterTickBacklog(t *testing.T) {
 }
 
 func TestAnomalyPauseQueuesWebhookBehindInFlightFire(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		store := state.NewMemStore()
-		rule, ident, _ := seedRule(t, store, state.AlertMetricRequestCount, state.AlertAboveBaseline, 3)
-		rule = updateHandoffRule(t, store, rule.ID, state.UpdateAlertRuleParams{NotifyResolved: new(true)})
-		var mu sync.Mutex
-		var accepted []string
-		entered, release, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
-		dispatch := handoffDispatchFunc(func(ctx context.Context, _ webhookout.Target, event webhookout.Event) webhookout.Result {
-			kind := event.Payload["event"].(string)
-			if kind == "alert.fired" {
-				close(entered)
+	for _, name := range []string{"pause", "pause then delete"} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				store := state.NewMemStore()
+				rule, ident, _ := seedRule(t, store, state.AlertMetricRequestCount, state.AlertAboveBaseline, 3)
+				rule = updateHandoffRule(t, store, rule.ID, state.UpdateAlertRuleParams{NotifyResolved: new(true)})
+				var mu sync.Mutex
+				var accepted []string
+				entered, release, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
+				dispatch := handoffDispatchFunc(func(ctx context.Context, _ webhookout.Target, event webhookout.Event) webhookout.Result {
+					kind := event.Payload["event"].(string)
+					if kind == "alert.fired" {
+						close(entered)
+						select {
+						case <-release:
+						case <-ctx.Done():
+							return webhookout.Result{Err: ctx.Err()}
+						}
+					}
+					mu.Lock()
+					defer mu.Unlock()
+					accepted = append(accepted, kind)
+					return webhookout.Result{StatusCode: 200}
+				})
+				options := alerts.EvaluatorOptions{Store: store, Identity: func() *age.X25519Identity { return ident }, Dispatcher: dispatch}
+				start := rule.UpdatedAt.Add(time.Minute)
+				go func() {
+					defer close(done)
+					runAnomalyRegressionTick(t, options, start, start, 400)
+				}()
 				select {
-				case <-release:
-				case <-ctx.Done():
-					return webhookout.Result{Err: ctx.Err()}
+				case <-entered:
+				case <-done:
+					t.Fatal("fire never entered transport")
 				}
-			}
-			mu.Lock()
-			defer mu.Unlock()
-			accepted = append(accepted, kind)
-			return webhookout.Result{StatusCode: 200}
+				updateHandoffRule(t, store, rule.ID, state.UpdateAlertRuleParams{Enabled: new(false)})
+				pause := start.Add(time.Minute)
+				runAnomalyRegressionTick(t, options, pause, pause, 400)
+				if name == "pause then delete" {
+					if err := store.DeleteAlertRule(t.Context(), rule.ID); err != nil {
+						t.Error(err)
+					}
+				}
+				mu.Lock()
+				before := slices.Clone(accepted)
+				mu.Unlock()
+				close(release)
+				<-done
+				next := pause.Add(time.Minute)
+				runAnomalyRegressionTick(t, options, next, next, 400)
+				if len(before) != 0 {
+					t.Errorf("receiver accepted notifications before the fire completed: %v", before)
+				}
+				open, err := store.AlertRuleEpisodeOpen(t.Context(), rule.ID)
+				if err != nil || open {
+					t.Fatalf("expected locally closed episode, open=%t err=%v", open, err)
+				}
+				if !slices.Equal(accepted, []string{"alert.fired", "alert.resolved"}) {
+					t.Errorf("paused rule webhook acceptance order: %v", accepted)
+				}
+			})
 		})
-		options := alerts.EvaluatorOptions{Store: store, Identity: func() *age.X25519Identity { return ident }, Dispatcher: dispatch}
-		start := rule.UpdatedAt.Add(time.Minute)
-		go func() {
-			defer close(done)
-			runAnomalyRegressionTick(t, options, start, start, 400)
-		}()
-		select {
-		case <-entered:
-		case <-done:
-			t.Fatal("fire never entered transport")
-		}
-		updateHandoffRule(t, store, rule.ID, state.UpdateAlertRuleParams{Enabled: new(false)})
-		pause := start.Add(time.Minute)
-		runAnomalyRegressionTick(t, options, pause, pause, 400)
-		mu.Lock()
-		before := slices.Clone(accepted)
-		mu.Unlock()
-		close(release)
-		<-done
-		next := pause.Add(time.Minute)
-		runAnomalyRegressionTick(t, options, next, next, 400)
-		if len(before) != 0 {
-			t.Errorf("receiver accepted notifications before the fire completed: %v", before)
-		}
-		open, err := store.AlertRuleEpisodeOpen(t.Context(), rule.ID)
-		if err != nil || open {
-			t.Fatalf("expected locally closed episode, open=%t err=%v", open, err)
-		}
-		if !slices.Equal(accepted, []string{"alert.fired", "alert.resolved"}) {
-			t.Errorf("paused rule webhook acceptance order: %v", accepted)
-		}
-	})
+	}
 }
 
 func TestAnomalyResumeWaitsForInFlightPagerDutyStandDown(t *testing.T) {

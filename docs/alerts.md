@@ -112,7 +112,7 @@ Each webhook delivery is a JSON body with `event` (`alert.fired`), the rule, met
 
 A rule's cool-down (15 minutes by default) limits repeat notices for one incident: while the metric stays in breach, the rule fires again only after the cool-down. Once the rule recovers and its resolve goes out, the next breach is a new incident and fires at once, even inside the old cool-down, so every resolve follows a fire you received.
 
-Add `--notify-resolved` (`notify_resolved` in the API) to also receive a signed `alert.resolved` event, with the same headers, when the rule recovers. Webhook recovery is opt-in. Turn it on once your receiver checks `event`. Notification channels receive resolves without this setting. When a firing rule stops being evaluated because you disable it, its plan or account loses access, or you delete its app, the webhook recovery includes a `reason` of `disabled`, `not_released`, or `app_deleted` and a null `observed`. Rule deletion preserves an already queued anomaly recovery when its webhook accepted the original fire.
+Add `--notify-resolved` (`notify_resolved` in the API) to also receive a signed `alert.resolved` event, with the same headers, when the rule recovers. Webhook recovery is opt-in. Turn it on once your receiver checks `event`. Notification channels receive resolves without this setting. When a firing rule stops being evaluated because you disable it, its plan or account loses access, or you delete its app, the webhook recovery includes a `reason` of `disabled`, `not_released`, or `app_deleted` and a null `observed`. An already queued anomaly recovery can still reach its webhook after rule deletion, including when the original fire is acknowledged during deletion.
 
 For dashboards and SLOs, use the app metrics endpoint and correlate alert event ids with deployment ids. Never put credentials in an alert URL.
 
@@ -567,7 +567,7 @@ minutes before firing again.
 ## Managed cache alerts
 
 `cache_memory_used_pct`, `cache_evicted_keys` and `cache_resets` watch a
-[managed Redis cache](redis.md#usage-and-alerts). Set them on the cache's
+[Redis-compatible cache](redis.md#usage-and-alerts). Set them on the cache's
 name as the app:
 
 ```bash

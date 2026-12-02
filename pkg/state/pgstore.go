@@ -17768,6 +17768,16 @@ func (s *PgStore) UpdateAlertDeliveryStatus(ctx context.Context, id string, stat
 	if err != nil {
 		return err
 	}
+	if changed == 0 && (status == AlertDeliveryDelivered || status == AlertDeliveryFailed) {
+		// A rule deletion may have won the lock above. Read the detached
+		// recovery in a new statement so its committed snapshot is visible.
+		settled, err := sqlc.New().SettleDetachedAlertWebhookFire(ctx, s.pool, sqlc.SettleDetachedAlertWebhookFireParams{
+			DeliveryID: mustPgUUID(id), Accepted: status == AlertDeliveryDelivered,
+		})
+		if err != nil || settled > 0 {
+			return err
+		}
+	}
 	if changed == 0 {
 		return ErrNotFound
 	}

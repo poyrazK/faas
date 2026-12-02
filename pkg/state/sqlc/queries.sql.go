@@ -85878,7 +85878,7 @@ WITH rule AS (
      WHERE EXISTS (SELECT 1 FROM alert_episodes e WHERE e.rule_id = r.id AND e.resolved_at IS NULL)
        AND (r.comparison NOT IN ('above_baseline', 'below_baseline') OR (
            r.anomaly_episode_channels IS DISTINCT FROM false AND (
-               bound.kind <> 'pagerduty' OR r.anomaly_episode_channels IS NULL
+               bound.kind <> 'pagerduty'
                OR alert_pagerduty_fire_accepted_or_active(r.id, b.channel_id, $2::timestamptz))))
     UNION
     SELECT x.channel_id FROM alert_channel_resolve_retries x WHERE x.rule_id = $4::uuid
@@ -85981,7 +85981,7 @@ SELECT r.id, c.id, $1::double precision, $2::timestamptz,
   JOIN alert_rule_channels b ON b.rule_id = r.id
   JOIN notification_channels c ON c.id = b.channel_id
  WHERE r.id = $3::uuid AND c.kind = 'pagerduty'
-   AND c.id = ANY(e.delivered_pagerduty_channel_ids)
+   AND (c.id = ANY(e.delivered_pagerduty_channel_ids) OR c.id = ANY(e.legacy_pagerduty_channel_ids))
    AND NOT EXISTS (
        SELECT 1 FROM alert_channel_stand_downs s WHERE s.rule_id = r.id AND s.channel_id = c.id
    )
@@ -116012,6 +116012,26 @@ func (q *Queries) SettleCustomerOperationWorkflow(ctx context.Context, db DBTX, 
 		arg.RunID,
 		arg.OperationID,
 	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const settleDetachedAlertWebhookFire = `-- name: SettleDetachedAlertWebhookFire :execrows
+UPDATE alert_webhook_stand_downs
+   SET recipient_accepted = recipient_accepted OR $1::boolean,
+       pending_fire_delivery_ids = array_remove(pending_fire_delivery_ids, $2::uuid)
+ WHERE $2::uuid = ANY(pending_fire_delivery_ids)
+`
+
+type SettleDetachedAlertWebhookFireParams struct {
+	Accepted   bool
+	DeliveryID pgtype.UUID
+}
+
+func (q *Queries) SettleDetachedAlertWebhookFire(ctx context.Context, db DBTX, arg SettleDetachedAlertWebhookFireParams) (int64, error) {
+	result, err := db.Exec(ctx, settleDetachedAlertWebhookFire, arg.Accepted, arg.DeliveryID)
 	if err != nil {
 		return 0, err
 	}

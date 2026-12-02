@@ -328,30 +328,26 @@ func anomalySamplesQuery(series requestSeries, window, metric string) string {
 	latest := fmt.Sprintf(`timestamp(%s) >= time() - %d`, appCounter, anomalyScrapeMaxAgeSeconds)
 	expected := fmt.Sprintf(`(%s) or (%s and on (job, instance) up)`, latest, scrapes)
 	coveredSeries := fmt.Sprintf(`(%s >= %d) and (%s)`, scrapes, api.AppHealthCounterMinSamples, latest)
-	var fleetCoverage string
+	var fleetCoverage, gaps string
 	if duration, _ := model.ParseDuration(window); int(time.Duration(duration).Seconds()) > anomalyScrapeMaxAgeSeconds {
 		const step = 30
 		span := int(time.Duration(duration).Seconds()) - anomalyScrapeMaxAgeSeconds
 		leading := fmt.Sprintf(`max by (job, instance) (present_over_time(%s[%ds] offset %ds))`, appCounter, anomalyScrapeMaxAgeSeconds, span)
 		presence := fmt.Sprintf(`max by (job, instance) (present_over_time(%s[%ds]))`, appCounter, anomalyScrapeMaxAgeSeconds)
 		checkCount := fmt.Sprintf(`count_over_time((%s)[%ds:%ds])`, presence, span, step)
-		continuity := fmt.Sprintf(`%s >= %d`, checkCount, span/step)
-
-		// Reject gaps on targets that contributed at the start and still
-		// appear in the window's expected set. A replacement can join later.
-		coveredSeries = fmt.Sprintf(`(%s) unless on (job, instance) ((%s) unless (%s))`, coveredSeries, leading, continuity)
-		// Each check after a gateway's first appearance must see that
-		// gateway. A continuously scraped peer cannot cover an internal gap.
-		firstCheck := fmt.Sprintf(`min_over_time((time() + 0 * (%s))[%ds:%ds])`, presence, span, step)
-		missing := fmt.Sprintf(`(%s) < ((time() - time() %% %[2]d - (%[3]s)) / %[2]d + 1)`, checkCount, step, firstCheck)
-		coveredSeries = fmt.Sprintf(`(%s) unless on (job, instance) (%s)`, coveredSeries, missing)
+		// Check continuity between each contributor's first and last observed
+		// checkpoints, including gateways that retired during the window.
+		stamped := fmt.Sprintf(`(time() + 0 * (%s))[%ds:%ds]`, presence, span, step)
+		firstCheck := fmt.Sprintf(`((time() - time() %% %d - %d + 0 * (%s)) or min_over_time(%s))`, step, span-step, leading, stamped)
+		lastCheck := fmt.Sprintf(`max_over_time(%s)`, stamped)
+		gaps = fmt.Sprintf(`count((%s) < (((%s) - (%s)) / %d + 1))`, checkCount, lastCheck, firstCheck, step)
 		// At least one gateway must have been observed throughout the
 		// window. Either side of a handoff can provide those samples.
 		fleetCoverage = fmt.Sprintf(`max(%s) and (count_over_time((max(%s))[%ds:%ds]) >= %d)`, leading, presence, span, step, span/step)
 	}
 	covered := fmt.Sprintf(`count(%s) == count(%s)`, coveredSeries, expected)
 	if fleetCoverage != "" {
-		covered = fmt.Sprintf(`(%s) and (%s)`, covered, fleetCoverage)
+		covered = fmt.Sprintf(`((%s) and (%s)) unless (%s)`, covered, fleetCoverage, gaps)
 	}
 
 	// Eligible traffic can be zero when the app counters are healthy, such

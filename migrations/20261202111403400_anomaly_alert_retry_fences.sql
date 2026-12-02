@@ -9,10 +9,12 @@ ALTER TABLE alert_deferred_fires ADD COLUMN IF NOT EXISTS superseded boolean NOT
 ALTER TABLE alert_deliveries ADD COLUMN IF NOT EXISTS webhook_url text;
 ALTER TABLE alert_episodes ADD COLUMN IF NOT EXISTS delivered_webhook_urls text[] NOT NULL DEFAULT '{}';
 ALTER TABLE alert_episodes ADD COLUMN IF NOT EXISTS delivered_pagerduty_channel_ids uuid[] NOT NULL DEFAULT '{}';
+ALTER TABLE alert_episodes ADD COLUMN IF NOT EXISTS legacy_pagerduty_channel_ids uuid[];
 ALTER TABLE alert_webhook_stand_downs
     ADD COLUMN IF NOT EXISTS episode_opened_at timestamptz,
     ADD COLUMN IF NOT EXISTS account_id uuid,
-    ADD COLUMN IF NOT EXISTS recipient_accepted boolean NOT NULL DEFAULT false;
+    ADD COLUMN IF NOT EXISTS recipient_accepted boolean NOT NULL DEFAULT false,
+    ADD COLUMN IF NOT EXISTS pending_fire_delivery_ids uuid[] NOT NULL DEFAULT '{}';
 -- +goose StatementBegin
 DO $$
 BEGIN
@@ -37,6 +39,58 @@ END
 $$;
 -- +goose StatementEnd
 ALTER TABLE alert_webhook_stand_downs VALIDATE CONSTRAINT alert_webhook_stand_downs_account_id_fkey;
+
+-- Legacy deliveries can establish a webhook destination only if the current
+-- route was already in effect when the fire was recorded. Freeze the older
+-- PagerDuty bindings separately from verified delivery receipts.
+-- +goose StatementBegin
+DO $$
+DECLARE affected integer;
+BEGIN
+    LOOP
+        PERFORM set_config('lock_timeout', '5s', true);
+        UPDATE alert_deliveries d SET webhook_url = r.webhook_url
+          FROM alert_rules r
+         WHERE r.id = d.rule_id AND d.webhook_url IS NULL AND d.fired_at >= r.updated_at
+           AND d.id IN (
+               SELECT x.id FROM alert_deliveries x JOIN alert_rules a ON a.id = x.rule_id
+                JOIN alert_episodes e ON e.rule_id = x.rule_id AND e.resolved_at IS NULL
+                WHERE x.webhook_url IS NULL AND NOT x.is_test AND x.fired_at >= greatest(e.opened_at, a.updated_at)
+                  AND a.comparison IN ('above_baseline', 'below_baseline') AND a.anomaly_episode_channels IS NULL
+                  AND a.webhook_url <> ''
+                ORDER BY x.id LIMIT 1000
+           );
+        GET DIAGNOSTICS affected = ROW_COUNT;
+        COMMIT;
+        EXIT WHEN affected = 0;
+    END LOOP;
+
+    LOOP
+        PERFORM set_config('lock_timeout', '5s', true);
+        UPDATE alert_episodes e
+           SET legacy_pagerduty_channel_ids = ARRAY(
+               SELECT c.id FROM alert_rule_channels b JOIN notification_channels c ON c.id = b.channel_id
+                WHERE b.rule_id = e.rule_id AND c.kind = 'pagerduty' ORDER BY c.id
+           ),
+           delivered_webhook_urls = ARRAY(
+               SELECT DISTINCT d.webhook_url FROM alert_deliveries d
+                WHERE d.rule_id = e.rule_id AND d.fired_at >= e.opened_at
+                  AND d.status = 'delivered' AND NOT d.is_test AND d.webhook_url <> ''
+               UNION SELECT unnest(e.delivered_webhook_urls)
+           )
+         WHERE e.resolved_at IS NULL AND e.legacy_pagerduty_channel_ids IS NULL AND e.id IN (
+               SELECT x.id FROM alert_episodes x JOIN alert_rules r ON r.id = x.rule_id
+                WHERE x.legacy_pagerduty_channel_ids IS NULL AND x.resolved_at IS NULL
+                  AND r.comparison IN ('above_baseline', 'below_baseline') AND r.anomaly_episode_channels IS NULL
+                ORDER BY x.id LIMIT 1000
+           );
+        GET DIAGNOSTICS affected = ROW_COUNT;
+        COMMIT;
+        EXIT WHEN affected = 0;
+    END LOOP;
+END
+$$;
+-- +goose StatementEnd
 
 -- +goose StatementBegin
 DO $$
@@ -91,7 +145,9 @@ CREATE OR REPLACE FUNCTION alert_pagerduty_fire_accepted_or_active(rule_id uuid,
 RETURNS boolean LANGUAGE sql STABLE AS $$
     SELECT EXISTS (
         SELECT 1 FROM alert_episodes e WHERE e.rule_id = $1 AND e.resolved_at IS NULL
-          AND $2 = ANY(e.delivered_pagerduty_channel_ids)
+          AND ($2 = ANY(e.delivered_pagerduty_channel_ids) OR $2 = ANY(e.legacy_pagerduty_channel_ids)
+               OR (e.legacy_pagerduty_channel_ids IS NULL AND EXISTS (SELECT 1 FROM alert_rules r
+                    WHERE r.id = $1 AND r.anomaly_episode_channels IS NULL)))
     ) OR EXISTS (
         SELECT 1 FROM alert_deferred_fires f JOIN alert_deliveries d ON d.id = f.delivery_id
          WHERE d.rule_id = $1 AND f.channel_id = $2 AND f.leased_until > $3
@@ -105,18 +161,28 @@ CREATE OR REPLACE FUNCTION alert_rules_queue_channel_stand_downs() RETURNS trigg
     LANGUAGE plpgsql
     AS $$
 BEGIN
-    -- Keep only confirmed queued recoveries. Snapshot the evidence and the
-    -- deadline before the original delivery rows disappear.
+    -- Retain the receipt or the leased deliveries that can still produce it.
+    WITH pending AS (
+        SELECT s.id, f.ids, f.deadline,
+               alert_webhook_fire_accepted(s.rule_id, s.episode_opened_at, s.queued_at, s.webhook_url) AS accepted
+          FROM alert_webhook_stand_downs s
+          CROSS JOIN LATERAL (
+              SELECT coalesce(array_agg(DISTINCT d.id), '{}') AS ids, max(f.leased_until) AS deadline
+                FROM alert_deferred_fires f JOIN alert_deliveries d ON d.id = f.delivery_id
+               WHERE d.rule_id = OLD.id AND f.webhook_url = s.webhook_url
+                 AND d.fired_at BETWEEN s.episode_opened_at AND s.queued_at
+                 AND f.leased_until > statement_timestamp()
+          ) f
+         WHERE s.rule_id = OLD.id AND s.recovery_due_at IS NOT NULL
+           AND EXISTS (SELECT 1 FROM accounts a WHERE a.id = OLD.account_id)
+    )
     UPDATE alert_webhook_stand_downs s
-       SET recipient_accepted = true, account_id = OLD.account_id,
-           recovery_due_at = greatest(s.recovery_due_at, (
-               SELECT max(f.leased_until)
-                 FROM alert_deferred_fires f JOIN alert_deliveries d ON d.id = f.delivery_id
-                WHERE d.rule_id = OLD.id AND f.webhook_url = s.webhook_url))
-     WHERE s.rule_id = OLD.id AND s.recovery_due_at IS NOT NULL
-       AND EXISTS (SELECT 1 FROM accounts a WHERE a.id = OLD.account_id)
-       AND alert_webhook_fire_accepted(s.rule_id, s.episode_opened_at, s.queued_at, s.webhook_url);
-    DELETE FROM alert_webhook_stand_downs s WHERE s.rule_id = OLD.id AND NOT s.recipient_accepted;
+       SET recipient_accepted = s.recipient_accepted OR p.accepted, account_id = OLD.account_id,
+           pending_fire_delivery_ids = p.ids,
+           recovery_due_at = greatest(s.recovery_due_at, p.deadline)
+      FROM pending p WHERE s.id = p.id;
+    DELETE FROM alert_webhook_stand_downs s WHERE s.rule_id = OLD.id AND NOT s.recipient_accepted
+        AND cardinality(s.pending_fire_delivery_ids) = 0;
 
     INSERT INTO alert_channel_stand_downs
         (rule_id, channel_id, account_id, app_id, rule_name, rule_metric, reason, queued_at, next_attempt_at,
@@ -130,7 +196,7 @@ BEGIN
              WHERE b.rule_id = OLD.id
                AND (OLD.comparison NOT IN ('above_baseline', 'below_baseline') OR (
                    OLD.anomaly_episode_channels IS DISTINCT FROM false AND (
-                       bound.kind <> 'pagerduty' OR OLD.anomaly_episode_channels IS NULL
+                       bound.kind <> 'pagerduty'
                        OR alert_pagerduty_fire_accepted_or_active(OLD.id, b.channel_id, now()))))
                AND EXISTS (SELECT 1 FROM alert_episodes e WHERE e.rule_id = OLD.id AND e.resolved_at IS NULL)
             UNION
@@ -191,8 +257,8 @@ ALTER TABLE alert_webhook_stand_downs ADD CONSTRAINT alert_webhook_stand_downs_r
     FOREIGN KEY (rule_id) REFERENCES alert_rules(id) ON DELETE CASCADE;
 DROP FUNCTION alert_webhook_fire_accepted(uuid, timestamptz, timestamptz, text);
 DROP FUNCTION alert_pagerduty_fire_accepted_or_active(uuid, uuid, timestamptz);
-ALTER TABLE alert_webhook_stand_downs DROP COLUMN recipient_accepted, DROP COLUMN account_id, DROP COLUMN episode_opened_at;
-ALTER TABLE alert_episodes DROP COLUMN delivered_pagerduty_channel_ids, DROP COLUMN delivered_webhook_urls;
+ALTER TABLE alert_webhook_stand_downs DROP COLUMN pending_fire_delivery_ids, DROP COLUMN recipient_accepted, DROP COLUMN account_id, DROP COLUMN episode_opened_at;
+ALTER TABLE alert_episodes DROP COLUMN legacy_pagerduty_channel_ids, DROP COLUMN delivered_pagerduty_channel_ids, DROP COLUMN delivered_webhook_urls;
 ALTER TABLE alert_deliveries DROP COLUMN webhook_url;
 ALTER TABLE alert_deferred_fires DROP COLUMN superseded;
 

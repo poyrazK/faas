@@ -133,6 +133,7 @@ type memWebhookStandDown struct {
 	AlertWebhookStandDown
 	next, leasedUntil, episodeOpenedAt time.Time
 	recipientAccepted                  bool
+	pendingFireDeliveryIDs             []string
 }
 
 func (m *MemStore) queueAlertWebhookNoticeLocked(rule AlertRule, at time.Time, observed *float64, reason string) *AlertWebhookStandDown {
