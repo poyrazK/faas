@@ -51,7 +51,7 @@ func cmdDataAPIIntegrateHosted(args []string) int {
 	directory := fs.String("directory", ".", "existing TypeScript project directory")
 	clientDir := fs.String("client-directory", ".", "npm client directory relative to project")
 	bundle := fs.String("bundle", "", "approved local Data API bundle")
-	version := fs.String("sdk-version", "", "exact published @gregale/data version")
+	version := fs.String("sdk-version", "", "exact published @gregale/data version (default "+dataAPISDKVersion+")")
 	numericMode := fs.String("numeric-mode", "", "must match the hosted connection's numeric mode")
 	relation := fs.String("relation", "", "public relation to read")
 	order := fs.String("order-by", "", "optional relation column for ordering")
@@ -62,8 +62,9 @@ func cmdDataAPIIntegrateHosted(args []string) int {
 	if parseInterspersed(fs, args) != nil {
 		return 1
 	}
+	defaultDataAPISDKVersion(*bundle, version)
 	if fs.NArg() != 0 || !api.ValidAppSlug(*hosted) || *directory == "" || *relation == "" || *assertion == "" || !dataAPITokenEnvName.MatchString(*tokenEnv) || (*bundle == "") == (*version == "") || (*version != "" && !regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?$`).MatchString(*version)) {
-		return printErr("Invalid hosted integration options", errors.New("provide --hosted NAME, --relation, --assertion, --token-env and exactly one of --bundle or --sdk-version"))
+		return printErr("Invalid hosted integration options", errors.New("provide --hosted NAME, --relation, --assertion, --token-env, and at most one of --bundle or --sdk-version"))
 	}
 	if *tokenEnv == "FAAS_TOKEN" || *tokenEnv == "PATH" || *tokenEnv == "HOME" || *tokenEnv == "NODE_OPTIONS" || *tokenEnv == "GREGALE_ARTIFACT_TOKEN" {
 		return printErr("Invalid token environment", errors.New("use a dedicated application JWT environment variable"))

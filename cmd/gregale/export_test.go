@@ -866,6 +866,7 @@ var CmdDashboard = cmdDashboard
 var CmdDashboards = cmdDashboards
 var CmdIncidents = cmdIncidents
 var CmdDataAPI = cmdDataAPI
+var DefaultDataAPIAuthApp = defaultDataAPIAuthApp
 var CmdDataAPIConfigure = cmdDataAPIConfigure
 var CmdDataAPICreate = cmdDataAPICreate
 var CmdDataAPIDev = cmdDataAPIDev
@@ -3368,6 +3369,86 @@ var (
 		return overrideAuthProject(project, authInitOptions{typescript: typescript, src: src, nextMajor: nextMajor, fastapi: fastapi, esm: esm})
 	}
 )
+
+// Data API search status (ADR-20261129170000).
+type DataAPISearchStatusReceipt = dataAPISearchStatusReceipt
+
+func DataAPISearchStatus(ctx context.Context, client *api.Client, slug string) (DataAPISearchStatusReceipt, error) {
+	return dataAPISearchStatus(ctx, client, slug)
+}
+
+func DataAPISearchStatusText(r DataAPISearchStatusReceipt) string { return dataAPISearchStatusText(r) }
+
+// Data API search drain (ADR-20261129170000 amendment 1).
+type DataAPISearchDrainReceipt = dataAPISearchDrainReceipt
+
+func SetDataAPISearchDrain(ctx context.Context, client *api.Client, slug, every string) (DataAPISearchDrainReceipt, error) {
+	schedule, err := dataAPISearchDrainSchedule(every)
+	if err != nil {
+		return DataAPISearchDrainReceipt{}, err
+	}
+	return setDataAPISearchDrain(ctx, client, slug, schedule, every)
+}
+
+func DataAPISearchDrainText(r DataAPISearchDrainReceipt) string { return dataAPISearchDrainText(r) }
+
+type DataAPIHookActionsReceipt = dataAPIHookActionsReceipt
+
+var (
+	DataAPIHooksOn         = dataAPIHooksOn
+	DataAPIHooksOff        = dataAPIHooksOff
+	DataAPIHookActionsText = dataAPIHookActionsText
+)
+
+type DataAPIHookAction = dataAPIHookAction
+
+var (
+	DataAPIHookWhen       = dataAPIHookWhen
+	DataAPIHooksTest      = dataAPIHooksTest
+	DataAPISearchTest     = dataAPISearchTest
+	DataAPISearchTestText = dataAPISearchTestText
+	DataAPISearchCost     = dataAPISearchCost
+	DataAPISearchCostText = dataAPISearchCostText
+)
+
+// Data API scheduled jobs (ADR-20261130160000).
+type DataAPIJobSpec = dataAPIJobSpec
+
+var (
+	DataAPIJobSpecFromFlags = dataAPIJobSpecFromFlags
+	DataAPICronAdd          = dataAPICronAdd
+	DataAPICronAddText      = dataAPICronAddText
+	DataAPIJobs             = dataAPIJobs
+	DataAPICronListText     = dataAPICronListText
+	DataAPICronRun          = dataAPICronRun
+	DataAPICronRunText      = dataAPICronRunText
+	DataAPICronRuns         = dataAPICronRuns
+	DataAPICronRunsText     = dataAPICronRunsText
+	DataAPICronRemove       = dataAPICronRemove
+)
+
+// Data API row history (ADR-20261130180000).
+var (
+	DataAPIHistoryShow        = dataAPIHistoryShow
+	DataAPIHistoryText        = dataAPIHistoryText
+	DataAPIHistoryRestore     = dataAPIHistoryRestore
+	DataAPIHistoryRestoreText = dataAPIHistoryRestoreText
+	DataAPIHistoryTarget      = parseDataAPIHistoryTarget
+)
+
+type (
+	DataAPIHistoryTargetSpec     = dataAPIHistoryTarget
+	DataAPIHistoryRestoreReceipt = dataAPIHistoryRestoreReceipt
+)
+
+// DataAPIHistoryMigration renders history add's migration from its flags.
+func DataAPIHistoryMigration(relation, exclude, keep string) (string, error) {
+	spec, err := parseDataAPIHistorySpec(relation, exclude, keep)
+	if err != nil {
+		return "", err
+	}
+	return renderDataAPIHistory(spec)
+}
 
 var EmptyBucket = emptyBucket
 var CommittedProjectName = committedProjectName

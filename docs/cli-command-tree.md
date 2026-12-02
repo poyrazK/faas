@@ -269,16 +269,16 @@ touch them. The tables below map each earlier name.
 | `gregale customer-operations delivery` | `gregale operation delivery get` |
 | `gregale customer-operations outcome-summary` | `gregale operation outcome summary` |
 | `gregale customer-operations retry-delivery` | `gregale operation delivery retry` |
+| `gregale data-api advanced fixture build` | `gregale data-api advanced fixture export` |
+| `gregale data-api advanced migration guide` | `gregale data-api advanced migration explain` |
+| `gregale data-api advanced migration preview` | `gregale data-api advanced migration check` |
+| `gregale data-api advanced rotation preflight` | `gregale data-api advanced rotation check` |
+| `gregale data-api advanced verify release` | `gregale data-api advanced release verify` |
+| `gregale data-api advanced write-check` | `gregale data-api advanced write check` |
+| `gregale data-api advanced write-readiness` | `gregale data-api advanced write readiness` |
 | `gregale data-api dev` | `gregale data-api serve` |
-| `gregale data-api fixture build` | `gregale data-api fixture export` |
 | `gregale data-api hooks sql` | `gregale data-api hooks export` |
-| `gregale data-api migration guide` | `gregale data-api migration explain` |
-| `gregale data-api migration preview` | `gregale data-api migration check` |
-| `gregale data-api rotation preflight` | `gregale data-api rotation check` |
 | `gregale data-api storage sql` | `gregale data-api storage export` |
-| `gregale data-api verify release` | `gregale data-api release verify` |
-| `gregale data-api write-check` | `gregale data-api write check` |
-| `gregale data-api write-readiness` | `gregale data-api write readiness` |
 | `gregale debug capture-diff` | `gregale debug capture diff` |
 | `gregale debug rollout` | `gregale debug explain` |
 | `gregale delayed-task add` | `gregale cron create --at` |
