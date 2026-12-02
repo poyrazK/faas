@@ -86,13 +86,13 @@ func (step deployPostgresChangesStep) apply(ctx context.Context, client postgres
 		return true, nil
 	}
 	if status.PendingInstall == nil {
-		return false, errors.New("Postgres Changes declaration returned no pending installation")
+		return false, errors.New("no pending installation was returned for the Postgres Changes declaration")
 	}
 	if pending := status.PendingInstall.DeploymentID; pending != "" && pending != deployment {
 		pendingID, pendingErr := uuid.Parse(pending)
 		deploymentID, deploymentErr := uuid.Parse(deployment)
 		if pendingErr != nil || deploymentErr != nil || pendingID != deploymentID {
-			return false, errors.New("Postgres Changes installation belongs to another deployment")
+			return false, errors.New("the Postgres Changes installation belongs to another deployment")
 		}
 	}
 	if os.Getenv(step.OwnerEnv) == "" {

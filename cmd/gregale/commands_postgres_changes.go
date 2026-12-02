@@ -132,7 +132,7 @@ func applyPostgresChanges(ctx context.Context, client postgresChangesClient, slu
 		return nil
 	}
 	if out.PendingInstall == nil {
-		return errors.New("Postgres Changes declaration returned no pending installation")
+		return errors.New("no pending installation was returned for the Postgres Changes declaration")
 	}
 	return installPostgresChanges(ctx, client, slug, urlEnv, out.PendingInstall.CaptureID)
 }
@@ -176,7 +176,7 @@ func installPostgresChanges(ctx context.Context, client postgresChangesClient, s
 		captureID, queue, feeds = pending.CaptureID, pending.QueueName, pending.Feeds
 	}
 	if captureID == "" || (expected != "" && expected != captureID) {
-		return errors.New("Postgres Changes installation changed; reapply the current configuration")
+		return errors.New("the Postgres Changes installation changed, reapply the current configuration")
 	}
 	preserveLogin := status.Connected && status.RelayStatus != "credential_unavailable"
 	var password string
@@ -254,7 +254,7 @@ func uninstallPostgresChanges(ctx context.Context, client postgresChangesClient,
 		return err
 	}
 	if current.SourceID != status.SourceID || current.CaptureID != status.CaptureID || current.Managed {
-		return errors.New("Postgres Changes source changed; retry uninstall")
+		return errors.New("the Postgres Changes source changed, retry uninstall")
 	}
 	if current.Connected {
 		if err := commitwork.QualifySource(ctx, conn, current.SourceID); err != nil {
