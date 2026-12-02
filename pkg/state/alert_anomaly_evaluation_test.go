@@ -25,9 +25,16 @@ func TestPgStore_AlertRuleAnomalyEvaluation(t *testing.T) {
 func TestPgStore_AnomalyLegacyObservationAttemptsCoverSlots(t *testing.T) {
 	s, pool, ctx := pgStoreWithPool(t)
 	acct, app, _ := seedLiveDeploy(t, s, ctx)
-	input := pgSampleAlertRule(acct, app)
-	input.Comparison, input.Threshold, input.ObserveOnly = state.AlertAboveBaseline, 3, true
-	rule, err := s.CreateAlertRule(ctx, input)
+	// The older API creates a rule without initializing observation session metadata.
+	var ruleID string
+	err := pool.QueryRow(ctx, `INSERT INTO alert_rules
+		(account_id, app_id, name, enabled, observe_only, observation_enabled, metric, comparison, threshold, window_spec, webhook_url, webhook_secret_sealed)
+		VALUES ($1, $2, 'legacy observation', false, true, true, 'request_count', 'above_baseline', 3, '5m', '', '')
+		RETURNING id::text`, acct, app).Scan(&ruleID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rule, err := s.AlertRuleByID(ctx, ruleID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,6 +63,30 @@ func TestPgStore_AnomalyLegacyObservationAttemptsCoverSlots(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(rule, third.Add(time.Second), 3)
+	fourth := third.Add(time.Minute)
+	if _, err := pool.Exec(ctx, `UPDATE alert_rules SET observation_enabled = false, updated_at = $2 WHERE id = $1`, ruleID, fourth); err != nil {
+		t.Fatal(err)
+	}
+	rule, err = s.AlertRuleByID(ctx, ruleID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	coverage, err := s.AlertObservationCoverage(ctx, rule, fourth.Add(time.Hour))
+	if err != nil || coverage.Expected != 4 || coverage.Completed != 3 || coverage.Missed != 1 {
+		t.Fatalf("legacy pause should freeze coverage, got %+v, err=%v", coverage, err)
+	}
+	resumed := fourth.Add(time.Hour)
+	if _, err := pool.Exec(ctx, `UPDATE alert_rules SET observation_enabled = true, updated_at = $2 WHERE id = $1`, ruleID, resumed); err != nil {
+		t.Fatal(err)
+	}
+	rule, err = s.AlertRuleByID(ctx, ruleID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	coverage, err = s.AlertObservationCoverage(ctx, rule, resumed.Add(time.Minute))
+	if err != nil || coverage.Expected != 1 || coverage.Attempted != 0 || coverage.Missed != 1 {
+		t.Fatalf("legacy resume should start clean coverage, got %+v, err=%v", coverage, err)
+	}
 }
 
 func TestMemStoreAnomalyRuleWritesAreFenced(t *testing.T) {

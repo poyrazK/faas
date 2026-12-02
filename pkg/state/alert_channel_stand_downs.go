@@ -51,7 +51,7 @@ type AlertChannelStandDownStore interface {
 	DueAlertChannelStandDowns(ctx context.Context, now time.Time, maxRows int) ([]AlertChannelStandDown, error)
 	// LeaseAlertChannelStandDown claims the terminal send across workers.
 	LeaseAlertChannelStandDown(ctx context.Context, notice AlertChannelStandDown, now, until time.Time) (bool, error)
-	FinishAlertChannelStandDown(ctx context.Context, notice AlertChannelStandDown, lease, next time.Time, lastErr string) error
+	FinishAlertChannelStandDown(ctx context.Context, notice AlertChannelStandDown, lease, next time.Time, lastErr string, sentToPagerDuty bool) error
 	// RecordAlertChannelStandDownAttempt counts a failed attempt.
 	RecordAlertChannelStandDownAttempt(ctx context.Context, ruleID, channelID string, next time.Time, lastErr string) error
 	DeleteAlertChannelStandDown(ctx context.Context, ruleID, channelID string) error
@@ -116,15 +116,16 @@ func (s *PgStore) LeaseAlertChannelStandDown(ctx context.Context, notice AlertCh
 	return n == 1, err
 }
 
-func (s *PgStore) FinishAlertChannelStandDown(ctx context.Context, notice AlertChannelStandDown, lease, next time.Time, lastErr string) error {
+func (s *PgStore) FinishAlertChannelStandDown(ctx context.Context, notice AlertChannelStandDown, lease, next time.Time, lastErr string, sentToPagerDuty bool) error {
 	rule, channel, err := alertChannelRetryKeys(notice.RuleID, notice.ChannelID)
 	if err != nil {
 		return err
 	}
 	return sqlc.New().FinishAlertChannelStandDown(ctx, s.pool, sqlc.FinishAlertChannelStandDownParams{
 		RuleID: rule, ChannelID: channel, LeaseUntil: pgtype.Timestamptz{Time: lease.UTC(), Valid: true},
-		NextAttemptAt: pgtype.Timestamptz{Time: next.UTC(), Valid: !next.IsZero()},
-		LastError:     truncateUTF8Bytes(lastErr, alertChannelRetryErrorMax),
+		NextAttemptAt:   pgtype.Timestamptz{Time: next.UTC(), Valid: !next.IsZero()},
+		LastError:       truncateUTF8Bytes(lastErr, alertChannelRetryErrorMax),
+		SentToPagerduty: sentToPagerDuty,
 	})
 }
 
@@ -389,7 +390,7 @@ func (m *MemStore) LeaseAlertChannelStandDown(_ context.Context, notice AlertCha
 	return true, nil
 }
 
-func (m *MemStore) FinishAlertChannelStandDown(_ context.Context, notice AlertChannelStandDown, lease, next time.Time, lastErr string) error {
+func (m *MemStore) FinishAlertChannelStandDown(_ context.Context, notice AlertChannelStandDown, lease, next time.Time, lastErr string, sentToPagerDuty bool) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	key := alertChannelRetryKey{notice.RuleID, notice.ChannelID}
@@ -399,6 +400,13 @@ func (m *MemStore) FinishAlertChannelStandDown(_ context.Context, notice AlertCh
 	}
 	if next.IsZero() {
 		delete(m.alertChannelStandDowns, key)
+		if sentToPagerDuty {
+			episode := m.alertEpisodeForFireLocked(s.RuleID, s.QueuedAt)
+			if i := slices.Index(episode.deliveredPagerDutyChannelIDs, s.ChannelID); i >= 0 {
+				episode.deliveredPagerDutyChannelIDs = slices.Delete(episode.deliveredPagerDutyChannelIDs, i, i+1)
+				m.alertEpisodes[episode.ID] = episode
+			}
+		}
 		return nil
 	}
 	s.Attempts++

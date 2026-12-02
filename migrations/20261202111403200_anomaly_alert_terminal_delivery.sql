@@ -26,7 +26,6 @@ $$;
 CREATE INDEX CONCURRENTLY IF NOT EXISTS alert_webhook_stand_downs_delivery_due_idx
     ON alert_webhook_stand_downs (COALESCE(recovery_due_at, next_attempt_at));
 
-ALTER TABLE alert_rules ADD COLUMN IF NOT EXISTS observation_schedule_at timestamptz;
 ALTER TABLE alert_observation_checks ADD COLUMN IF NOT EXISTS scheduled_at timestamptz;
 
 -- Use the earliest retained attempt to infer the phase of older sessions.
@@ -59,7 +58,6 @@ RESET lock_timeout;
 SET lock_timeout = '5s';
 
 ALTER TABLE alert_observation_checks DROP COLUMN scheduled_at;
-ALTER TABLE alert_rules DROP COLUMN observation_schedule_at;
 
 DELETE FROM alert_webhook_stand_downs WHERE recovery_due_at IS NOT NULL;
 DROP INDEX CONCURRENTLY alert_webhook_stand_downs_delivery_due_idx;

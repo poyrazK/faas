@@ -16349,23 +16349,6 @@ func (q *Queries) DeleteDeploymentHTTPcrons(ctx context.Context, db DBTX, arg De
 	return err
 }
 
-const deleteEnvironmentAnomalyAlertRules = `-- name: DeleteEnvironmentAnomalyAlertRules :exec
-DELETE FROM alert_rules AS rule USING apps AS app
-WHERE app.id=rule.app_id AND app.account_id=$1::uuid
- AND app.project_id=$2::uuid AND rule.environment_scope=$3::text
-`
-
-type DeleteEnvironmentAnomalyAlertRulesParams struct {
-	AccountID pgtype.UUID
-	ProjectID pgtype.UUID
-	Scope     string
-}
-
-func (q *Queries) DeleteEnvironmentAnomalyAlertRules(ctx context.Context, db DBTX, arg DeleteEnvironmentAnomalyAlertRulesParams) error {
-	_, err := db.Exec(ctx, deleteEnvironmentAnomalyAlertRules, arg.AccountID, arg.ProjectID, arg.Scope)
-	return err
-}
-
 const deleteEnvironmentExternalFieldOwner = `-- name: DeleteEnvironmentExternalFieldOwner :execrows
 DELETE FROM environment_external_field_owners WHERE environment_id=$1::uuid AND resource=$2::text
  AND field_path=$3::text AND manager_id='terraform'
@@ -24753,6 +24736,18 @@ WITH removed AS (
     DELETE FROM alert_channel_stand_downs
      WHERE rule_id = $3::uuid AND channel_id = $4::uuid
        AND leased_until = $5::timestamptz AND $1::timestamptz IS NULL
+    RETURNING rule_id, channel_id, queued_at
+), recovered AS (
+    UPDATE alert_episodes e
+       SET delivered_pagerduty_channel_ids = array_remove(e.delivered_pagerduty_channel_ids, r.channel_id),
+           legacy_pagerduty_channel_ids = array_remove(e.legacy_pagerduty_channel_ids, r.channel_id)
+      FROM removed r
+     WHERE $6::boolean
+       AND (r.channel_id = ANY(e.delivered_pagerduty_channel_ids) OR r.channel_id = ANY(e.legacy_pagerduty_channel_ids))
+       AND e.id = (SELECT x.id FROM alert_episodes x
+                    WHERE x.rule_id = r.rule_id AND x.opened_at <= r.queued_at
+                      AND (x.resolved_at IS NULL OR x.resolved_at >= r.queued_at)
+                    ORDER BY x.opened_at DESC LIMIT 1)
 )
 UPDATE alert_channel_stand_downs
    SET attempts = attempts + 1, leased_until = NULL, next_attempt_at = $1::timestamptz,
@@ -24762,11 +24757,12 @@ UPDATE alert_channel_stand_downs
 `
 
 type FinishAlertChannelStandDownParams struct {
-	NextAttemptAt pgtype.Timestamptz
-	LastError     string
-	RuleID        pgtype.UUID
-	ChannelID     pgtype.UUID
-	LeaseUntil    pgtype.Timestamptz
+	NextAttemptAt   pgtype.Timestamptz
+	LastError       string
+	RuleID          pgtype.UUID
+	ChannelID       pgtype.UUID
+	LeaseUntil      pgtype.Timestamptz
+	SentToPagerduty bool
 }
 
 func (q *Queries) FinishAlertChannelStandDown(ctx context.Context, db DBTX, arg FinishAlertChannelStandDownParams) error {
@@ -24776,6 +24772,7 @@ func (q *Queries) FinishAlertChannelStandDown(ctx context.Context, db DBTX, arg 
 		arg.RuleID,
 		arg.ChannelID,
 		arg.LeaseUntil,
+		arg.SentToPagerduty,
 	)
 	return err
 }
@@ -25850,7 +25847,7 @@ WITH removed AS (
        SET delivered_pagerduty_channel_ids = array_append(e.delivered_pagerduty_channel_ids, r.channel_id)
       FROM removed r JOIN notification_channels c ON c.id = r.channel_id
         JOIN alert_deliveries d ON d.id = r.delivery_id
-     WHERE c.kind = 'pagerduty' AND $4::text = ''
+     WHERE $4::boolean AND c.kind = 'pagerduty' AND $5::text = ''
        AND r.leased_until = $3::timestamptz
        AND r.channel_id <> ALL(e.delivered_pagerduty_channel_ids)
        AND e.id = (SELECT x.id FROM alert_episodes x
@@ -25860,9 +25857,9 @@ WITH removed AS (
 ), failed AS (
     UPDATE alert_deliveries d
        SET status = 'failed', attempt_count = 0, last_status_code = 0,
-           last_error = $4::text
+           last_error = $5::text
       FROM removed r
-     WHERE d.id = r.delivery_id AND d.status = 'pending' AND $4::text <> ''
+     WHERE d.id = r.delivery_id AND d.status = 'pending' AND $5::text <> ''
        AND (r.webhook_url <> '' OR (r.channel_only AND NOT EXISTS (
            SELECT 1 FROM alert_deferred_fires f WHERE f.delivery_id = r.delivery_id AND f.id <> r.id
        )))
@@ -25872,10 +25869,11 @@ SELECT EXISTS (SELECT 1 FROM failed)::boolean AS failed_delivery
 `
 
 type FinishDeferredAlertFireParams struct {
-	ID         pgtype.UUID
-	Now        pgtype.Timestamptz
-	LeaseUntil pgtype.Timestamptz
-	Failure    string
+	ID                    pgtype.UUID
+	Now                   pgtype.Timestamptz
+	LeaseUntil            pgtype.Timestamptz
+	PagerdutyRouteCurrent bool
+	Failure               string
 }
 
 // Commit the abandoned recipient and the terminal ledger status together.
@@ -25884,6 +25882,7 @@ func (q *Queries) FinishDeferredAlertFire(ctx context.Context, db DBTX, arg Fini
 		arg.ID,
 		arg.Now,
 		arg.LeaseUntil,
+		arg.PagerdutyRouteCurrent,
 		arg.Failure,
 	)
 	var failed_delivery bool
@@ -30822,7 +30821,7 @@ func (q *Queries) GetNativeWorkflowRun(ctx context.Context, db DBTX, id pgtype.U
 }
 
 const getNotificationChannel = `-- name: GetNotificationChannel :one
-SELECT id, account_id, name, kind, target_sealed, target_hint, pagerduty_region, email, last_delivered_at, last_error, last_error_at, created_at, updated_at FROM notification_channels WHERE account_id = $1::uuid AND id = $2::uuid
+SELECT id, account_id, name, kind, target_sealed, target_hint, pagerduty_region, email, last_delivered_at, last_error, last_error_at, created_at, updated_at, pagerduty_route_generation FROM notification_channels WHERE account_id = $1::uuid AND id = $2::uuid
 `
 
 type GetNotificationChannelParams struct {
@@ -30847,6 +30846,7 @@ func (q *Queries) GetNotificationChannel(ctx context.Context, db DBTX, arg GetNo
 		&i.LastErrorAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.PagerdutyRouteGeneration,
 	)
 	return i, err
 }
@@ -38295,7 +38295,7 @@ INSERT INTO notification_channels (account_id, name, kind, target_sealed, target
 SELECT $1::uuid, $2::text, $3::text, $4::bytea,
  $5::text, $6::text, $7::text
 WHERE (SELECT count(*) FROM notification_channels WHERE account_id = $1::uuid) < $8::integer
-RETURNING id, account_id, name, kind, target_sealed, target_hint, pagerduty_region, email, last_delivered_at, last_error, last_error_at, created_at, updated_at
+RETURNING id, account_id, name, kind, target_sealed, target_hint, pagerduty_region, email, last_delivered_at, last_error, last_error_at, created_at, updated_at, pagerduty_route_generation
 `
 
 type InsertNotificationChannelParams struct {
@@ -38337,6 +38337,7 @@ func (q *Queries) InsertNotificationChannel(ctx context.Context, db DBTX, arg In
 		&i.LastErrorAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.PagerdutyRouteGeneration,
 	)
 	return i, err
 }
@@ -46933,7 +46934,7 @@ func (q *Queries) ListAlertRollbacks(ctx context.Context, db DBTX, arg ListAlert
 }
 
 const listAlertRuleChannels = `-- name: ListAlertRuleChannels :many
-SELECT c.id, c.account_id, c.name, c.kind, c.target_sealed, c.target_hint, c.pagerduty_region, c.email, c.last_delivered_at, c.last_error, c.last_error_at, c.created_at, c.updated_at FROM alert_rule_channels b JOIN notification_channels c ON c.id = b.channel_id
+SELECT c.id, c.account_id, c.name, c.kind, c.target_sealed, c.target_hint, c.pagerduty_region, c.email, c.last_delivered_at, c.last_error, c.last_error_at, c.created_at, c.updated_at, c.pagerduty_route_generation FROM alert_rule_channels b JOIN notification_channels c ON c.id = b.channel_id
 WHERE b.rule_id = $1::uuid ORDER BY c.name
 `
 
@@ -46960,6 +46961,7 @@ func (q *Queries) ListAlertRuleChannels(ctx context.Context, db DBTX, ruleID pgt
 			&i.LastErrorAt,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.PagerdutyRouteGeneration,
 		); err != nil {
 			return nil, err
 		}
@@ -46972,7 +46974,7 @@ func (q *Queries) ListAlertRuleChannels(ctx context.Context, db DBTX, ruleID pgt
 }
 
 const listAlertRuleChannelsForFire = `-- name: ListAlertRuleChannelsForFire :many
-SELECT c.id, c.account_id, c.name, c.kind, c.target_sealed, c.target_hint, c.pagerduty_region, c.email, c.last_delivered_at, c.last_error, c.last_error_at, c.created_at, c.updated_at FROM alert_rule_channels b JOIN notification_channels c ON c.id = b.channel_id
+SELECT c.id, c.account_id, c.name, c.kind, c.target_sealed, c.target_hint, c.pagerduty_region, c.email, c.last_delivered_at, c.last_error, c.last_error_at, c.created_at, c.updated_at, c.pagerduty_route_generation FROM alert_rule_channels b JOIN notification_channels c ON c.id = b.channel_id
 WHERE b.rule_id = $1::uuid ORDER BY c.id FOR SHARE OF c
 `
 
@@ -46999,6 +47001,7 @@ func (q *Queries) ListAlertRuleChannelsForFire(ctx context.Context, db DBTX, rul
 			&i.LastErrorAt,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.PagerdutyRouteGeneration,
 		); err != nil {
 			return nil, err
 		}
@@ -56714,7 +56717,7 @@ func (q *Queries) ListMatchingEventWorkflows(ctx context.Context, db DBTX, arg L
 }
 
 const listNotificationChannels = `-- name: ListNotificationChannels :many
-SELECT id, account_id, name, kind, target_sealed, target_hint, pagerduty_region, email, last_delivered_at, last_error, last_error_at, created_at, updated_at FROM notification_channels WHERE account_id = $1::uuid ORDER BY name
+SELECT id, account_id, name, kind, target_sealed, target_hint, pagerduty_region, email, last_delivered_at, last_error, last_error_at, created_at, updated_at, pagerduty_route_generation FROM notification_channels WHERE account_id = $1::uuid ORDER BY name
 `
 
 func (q *Queries) ListNotificationChannels(ctx context.Context, db DBTX, accountID pgtype.UUID) ([]NotificationChannel, error) {
@@ -56740,6 +56743,7 @@ func (q *Queries) ListNotificationChannels(ctx context.Context, db DBTX, account
 			&i.LastErrorAt,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.PagerdutyRouteGeneration,
 		); err != nil {
 			return nil, err
 		}
@@ -57151,7 +57155,7 @@ func (q *Queries) ListPagerDutyChannelIncidents(ctx context.Context, db DBTX, ar
 }
 
 const listPagerDutyObservationStandDownChannels = `-- name: ListPagerDutyObservationStandDownChannels :many
-SELECT c.id, c.account_id, c.name, c.kind, c.target_sealed, c.target_hint, c.pagerduty_region, c.email, c.last_delivered_at, c.last_error, c.last_error_at, c.created_at, c.updated_at, coalesce(s.pagerduty_target_sealed, c.target_sealed)::bytea AS stand_down_target_sealed,
+SELECT c.id, c.account_id, c.name, c.kind, c.target_sealed, c.target_hint, c.pagerduty_region, c.email, c.last_delivered_at, c.last_error, c.last_error_at, c.created_at, c.updated_at, c.pagerduty_route_generation, coalesce(s.pagerduty_target_sealed, c.target_sealed)::bytea AS stand_down_target_sealed,
        coalesce(s.pagerduty_region, c.pagerduty_region, '')::text AS stand_down_region
   FROM alert_channel_stand_downs s
   JOIN notification_channels c ON c.id = s.channel_id
@@ -57187,6 +57191,7 @@ func (q *Queries) ListPagerDutyObservationStandDownChannels(ctx context.Context,
 			&i.NotificationChannel.LastErrorAt,
 			&i.NotificationChannel.CreatedAt,
 			&i.NotificationChannel.UpdatedAt,
+			&i.NotificationChannel.PagerdutyRouteGeneration,
 			&i.StandDownTargetSealed,
 			&i.StandDownRegion,
 		); err != nil {
@@ -120070,7 +120075,7 @@ UPDATE notification_channels
        last_error_at = CASE WHEN $2::bytea IS NULL THEN last_error_at END,
        updated_at = now()
  WHERE account_id = $5::uuid AND id = $6::uuid
-RETURNING id, account_id, name, kind, target_sealed, target_hint, pagerduty_region, email, last_delivered_at, last_error, last_error_at, created_at, updated_at
+RETURNING id, account_id, name, kind, target_sealed, target_hint, pagerduty_region, email, last_delivered_at, last_error, last_error_at, created_at, updated_at, pagerduty_route_generation
 `
 
 type UpdateNotificationChannelParams struct {
@@ -120108,6 +120113,7 @@ func (q *Queries) UpdateNotificationChannel(ctx context.Context, db DBTX, arg Up
 		&i.LastErrorAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.PagerdutyRouteGeneration,
 	)
 	return i, err
 }

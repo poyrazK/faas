@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"os/signal"
 	"strings"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -19,15 +21,15 @@ import (
 // deployBootFlagProblem refuses --boot without a local image to upload, and
 // --boot-env-file without --boot. A registry image is checked with
 // `doctor --image REF --boot`.
-func deployBootFlagProblem(localImageName string, boot, createOnly bool, explicit map[string]bool) error {
+func deployBootFlagProblem(localImageName string, localImages, boot, createOnly bool, explicit map[string]bool) error {
 	if explicit["boot-env-file"] && !boot {
 		return errors.New("--boot-env-file requires --boot")
 	}
 	if !boot {
 		return nil
 	}
-	if localImageName == "" {
-		return errors.New("--boot requires --local-image; check a registry image with `gregale doctor --image REF --boot`")
+	if localImageName == "" && !localImages {
+		return errors.New("--boot requires --local-image or --local-images; check a registry image with `gregale doctor --image REF --boot`")
 	}
 	if createOnly {
 		return errors.New("--boot checks an image before it is uploaded, and --create-only uploads nothing")
@@ -86,6 +88,40 @@ func deployBootRAMMB(profile string) int {
 	return 0
 }
 
+// runComposeDeployBootCheck boots the Compose project with local Docker after
+// the local build and before anything is staged (ADR-20261201213731), and
+// returns a nonzero exit code when a boot check failed.
+func runComposeDeployBootCheck(parent context.Context, flags composeBootFlags) int {
+	if !jsonOutput {
+		PrintProgress(osStderr, "booting the Compose project with local Docker before deploying")
+	}
+	ctx, stop := signal.NotifyContext(parent, os.Interrupt)
+	defer stop()
+	boot := doctorReport{Path: flags.dir, Checks: runComposeBootChecks(ctx, flags)}
+	if ctx.Err() != nil {
+		return printErr("Deploy interrupted", errors.New("the local boot check was interrupted; nothing was uploaded"))
+	}
+	return deployBootVerdict(boot)
+}
+
+// deployBootVerdict prints a boot's findings and returns a nonzero exit code
+// when one failed; warnings do not stop the deploy.
+func deployBootVerdict(boot doctorReport) int {
+	if !jsonOutput && (boot.HasErrors() || boot.HasWarnings()) {
+		renderDoctorHumanExit(osStderr, boot, boot.HasErrors())
+	}
+	if !boot.HasErrors() {
+		return 0
+	}
+	var failed []string
+	for _, c := range boot.Checks {
+		if c.Status == "error" {
+			failed = append(failed, fmt.Sprintf("%s (%s)", c.label(), c.Code))
+		}
+	}
+	return printErr("Local boot check failed", fmt.Errorf("%s; nothing was uploaded. Fix the image, or deploy without --boot", strings.Join(failed, ", ")))
+}
+
 // runDeployBootCheck boots the image and returns a nonzero exit code when a
 // boot check failed; warnings are printed and do not stop the deploy.
 func runDeployBootCheck(ctx context.Context, in deployBootFlags) int {
@@ -107,17 +143,5 @@ func runDeployBootCheck(ctx context.Context, in deployBootFlags) int {
 			boot.Checks = append(boot.Checks, c)
 		}
 	}
-	if !jsonOutput && (boot.HasErrors() || boot.HasWarnings()) {
-		renderDoctorHumanExit(osStderr, boot, boot.HasErrors())
-	}
-	if !boot.HasErrors() {
-		return 0
-	}
-	var failed []string
-	for _, c := range boot.Checks {
-		if c.Status == "error" {
-			failed = append(failed, fmt.Sprintf("%s (%s)", c.Name, c.Code))
-		}
-	}
-	return printErr("Local boot check failed", fmt.Errorf("%s; nothing was uploaded. Fix the image, or deploy without --boot", strings.Join(failed, ", ")))
+	return deployBootVerdict(boot)
 }

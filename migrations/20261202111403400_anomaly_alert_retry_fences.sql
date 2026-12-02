@@ -11,6 +11,29 @@ ALTER TABLE alert_deliveries ADD COLUMN IF NOT EXISTS webhook_recovered boolean 
 ALTER TABLE alert_episodes ADD COLUMN IF NOT EXISTS webhook_fire_receipts jsonb NOT NULL DEFAULT '{}';
 ALTER TABLE alert_episodes ADD COLUMN IF NOT EXISTS delivered_pagerduty_channel_ids uuid[] NOT NULL DEFAULT '{}';
 ALTER TABLE alert_episodes ADD COLUMN IF NOT EXISTS legacy_pagerduty_channel_ids uuid[];
+ALTER TABLE notification_channels ADD COLUMN IF NOT EXISTS pagerduty_route_generation bigint NOT NULL DEFAULT 0;
+
+-- Customer route changes invalidate the old integration's fire receipts.
+-- The host seal rewrap does not write updated_at and keeps the same route.
+-- +goose StatementBegin
+CREATE OR REPLACE FUNCTION notification_channels_change_pagerduty_route() RETURNS trigger
+    LANGUAGE plpgsql AS $$
+BEGIN
+    NEW.pagerduty_route_generation = OLD.pagerduty_route_generation + 1;
+    UPDATE alert_episodes
+       SET delivered_pagerduty_channel_ids = array_remove(delivered_pagerduty_channel_ids, OLD.id),
+           legacy_pagerduty_channel_ids = array_remove(legacy_pagerduty_channel_ids, OLD.id)
+     WHERE account_id = OLD.account_id AND resolved_at IS NULL
+       AND (OLD.id = ANY(delivered_pagerduty_channel_ids) OR OLD.id = ANY(legacy_pagerduty_channel_ids));
+    RETURN NEW;
+END;
+$$;
+-- +goose StatementEnd
+CREATE OR REPLACE TRIGGER notification_channels_change_pagerduty_route
+    BEFORE UPDATE OF updated_at ON notification_channels FOR EACH ROW
+    WHEN (OLD.kind = 'pagerduty' AND (OLD.target_sealed, OLD.pagerduty_region)
+          IS DISTINCT FROM (NEW.target_sealed, NEW.pagerduty_region))
+    EXECUTE FUNCTION notification_channels_change_pagerduty_route();
 
 -- An older meterd can still claim fires after the migration runs. Its claim
 -- holds the rule lock, sets alert_handoff_claim, and omits the webhook URL.
@@ -305,11 +328,34 @@ $$;
 
 ALTER TABLE alert_webhook_stand_downs DROP CONSTRAINT IF EXISTS alert_webhook_stand_downs_rule_id_fkey;
 
+-- A rule scoped through the app alerts API may have no environment ID.
+-- Enforce its ownership at deletion even when an older apid deletes the
+-- environment or a database cascade removes it.
+-- +goose StatementBegin
+CREATE OR REPLACE FUNCTION project_environments_delete_scoped_anomaly_alerts() RETURNS trigger
+    LANGUAGE plpgsql AS $$
+BEGIN
+    DELETE FROM alert_rules AS rule USING apps AS app
+     WHERE app.id = rule.app_id AND app.account_id = OLD.account_id AND app.project_id = OLD.project_id
+       AND rule.environment_scope = OLD.slug;
+    RETURN OLD;
+END;
+$$;
+-- +goose StatementEnd
+CREATE OR REPLACE TRIGGER project_environments_delete_scoped_anomaly_alerts
+    BEFORE DELETE ON project_environments FOR EACH ROW EXECUTE FUNCTION project_environments_delete_scoped_anomaly_alerts();
+
 RESET statement_timeout;
 RESET lock_timeout;
 
 -- +goose Down
 SET lock_timeout = '5s';
+
+DROP TRIGGER project_environments_delete_scoped_anomaly_alerts ON project_environments;
+DROP FUNCTION project_environments_delete_scoped_anomaly_alerts();
+DROP TRIGGER notification_channels_change_pagerduty_route ON notification_channels;
+DROP FUNCTION notification_channels_change_pagerduty_route();
+ALTER TABLE notification_channels DROP COLUMN pagerduty_route_generation;
 
 -- +goose StatementBegin
 CREATE OR REPLACE FUNCTION alert_rules_queue_channel_stand_downs() RETURNS trigger

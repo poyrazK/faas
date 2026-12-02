@@ -495,7 +495,7 @@ func TestPgStore_AbandonedAnomalyDeliverySettlesAtomically(t *testing.T) {
 	if _, err := pool.Exec(ctx, "ALTER TABLE alert_deliveries ADD CONSTRAINT test_reject_failed CHECK (status <> 'failed')"); err != nil {
 		t.Fatal(err)
 	}
-	if failed, err := s.FinishDeferredAlertFire(ctx, due[0].ID, now, time.Time{}, "expired"); err == nil || failed {
+	if failed, err := s.FinishDeferredAlertFire(ctx, due[0].ID, now, time.Time{}, "expired", nil); err == nil || failed {
 		t.Fatalf("injected ledger write failure: settled=%v err=%v", failed, err)
 	}
 	retry, err := s.DueDeferredAlertFires(ctx, now, 10, true)
@@ -505,7 +505,7 @@ func TestPgStore_AbandonedAnomalyDeliverySettlesAtomically(t *testing.T) {
 	if _, err := pool.Exec(ctx, "ALTER TABLE alert_deliveries DROP CONSTRAINT test_reject_failed"); err != nil {
 		t.Fatal(err)
 	}
-	if failed, err := s.FinishDeferredAlertFire(ctx, retry[0].ID, now, time.Time{}, "expired"); err != nil || !failed {
+	if failed, err := s.FinishDeferredAlertFire(ctx, retry[0].ID, now, time.Time{}, "expired", nil); err != nil || !failed {
 		t.Fatalf("retry did not settle abandoned delivery: settled=%v err=%v", failed, err)
 	}
 	deliveries, err := s.ListAlertDeliveriesForRule(ctx, rule.ID, 1, false)
@@ -652,7 +652,7 @@ func TestPgStore_AnomalyStandDownLeases(t *testing.T) {
 	if err != nil || !won || len(recipients.Ready) != 0 || !recipients.Held.ChannelIDs[channel.ID] || recipients.Held.WebhookURL != input.WebhookURL {
 		t.Fatalf("resumed fire bypassed a terminal notice: won=%v recipients=%+v err=%v", won, recipients, err)
 	}
-	if err := s.FinishAlertChannelStandDown(ctx, standDown, leaseUntil, time.Time{}, ""); err != nil {
+	if err := s.FinishAlertChannelStandDown(ctx, standDown, leaseUntil, time.Time{}, "", true); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.FinishAlertWebhookStandDown(ctx, notice.ID, leaseUntil, time.Time{}, true); err != nil {

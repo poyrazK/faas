@@ -23163,11 +23163,6 @@ SELECT id FROM project_environments
 WHERE id=sqlc.arg(id)::uuid AND project_id=sqlc.arg(project_id)::uuid AND slug=sqlc.arg(scope)::text
 FOR SHARE;
 
--- name: DeleteEnvironmentAnomalyAlertRules :exec
-DELETE FROM alert_rules AS rule USING apps AS app
-WHERE app.id=rule.app_id AND app.account_id=sqlc.arg(account_id)::uuid
- AND app.project_id=sqlc.arg(project_id)::uuid AND rule.environment_scope=sqlc.arg(scope)::text;
-
 -- name: CloseLiveAlertEpisodeForObservation :exec
 UPDATE alert_episodes AS episode SET resolved_at=greatest(episode.opened_at,sqlc.arg(ended_at)::timestamptz)
 WHERE episode.rule_id=sqlc.arg(id) AND episode.resolved_at IS NULL;
@@ -23437,6 +23432,18 @@ WITH removed AS (
     DELETE FROM alert_channel_stand_downs
      WHERE rule_id = sqlc.arg(rule_id)::uuid AND channel_id = sqlc.arg(channel_id)::uuid
        AND leased_until = sqlc.arg(lease_until)::timestamptz AND sqlc.narg(next_attempt_at)::timestamptz IS NULL
+    RETURNING rule_id, channel_id, queued_at
+), recovered AS (
+    UPDATE alert_episodes e
+       SET delivered_pagerduty_channel_ids = array_remove(e.delivered_pagerduty_channel_ids, r.channel_id),
+           legacy_pagerduty_channel_ids = array_remove(e.legacy_pagerduty_channel_ids, r.channel_id)
+      FROM removed r
+     WHERE sqlc.arg(sent_to_pagerduty)::boolean
+       AND (r.channel_id = ANY(e.delivered_pagerduty_channel_ids) OR r.channel_id = ANY(e.legacy_pagerduty_channel_ids))
+       AND e.id = (SELECT x.id FROM alert_episodes x
+                    WHERE x.rule_id = r.rule_id AND x.opened_at <= r.queued_at
+                      AND (x.resolved_at IS NULL OR x.resolved_at >= r.queued_at)
+                    ORDER BY x.opened_at DESC LIMIT 1)
 )
 UPDATE alert_channel_stand_downs
    SET attempts = attempts + 1, leased_until = NULL, next_attempt_at = sqlc.narg(next_attempt_at)::timestamptz,
@@ -23610,7 +23617,7 @@ WITH removed AS (
        SET delivered_pagerduty_channel_ids = array_append(e.delivered_pagerduty_channel_ids, r.channel_id)
       FROM removed r JOIN notification_channels c ON c.id = r.channel_id
         JOIN alert_deliveries d ON d.id = r.delivery_id
-     WHERE c.kind = 'pagerduty' AND sqlc.arg(failure)::text = ''
+     WHERE sqlc.arg(pagerduty_route_current)::boolean AND c.kind = 'pagerduty' AND sqlc.arg(failure)::text = ''
        AND r.leased_until = sqlc.narg(lease_until)::timestamptz
        AND r.channel_id <> ALL(e.delivered_pagerduty_channel_ids)
        AND e.id = (SELECT x.id FROM alert_episodes x

@@ -94,7 +94,7 @@ type AlertDeferredFireStore interface {
 	AlertDeferredFireRecipients(ctx context.Context, ruleID string, firedAt time.Time) (AlertDeferredRecipients, error)
 	DueDeferredAlertFires(ctx context.Context, now time.Time, maxRows int, ordinaryOnly bool) ([]AlertDeferredFire, error)
 	StartDeferredAlertFire(ctx context.Context, id string, now, leaseUntil time.Time) (bool, error)
-	FinishDeferredAlertFire(ctx context.Context, id string, now, leaseUntil time.Time, failure string) (failedDelivery bool, err error)
+	FinishDeferredAlertFire(ctx context.Context, id string, now, leaseUntil time.Time, failure string, deliveredTo *NotificationChannel) (failedDelivery bool, err error)
 	RetryDeferredAlertFire(ctx context.Context, id string, now, leaseUntil, next time.Time) error
 }
 
@@ -146,13 +146,26 @@ func (s *PgStore) StartDeferredAlertFire(ctx context.Context, id string, now, le
 	return count == 1, err
 }
 
-func (s *PgStore) FinishDeferredAlertFire(ctx context.Context, id string, now, leaseUntil time.Time, failure string) (bool, error) {
+func (s *PgStore) FinishDeferredAlertFire(ctx context.Context, id string, now, leaseUntil time.Time, failure string, deliveredTo *NotificationChannel) (bool, error) {
 	key, err := alertPgUUID(id)
 	if err != nil {
 		return false, err
 	}
 	var failed bool
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		var pagerDutyRouteCurrent bool
+		if deliveredTo != nil && deliveredTo.Kind == "pagerduty" {
+			// Keep the accepted route stable until its receipt is recorded.
+			var generation int64
+			err := tx.QueryRow(ctx, `
+				SELECT c.pagerduty_route_generation FROM alert_deferred_fires f
+				JOIN notification_channels c ON c.id = f.channel_id
+				WHERE f.id = $1 AND c.id = $2 FOR SHARE OF c`, key, deliveredTo.ID).Scan(&generation)
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				return err
+			}
+			pagerDutyRouteCurrent = err == nil && generation == deliveredTo.pagerDutyRouteGeneration
+		}
 		// Serialize completion for siblings so exactly one last recipient
 		// settles the delivery when every recipient fails.
 		var delivery pgtype.UUID
@@ -167,8 +180,9 @@ func (s *PgStore) FinishDeferredAlertFire(ctx context.Context, id string, now, l
 		}
 		result, err := sqlc.New().FinishDeferredAlertFire(ctx, tx, sqlc.FinishDeferredAlertFireParams{
 			ID: key, Now: pgtype.Timestamptz{Time: now.UTC(), Valid: true},
-			LeaseUntil: pgtype.Timestamptz{Time: leaseUntil.UTC(), Valid: !leaseUntil.IsZero()},
-			Failure:    failure,
+			LeaseUntil:            pgtype.Timestamptz{Time: leaseUntil.UTC(), Valid: !leaseUntil.IsZero()},
+			Failure:               failure,
+			PagerdutyRouteCurrent: pagerDutyRouteCurrent,
 		})
 		failed = result
 		return err
@@ -335,7 +349,7 @@ func (m *MemStore) StartDeferredAlertFire(_ context.Context, id string, now, lea
 	return true, nil
 }
 
-func (m *MemStore) FinishDeferredAlertFire(_ context.Context, id string, now, leaseUntil time.Time, failure string) (bool, error) {
+func (m *MemStore) FinishDeferredAlertFire(_ context.Context, id string, now, leaseUntil time.Time, failure string, deliveredTo *NotificationChannel) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	fire, ok := m.alertDeferredFires[id]
@@ -345,7 +359,8 @@ func (m *MemStore) FinishDeferredAlertFire(_ context.Context, id string, now, le
 	delete(m.alertDeferredFires, id)
 	delivery, ok := m.alertDeliveries[fire.deliveryKey]
 	if failure == "" && ok && !leaseUntil.IsZero() && fire.LeaseUntil.Equal(leaseUntil) &&
-		m.isPagerDutyResolveChannelLocked(m.alertRules[fire.RuleID], fire.ChannelID) {
+		deliveredTo != nil && deliveredTo.Kind == "pagerduty" && deliveredTo.ID == fire.ChannelID &&
+		m.pagerDutyFireRouteCurrentLocked(fire.AccountID, *deliveredTo) {
 		episode := m.alertEpisodeForFireLocked(fire.RuleID, delivery.FiredAt)
 		if episode.ID != "" && !slices.Contains(episode.deliveredPagerDutyChannelIDs, fire.ChannelID) {
 			episode.deliveredPagerDutyChannelIDs = append(episode.deliveredPagerDutyChannelIDs, fire.ChannelID)
@@ -369,6 +384,15 @@ func (m *MemStore) FinishDeferredAlertFire(_ context.Context, id string, now, le
 	delivery.AttemptCount, delivery.LastStatusCode = 0, 0
 	m.alertDeliveries[fire.deliveryKey] = delivery
 	return true, nil
+}
+
+func (m *MemStore) pagerDutyFireRouteCurrentLocked(accountID string, sentTo NotificationChannel) bool {
+	for _, channel := range m.notificationChannels[accountID] {
+		if channel.ID == sentTo.ID {
+			return channel.Kind == "pagerduty" && channel.pagerDutyRouteGeneration == sentTo.pagerDutyRouteGeneration
+		}
+	}
+	return false
 }
 
 func (m *MemStore) RetryDeferredAlertFire(_ context.Context, id string, now, leaseUntil, next time.Time) error {

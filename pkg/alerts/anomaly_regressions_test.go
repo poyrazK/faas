@@ -699,6 +699,48 @@ func TestAnomalyWebhookRecoveryRequiresAnAcceptedFire(t *testing.T) {
 	}
 }
 
+func TestAnomalyPagerDutyReattachmentRequiresNewFire(t *testing.T) {
+	store := state.NewMemStore()
+	rule, identity, _ := seedRule(t, store, state.AlertMetricRequestCount, state.AlertAboveBaseline, 3)
+	channel := bindAnomalyRegressionPagerDuty(t, store, rule, identity)
+	var events []string
+	options := alerts.EvaluatorOptions{
+		Store: store, Identity: func() *age.X25519Identity { return identity },
+		Dispatcher: &recordingDispatcher{result: webhookout.Result{StatusCode: 200}},
+		Channels: handoffChannelFunc(func(_ context.Context, _ alertchannels.Target, event alertchannels.Message) error {
+			events = append(events, event.Event)
+			return nil
+		}),
+	}
+	tick := func(minutes int, count float64) {
+		t.Helper()
+		at := rule.UpdatedAt.Add(time.Duration(minutes+1) * time.Minute)
+		runAnomalyRegressionTick(t, options, at, at, count)
+	}
+	tick(0, 400)
+	updateHandoffRule(t, store, rule.ID, state.UpdateAlertRuleParams{ChannelIDs: new([]string{})})
+	tick(1, 400)
+	sealed, err := secretbox.SealBytes(identity.Recipient(), alertchannels.SealNamespace, []byte("fedcba9876543210fedcba9876543210"), 256)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.UpdateNotificationChannel(t.Context(), rule.AccountID, channel.ID, state.UpdateNotificationChannelParams{TargetSealed: sealed}); err != nil {
+		t.Fatal(err)
+	}
+	updateHandoffRule(t, store, rule.ID, state.UpdateAlertRuleParams{ChannelIDs: new([]string{channel.ID})})
+	tick(2, 100)
+	want := []string{alertchannels.EventFire, alertchannels.EventResolve}
+	if !slices.Equal(events, want) {
+		t.Fatalf("reattaching the rotated channel without a fire delivered %v, want %v", events, want)
+	}
+	tick(3, 400)
+	tick(4, 100)
+	want = append(want, want...)
+	if !slices.Equal(events, want) {
+		t.Fatalf("later fire and recovery delivered %v, want %v", events, want)
+	}
+}
+
 func TestAnomalyWebhookReattachmentRequiresNewFire(t *testing.T) {
 	store := state.NewMemStore()
 	rule, identity, _ := seedRule(t, store, state.AlertMetricRequestCount, state.AlertAboveBaseline, 3)

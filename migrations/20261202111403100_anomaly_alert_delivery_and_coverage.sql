@@ -25,7 +25,54 @@ CREATE INDEX CONCURRENTLY IF NOT EXISTS alert_deferred_fires_dispatch_due_idx
 ALTER TABLE alert_rules
     ADD COLUMN IF NOT EXISTS observation_started_at timestamptz,
     ADD COLUMN IF NOT EXISTS observation_ended_at timestamptz,
-    ADD COLUMN IF NOT EXISTS observation_interval_seconds integer NOT NULL DEFAULT 60;
+    ADD COLUMN IF NOT EXISTS observation_interval_seconds integer NOT NULL DEFAULT 60,
+    ADD COLUMN IF NOT EXISTS observation_schedule_at timestamptz;
+
+-- The previous apid omits the session fields on creates and edits.
+-- Apply its mode and condition changes before new meterd reads coverage.
+-- +goose StatementBegin
+CREATE OR REPLACE FUNCTION alert_rules_track_legacy_observation_session() RETURNS trigger
+    LANGUAGE plpgsql AS $$
+DECLARE condition_changed boolean;
+BEGIN
+    IF TG_OP = 'INSERT' THEN
+        IF NEW.observe_only AND NEW.observation_enabled AND NEW.observation_started_at IS NULL THEN
+            NEW.observation_started_at = NEW.updated_at;
+        END IF;
+        RETURN NEW;
+    END IF;
+
+    IF (NEW.observation_started_at, NEW.observation_ended_at, NEW.observation_schedule_at)
+         IS DISTINCT FROM (OLD.observation_started_at, OLD.observation_ended_at, OLD.observation_schedule_at) THEN
+        RETURN NEW;
+    END IF;
+
+    condition_changed := (NEW.metric, NEW.comparison, NEW.threshold, NEW.window_spec, NEW.environment_scope)
+        IS DISTINCT FROM (OLD.metric, OLD.comparison, OLD.threshold, OLD.window_spec, OLD.environment_scope);
+    IF NEW.observe_only AND NEW.observation_enabled
+         AND (NOT OLD.observe_only OR NOT OLD.observation_enabled OR condition_changed) THEN
+        NEW.observation_started_at = NEW.updated_at;
+    ELSIF OLD.observe_only AND (NOT NEW.observe_only OR condition_changed) THEN
+        NEW.observation_started_at = NULL;
+    ELSIF OLD.observe_only AND OLD.observation_enabled AND NOT NEW.observation_enabled THEN
+        NEW.observation_ended_at = NEW.updated_at;
+        RETURN NEW;
+    ELSE
+        RETURN NEW;
+    END IF;
+
+    NEW.observation_ended_at = NULL;
+    NEW.observation_schedule_at = NULL;
+    IF OLD.observe_only THEN
+        DELETE FROM alert_observation_checks WHERE rule_id = OLD.id;
+    END IF;
+    RETURN NEW;
+END;
+$$;
+-- +goose StatementEnd
+CREATE OR REPLACE TRIGGER alert_rules_track_legacy_observation_session
+    BEFORE INSERT OR UPDATE OF observe_only, observation_enabled, metric, comparison, threshold, window_spec, environment_scope
+    ON alert_rules FOR EACH ROW EXECUTE FUNCTION alert_rules_track_legacy_observation_session();
 
 -- +goose StatementBegin
 DO $$
@@ -73,7 +120,10 @@ ALTER TABLE alert_channel_stand_downs
     ADD CONSTRAINT alert_channel_stand_downs_reason_check
         CHECK (reason IN ('disabled', 'not_released', 'app_deleted', 'deleted'));
 
+DROP TRIGGER alert_rules_track_legacy_observation_session ON alert_rules;
+DROP FUNCTION alert_rules_track_legacy_observation_session();
 ALTER TABLE alert_rules
+    DROP COLUMN observation_schedule_at,
     DROP COLUMN observation_interval_seconds,
     DROP COLUMN observation_ended_at,
     DROP COLUMN observation_started_at;

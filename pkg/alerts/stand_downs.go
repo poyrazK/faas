@@ -217,13 +217,13 @@ func (e *Evaluator) sendChannelStandDown(ctx context.Context, store state.AlertC
 	}
 	ch, err := chans.GetNotificationChannel(ctx, s.AccountID, s.ChannelID)
 	if errors.Is(err, state.ErrNotFound) {
-		e.finishStandDown(ctx, store, s, lease, time.Time{}, "")
+		e.finishStandDown(ctx, store, s, lease, time.Time{}, "", false)
 		return false, false
 	}
 	next := sentAt.Add(resolveRetryBackoff(s.Attempts + 1))
 	if err != nil {
 		e.log.Warn("alerts: read channel for a stand-down", "channel", s.ChannelID, "err", err)
-		e.finishStandDown(ctx, store, s, lease, next, err.Error())
+		e.finishStandDown(ctx, store, s, lease, next, err.Error(), false)
 		return false, false
 	}
 	destination := ch
@@ -241,12 +241,12 @@ func (e *Evaluator) sendChannelStandDown(ctx context.Context, store state.AlertC
 	defer cancel()
 	if errMsg == "" {
 		e.recordChannel(writeCtx, ch, sentAt, "", ChannelOutcomeDelivered)
-		e.finishStandDown(ctx, store, s, lease, time.Time{}, "")
+		e.finishStandDown(ctx, store, s, lease, time.Time{}, "", ch.Kind == alertchannels.KindPagerDuty)
 		return true, false
 	}
 	e.recordChannel(writeCtx, ch, sentAt, errMsg, ChannelOutcomeFailed)
 	e.auditChannelFailure(writeCtx, state.AlertRule{ID: s.RuleID, AccountID: s.AccountID}, ch, alertchannels.EventResolve, errMsg)
-	e.finishStandDown(ctx, store, s, lease, next, errMsg)
+	e.finishStandDown(ctx, store, s, lease, next, errMsg, false)
 	return false, false
 }
 
@@ -264,16 +264,16 @@ func (e *Evaluator) standDownMessage(ctx context.Context, s state.AlertChannelSt
 	return msg
 }
 
-func (e *Evaluator) finishStandDown(ctx context.Context, store state.AlertChannelStandDownStore, s state.AlertChannelStandDown, lease, next time.Time, outcome string) {
+func (e *Evaluator) finishStandDown(ctx context.Context, store state.AlertChannelStandDownStore, s state.AlertChannelStandDown, lease, next time.Time, outcome string, sentToPagerDuty bool) {
 	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), alertDeliveryWriteBudget)
 	defer cancel()
-	if err := store.FinishAlertChannelStandDown(writeCtx, s, lease, next, outcome); err != nil {
+	if err := store.FinishAlertChannelStandDown(writeCtx, s, lease, next, outcome, sentToPagerDuty); err != nil {
 		e.log.Warn("alerts: finish channel stand-down", "rule", s.RuleID, "channel", s.ChannelID, "err", err)
 	}
 }
 
 func (e *Evaluator) abandonStandDown(ctx context.Context, store state.AlertChannelStandDownStore, s state.AlertChannelStandDown, lease time.Time) {
-	e.finishStandDown(ctx, store, s, lease, time.Time{}, "")
+	e.finishStandDown(ctx, store, s, lease, time.Time{}, "", false)
 	e.log.Warn("alerts: gave up on a channel recovery notice", "rule", s.RuleID, "channel", s.ChannelID, "attempts", s.Attempts, "reason", s.Reason)
 	if e.audit != nil {
 		e.audit.Emit(ctx, "notification_channel.resolve_abandoned", &s.AccountID, map[string]any{

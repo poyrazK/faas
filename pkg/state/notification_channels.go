@@ -1,6 +1,7 @@
 package state
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -61,18 +62,19 @@ func ScheduledReleaseChannelUse(appSlug string, revision int) string {
 // non-secret label (the Slack workspace path prefix, the key's last four
 // characters) so a customer can tell channels apart.
 type NotificationChannel struct {
-	ID              string
-	AccountID       string
-	Name            string
-	Kind            string
-	TargetSealed    []byte
-	TargetHint      string
-	PagerDutyRegion string
-	Email           string
-	LastDeliveredAt time.Time
-	LastError       string
-	LastErrorAt     time.Time
-	CreatedAt       time.Time
+	ID                       string
+	AccountID                string
+	Name                     string
+	Kind                     string
+	TargetSealed             []byte
+	TargetHint               string
+	PagerDutyRegion          string
+	Email                    string
+	LastDeliveredAt          time.Time
+	LastError                string
+	LastErrorAt              time.Time
+	CreatedAt                time.Time
+	pagerDutyRouteGeneration int64
 }
 
 // NotificationChannelStore is implemented by PgStore and MemStore; optional
@@ -190,6 +192,8 @@ func (m *MemStore) UpdateNotificationChannel(_ context.Context, accountID, id st
 		if c.ID != id {
 			continue
 		}
+		routeChanged := c.Kind == "pagerduty" && (p.TargetSealed != nil && !bytes.Equal(p.TargetSealed, c.TargetSealed) ||
+			p.PagerDutyRegion != nil && *p.PagerDutyRegion != c.PagerDutyRegion)
 		if c.Kind == "pagerduty" && (p.TargetSealed != nil || p.PagerDutyRegion != nil) {
 			if rules := m.pagerDutyChannelIncidentsLocked(accountID, id, false); len(rules) != 0 {
 				return NotificationChannel{}, &PagerDutyOpenIncidentsError{Rules: formatChannelRules(rules)}
@@ -212,6 +216,18 @@ func (m *MemStore) UpdateNotificationChannel(_ context.Context, accountID, id st
 		if p.PagerDutyRegion != nil {
 			c.PagerDutyRegion = *p.PagerDutyRegion
 		}
+		if routeChanged {
+			c.pagerDutyRouteGeneration++
+			for episodeID, episode := range m.alertEpisodes {
+				if episode.AccountID == accountID && episode.ResolvedAt == nil {
+					i := slices.Index(episode.deliveredPagerDutyChannelIDs, id)
+					if i >= 0 {
+						episode.deliveredPagerDutyChannelIDs = slices.Delete(episode.deliveredPagerDutyChannelIDs, i, i+1)
+						m.alertEpisodes[episodeID] = episode
+					}
+				}
+			}
+		}
 		chans[i] = c
 		return c, nil
 	}
@@ -229,7 +245,8 @@ func channelFromRow(row sqlc.NotificationChannel) NotificationChannel {
 		Name: row.Name, Kind: row.Kind, TargetSealed: row.TargetSealed, TargetHint: row.TargetHint,
 		PagerDutyRegion: row.PagerdutyRegion.String, Email: row.Email.String,
 		LastDeliveredAt: row.LastDeliveredAt.Time, LastError: row.LastError.String, LastErrorAt: row.LastErrorAt.Time,
-		CreatedAt: row.CreatedAt.Time,
+		CreatedAt:                row.CreatedAt.Time,
+		pagerDutyRouteGeneration: row.PagerdutyRouteGeneration,
 	}
 }
 

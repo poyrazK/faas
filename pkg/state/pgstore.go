@@ -6255,11 +6255,6 @@ func deleteProjectEnvironmentRowsTx(ctx context.Context, tx pgx.Tx, accountID, p
 	`, accountID, projectSlug, slug); err != nil {
 		return mapErr(err)
 	}
-	if err := sqlc.New().DeleteEnvironmentAnomalyAlertRules(ctx, tx, sqlc.DeleteEnvironmentAnomalyAlertRulesParams{
-		AccountID: mustPgUUID(accountID), ProjectID: mustPgUUID(projectID), Scope: slug,
-	}); err != nil {
-		return mapErr(err)
-	}
 	tag, err := tx.Exec(ctx, `
 		delete from project_environments
 		 where project_id = $1 and slug = $2

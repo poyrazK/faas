@@ -974,6 +974,51 @@ CREATE FUNCTION public.alert_rules_synthetic_check_metric_base() RETURNS text
 
 
 --
+-- Name: alert_rules_track_legacy_observation_session(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.alert_rules_track_legacy_observation_session() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE condition_changed boolean;
+BEGIN
+    IF TG_OP = 'INSERT' THEN
+        IF NEW.observe_only AND NEW.observation_enabled AND NEW.observation_started_at IS NULL THEN
+            NEW.observation_started_at = NEW.updated_at;
+        END IF;
+        RETURN NEW;
+    END IF;
+
+    IF (NEW.observation_started_at, NEW.observation_ended_at, NEW.observation_schedule_at)
+         IS DISTINCT FROM (OLD.observation_started_at, OLD.observation_ended_at, OLD.observation_schedule_at) THEN
+        RETURN NEW;
+    END IF;
+
+    condition_changed := (NEW.metric, NEW.comparison, NEW.threshold, NEW.window_spec, NEW.environment_scope)
+        IS DISTINCT FROM (OLD.metric, OLD.comparison, OLD.threshold, OLD.window_spec, OLD.environment_scope);
+    IF NEW.observe_only AND NEW.observation_enabled
+         AND (NOT OLD.observe_only OR NOT OLD.observation_enabled OR condition_changed) THEN
+        NEW.observation_started_at = NEW.updated_at;
+    ELSIF OLD.observe_only AND (NOT NEW.observe_only OR condition_changed) THEN
+        NEW.observation_started_at = NULL;
+    ELSIF OLD.observe_only AND OLD.observation_enabled AND NOT NEW.observation_enabled THEN
+        NEW.observation_ended_at = NEW.updated_at;
+        RETURN NEW;
+    ELSE
+        RETURN NEW;
+    END IF;
+
+    NEW.observation_ended_at = NULL;
+    NEW.observation_schedule_at = NULL;
+    IF OLD.observe_only THEN
+        DELETE FROM alert_observation_checks WHERE rule_id = OLD.id;
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+
+--
 -- Name: alert_webhook_fire_accepted(uuid, timestamp with time zone, timestamp with time zone, text); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -23843,6 +23888,25 @@ END $$;
 
 
 --
+-- Name: notification_channels_change_pagerduty_route(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.notification_channels_change_pagerduty_route() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    NEW.pagerduty_route_generation = OLD.pagerduty_route_generation + 1;
+    UPDATE alert_episodes
+       SET delivered_pagerduty_channel_ids = array_remove(delivered_pagerduty_channel_ids, OLD.id),
+           legacy_pagerduty_channel_ids = array_remove(legacy_pagerduty_channel_ids, OLD.id)
+     WHERE account_id = OLD.account_id AND resolved_at IS NULL
+       AND (OLD.id = ANY(delivered_pagerduty_channel_ids) OR OLD.id = ANY(legacy_pagerduty_channel_ids));
+    RETURN NEW;
+END;
+$$;
+
+
+--
 -- Name: notification_outbox_target_node(text, text); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -25939,6 +26003,22 @@ BEGIN
            AND NOT snapshots.stale AND snapshots.created_at <= changed;
     END IF;
     RETURN NULL;
+END;
+$$;
+
+
+--
+-- Name: project_environments_delete_scoped_anomaly_alerts(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.project_environments_delete_scoped_anomaly_alerts() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    DELETE FROM alert_rules AS rule USING apps AS app
+     WHERE app.id = rule.app_id AND app.account_id = OLD.account_id AND app.project_id = OLD.project_id
+       AND rule.environment_scope = OLD.slug;
+    RETURN OLD;
 END;
 $$;
 
@@ -53910,6 +53990,7 @@ CREATE TABLE public.notification_channels (
     last_error_at timestamp with time zone,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    pagerduty_route_generation bigint DEFAULT 0 NOT NULL,
     CONSTRAINT notification_channels_error_chk CHECK (((last_error IS NULL) OR (char_length(last_error) <= 256))),
     CONSTRAINT notification_channels_hint_chk CHECK ((char_length(target_hint) <= 64)),
     CONSTRAINT notification_channels_kind_chk CHECK ((((kind = 'slack'::text) AND (target_sealed IS NOT NULL) AND (pagerduty_region IS NULL) AND (email IS NULL)) OR ((kind = 'pagerduty'::text) AND (target_sealed IS NOT NULL) AND (pagerduty_region = ANY (ARRAY['us'::text, 'eu'::text])) AND (email IS NULL)) OR ((kind = 'email'::text) AND (target_sealed IS NULL) AND (pagerduty_region IS NULL) AND (email IS NOT NULL) AND (char_length(email) <= 254)))),
@@ -97751,6 +97832,13 @@ CREATE TRIGGER alert_rules_scoped_state BEFORE UPDATE OF state ON public.alert_r
 
 
 --
+-- Name: alert_rules alert_rules_track_legacy_observation_session; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER alert_rules_track_legacy_observation_session BEFORE INSERT OR UPDATE OF observe_only, observation_enabled, metric, comparison, threshold, window_spec, environment_scope ON public.alert_rules FOR EACH ROW EXECUTE FUNCTION public.alert_rules_track_legacy_observation_session();
+
+
+--
 -- Name: alert_webhook_stand_downs alert_webhook_stand_downs_capture_legacy_episode; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -102556,6 +102644,13 @@ CREATE TRIGGER node_migration_source_guard BEFORE DELETE OR UPDATE OF lifecycle 
 
 
 --
+-- Name: notification_channels notification_channels_change_pagerduty_route; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER notification_channels_change_pagerduty_route BEFORE UPDATE OF updated_at ON public.notification_channels FOR EACH ROW WHEN (((old.kind = 'pagerduty'::text) AND ((old.target_sealed IS DISTINCT FROM new.target_sealed) OR (old.pagerduty_region IS DISTINCT FROM new.pagerduty_region)))) EXECUTE FUNCTION public.notification_channels_change_pagerduty_route();
+
+
+--
 -- Name: object_storage_write_admissions object_aaa_write_key_fence; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -103715,6 +103810,13 @@ CREATE TRIGGER project_environment_secrets_follow_environment AFTER DELETE ON pu
 --
 
 CREATE TRIGGER project_environment_workload_head_changed AFTER INSERT OR UPDATE ON public.project_environment_workload_heads FOR EACH ROW EXECUTE FUNCTION public.notify_project_environment_workload_head();
+
+
+--
+-- Name: project_environments project_environments_delete_scoped_anomaly_alerts; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER project_environments_delete_scoped_anomaly_alerts BEFORE DELETE ON public.project_environments FOR EACH ROW EXECUTE FUNCTION public.project_environments_delete_scoped_anomaly_alerts();
 
 
 --
