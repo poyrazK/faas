@@ -4551,6 +4551,14 @@
     "kind": "operational"
   },
   {
+    "table": "commit_changes_activated_captures",
+    "columns": [
+      "capture_id",
+      "source_id"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "commit_changes_receipt_limit_overrides",
     "columns": [
       "account_id",
@@ -4647,6 +4655,8 @@
       "changes_capture_id",
       "changes_feeds",
       "changes_manifest_managed",
+      "changes_manifest_paused",
+      "changes_operator_paused",
       "changes_pending_install",
       "cleanup_eligible_events",
       "cleanup_observed_at",
