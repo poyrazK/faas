@@ -198,7 +198,11 @@ func channelUpdateParams(acct state.Account, current state.NotificationChannel, 
 
 func (s *server) applyChannelUpdate(w http.ResponseWriter, r *http.Request, acct state.Account, updater state.NotificationChannelUpdateStore, id string, p state.UpdateNotificationChannelParams) {
 	row, err := updater.UpdateNotificationChannel(r.Context(), acct.ID, id, p)
+	var open *state.PagerDutyOpenIncidentsError
 	switch {
+	case errors.As(err, &open):
+		api.WriteProblem(w, api.ErrPagerDutyKeyHasOpenIncidents(open.Rules))
+		return
 	case errors.Is(err, state.ErrNotFound):
 		s.notFound(w, "no such notification channel")
 		return
@@ -224,7 +228,10 @@ func (s *server) deleteNotificationChannel(w http.ResponseWriter, r *http.Reques
 	id := r.PathValue("id")
 	if err := store.DeleteNotificationChannel(r.Context(), acct.ID, id); err != nil {
 		var inUse *state.NotificationChannelInUseError
+		var open *state.PagerDutyOpenIncidentsError
 		switch {
+		case errors.As(err, &open):
+			api.WriteProblem(w, api.ErrPagerDutyKeyHasOpenIncidents(open.Rules))
 		case errors.Is(err, state.ErrNotFound):
 			s.notFound(w, "no such notification channel")
 		case errors.As(err, &inUse):

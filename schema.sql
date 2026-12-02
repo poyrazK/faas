@@ -774,6 +774,56 @@ $$;
 
 
 --
+-- Name: alert_deliveries_capture_legacy_route(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.alert_deliveries_capture_legacy_route() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    -- A previous meterd may have already read an orphan before migration.
+    IF EXISTS (SELECT 1 FROM alert_rules r WHERE r.id = NEW.rule_id
+                 AND r.environment_scope NOT IN ('', 'default') AND r.environment_scope_id IS NULL) THEN
+        RETURN NULL;
+    END IF;
+
+    SELECT r.webhook_url INTO NEW.webhook_url FROM alert_rules r
+     WHERE r.id = NEW.rule_id AND r.comparison IN ('above_baseline', 'below_baseline')
+       AND r.updated_at <= NEW.fired_at;
+
+    UPDATE alert_rules r SET anomaly_episode_channels = NULL
+     WHERE r.id = NEW.rule_id AND r.comparison IN ('above_baseline', 'below_baseline')
+       AND r.anomaly_episode_channels IS NOT NULL
+       AND NOT EXISTS (SELECT 1 FROM alert_episodes e WHERE e.rule_id = r.id AND e.resolved_at IS NULL);
+    RETURN NEW;
+END;
+$$;
+
+
+--
+-- Name: alert_episodes_capture_legacy_pagerduty(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.alert_episodes_capture_legacy_pagerduty() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF EXISTS (
+        SELECT 1 FROM alert_rules r JOIN alert_deliveries d ON d.rule_id = r.id
+         WHERE r.id = NEW.rule_id AND r.comparison IN ('above_baseline', 'below_baseline')
+           AND r.anomaly_episode_channels IS NULL AND NOT d.is_test AND d.fired_at = NEW.opened_at
+    ) THEN
+        NEW.legacy_pagerduty_channel_ids = ARRAY(
+            SELECT c.id FROM alert_rule_channels b JOIN notification_channels c ON c.id = b.channel_id
+             WHERE b.rule_id = NEW.rule_id AND c.kind = 'pagerduty' ORDER BY c.id
+        );
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+
+--
 -- Name: alert_episodes_keep_deleted_rule(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -793,6 +843,52 @@ $$;
 
 
 --
+-- Name: alert_keep_leased_channel_recovery(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.alert_keep_leased_channel_recovery() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF TG_OP <> 'DELETE' THEN
+        IF NEW.recovery_due_at IS NOT NULL THEN
+            NEW.next_attempt_at = 'infinity'::timestamptz;
+        END IF;
+        RETURN NEW;
+    END IF;
+    -- Rule and channel foreign-key cascades still transfer or remove work.
+    IF OLD.recovery_due_at IS NULL OR current_setting('faas.alert_recovery_writer', true) = 'on'
+       OR NOT EXISTS (SELECT 1 FROM notification_channels c WHERE c.id = OLD.channel_id)
+       OR (TG_TABLE_NAME = 'alert_channel_resolve_retries'
+           AND NOT EXISTS (SELECT 1 FROM alert_rules r WHERE r.id = OLD.rule_id)) THEN
+        RETURN OLD;
+    END IF;
+    RETURN NULL;
+END;
+$$;
+
+
+--
+-- Name: alert_pagerduty_fire_accepted_or_active(uuid, uuid, timestamp with time zone); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.alert_pagerduty_fire_accepted_or_active(rule_id uuid, channel_id uuid, at_time timestamp with time zone) RETURNS boolean
+    LANGUAGE sql STABLE
+    AS $_$
+    SELECT EXISTS (
+        SELECT 1 FROM alert_episodes e WHERE e.rule_id = $1 AND e.resolved_at IS NULL
+          AND ($2 = ANY(e.delivered_pagerduty_channel_ids) OR $2 = ANY(e.legacy_pagerduty_channel_ids)
+               OR e.unsettled_pagerduty_fires ? $2::text
+               OR (e.legacy_pagerduty_channel_ids IS NULL AND EXISTS (SELECT 1 FROM alert_rules r
+                    WHERE r.id = $1 AND r.anomaly_episode_channels IS NULL)))
+    ) OR EXISTS (
+        SELECT 1 FROM alert_deferred_fires f JOIN alert_deliveries d ON d.id = f.delivery_id
+         WHERE d.rule_id = $1 AND f.channel_id = $2 AND f.leased_until > $3
+    );
+$_$;
+
+
+--
 -- Name: alert_presets_set_updated_at(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -801,6 +897,34 @@ CREATE FUNCTION public.alert_presets_set_updated_at() RETURNS trigger
     AS $$
 BEGIN
     NEW.updated_at = now();
+    RETURN NEW;
+END;
+$$;
+
+
+--
+-- Name: alert_rules_bind_anomaly_environment(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.alert_rules_bind_anomaly_environment() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF NEW.environment_scope IN ('', 'default') THEN
+        NEW.environment_scope_id = NULL;
+    ELSIF TG_OP = 'INSERT' OR NEW.environment_scope IS DISTINCT FROM OLD.environment_scope
+          OR NEW.environment_scope_id IS DISTINCT FROM OLD.environment_scope_id THEN
+        SELECT environment.id INTO NEW.environment_scope_id
+          FROM apps app JOIN project_environments environment
+            ON environment.project_id = app.project_id AND environment.account_id = app.account_id
+         WHERE app.id = NEW.app_id AND app.account_id = NEW.account_id AND environment.slug = NEW.environment_scope
+         FOR SHARE OF environment;
+    END IF;
+    IF NEW.environment_scope NOT IN ('', 'default') AND NEW.environment_scope_id IS NULL
+       AND (NEW.enabled OR NEW.observation_enabled) THEN
+        RAISE EXCEPTION 'alert environment must be selected again'
+            USING ERRCODE = '23514', CONSTRAINT = 'alert_rules_named_scope_bound';
+    END IF;
     RETURN NEW;
 END;
 $$;
@@ -832,19 +956,65 @@ CREATE FUNCTION public.alert_rules_queue_channel_stand_downs() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 BEGIN
+    -- Retain the receipt or the leased deliveries that can still produce it.
+    WITH pending AS (
+        SELECT s.id, f.ids, f.deadline,
+               alert_webhook_fire_accepted(s.rule_id, s.episode_opened_at, s.queued_at, s.webhook_url) AS accepted
+          FROM alert_webhook_stand_downs s
+          CROSS JOIN LATERAL (
+              SELECT coalesce(array_agg(DISTINCT d.id), '{}') AS ids, max(f.leased_until) AS deadline
+                FROM alert_deferred_fires f JOIN alert_deliveries d ON d.id = f.delivery_id
+               WHERE d.rule_id = OLD.id AND f.webhook_url = s.webhook_url
+                 AND d.fired_at BETWEEN s.episode_opened_at AND s.queued_at
+                 AND f.leased_until > statement_timestamp()
+          ) f
+         WHERE s.rule_id = OLD.id
+           AND EXISTS (SELECT 1 FROM accounts a WHERE a.id = OLD.account_id)
+    )
+    UPDATE alert_webhook_stand_downs s
+       SET recipient_accepted = s.recipient_accepted OR p.accepted, account_id = OLD.account_id,
+           pending_fire_delivery_ids = p.ids,
+           recovery_due_at = greatest(coalesce(s.recovery_due_at, s.next_attempt_at), p.deadline),
+           next_attempt_at = 'infinity'::timestamptz
+      FROM pending p WHERE s.id = p.id;
+    DELETE FROM alert_webhook_stand_downs s WHERE s.rule_id = OLD.id AND NOT s.recipient_accepted
+        AND cardinality(s.pending_fire_delivery_ids) = 0;
+
     INSERT INTO alert_channel_stand_downs
-        (rule_id, channel_id, account_id, app_id, rule_name, rule_metric, reason, queued_at, next_attempt_at)
-    SELECT OLD.id, owed.channel_id, OLD.account_id, OLD.app_id, OLD.name, OLD.metric, 'deleted', now(), now()
+        (rule_id, channel_id, account_id, app_id, rule_name, rule_metric, reason, queued_at, next_attempt_at,
+         pagerduty_target_sealed, pagerduty_region, recovery_due_at)
+    SELECT OLD.id, owed.channel_id, OLD.account_id, OLD.app_id, OLD.name, OLD.metric, 'deleted', now(),
+           greatest(now(), fire.leased_until, retry.leased_until),
+           CASE WHEN c.kind = 'pagerduty' THEN c.target_sealed END,
+           CASE WHEN c.kind = 'pagerduty' THEN c.pagerduty_region END,
+           CASE WHEN c.kind = 'pagerduty' AND (OLD.comparison IN ('above_baseline', 'below_baseline') OR retry.recovery_due_at IS NOT NULL)
+                THEN greatest(now(), fire.leased_until, retry.leased_until) END
       FROM (
-            SELECT b.channel_id FROM alert_rule_channels b
+            SELECT b.channel_id FROM alert_rule_channels b JOIN notification_channels bound ON bound.id = b.channel_id
              WHERE b.rule_id = OLD.id
+               AND (OLD.comparison NOT IN ('above_baseline', 'below_baseline') OR (
+                   OLD.anomaly_episode_channels IS DISTINCT FROM false AND (
+                       bound.kind <> 'pagerduty'
+                       OR alert_pagerduty_fire_accepted_or_active(OLD.id, b.channel_id, now()))))
                AND EXISTS (SELECT 1 FROM alert_episodes e WHERE e.rule_id = OLD.id AND e.resolved_at IS NULL)
             UNION
             SELECT r.channel_id FROM alert_channel_resolve_retries r WHERE r.rule_id = OLD.id
+            UNION
+            SELECT pending.channel_id FROM alert_channel_stand_downs pending WHERE pending.rule_id = OLD.id
            ) owed
       JOIN notification_channels c ON c.id = owed.channel_id
       JOIN accounts a ON a.id = OLD.account_id
-    ON CONFLICT (rule_id, channel_id) DO NOTHING;
+      LEFT JOIN alert_channel_resolve_retries retry ON retry.rule_id = OLD.id AND retry.channel_id = owed.channel_id
+      LEFT JOIN LATERAL (
+          SELECT max(f.leased_until) AS leased_until
+            FROM alert_deferred_fires f JOIN alert_deliveries d ON d.id = f.delivery_id
+           WHERE d.rule_id = OLD.id AND f.channel_id = owed.channel_id
+      ) fire ON true
+    ON CONFLICT (rule_id, channel_id) DO UPDATE SET
+        next_attempt_at = greatest(alert_channel_stand_downs.next_attempt_at, EXCLUDED.next_attempt_at),
+        recovery_due_at = greatest(alert_channel_stand_downs.recovery_due_at, EXCLUDED.recovery_due_at),
+        pagerduty_target_sealed = coalesce(alert_channel_stand_downs.pagerduty_target_sealed, EXCLUDED.pagerduty_target_sealed),
+        pagerduty_region = coalesce(alert_channel_stand_downs.pagerduty_region, EXCLUDED.pagerduty_region);
     RETURN OLD;
 END;
 $$;
@@ -866,6 +1036,91 @@ CREATE FUNCTION public.alert_rules_slo_metric_base() RETURNS text
 CREATE FUNCTION public.alert_rules_synthetic_check_metric_base() RETURNS text
     LANGUAGE sql IMMUTABLE
     AS $$SELECT 'CHECK (((metric = ANY (ARRAY[''error_rate_pct''::text, ''latency_p50_ms''::text, ''latency_p95_ms''::text, ''latency_p99_ms''::text, ''cold_start_pct''::text, ''request_count''::text, ''failed_invocations''::text, ''api_up''::text, ''account_spend_eur''::text, ''deployment_failed''::text, ''cert_expiry_seconds''::text, ''cert_issuance_failed''::text, ''queue_depth''::text, ''new_error_fingerprint''::text, ''cold_wake_rate_pct''::text, ''daily_cost_cents''::text, ''slo_burn_rate''::text, ''canary_stuck_step''::text, ''safedeploy_audit_emit_failing''::text, ''deployment_audit_gc_failing''::text, ''canary_fleet_in_flight_high''::text, ''pre_auth_target_threshold''::text, ''pre_auth_target_signal_gap_pct''::text, ''event_pending_recipients''::text, ''event_oldest_pending_seconds''::text, ''event_retry_rate_per_second''::text, ''event_terminal_failure_pct''::text, ''event_routing_latency_p95_seconds''::text, ''event_paused_seconds''::text, ''event_drain_rate_per_second''::text, ''event_execution_dead_letters''::text, ''event_execution_dead_letter_rate_per_second''::text, ''event_handler_failure_pct''::text, ''event_completion_latency_p95_seconds''::text, ''event_recovery_stalled_jobs''::text, ''event_recovery_expiring_jobs''::text, ''event_recovery_capacity_wait_jobs''::text, ''event_recovery_execution_waiting_jobs''::text, ''event_recovery_execution_prolonged_wait_jobs''::text, ''event_recovery_execution_unknown_jobs''::text, ''event_recovery_execution_retention_risk_jobs''::text, ''event_recovery_notification_admission_overdue_jobs''::text, ''event_recovery_notification_admission_dead_jobs''::text, ''event_recovery_notification_admission_unknown_jobs''::text, ''event_recovery_notification_admission_no_receivers_jobs''::text, ''event_recovery_notification_execution_overdue_jobs''::text, ''event_recovery_notification_execution_dead_jobs''::text, ''event_recovery_notification_execution_unknown_jobs''::text, ''event_recovery_notification_execution_no_receivers_jobs''::text, ''event_retention_expiring_receipts''::text, ''event_storage_utilization_pct''::text, ''workflow_failures''::text, ''workflow_schedule_quota_skips''::text, ''workflow_pending_age_seconds''::text, ''workflow_waiting_age_seconds''::text, ''workflow_due_age_seconds''::text, ''pre_auth_pressure''::text, ''edge_validation_failures''::text, ''edge_rejections''::text, ''edge_waf_detections''::text, ''mcp_tasks_oldest_age_seconds''::text, ''mcp_tasks_metrics_stale''::text, ''mcp_task_promotion_hold_age_seconds''::text, ''edge_rule_hits''::text, ''edge_rule_log_hits''::text])) OR (metric = ANY (ARRAY[''mcp_policy_unconverged_gateways''::text, ''mcp_policy_unverified''::text])) OR (metric = ANY (ARRAY[''mcp_catalog_drift''::text, ''mcp_catalog_monitor_unavailable''::text])) OR (metric = ANY (ARRAY[''mcp_oauth_reauthorization_required''::text, ''mcp_oauth_renewal_failed''::text, ''mcp_oauth_retirement_expiring''::text, ''mcp_oauth_issuance_unknown''::text])) OR (metric = ''custom_metric''::text) OR (metric = ANY (ARRAY[''log_error_lines''::text, ''log_warn_lines''::text])) OR (metric = ANY (ARRAY[''slo_budget_burn''::text, ''slo_budget_remaining_pct''::text]))))'::text$$;
+
+
+--
+-- Name: alert_rules_track_legacy_observation_session(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.alert_rules_track_legacy_observation_session() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE condition_changed boolean;
+BEGIN
+    IF TG_OP = 'INSERT' THEN
+        IF NEW.observe_only AND NEW.observation_enabled AND NEW.observation_started_at IS NULL THEN
+            NEW.observation_started_at = NEW.updated_at;
+        END IF;
+        RETURN NEW;
+    END IF;
+
+    IF (NEW.observation_started_at, NEW.observation_ended_at, NEW.observation_schedule_at)
+         IS DISTINCT FROM (OLD.observation_started_at, OLD.observation_ended_at, OLD.observation_schedule_at) THEN
+        RETURN NEW;
+    END IF;
+
+    condition_changed := (NEW.metric, NEW.comparison, NEW.threshold, NEW.window_spec, NEW.environment_scope)
+        IS DISTINCT FROM (OLD.metric, OLD.comparison, OLD.threshold, OLD.window_spec, OLD.environment_scope);
+    IF NEW.observe_only AND NEW.observation_enabled
+         AND (NOT OLD.observe_only OR NOT OLD.observation_enabled OR condition_changed) THEN
+        NEW.observation_started_at = NEW.updated_at;
+    ELSIF OLD.observe_only AND (NOT NEW.observe_only OR condition_changed) THEN
+        NEW.observation_started_at = NULL;
+    ELSIF OLD.observe_only AND OLD.observation_enabled AND NOT NEW.observation_enabled THEN
+        NEW.observation_ended_at = NEW.updated_at;
+        RETURN NEW;
+    ELSE
+        RETURN NEW;
+    END IF;
+
+    NEW.observation_ended_at = NULL;
+    NEW.observation_schedule_at = NULL;
+    IF OLD.observe_only THEN
+        DELETE FROM alert_observation_checks WHERE rule_id = OLD.id;
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+
+--
+-- Name: alert_webhook_fire_accepted(uuid, timestamp with time zone, timestamp with time zone, text); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.alert_webhook_fire_accepted(rule_id uuid, episode_opened_at timestamp with time zone, queued_at timestamp with time zone, webhook_url text) RETURNS boolean
+    LANGUAGE sql STABLE
+    AS $_$
+    SELECT EXISTS (
+        SELECT 1 FROM alert_episodes e WHERE e.rule_id = $1 AND e.opened_at = $2
+          AND (e.webhook_fire_receipts->>$4)::timestamptz <= $3
+    ) OR EXISTS (
+        SELECT 1 FROM alert_deliveries d WHERE d.rule_id = $1 AND d.status = 'delivered' AND NOT d.is_test
+          AND NOT d.webhook_recovered AND d.fired_at >= $2 AND d.fired_at <= $3 AND d.webhook_url = $4
+    );
+$_$;
+
+
+--
+-- Name: alert_webhook_stand_downs_capture_legacy_episode(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.alert_webhook_stand_downs_capture_legacy_episode() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    SELECT r.account_id, e.opened_at
+      INTO NEW.account_id, NEW.episode_opened_at
+      FROM alert_rules r
+      LEFT JOIN LATERAL (
+          SELECT opened_at FROM alert_episodes
+           WHERE rule_id = r.id AND opened_at <= NEW.queued_at
+             AND (resolved_at IS NULL OR resolved_at >= NEW.queued_at)
+           ORDER BY opened_at DESC LIMIT 1
+      ) e ON true
+     WHERE r.id = NEW.rule_id;
+    RETURN NEW;
+END;
+$$;
 
 
 --
@@ -23935,6 +24190,45 @@ END $$;
 
 
 --
+-- Name: notification_channels_change_pagerduty_route(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.notification_channels_change_pagerduty_route() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    NEW.pagerduty_route_generation = OLD.pagerduty_route_generation + 1;
+    UPDATE alert_episodes
+       SET delivered_pagerduty_channel_ids = array_remove(delivered_pagerduty_channel_ids, OLD.id),
+           legacy_pagerduty_channel_ids = array_remove(legacy_pagerduty_channel_ids, OLD.id),
+           unsettled_pagerduty_fires = unsettled_pagerduty_fires - OLD.id::text
+     WHERE account_id = OLD.account_id AND resolved_at IS NULL
+       AND (OLD.id = ANY(delivered_pagerduty_channel_ids) OR OLD.id = ANY(legacy_pagerduty_channel_ids)
+            OR unsettled_pagerduty_fires ? OLD.id::text);
+    RETURN NEW;
+END;
+$$;
+
+
+--
+-- Name: notification_channels_keep_pagerduty_recovery(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.notification_channels_keep_pagerduty_recovery() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM accounts a WHERE a.id = OLD.account_id)
+       AND EXISTS (SELECT 1 FROM alert_channel_stand_downs s WHERE s.channel_id = OLD.id) THEN
+        RAISE EXCEPTION 'PagerDuty channel has a queued recovery'
+            USING ERRCODE = '23514', CONSTRAINT = 'notification_channels_pagerduty_recovery';
+    END IF;
+    RETURN OLD;
+END;
+$$;
+
+
+--
 -- Name: notification_outbox_target_node(text, text); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -33858,6 +34152,8 @@ CREATE TABLE public.alert_channel_resolve_retries (
     attempts integer NOT NULL,
     next_attempt_at timestamp with time zone NOT NULL,
     last_error text DEFAULT ''::text NOT NULL,
+    leased_until timestamp with time zone,
+    recovery_due_at timestamp with time zone,
     CONSTRAINT alert_channel_resolve_retries_attempts_check CHECK ((attempts > 0)),
     CONSTRAINT alert_channel_resolve_retries_last_error_check CHECK ((char_length(last_error) <= 512))
 );
@@ -33882,9 +34178,11 @@ CREATE TABLE public.alert_channel_stand_downs (
     observation_transition boolean DEFAULT false NOT NULL,
     pagerduty_target_sealed bytea,
     pagerduty_region text,
+    leased_until timestamp with time zone,
+    recovery_due_at timestamp with time zone,
     CONSTRAINT alert_channel_stand_downs_attempts_check CHECK ((attempts >= 0)),
     CONSTRAINT alert_channel_stand_downs_last_error_check CHECK ((char_length(last_error) <= 512)),
-    CONSTRAINT alert_channel_stand_downs_reason_check CHECK ((reason = ANY (ARRAY['disabled'::text, 'not_released'::text, 'app_deleted'::text, 'deleted'::text])))
+    CONSTRAINT alert_channel_stand_downs_reason_v2_check CHECK ((reason = ANY (ARRAY['disabled'::text, 'not_released'::text, 'app_deleted'::text, 'deleted'::text, 'route_changed'::text])))
 );
 
 
@@ -33900,6 +34198,9 @@ CREATE TABLE public.alert_deferred_fires (
     channel_only boolean DEFAULT false NOT NULL,
     started boolean DEFAULT false NOT NULL,
     next_attempt_at timestamp with time zone NOT NULL,
+    ordinary_due_at timestamp with time zone,
+    leased_until timestamp with time zone,
+    superseded boolean DEFAULT false NOT NULL,
     CONSTRAINT alert_deferred_fires_check CHECK (((channel_id IS NOT NULL) <> (webhook_url <> ''::text)))
 );
 
@@ -33926,6 +34227,8 @@ CREATE TABLE public.alert_deliveries (
     readiness_event_id text DEFAULT ''::text NOT NULL,
     readiness_destination text DEFAULT ''::text NOT NULL,
     readiness_failover_reason text DEFAULT ''::text NOT NULL,
+    webhook_url text,
+    webhook_recovered boolean DEFAULT false NOT NULL,
     CONSTRAINT alert_deliveries_readiness_destination_check CHECK ((readiness_destination = ANY (ARRAY[''::text, 'primary'::text, 'fallback'::text]))),
     CONSTRAINT alert_deliveries_readiness_event_id_check CHECK (((readiness_event_id = ''::text) OR (readiness_event_id ~ '^[0-9a-f-]{36}$'::text))),
     CONSTRAINT alert_deliveries_readiness_failover_reason_check CHECK ((readiness_failover_reason = ANY (ARRAY[''::text, 'primary_failure_threshold'::text, 'incident_sticky_fallback'::text, 'recovery_to_primary'::text, 'primary_queue_blocked'::text]))),
@@ -33946,6 +34249,10 @@ CREATE TABLE public.alert_episodes (
     rule_name text,
     rule_metric text,
     app_id uuid,
+    webhook_fire_receipts jsonb DEFAULT '{}'::jsonb NOT NULL,
+    delivered_pagerduty_channel_ids uuid[] DEFAULT '{}'::uuid[] NOT NULL,
+    unsettled_pagerduty_fires jsonb DEFAULT '{}'::jsonb NOT NULL,
+    legacy_pagerduty_channel_ids uuid[],
     CONSTRAINT alert_episodes_resolved_after_open CHECK (((resolved_at IS NULL) OR (resolved_at >= opened_at)))
 );
 
@@ -33967,7 +34274,10 @@ CREATE TABLE public.alert_historical_rollback_claims (
 CREATE TABLE public.alert_observation_checks (
     rule_id uuid NOT NULL,
     evaluated_at timestamp with time zone NOT NULL,
-    skip_reason text NOT NULL
+    skip_reason text NOT NULL,
+    scheduled_at timestamp with time zone,
+    schedule_anchor timestamp with time zone,
+    interval_seconds integer
 );
 
 
@@ -34075,6 +34385,13 @@ CREATE TABLE public.alert_rules (
     environment_id uuid,
     job_name text,
     cron_id uuid,
+    observation_started_at timestamp with time zone,
+    observation_ended_at timestamp with time zone,
+    observation_interval_seconds integer DEFAULT 60 NOT NULL,
+    observation_schedule_at timestamp with time zone,
+    anomaly_checked_at timestamp with time zone,
+    anomaly_episode_channels boolean,
+    environment_scope_id uuid,
     CONSTRAINT alert_rules_action_chk CHECK ((action = ANY (ARRAY['webhook'::text, 'rollback'::text, 'demote'::text, 'promote'::text]))),
     CONSTRAINT alert_rules_ai_budget_alerts_chk CHECK (((metric <> 'ai_budget_alerts'::text) OR ((app_id IS NOT NULL) AND (event_subscription_id IS NULL) AND (action = 'webhook'::text) AND (window_spec = ANY (ARRAY['5m'::text, '15m'::text, '1h'::text, '6h'::text, '24h'::text]))))),
     CONSTRAINT alert_rules_cache_metric_action_chk CHECK (((metric <> ALL (ARRAY['cache_memory_used_pct'::text, 'cache_evicted_keys'::text, 'cache_resets'::text])) OR (action = 'webhook'::text))),
@@ -34176,6 +34493,15 @@ CREATE TABLE public.alert_webhook_stand_downs (
     queued_at timestamp with time zone NOT NULL,
     next_attempt_at timestamp with time zone NOT NULL,
     attempts integer DEFAULT 0 NOT NULL,
+    leased_until timestamp with time zone,
+    recovery_due_at timestamp with time zone,
+    observed double precision,
+    environment_id uuid,
+    reason text DEFAULT ''::text NOT NULL,
+    episode_opened_at timestamp with time zone,
+    account_id uuid,
+    recipient_accepted boolean DEFAULT false NOT NULL,
+    pending_fire_delivery_ids uuid[] DEFAULT '{}'::uuid[] NOT NULL,
     CONSTRAINT alert_webhook_stand_downs_attempts_check CHECK ((attempts >= 0))
 );
 
@@ -54229,6 +54555,7 @@ CREATE TABLE public.notification_channels (
     last_error_at timestamp with time zone,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    pagerduty_route_generation bigint DEFAULT 0 NOT NULL,
     CONSTRAINT notification_channels_error_chk CHECK (((last_error IS NULL) OR (char_length(last_error) <= 256))),
     CONSTRAINT notification_channels_hint_chk CHECK ((char_length(target_hint) <= 64)),
     CONSTRAINT notification_channels_kind_chk CHECK ((((kind = 'slack'::text) AND (target_sealed IS NOT NULL) AND (pagerduty_region IS NULL) AND (email IS NULL)) OR ((kind = 'pagerduty'::text) AND (target_sealed IS NOT NULL) AND (pagerduty_region = ANY (ARRAY['us'::text, 'eu'::text])) AND (email IS NULL)) OR ((kind = 'email'::text) AND (target_sealed IS NULL) AND (pagerduty_region IS NULL) AND (email IS NOT NULL) AND (char_length(email) <= 254)))),
@@ -85132,6 +85459,13 @@ CREATE UNIQUE INDEX agents_account_name_active_idx ON public.agents USING btree 
 
 
 --
+-- Name: alert_channel_resolve_recovery_due_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX alert_channel_resolve_recovery_due_idx ON public.alert_channel_resolve_retries USING btree (COALESCE(recovery_due_at, next_attempt_at));
+
+
+--
 -- Name: alert_channel_resolve_retries_channel_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -85143,6 +85477,13 @@ CREATE INDEX alert_channel_resolve_retries_channel_idx ON public.alert_channel_r
 --
 
 CREATE INDEX alert_channel_resolve_retries_due_idx ON public.alert_channel_resolve_retries USING btree (next_attempt_at);
+
+
+--
+-- Name: alert_channel_stand_down_recovery_due_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX alert_channel_stand_down_recovery_due_idx ON public.alert_channel_stand_downs USING btree (COALESCE(recovery_due_at, next_attempt_at));
 
 
 --
@@ -85171,6 +85512,13 @@ CREATE INDEX alert_channel_stand_downs_due_idx ON public.alert_channel_stand_dow
 --
 
 CREATE INDEX alert_deferred_fires_delivery_idx ON public.alert_deferred_fires USING btree (delivery_id);
+
+
+--
+-- Name: alert_deferred_fires_dispatch_due_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX alert_deferred_fires_dispatch_due_idx ON public.alert_deferred_fires USING btree (COALESCE(ordinary_due_at, next_attempt_at));
 
 
 --
@@ -85307,6 +85655,13 @@ CREATE INDEX alert_rules_environment_idx ON public.alert_rules USING btree (envi
 
 
 --
+-- Name: alert_rules_environment_scope_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX alert_rules_environment_scope_idx ON public.alert_rules USING btree (environment_scope_id) WHERE (environment_scope_id IS NOT NULL);
+
+
+--
 -- Name: alert_rules_org_id_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -85332,6 +85687,20 @@ CREATE INDEX alert_rules_synthetic_check_id_idx ON public.alert_rules USING btre
 --
 
 CREATE INDEX alert_test_sends_open ON public.alert_test_sends USING btree (created_at) WHERE (state <> 'done'::text);
+
+
+--
+-- Name: alert_webhook_stand_downs_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX alert_webhook_stand_downs_account_idx ON public.alert_webhook_stand_downs USING btree (account_id);
+
+
+--
+-- Name: alert_webhook_stand_downs_delivery_due_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX alert_webhook_stand_downs_delivery_due_idx ON public.alert_webhook_stand_downs USING btree (COALESCE(recovery_due_at, next_attempt_at));
 
 
 --
@@ -98195,10 +98564,38 @@ CREATE TRIGGER accounts_traffic_security_epoch AFTER INSERT OR DELETE OR UPDATE 
 
 
 --
+-- Name: alert_channel_resolve_retries alert_channel_resolve_keep_recovery; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER alert_channel_resolve_keep_recovery BEFORE INSERT OR DELETE OR UPDATE ON public.alert_channel_resolve_retries FOR EACH ROW EXECUTE FUNCTION public.alert_keep_leased_channel_recovery();
+
+
+--
+-- Name: alert_channel_stand_downs alert_channel_stand_down_keep_recovery; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER alert_channel_stand_down_keep_recovery BEFORE INSERT OR DELETE OR UPDATE ON public.alert_channel_stand_downs FOR EACH ROW EXECUTE FUNCTION public.alert_keep_leased_channel_recovery();
+
+
+--
+-- Name: alert_deliveries alert_deliveries_capture_legacy_route; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER alert_deliveries_capture_legacy_route BEFORE INSERT ON public.alert_deliveries FOR EACH ROW WHEN (((new.webhook_url IS NULL) AND (new.status = 'pending'::text) AND (NOT new.is_test) AND (current_setting('faas.alert_handoff_claim'::text, true) = 'on'::text))) EXECUTE FUNCTION public.alert_deliveries_capture_legacy_route();
+
+
+--
 -- Name: alert_deliveries alert_deliveries_live_scope; Type: TRIGGER; Schema: public; Owner: -
 --
 
 CREATE TRIGGER alert_deliveries_live_scope BEFORE INSERT ON public.alert_deliveries FOR EACH ROW EXECUTE FUNCTION public.guard_live_alert_delivery_scope();
+
+
+--
+-- Name: alert_episodes alert_episodes_capture_legacy_pagerduty; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER alert_episodes_capture_legacy_pagerduty BEFORE INSERT ON public.alert_episodes FOR EACH ROW WHEN (((new.legacy_pagerduty_channel_ids IS NULL) AND (new.resolved_at IS NULL) AND (current_setting('faas.alert_handoff_claim'::text, true) = 'on'::text))) EXECUTE FUNCTION public.alert_episodes_capture_legacy_pagerduty();
 
 
 --
@@ -98213,6 +98610,13 @@ CREATE TRIGGER alert_presets_set_updated_at_trg BEFORE UPDATE ON public.alert_pr
 --
 
 CREATE TRIGGER alert_rule_environment_guard BEFORE INSERT OR UPDATE OF environment_id, app_id, account_id ON public.alert_rules FOR EACH ROW EXECUTE FUNCTION public.guard_alert_rule_environment();
+
+
+--
+-- Name: alert_rules alert_rules_bind_anomaly_environment; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER alert_rules_bind_anomaly_environment BEFORE INSERT OR UPDATE OF environment_scope, enabled, observation_enabled ON public.alert_rules FOR EACH ROW EXECUTE FUNCTION public.alert_rules_bind_anomaly_environment();
 
 
 --
@@ -98234,6 +98638,20 @@ CREATE TRIGGER alert_rules_keep_episodes BEFORE DELETE ON public.alert_rules FOR
 --
 
 CREATE TRIGGER alert_rules_scoped_state BEFORE UPDATE OF state ON public.alert_rules FOR EACH ROW EXECUTE FUNCTION public.guard_scoped_alert_rule_state();
+
+
+--
+-- Name: alert_rules alert_rules_track_legacy_observation_session; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER alert_rules_track_legacy_observation_session BEFORE INSERT OR UPDATE OF observe_only, observation_enabled, metric, comparison, threshold, window_spec, environment_scope ON public.alert_rules FOR EACH ROW EXECUTE FUNCTION public.alert_rules_track_legacy_observation_session();
+
+
+--
+-- Name: alert_webhook_stand_downs alert_webhook_stand_downs_capture_legacy_episode; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER alert_webhook_stand_downs_capture_legacy_episode BEFORE INSERT ON public.alert_webhook_stand_downs FOR EACH ROW WHEN ((new.recovery_due_at IS NULL)) EXECUTE FUNCTION public.alert_webhook_stand_downs_capture_legacy_episode();
 
 
 --
@@ -103091,6 +103509,20 @@ CREATE TRIGGER node_migration_source_guard BEFORE DELETE OR UPDATE OF lifecycle 
 
 
 --
+-- Name: notification_channels notification_channels_change_pagerduty_route; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER notification_channels_change_pagerduty_route BEFORE UPDATE OF updated_at ON public.notification_channels FOR EACH ROW WHEN (((old.kind = 'pagerduty'::text) AND ((old.target_sealed IS DISTINCT FROM new.target_sealed) OR (old.pagerduty_region IS DISTINCT FROM new.pagerduty_region)))) EXECUTE FUNCTION public.notification_channels_change_pagerduty_route();
+
+
+--
+-- Name: notification_channels notification_channels_keep_pagerduty_recovery; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER notification_channels_keep_pagerduty_recovery BEFORE DELETE ON public.notification_channels FOR EACH ROW WHEN ((old.kind = 'pagerduty'::text)) EXECUTE FUNCTION public.notification_channels_keep_pagerduty_recovery();
+
+
+--
 -- Name: object_storage_write_admissions object_aaa_write_key_fence; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -106600,6 +107032,14 @@ ALTER TABLE ONLY public.alert_rules
 
 
 --
+-- Name: alert_rules alert_rules_environment_scope_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.alert_rules
+    ADD CONSTRAINT alert_rules_environment_scope_fkey FOREIGN KEY (environment_scope_id) REFERENCES public.project_environments(id) ON DELETE CASCADE;
+
+
+--
 -- Name: alert_rules alert_rules_org_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -106632,11 +107072,11 @@ ALTER TABLE ONLY public.alert_test_sends
 
 
 --
--- Name: alert_webhook_stand_downs alert_webhook_stand_downs_rule_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+-- Name: alert_webhook_stand_downs alert_webhook_stand_downs_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.alert_webhook_stand_downs
-    ADD CONSTRAINT alert_webhook_stand_downs_rule_id_fkey FOREIGN KEY (rule_id) REFERENCES public.alert_rules(id) ON DELETE CASCADE;
+    ADD CONSTRAINT alert_webhook_stand_downs_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
 
 
 --
