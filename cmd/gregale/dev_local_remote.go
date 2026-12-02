@@ -27,6 +27,9 @@ type devLocalRemote struct {
 	cleanup []func()
 	// remoteKeys are the env and secret names the dev app has.
 	remoteKeys []string
+	// postgresKey is the Env key holding the session Postgres URL, through
+	// a loopback tunnel; "" when Postgres is not connected.
+	postgresKey string
 }
 
 func (r *devLocalRemote) note(format string, args ...any) {
@@ -126,6 +129,7 @@ func (r *devLocalRemote) attachPostgres(ctx context.Context, client *api.Client,
 		closeSession()
 	})
 	r.Env[pg.EnvironmentKey] = localPostgresURL(target, relayLn.Addr().(*net.TCPAddr).Port)
+	r.postgresKey = pg.EnvironmentKey
 	r.note("Postgres %s: %s points at a local tunnel (TLS to the database is verified as its binding asks)", pg.Name, pg.EnvironmentKey)
 }
 

@@ -31,11 +31,12 @@ echo "$@" >> "$d/log"
 case "$1" in
 compose) case "$*" in *config*) cat "$d/compose.json" ;; esac ;;
 run) name=""; prev=""; for a in "$@"; do if [ "$prev" = "--name" ]; then name="$a"; fi; prev="$a"; done
-  echo "run $name" >> "$d/runenv"; env | grep -E '^(DATABASE_URL|REDIS_URL|GREGALE_SERVICE_|API_URL|SECRET_THING|POSTGRES_PASSWORD|BOOT_ONLY)' | sort >> "$d/runenv"; echo cid ;;
+  echo "run $name" >> "$d/runenv"; env | grep -E '^(DATABASE_URL|REDIS_URL|GREGALE_SERVICE_|API_URL|SECRET_THING|POSTGRES_PASSWORD|BOOT_ONLY|DEV_ONLY)' | sort >> "$d/runenv"; echo cid ;;
 inspect) case "$*" in *Health.Status*) cat "$d/dsstate" ;; *) cat "$d/state" ;; esac ;;
 port) cat "$d/addr" ;;
 logs) echo "FATAL: password authentication failed" ;;
-image) echo '{"Id":"sha256:abc","Os":"linux","Architecture":"amd64","Config":{"Cmd":["/server"],"ExposedPorts":{"8080/tcp":{}}}}' ;;
+network) case "$*" in *inspect*) echo "127.0.0.1" ;; esac ;;
+image) case "$*" in *Config.Volumes*) cat "$d/volumes" 2>/dev/null || echo null ;; *) echo '{"Id":"sha256:abc","Os":"linux","Architecture":"amd64","Config":{"Cmd":["/server"],"ExposedPorts":{"8080/tcp":{}}}}' ;; esac ;;
 esac
 `
 	bin := filepath.Join(dir, "docker")

@@ -3477,3 +3477,17 @@ func ComposeBootDatastoreURL(service, kind string, env map[string]string) string
 
 // ReadDockerEnvFile reads a boot env file as a Compose project boot does.
 func ReadDockerEnvFile(path string) ([]string, error) { return readDockerEnvFile(path) }
+
+// DevComposeApplies reports whether `dev --local` runs dir as a Compose
+// project (ADR-20261202123558).
+var DevComposeApplies = devComposeApplies
+
+// RunDevCompose runs `dev --local` in the Compose project dir without the
+// developer session until ctx ends; ready is called once everything started.
+func RunDevCompose(ctx context.Context, dir string, port int, reset bool, envPath string, out, errOut io.Writer, ready func()) error {
+	return cmdDevCompose(ctx, devComposeFlags{dir: dir, port: port, offline: true, noRemote: true, reset: reset, envPath: envPath, out: out, errOut: errOut, beforeServe: ready})
+}
+
+// DevComposeBase is the name prefix of a Compose dev run's network,
+// containers and volumes.
+var DevComposeBase = devComposeBase
