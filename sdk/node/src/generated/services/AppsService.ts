@@ -210,6 +210,8 @@ import type { RoutePolicyReceipt } from '../models/RoutePolicyReceipt.js';
 import type { RoutePrioritiesResponse } from '../models/RoutePrioritiesResponse.js';
 import type { RouteRegressionEvidence } from '../models/RouteRegressionEvidence.js';
 import type { RouteReleaseReview } from '../models/RouteReleaseReview.js';
+import type { RouteReleaseReviewSnapshot } from '../models/RouteReleaseReviewSnapshot.js';
+import type { RouteReleaseReviewSnapshotPage } from '../models/RouteReleaseReviewSnapshotPage.js';
 import type { RouteReleaseTraffic } from '../models/RouteReleaseTraffic.js';
 import type { RouteReleaseVerdictSnapshot } from '../models/RouteReleaseVerdictSnapshot.js';
 import type { RouteReleaseVerdictSnapshotPage } from '../models/RouteReleaseVerdictSnapshotPage.js';
@@ -226,6 +228,7 @@ import type { RuntimePolicyStatusResponse } from '../models/RuntimePolicyStatusR
 import type { SavedRouteRequirements } from '../models/SavedRouteRequirements.js';
 import type { SaveProfileDeploymentPolicyRequest } from '../models/SaveProfileDeploymentPolicyRequest.js';
 import type { SaveProfileInvestigationRequest } from '../models/SaveProfileInvestigationRequest.js';
+import type { SaveRouteReleaseReviewRequest } from '../models/SaveRouteReleaseReviewRequest.js';
 import type { SaveRouteReleaseVerdictRequest } from '../models/SaveRouteReleaseVerdictRequest.js';
 import type { SaveRouteRequirementsRequest } from '../models/SaveRouteRequirementsRequest.js';
 import type { ServiceBindingExplanation } from '../models/ServiceBindingExplanation.js';
@@ -5003,7 +5006,7 @@ export class AppsService {
   }
   /**
    * Review budgeted routes for one candidate release.
-   * Select an environment or scope=default. The review uses a shared settled window and one budget revision. The default baseline is the previous serving release.
+   * Select an environment or scope=default. The review uses a shared settled window and one budget revision. The default baseline is the previous serving release. Reviews with a selected pair and budgeted routes return an evidence digest when their window has settled.
    * @returns RouteReleaseReview Scoped release options and advisory verdicts, with regressions first.
    * @throws ApiError
    */
@@ -5074,6 +5077,155 @@ export class AppsService {
         \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         500: `code: capacity — server-side error; retry with backoff.`,
+        503: `code: capacity_unavailable — no host headroom.
+        Resource increases can return service_recovery_capacity_unavailable
+        when enabled bare-metal service protection needs more recovery headroom.
+        `,
+      },
+    });
+  }
+  /**
+   * Save the exact budgeted route review for a candidate release.
+   * Save a settled review using the digest, release pair and time bounds reported by the review endpoint. Repeated saves return the original record. Changed or expired evidence returns a conflict.
+   * @returns RouteReleaseReviewSnapshot The immutable saved budgeted route review.
+   * @throws ApiError
+   */
+  public static saveAppRouteReleaseReview({
+    slug,
+    id,
+    baseline,
+    since,
+    until,
+    requestBody,
+    environment,
+    scope,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * UUID of the candidate deployment that receives the saved review.
+     */
+    id: string,
+    /**
+     * UUID of the baseline deployment used by the reviewed results.
+     */
+    baseline: string,
+    /**
+     * Exact inclusive RFC3339 start returned with the reviewed evidence.
+     */
+    since: string,
+    /**
+     * Exact exclusive RFC3339 end returned with the reviewed evidence.
+     */
+    until: string,
+    requestBody: SaveRouteReleaseReviewRequest,
+    /**
+     * Registered environment slug bound to the review evidence. Mutually exclusive with scope.
+     */
+    environment?: string,
+    /**
+     * Save the reviewed evidence from the default lane. Mutually exclusive with environment.
+     */
+    scope?: 'default',
+  }): CancelablePromise<RouteReleaseReviewSnapshot> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/apps/{slug}/deployments/{id}/route-review',
+      path: {
+        'slug': slug,
+        'id': id,
+      },
+      query: {
+        'baseline': baseline,
+        'environment': environment,
+        'scope': scope,
+        'since': since,
+        'until': until,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        402: `code: feature_not_allowed — request targets a feature the plan does not entitle (async_invoke / queues / delayed_tasks on Free).`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `code: capacity_unavailable — no host headroom.
+        Resource increases can return service_recovery_capacity_unavailable
+        when enabled bare-metal service protection needs more recovery headroom.
+        `,
+      },
+    });
+  }
+  /**
+   * List saved budgeted route reviews for a candidate release.
+   * Select an environment or scope=default to read the candidate's saved reviews for that scope.
+   * @returns RouteReleaseReviewSnapshotPage Up to 10 saved route reviews ordered newest first.
+   * @throws ApiError
+   */
+  public static listAppRouteReleaseReviews({
+    slug,
+    id,
+    environment,
+    scope,
+    before,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * UUID of the candidate deployment whose review history is being read.
+     */
+    id: string,
+    /**
+     * Registered environment slug used to filter saved route reviews. Mutually exclusive with scope.
+     */
+    environment?: string,
+    /**
+     * Read the default lane's saved route review history. Mutually exclusive with environment.
+     */
+    scope?: 'default',
+    /**
+     * Cursor returned with the preceding page of saved route reviews.
+     */
+    before?: string,
+  }): CancelablePromise<RouteReleaseReviewSnapshotPage> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/deployments/{id}/route-reviews',
+      path: {
+        'slug': slug,
+        'id': id,
+      },
+      query: {
+        'environment': environment,
+        'scope': scope,
+        'before': before,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
         503: `code: capacity_unavailable — no host headroom.
         Resource increases can return service_recovery_capacity_unavailable
         when enabled bare-metal service protection needs more recovery headroom.

@@ -116,6 +116,21 @@ func TestE2E_Routes_ReleaseReviewAndSavedVerdict(t *testing.T) {
 		}
 	}
 
+	saveReview := append(slices.Clone(args), "--budgeted", "--save-review")
+	snapshot := runRouteReleaseCLI[api.RouteReleaseReviewSnapshot](t, f, cli, 1, append(saveReview, "--fail-on-regression")...)
+	if snapshot.EvidenceSHA256 == "" || snapshot.EvidenceSHA256 != review.EvidenceSHA256 ||
+		snapshot.SavedAt.IsZero() || !reflect.DeepEqual(snapshot.Evidence, review.Evidence()) {
+		t.Fatalf("saved review did not retain all verdicts and evidence: %+v", snapshot)
+	}
+	retry := runRouteReleaseCLI[api.RouteReleaseReviewSnapshot](t, f, cli, 1, append(saveReview, "--fail-on-incomplete")...)
+	if !reflect.DeepEqual(retry, snapshot) {
+		t.Fatalf("repeated review save = %+v, want original review %+v", retry, snapshot)
+	}
+	reviews, err := client.ListAppRouteReleaseReviews(t.Context(), canary.slug, canary.candidate.ID, "", options.Scope, "")
+	if err != nil || len(reviews.Items) != 1 || reviews.NextBefore != "" || !reflect.DeepEqual(reviews.Items[0], snapshot) {
+		t.Fatalf("candidate's saved reviews = %+v, err = %v, want one copy of %+v", reviews, err, snapshot)
+	}
+
 	saveArgs := append(slices.Clone(args), "--route", "GET /checkout", "--save-verdict", "--fail-on-incomplete")
 	saved := runRouteReleaseCLI[api.RouteReleaseVerdictSnapshot](t, f, cli, 0, saveArgs...)
 	evidence := saved.Evidence

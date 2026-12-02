@@ -11,6 +11,38 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const insertRouteReleaseReviewSnapshot = `-- name: InsertRouteReleaseReviewSnapshot :exec
+INSERT INTO route_release_review_snapshots(app_id,account_id,candidate_deployment_id,scope,environment_id,evidence_sha256,evidence)
+SELECT a.id,a.account_id,d.id,$1,$2::uuid,$3,$4::jsonb
+FROM apps a JOIN deployments d ON d.app_id=a.id
+WHERE a.id=$5 AND a.account_id=$6 AND a.status<>'deleted'
+AND d.id=$7 AND d.deleted_at IS NULL
+ON CONFLICT(app_id,evidence_sha256) DO NOTHING
+`
+
+type InsertRouteReleaseReviewSnapshotParams struct {
+	Scope                 string
+	EnvironmentID         pgtype.UUID
+	EvidenceSha256        string
+	Evidence              []byte
+	AppID                 pgtype.UUID
+	AccountID             pgtype.UUID
+	CandidateDeploymentID pgtype.UUID
+}
+
+func (q *Queries) InsertRouteReleaseReviewSnapshot(ctx context.Context, db DBTX, arg InsertRouteReleaseReviewSnapshotParams) error {
+	_, err := db.Exec(ctx, insertRouteReleaseReviewSnapshot,
+		arg.Scope,
+		arg.EnvironmentID,
+		arg.EvidenceSha256,
+		arg.Evidence,
+		arg.AppID,
+		arg.AccountID,
+		arg.CandidateDeploymentID,
+	)
+	return err
+}
+
 const insertRouteReleaseVerdictSnapshot = `-- name: InsertRouteReleaseVerdictSnapshot :exec
 INSERT INTO route_release_verdict_snapshots(app_id,account_id,candidate_deployment_id,evidence_sha256,evidence)
 SELECT a.id,a.account_id,d.id,$1,$2::jsonb
@@ -37,6 +69,63 @@ func (q *Queries) InsertRouteReleaseVerdictSnapshot(ctx context.Context, db DBTX
 		arg.CandidateDeploymentID,
 	)
 	return err
+}
+
+const listRouteReleaseReviewSnapshots = `-- name: ListRouteReleaseReviewSnapshots :many
+WITH scoped AS NOT MATERIALIZED (
+  SELECT evidence_sha256,saved_at,evidence FROM route_release_review_snapshots
+  WHERE app_id=$3 AND account_id=$4
+  AND candidate_deployment_id=$5 AND scope=$6
+  AND environment_id IS NOT DISTINCT FROM $7::uuid
+)
+SELECT v.evidence_sha256,v.saved_at,v.evidence FROM scoped v
+WHERE $1::text='' OR (v.saved_at,v.evidence_sha256) <
+  (SELECT b.saved_at,b.evidence_sha256 FROM scoped b WHERE b.evidence_sha256=$1::text)
+ORDER BY v.saved_at DESC,v.evidence_sha256 DESC LIMIT $2
+`
+
+type ListRouteReleaseReviewSnapshotsParams struct {
+	BeforeDigest          string
+	RowLimit              int32
+	AppID                 pgtype.UUID
+	AccountID             pgtype.UUID
+	CandidateDeploymentID pgtype.UUID
+	Scope                 string
+	EnvironmentID         pgtype.UUID
+}
+
+type ListRouteReleaseReviewSnapshotsRow struct {
+	EvidenceSha256 string
+	SavedAt        pgtype.Timestamptz
+	Evidence       []byte
+}
+
+func (q *Queries) ListRouteReleaseReviewSnapshots(ctx context.Context, db DBTX, arg ListRouteReleaseReviewSnapshotsParams) ([]ListRouteReleaseReviewSnapshotsRow, error) {
+	rows, err := db.Query(ctx, listRouteReleaseReviewSnapshots,
+		arg.BeforeDigest,
+		arg.RowLimit,
+		arg.AppID,
+		arg.AccountID,
+		arg.CandidateDeploymentID,
+		arg.Scope,
+		arg.EnvironmentID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListRouteReleaseReviewSnapshotsRow{}
+	for rows.Next() {
+		var i ListRouteReleaseReviewSnapshotsRow
+		if err := rows.Scan(&i.EvidenceSha256, &i.SavedAt, &i.Evidence); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listRouteReleaseVerdictSnapshots = `-- name: ListRouteReleaseVerdictSnapshots :many
@@ -556,6 +645,30 @@ func (q *Queries) ReadRouteReleaseOverlap(ctx context.Context, db DBTX, arg Read
 		return nil, err
 	}
 	return items, nil
+}
+
+const readRouteReleaseReviewSnapshot = `-- name: ReadRouteReleaseReviewSnapshot :one
+SELECT evidence_sha256,saved_at,evidence FROM route_release_review_snapshots
+WHERE app_id=$1 AND account_id=$2 AND evidence_sha256=$3
+`
+
+type ReadRouteReleaseReviewSnapshotParams struct {
+	AppID          pgtype.UUID
+	AccountID      pgtype.UUID
+	EvidenceSha256 string
+}
+
+type ReadRouteReleaseReviewSnapshotRow struct {
+	EvidenceSha256 string
+	SavedAt        pgtype.Timestamptz
+	Evidence       []byte
+}
+
+func (q *Queries) ReadRouteReleaseReviewSnapshot(ctx context.Context, db DBTX, arg ReadRouteReleaseReviewSnapshotParams) (ReadRouteReleaseReviewSnapshotRow, error) {
+	row := db.QueryRow(ctx, readRouteReleaseReviewSnapshot, arg.AppID, arg.AccountID, arg.EvidenceSha256)
+	var i ReadRouteReleaseReviewSnapshotRow
+	err := row.Scan(&i.EvidenceSha256, &i.SavedAt, &i.Evidence)
+	return i, err
 }
 
 const readRouteReleaseVerdictSnapshot = `-- name: ReadRouteReleaseVerdictSnapshot :one

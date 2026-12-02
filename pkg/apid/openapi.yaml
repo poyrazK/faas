@@ -29777,7 +29777,7 @@ paths:
       tags: [apps]
       operationId: getAppRouteReleaseReview
       summary: Review budgeted routes for one candidate release.
-      description: Select an environment or scope=default. The review uses a shared settled window and one budget revision. The default baseline is the previous serving release.
+      description: Select an environment or scope=default. The review uses a shared settled window and one budget revision. The default baseline is the previous serving release. Reviews with a selected pair and budgeted routes return an evidence digest when their window has settled.
       parameters:
         - name: id
           in: path
@@ -29819,6 +29819,103 @@ paths:
         '409': { $ref: '#/components/responses/Conflict' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/ServerError' }
+        '503': { $ref: '#/components/responses/CapacityUnavailable' }
+
+    post:
+      tags: [apps]
+      operationId: saveAppRouteReleaseReview
+      summary: Save the exact budgeted route review for a candidate release.
+      description: Save a settled review using the digest, release pair and time bounds reported by the review endpoint. Repeated saves return the original record. Changed or expired evidence returns a conflict.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: UUID of the candidate deployment that receives the saved review.
+          schema: { type: string, format: uuid }
+        - name: baseline
+          in: query
+          required: true
+          description: UUID of the baseline deployment used by the reviewed results.
+          schema: { type: string, format: uuid }
+        - name: environment
+          in: query
+          description: Registered environment slug bound to the review evidence. Mutually exclusive with scope.
+          schema: { type: string }
+        - name: scope
+          in: query
+          description: Save the reviewed evidence from the default lane. Mutually exclusive with environment.
+          schema: { type: string, enum: [default] }
+        - name: since
+          in: query
+          required: true
+          description: Exact inclusive RFC3339 start returned with the reviewed evidence.
+          schema: { type: string, format: date-time }
+        - name: until
+          in: query
+          required: true
+          description: Exact exclusive RFC3339 end returned with the reviewed evidence.
+          schema: { type: string, format: date-time }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SaveRouteReleaseReviewRequest'
+      responses:
+        '200':
+          description: The immutable saved budgeted route review.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RouteReleaseReviewSnapshot'
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/PlanFeatureGated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/CapacityUnavailable' }
+
+  /v1/apps/{slug}/deployments/{id}/route-reviews:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      tags: [apps]
+      operationId: listAppRouteReleaseReviews
+      summary: List saved budgeted route reviews for a candidate release.
+      description: Select an environment or scope=default to read the candidate's saved reviews for that scope.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: UUID of the candidate deployment whose review history is being read.
+          schema: { type: string, format: uuid }
+        - name: environment
+          in: query
+          description: Registered environment slug used to filter saved route reviews. Mutually exclusive with scope.
+          schema: { type: string }
+        - name: scope
+          in: query
+          description: Read the default lane's saved route review history. Mutually exclusive with environment.
+          schema: { type: string, enum: [default] }
+        - name: before
+          in: query
+          description: Cursor returned with the preceding page of saved route reviews.
+          schema: { type: string, pattern: '^[a-f0-9]{64}$' }
+      responses:
+        '200':
+          description: Up to 10 saved route reviews ordered newest first.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RouteReleaseReviewSnapshotPage'
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
         '503': { $ref: '#/components/responses/CapacityUnavailable' }
 
   /v1/apps/{slug}/deployments/{id}/route-verdicts:
@@ -139203,12 +139300,56 @@ components:
         from: { type: string, format: date-time }
         until: { type: string, format: date-time }
         reason: { type: string, enum: [baseline_unavailable, budgets_unconfigured] }
+        evidence_sha256: { type: string, pattern: '^[a-f0-9]{64}$', description: Digest of the settled review evidence when it can be saved. }
         releases:
           type: array
           items: { $ref: '#/components/schemas/RouteTrafficRelease' }
         routes:
           type: array
           items: { $ref: '#/components/schemas/RouteReleaseReviewRow' }
+
+    RouteReleaseReviewEvidence:
+      type: object
+      description: Versioned review results and the exact scoped release pair and window that produced them.
+      required: [version, app_id, scope, baseline_deployment_id, candidate_deployment_id, from, until, routes]
+      properties:
+        version: { type: integer }
+        app_id: { type: string, format: uuid }
+        scope: { type: string }
+        environment_id: { type: string, format: uuid }
+        baseline_deployment_id: { type: string, format: uuid }
+        candidate_deployment_id: { type: string, format: uuid }
+        from: { type: string, format: date-time }
+        until: { type: string, format: date-time }
+        routes:
+          type: array
+          items: { $ref: '#/components/schemas/RouteReleaseReviewRow' }
+
+    RouteReleaseReviewSnapshot:
+      type: object
+      description: Immutable snapshot of a candidate deployment's budgeted route review.
+      required: [evidence_sha256, saved_at, evidence]
+      properties:
+        evidence_sha256: { type: string, pattern: '^[a-f0-9]{64}$' }
+        saved_at: { type: string, format: date-time }
+        evidence: { $ref: '#/components/schemas/RouteReleaseReviewEvidence' }
+
+    RouteReleaseReviewSnapshotPage:
+      type: object
+      description: Page of saved budgeted route reviews for a candidate deployment and scope.
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/RouteReleaseReviewSnapshot' }
+        next_before: { type: string, pattern: '^[a-f0-9]{64}$' }
+
+    SaveRouteReleaseReviewRequest:
+      type: object
+      description: Digest returned by the settled budgeted route review to save.
+      required: [evidence_sha256]
+      properties:
+        evidence_sha256: { type: string, pattern: '^[a-f0-9]{64}$' }
 
     RouteReleaseReviewRow:
       type: object

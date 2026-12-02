@@ -4682,6 +4682,7 @@ var cliCommands = []cliCommand{
 			{Name: "fail-on-regression", Short: "exit 1 when the advisory release verdict is Regressed"},
 			{Name: "fail-on-incomplete", Short: "exit 1 when the release review lacks comparison evidence"},
 			{Name: "save-verdict", Short: "save the exact verdict and emit the saved artifact with --json"},
+			{Name: "save-review", Short: "save the budgeted route review and emit the saved artifact with --json"},
 			{Name: "budgeted", Short: "review all routes with a budget for --candidate"},
 		}}, {Name: "advise", Positionals: []string{"<slug>"}, Short: "Suggest cache, async and throttle rules from observed traffic", Notes: []string{"Includes what-if estimates."}, Examples: []string{"gregale api route advise my-api", "gregale api route advise my-api --cache-max-age 300", "gregale api route advise my-api --apply 3f9a1c2b7d4e"}, Flags: []cliFlag{
 			{Name: "since", Value: "DURATION", Short: "traffic window to analyze (default 7d; clamped to telemetry retention)"},

@@ -3557,7 +3557,10 @@ export type { RouteRegressionRollbackComparison } from './models/RouteRegression
 export type { RouteRegressionSnapshot } from './models/RouteRegressionSnapshot.js';
 export type { RouteReleaseComparison } from './models/RouteReleaseComparison.js';
 export type { RouteReleaseReview } from './models/RouteReleaseReview.js';
+export type { RouteReleaseReviewEvidence } from './models/RouteReleaseReviewEvidence.js';
 export type { RouteReleaseReviewRow } from './models/RouteReleaseReviewRow.js';
+export type { RouteReleaseReviewSnapshot } from './models/RouteReleaseReviewSnapshot.js';
+export type { RouteReleaseReviewSnapshotPage } from './models/RouteReleaseReviewSnapshotPage.js';
 export type { RouteReleaseTraffic } from './models/RouteReleaseTraffic.js';
 export type { RouteReleaseVerdict } from './models/RouteReleaseVerdict.js';
 export type { RouteReleaseVerdictEvidence } from './models/RouteReleaseVerdictEvidence.js';
@@ -3620,6 +3623,7 @@ export type { SavedInsightResult } from './models/SavedInsightResult.js';
 export type { SavedRouteRequirements } from './models/SavedRouteRequirements.js';
 export type { SaveProfileDeploymentPolicyRequest } from './models/SaveProfileDeploymentPolicyRequest.js';
 export type { SaveProfileInvestigationRequest } from './models/SaveProfileInvestigationRequest.js';
+export type { SaveRouteReleaseReviewRequest } from './models/SaveRouteReleaseReviewRequest.js';
 export type { SaveRouteReleaseVerdictRequest } from './models/SaveRouteReleaseVerdictRequest.js';
 export type { SaveRouteRequirementsRequest } from './models/SaveRouteRequirementsRequest.js';
 export type { SaveStoredWorkflowDraftRequest } from './models/SaveStoredWorkflowDraftRequest.js';

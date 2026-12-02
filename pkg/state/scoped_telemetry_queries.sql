@@ -140,6 +140,30 @@ AND (sqlc.arg(before_digest)::text='' OR (v.saved_at,v.evidence_sha256) <
    AND b.evidence_sha256=sqlc.arg(before_digest)::text))
 ORDER BY v.saved_at DESC,v.evidence_sha256 DESC LIMIT sqlc.arg(row_limit);
 
+-- name: InsertRouteReleaseReviewSnapshot :exec
+INSERT INTO route_release_review_snapshots(app_id,account_id,candidate_deployment_id,scope,environment_id,evidence_sha256,evidence)
+SELECT a.id,a.account_id,d.id,sqlc.arg(scope),sqlc.narg(environment_id)::uuid,sqlc.arg(evidence_sha256),sqlc.arg(evidence)::jsonb
+FROM apps a JOIN deployments d ON d.app_id=a.id
+WHERE a.id=sqlc.arg(app_id) AND a.account_id=sqlc.arg(account_id) AND a.status<>'deleted'
+AND d.id=sqlc.arg(candidate_deployment_id) AND d.deleted_at IS NULL
+ON CONFLICT(app_id,evidence_sha256) DO NOTHING;
+
+-- name: ReadRouteReleaseReviewSnapshot :one
+SELECT evidence_sha256,saved_at,evidence FROM route_release_review_snapshots
+WHERE app_id=sqlc.arg(app_id) AND account_id=sqlc.arg(account_id) AND evidence_sha256=sqlc.arg(evidence_sha256);
+
+-- name: ListRouteReleaseReviewSnapshots :many
+WITH scoped AS NOT MATERIALIZED (
+  SELECT evidence_sha256,saved_at,evidence FROM route_release_review_snapshots
+  WHERE app_id=sqlc.arg(app_id) AND account_id=sqlc.arg(account_id)
+  AND candidate_deployment_id=sqlc.arg(candidate_deployment_id) AND scope=sqlc.arg(scope)
+  AND environment_id IS NOT DISTINCT FROM sqlc.narg(environment_id)::uuid
+)
+SELECT v.evidence_sha256,v.saved_at,v.evidence FROM scoped v
+WHERE sqlc.arg(before_digest)::text='' OR (v.saved_at,v.evidence_sha256) <
+  (SELECT b.saved_at,b.evidence_sha256 FROM scoped b WHERE b.evidence_sha256=sqlc.arg(before_digest)::text)
+ORDER BY v.saved_at DESC,v.evidence_sha256 DESC LIMIT sqlc.arg(row_limit);
+
 -- name: ListScopedPendingRollbacks :many
 SELECT r.receipt FROM deployment_rollback_operations r JOIN apps a ON a.id=r.app_id
 WHERE a.id=sqlc.arg(app_id) AND a.account_id=sqlc.arg(account_id) AND a.status<>'deleted'

@@ -16,6 +16,10 @@ export type RouteReleaseReview = {
   from: string;
   until: string;
   reason?: 'baseline_unavailable' | 'budgets_unconfigured';
+  /**
+   * Digest of the settled review evidence when it can be saved.
+   */
+  evidence_sha256?: string;
   releases: Array<RouteTrafficRelease>;
   routes: Array<RouteReleaseReviewRow>;
 };

@@ -3067,6 +3067,8 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("POST /v1/apps/{slug}/routes/verdicts", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.saveAppRouteReleaseVerdict))))
 	mux.HandleFunc("GET /v1/apps/{slug}/deployments/{id}/route-verdicts", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.listAppRouteReleaseVerdicts))))
 	mux.HandleFunc("GET /v1/apps/{slug}/deployments/{id}/route-review", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.getAppRouteReleaseReview))))
+	mux.HandleFunc("POST /v1/apps/{slug}/deployments/{id}/route-review", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.saveAppRouteReleaseReview))))
+	mux.HandleFunc("GET /v1/apps/{slug}/deployments/{id}/route-reviews", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.listAppRouteReleaseReviews))))
 	mux.HandleFunc("GET /v1/apps/{slug}/audit/requests", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.getAppRequestAudit))))
 	mux.HandleFunc("GET /v1/apps/{slug}/discovered-routes", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.getAppDiscoveredRoutes))))
 	// ADR-091 D20.5 amendment / issue #881 — per-route throttle

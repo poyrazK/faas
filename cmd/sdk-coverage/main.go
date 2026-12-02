@@ -3142,6 +3142,8 @@ var methodRouteMap = map[string]string{
 	"POST /v1/apps/{slug}/routes/verdicts":                "SaveAppRouteReleaseVerdict",
 	"GET /v1/apps/{slug}/deployments/{id}/route-verdicts": "ListAppRouteReleaseVerdicts",
 	"GET /v1/apps/{slug}/deployments/{id}/route-review":   "GetAppRouteReleaseReview",
+	"POST /v1/apps/{slug}/deployments/{id}/route-review":  "SaveAppRouteReleaseReview",
+	"GET /v1/apps/{slug}/deployments/{id}/route-reviews":  "ListAppRouteReleaseReviews",
 	// ADR-270: the hyphenated endpoint needs an explicit legal Go method name.
 	"GET /v1/apps/{slug}/discovered-routes": "GetAppsSlugDiscoveredRoutes",
 

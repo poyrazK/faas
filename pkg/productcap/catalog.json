@@ -5528,7 +5528,8 @@
         "/v1/apps/{}/routes/releases",
         "/v1/apps/{}/routes/verdicts",
         "/v1/apps/{}/deployments/{}/route-verdicts",
-        "/v1/apps/{}/deployments/{}/route-review"
+        "/v1/apps/{}/deployments/{}/route-review",
+        "/v1/apps/{}/deployments/{}/route-reviews"
       ],
       "cli": [
         "app routes",

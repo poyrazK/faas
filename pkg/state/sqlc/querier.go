@@ -3573,6 +3573,7 @@ type Querier interface {
 	InsertRouteHealthHistory(ctx context.Context, db DBTX, arg InsertRouteHealthHistoryParams) (string, error)
 	InsertRouteLifecycleApproval(ctx context.Context, db DBTX, arg InsertRouteLifecycleApprovalParams) (int64, error)
 	InsertRoutePolicyReceipt(ctx context.Context, db DBTX, arg InsertRoutePolicyReceiptParams) error
+	InsertRouteReleaseReviewSnapshot(ctx context.Context, db DBTX, arg InsertRouteReleaseReviewSnapshotParams) error
 	InsertRouteReleaseVerdictSnapshot(ctx context.Context, db DBTX, arg InsertRouteReleaseVerdictSnapshotParams) error
 	// Route splits (ADR-20261121170000 amendment 2). apid writes the rows; its
 	// worker moves each in-flight split forward with a compare-and-set on phase.
@@ -4849,6 +4850,7 @@ type Querier interface {
 	// have exactly one in-flight canary candidate in the default scope.
 	ListRouteProbeTargets(ctx context.Context, db DBTX, batchLimit int32) ([]ListRouteProbeTargetsRow, error)
 	ListRouteRegressionRollbackEvidence(ctx context.Context, db DBTX, arg ListRouteRegressionRollbackEvidenceParams) ([]ListRouteRegressionRollbackEvidenceRow, error)
+	ListRouteReleaseReviewSnapshots(ctx context.Context, db DBTX, arg ListRouteReleaseReviewSnapshotsParams) ([]ListRouteReleaseReviewSnapshotsRow, error)
 	ListRouteReleaseVerdictSnapshots(ctx context.Context, db DBTX, arg ListRouteReleaseVerdictSnapshotsParams) ([]ListRouteReleaseVerdictSnapshotsRow, error)
 	ListRouteSplitsForApp(ctx context.Context, db DBTX, arg ListRouteSplitsForAppParams) ([]RouteSplit, error)
 	ListRouteTrafficReleases(ctx context.Context, db DBTX, arg ListRouteTrafficReleasesParams) ([]ListRouteTrafficReleasesRow, error)
@@ -7671,6 +7673,7 @@ type Querier interface {
 	// through the latency and coverage aggregates so unrelated traffic cannot
 	// supply evidence for a budget.
 	ReadRouteReleaseOverlap(ctx context.Context, db DBTX, arg ReadRouteReleaseOverlapParams) ([]ReadRouteReleaseOverlapRow, error)
+	ReadRouteReleaseReviewSnapshot(ctx context.Context, db DBTX, arg ReadRouteReleaseReviewSnapshotParams) (ReadRouteReleaseReviewSnapshotRow, error)
 	ReadRouteReleaseVerdictSnapshot(ctx context.Context, db DBTX, arg ReadRouteReleaseVerdictSnapshotParams) (ReadRouteReleaseVerdictSnapshotRow, error)
 	ReadRouteSplit(ctx context.Context, db DBTX, arg ReadRouteSplitParams) (RouteSplit, error)
 	// Counts are weighted by collapsed telemetry rows, as in request analytics.

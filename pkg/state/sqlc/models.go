@@ -16910,6 +16910,17 @@ type RouteRegressionEvidence struct {
 	Body      []byte
 }
 
+type RouteReleaseReviewSnapshot struct {
+	AppID                 pgtype.UUID
+	AccountID             pgtype.UUID
+	CandidateDeploymentID pgtype.UUID
+	Scope                 string
+	EnvironmentID         pgtype.UUID
+	EvidenceSha256        string
+	SavedAt               pgtype.Timestamptz
+	Evidence              []byte
+}
+
 type RouteReleaseVerdictSnapshot struct {
 	AppID                 pgtype.UUID
 	AccountID             pgtype.UUID

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"time"
 
@@ -15,7 +16,7 @@ type routeReleaseChecks struct {
 	failOnIncomplete bool
 }
 
-func cmdRouteReleaseReview(slug, candidate string, opts api.RouteReleaseReviewOptions, checks routeReleaseChecks) int {
+func cmdRouteReleaseReview(slug, candidate string, opts api.RouteReleaseReviewOptions, checks routeReleaseChecks, saveReview bool) int {
 	client, err := authedClient()
 	if err != nil {
 		return printErr("Not logged in", err)
@@ -37,12 +38,32 @@ func cmdRouteReleaseReview(slug, candidate string, opts api.RouteReleaseReviewOp
 		(len(review.Routes) > 0 && review.BaselineDeployment == "") {
 		return printErr("Invalid route release review", errors.New("response did not match the requested scope and releases"))
 	}
+	var output any = review
+	var savedDigest string
+	if saveReview {
+		if review.EvidenceSHA256 == "" || len(review.Routes) == 0 || review.BaselineDeployment == "" {
+			return printErr("Could not save route review", errors.New("the selected window has no savable review"))
+		}
+		opts.Since, opts.Until = review.From.UTC().Format(time.RFC3339Nano), review.Until.UTC().Format(time.RFC3339Nano)
+		opts.BaselineDeployment = review.BaselineDeployment
+		saved, err := client.SaveAppRouteReleaseReview(ctx, slug, candidate, opts, api.SaveRouteReleaseReviewRequest{EvidenceSHA256: review.EvidenceSHA256})
+		if err != nil {
+			return printErr("Could not save route review", err)
+		}
+		if saved.EvidenceSHA256 != review.EvidenceSHA256 || saved.SavedAt.IsZero() || !reflect.DeepEqual(saved.Evidence, review.Evidence()) {
+			return printErr("Invalid saved route review", errors.New("the artifact did not match the selected review"))
+		}
+		output, savedDigest = saved, saved.EvidenceSHA256
+	}
 	if jsonOutput {
-		if code := jsonOut(writeJSON(review)); code != 0 {
+		if code := jsonOut(writeJSON(output)); code != 0 {
 			return code
 		}
 	} else {
 		renderRouteReleaseReview(slug, review)
+		if savedDigest != "" {
+			_, _ = fmt.Fprintf(osStdout, "\nSaved review  %s\n", savedDigest)
+		}
 	}
 	if checks.failOnIncomplete && (review.BaselineDeployment == "" || review.Reason != "" || len(review.Routes) == 0 ||
 		slices.ContainsFunc(review.Routes, func(row api.RouteReleaseReviewRow) bool {

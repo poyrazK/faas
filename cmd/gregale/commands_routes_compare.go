@@ -14,7 +14,7 @@ import (
 )
 
 func cmdRoutesCompare(args []string) int {
-	flags, positional := splitArgsForFlags(args, "fail-on-regression", "fail-on-incomplete", "save-verdict", "budgeted")
+	flags, positional := splitArgsForFlags(args, "fail-on-regression", "fail-on-incomplete", "save-verdict", "save-review", "budgeted")
 	fs := newFlagSet("routes compare", flag.ContinueOnError)
 	route := fs.String("route", "", "exact METHOD /path route label")
 	opts := api.RouteTrafficOptions{ComparePrevious: true}
@@ -27,6 +27,7 @@ func cmdRoutesCompare(args []string) int {
 	failOnRegression := fs.Bool("fail-on-regression", false, "exit 1 when the advisory release verdict is Regressed")
 	failOnIncomplete := fs.Bool("fail-on-incomplete", false, "exit 1 when the release review lacks comparison evidence")
 	saveVerdict := fs.Bool("save-verdict", false, "save the exact verdict and emit the saved artifact with --json")
+	saveReview := fs.Bool("save-review", false, "save the budgeted route review and emit the saved artifact with --json")
 	budgeted := fs.Bool("budgeted", false, "review all routes with a budget for one candidate release")
 	if err := fs.Parse(flags); err != nil {
 		return 1
@@ -35,7 +36,7 @@ func cmdRoutesCompare(args []string) int {
 	method, path, _ := strings.Cut(strings.TrimSpace(*route), " ")
 	opts.Method, opts.Path = strings.ToUpper(method), path
 	if len(positional) != 1 || !validCLISlug(positional[0]) || (!*budgeted && (method == "" || !strings.HasPrefix(path, "/"))) {
-		PrintUsage(osStderr, "usage: gregale api route compare APP (--route 'GET /path' | --budgeted --candidate ID) [--environment ENV | --scope default] [--baseline ID] [--since 24h] [--until RFC3339] [--fail-on-incomplete]", "cli")
+		PrintUsage(osStderr, "usage: gregale api route compare APP (--route 'GET /path' | --budgeted --candidate ID [--save-review]) [--environment ENV | --scope default] [--baseline ID] [--since 24h] [--until RFC3339] [--fail-on-incomplete]", "cli")
 		return 1
 	}
 	if (opts.Scope != "" && (opts.Scope != "default" || opts.Environment != "")) ||
@@ -53,7 +54,10 @@ func cmdRoutesCompare(args []string) int {
 		}
 		return cmdRouteReleaseReview(positional[0], *candidate, api.RouteReleaseReviewOptions{
 			Scope: opts.Scope, Environment: opts.Environment, Since: opts.Since, Until: opts.Until, BaselineDeployment: *baseline,
-		}, checks)
+		}, checks, *saveReview)
+	}
+	if *saveReview {
+		return printErr("Invalid route release review", errors.New("--save-review requires --budgeted"))
 	}
 	releaseMode := *baseline != "" || *candidate != ""
 	if *failOnRegression && !releaseMode {

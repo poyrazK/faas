@@ -33,6 +33,8 @@ class RouteReleaseReview:
     environment_id: UUID | Unset = UNSET
     baseline_deployment_id: UUID | Unset = UNSET
     reason: RouteReleaseReviewReason | Unset = UNSET
+    evidence_sha256: str | Unset = UNSET
+    """Digest of the settled review evidence when it can be saved."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -68,6 +70,8 @@ class RouteReleaseReview:
         if not isinstance(self.reason, Unset):
             reason = self.reason
 
+        evidence_sha256 = self.evidence_sha256
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -87,6 +91,8 @@ class RouteReleaseReview:
             field_dict["baseline_deployment_id"] = baseline_deployment_id
         if reason is not UNSET:
             field_dict["reason"] = reason
+        if evidence_sha256 is not UNSET:
+            field_dict["evidence_sha256"] = evidence_sha256
 
         return field_dict
 
@@ -141,6 +147,8 @@ class RouteReleaseReview:
         else:
             reason = check_route_release_review_reason(_reason)
 
+        evidence_sha256 = d.pop("evidence_sha256", UNSET)
+
         route_release_review = cls(
             app_id=app_id,
             scope=scope,
@@ -152,6 +160,7 @@ class RouteReleaseReview:
             environment_id=environment_id,
             baseline_deployment_id=baseline_deployment_id,
             reason=reason,
+            evidence_sha256=evidence_sha256,
         )
 
         route_release_review.additional_properties = d

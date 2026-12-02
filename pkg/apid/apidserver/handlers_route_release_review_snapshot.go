@@ -1,0 +1,160 @@
+package apidserver
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/url"
+	"time"
+
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/state"
+)
+
+const routeReviewSnapshotPageSize = 10
+
+type routeReviewSnapshotStore interface {
+	GetRouteReleaseReviewSnapshot(context.Context, string, string, string) (api.RouteReleaseReviewSnapshot, error)
+	SaveRouteReleaseReviewSnapshot(context.Context, string, string, api.RouteReleaseReviewEvidence) (api.RouteReleaseReviewSnapshot, error)
+	ListRouteReleaseReviewSnapshots(context.Context, string, string, string, string, string, string, int32) ([]api.RouteReleaseReviewSnapshot, error)
+}
+
+func routeReviewEvidenceDigest(evidence api.RouteReleaseReviewEvidence) (string, error) {
+	data, err := json.Marshal(evidence)
+	if err != nil {
+		return "", err
+	}
+	digest := sha256.Sum256(data)
+	return hex.EncodeToString(digest[:]), nil
+}
+
+func staleRouteReview() *api.Problem {
+	return api.NewProblem(http.StatusConflict, api.CodeConflict, "Route review evidence changed", "Refresh the release route review before saving")
+}
+
+func (s *server) saveAppRouteReleaseReview(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	limits := api.MustLimitsFor(acct.Plan)
+	if !limits.DebugTelemetryEnabled {
+		api.WriteProblem(w, api.ErrPlanFeatureGated("analytics", acct.Plan))
+		return
+	}
+	selector, baseline, problem := routeReleaseReviewQuery(r.URL.RawQuery, r.PathValue("id"))
+	if problem != nil {
+		api.WriteProblem(w, problem)
+		return
+	}
+	var request api.SaveRouteReleaseReviewRequest
+	if baseline == "" || decodeJSONSized(r, &request, 1024) != nil || !validRouteVerdictDigest(request.EvidenceSHA256) {
+		api.WriteProblem(w, api.ErrValidation("saving a review requires its baseline release and evidence_sha256"))
+		return
+	}
+	window, problem := routeVerdictSaveWindow(r.URL.Query(), time.Now().UTC())
+	if problem != nil {
+		if problem.Status == http.StatusConflict {
+			problem = staleRouteReview()
+		}
+		api.WriteProblem(w, problem)
+		return
+	}
+	target, ok := s.loadRouteReleaseReviewTarget(w, r, acct, selector)
+	if !ok {
+		return
+	}
+	retention := time.Duration(limits.DebugTelemetryRetentionDays) * 24 * time.Hour
+	snapshot, problem := s.saveRouteReviewSnapshot(r.Context(), acct, target, window, retention, baseline, request.EvidenceSHA256)
+	if problem != nil {
+		api.WriteProblem(w, problem)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, snapshot)
+}
+
+func (s *server) saveRouteReviewSnapshot(ctx context.Context, acct state.Account, target routeReleaseReviewTarget, window requestAnalyticsWindow, retention time.Duration, baseline, digest string) (api.RouteReleaseReviewSnapshot, *api.Problem) {
+	var empty api.RouteReleaseReviewSnapshot
+	store, ok := s.store.(routeReviewSnapshotStore)
+	if !ok {
+		return empty, api.ErrCapacity("saved route reviews unavailable")
+	}
+	existing, err := store.GetRouteReleaseReviewSnapshot(ctx, acct.ID, target.app.ID, digest)
+	if err == nil {
+		evidence := existing.Evidence
+		if evidence.Scope != target.scope || evidence.EnvironmentID != target.env.ID ||
+			evidence.BaselineDeployment != baseline || evidence.CandidateDeployment != target.candidate.ID ||
+			!evidence.From.Equal(window.From) || !evidence.Until.Equal(window.Until) {
+			return empty, staleRouteReview()
+		}
+		return existing, s.scopedTelemetryIdentity(ctx, acct, target.app, target.env)
+	}
+	if !errors.Is(err, state.ErrNotFound) {
+		return empty, api.ErrCapacity("could not read saved route review")
+	}
+	if retention > 0 && (!window.Until.After(window.AsOf.Add(-retention)) || window.Until.Sub(window.From) > retention) {
+		return empty, staleRouteReview()
+	}
+	current, problem := s.readAppRouteReleaseReview(ctx, acct, target.app, target.env, target.scope, target.candidate, baseline, window)
+	if problem != nil {
+		if problem.Status == http.StatusNotFound {
+			return empty, staleRouteReview()
+		}
+		return empty, problem
+	}
+	evidence := current.Evidence()
+	actual, err := routeReviewEvidenceDigest(evidence)
+	if err != nil || len(evidence.Routes) == 0 || actual != digest {
+		return empty, staleRouteReview()
+	}
+	if problem := s.scopedTelemetryIdentity(ctx, acct, target.app, target.env); problem != nil {
+		return empty, problem
+	}
+	saved, err := store.SaveRouteReleaseReviewSnapshot(ctx, acct.ID, digest, evidence)
+	if errors.Is(err, state.ErrNotFound) {
+		return empty, staleRouteReview()
+	}
+	if err != nil {
+		return empty, api.ErrCapacity("could not save route review")
+	}
+	return saved, nil
+}
+
+func (s *server) listAppRouteReleaseReviews(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil || !canonicalReviewDeploymentID(r.PathValue("id")) {
+		api.WriteProblem(w, api.ErrValidation("select a canonical candidate deployment UUID and valid query"))
+		return
+	}
+	before := query.Get("before")
+	if query.Has("before") && (len(query["before"]) != 1 || !validRouteVerdictDigest(before)) {
+		api.WriteProblem(w, api.ErrValidation("before must be the previous page cursor"))
+		return
+	}
+	query.Del("before")
+	target, ok := s.loadRouteReleaseReviewTarget(w, r, acct, query)
+	if !ok {
+		return
+	}
+	store, ok := s.store.(routeReviewSnapshotStore)
+	if !ok {
+		api.WriteProblem(w, api.ErrCapacity("saved route reviews unavailable"))
+		return
+	}
+	rows, err := store.ListRouteReleaseReviewSnapshots(r.Context(), acct.ID, target.app.ID, target.candidate.ID, target.scope, target.env.ID, before, routeReviewSnapshotPageSize+1)
+	if err != nil {
+		api.WriteProblem(w, api.ErrCapacity("could not read saved route reviews"))
+		return
+	}
+	if problem := s.scopedTelemetryIdentity(r.Context(), acct, target.app, target.env); problem != nil {
+		api.WriteProblem(w, problem)
+		return
+	}
+	page := api.RouteReleaseReviewSnapshotPage{Items: rows}
+	if len(rows) > routeReviewSnapshotPageSize {
+		page.Items = rows[:routeReviewSnapshotPageSize]
+		page.NextBefore = page.Items[len(page.Items)-1].EvidenceSHA256
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, page)
+}

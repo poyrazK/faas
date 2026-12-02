@@ -56,40 +56,62 @@ func (s *server) getAppRouteReleaseReview(w http.ResponseWriter, r *http.Request
 		api.WriteProblem(w, problem)
 		return
 	}
-	app, ok := s.loadApp(w, r, acct, r.PathValue("slug"))
+	target, ok := s.loadRouteReleaseReviewTarget(w, r, acct, selector)
 	if !ok {
 		return
 	}
-	app, env, scope, _, problem := s.telemetryEnvironmentFor(w, r, acct, app, selector, true)
-	if problem != nil {
-		api.WriteProblem(w, problem)
-		return
-	}
-	candidate, err := s.store.DeploymentByID(r.Context(), id)
-	if err != nil && !errors.Is(err, state.ErrNotFound) {
-		api.WriteProblem(w, api.ErrCapacity("release could not be read"))
-		return
-	}
-	if err != nil || candidate.AppID != app.ID || candidate.DeletedAt != nil {
-		s.notFound(w, "release not found")
-		return
-	}
 	retention := time.Duration(limits.DebugTelemetryRetentionDays) * 24 * time.Hour
-	window, err := routeReleaseReviewWindow(r, candidate, time.Now().UTC().Truncate(time.Microsecond), retention)
+	window, err := routeReleaseReviewWindow(r, target.candidate, time.Now().UTC().Truncate(time.Microsecond), retention)
 	if err != nil {
 		api.WriteProblem(w, api.ErrValidation(err.Error()))
 		return
 	}
-	out, problem := s.readAppRouteReleaseReview(r.Context(), acct, app, env, scope, candidate, baseline, window)
+	out, problem := s.readAppRouteReleaseReview(r.Context(), acct, target.app, target.env, target.scope, target.candidate, baseline, window)
 	if problem == nil {
-		problem = s.scopedTelemetryIdentity(r.Context(), acct, app, env)
+		problem = s.scopedTelemetryIdentity(r.Context(), acct, target.app, target.env)
 	}
 	if problem != nil {
 		api.WriteProblem(w, problem)
 		return
 	}
+	if len(out.Routes) > 0 && !out.Until.After(window.AsOf.Add(-api.RequestAnalyticsSettleLag)) {
+		out.EvidenceSHA256, err = routeReviewEvidenceDigest(out.Evidence())
+		if err != nil {
+			api.WriteProblem(w, api.ErrCapacity("could not prepare route review evidence"))
+			return
+		}
+	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, out)
+}
+
+type routeReleaseReviewTarget struct {
+	app       state.App
+	env       state.ProjectEnvironment
+	scope     string
+	candidate state.Deployment
+}
+
+func (s *server) loadRouteReleaseReviewTarget(w http.ResponseWriter, r *http.Request, acct state.Account, selector url.Values) (routeReleaseReviewTarget, bool) {
+	app, ok := s.loadApp(w, r, acct, r.PathValue("slug"))
+	if !ok {
+		return routeReleaseReviewTarget{}, false
+	}
+	app, env, scope, _, problem := s.telemetryEnvironmentFor(w, r, acct, app, selector, true)
+	if problem != nil {
+		api.WriteProblem(w, problem)
+		return routeReleaseReviewTarget{}, false
+	}
+	candidate, err := s.store.DeploymentByID(r.Context(), r.PathValue("id"))
+	if err != nil && !errors.Is(err, state.ErrNotFound) {
+		api.WriteProblem(w, api.ErrCapacity("release could not be read"))
+		return routeReleaseReviewTarget{}, false
+	}
+	if err != nil || candidate.AppID != app.ID || candidate.DeletedAt != nil {
+		s.notFound(w, "release not found")
+		return routeReleaseReviewTarget{}, false
+	}
+	return routeReleaseReviewTarget{app: app, env: env, scope: scope, candidate: candidate}, true
 }
 
 func routeReleaseReviewWindow(r *http.Request, candidate state.Deployment, now time.Time, retention time.Duration) (requestAnalyticsWindow, error) {

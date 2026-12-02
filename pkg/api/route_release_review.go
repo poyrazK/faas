@@ -28,19 +28,78 @@ type RouteReleaseReview struct {
 	From                time.Time               `json:"from"`
 	Until               time.Time               `json:"until"`
 	Reason              string                  `json:"reason,omitempty"`
+	EvidenceSHA256      string                  `json:"evidence_sha256,omitempty"`
 	Releases            []RouteTrafficRelease   `json:"releases"`
 	Routes              []RouteReleaseReviewRow `json:"routes"`
 }
 
-func (c *Client) GetAppRouteReleaseReview(ctx context.Context, slug, deploymentID string, opts RouteReleaseReviewOptions) (RouteReleaseReview, error) {
+// RouteReleaseReviewEvidence pins the evaluated review without mutable release markers.
+type RouteReleaseReviewEvidence struct {
+	Version             int                     `json:"version"`
+	AppID               string                  `json:"app_id"`
+	Scope               string                  `json:"scope"`
+	EnvironmentID       string                  `json:"environment_id,omitempty"`
+	BaselineDeployment  string                  `json:"baseline_deployment_id"`
+	CandidateDeployment string                  `json:"candidate_deployment_id"`
+	From                time.Time               `json:"from"`
+	Until               time.Time               `json:"until"`
+	Routes              []RouteReleaseReviewRow `json:"routes"`
+}
+
+func (r RouteReleaseReview) Evidence() RouteReleaseReviewEvidence {
+	return RouteReleaseReviewEvidence{
+		Version: 1, AppID: r.AppID, Scope: r.Scope, EnvironmentID: r.EnvironmentID,
+		BaselineDeployment: r.BaselineDeployment, CandidateDeployment: r.CandidateDeployment,
+		From: r.From, Until: r.Until, Routes: r.Routes,
+	}
+}
+
+type RouteReleaseReviewSnapshot struct {
+	EvidenceSHA256 string                     `json:"evidence_sha256"`
+	SavedAt        time.Time                  `json:"saved_at"`
+	Evidence       RouteReleaseReviewEvidence `json:"evidence"`
+}
+
+type RouteReleaseReviewSnapshotPage struct {
+	Items      []RouteReleaseReviewSnapshot `json:"items"`
+	NextBefore string                       `json:"next_before,omitempty"`
+}
+
+type SaveRouteReleaseReviewRequest struct {
+	EvidenceSHA256 string `json:"evidence_sha256"`
+}
+
+func routeReleaseReviewPath(slug, deploymentID string, opts RouteReleaseReviewOptions) string {
 	query := url.Values{}
 	for name, value := range map[string]string{"environment": opts.Environment, "scope": opts.Scope, "since": opts.Since, "until": opts.Until, "baseline": opts.BaselineDeployment} {
 		if value != "" {
 			query.Set(name, value)
 		}
 	}
+	return "/v1/apps/" + url.PathEscape(slug) + "/deployments/" + url.PathEscape(deploymentID) + "/route-review?" + query.Encode()
+}
+
+func (c *Client) GetAppRouteReleaseReview(ctx context.Context, slug, deploymentID string, opts RouteReleaseReviewOptions) (RouteReleaseReview, error) {
 	var out RouteReleaseReview
-	path := "/v1/apps/" + url.PathEscape(slug) + "/deployments/" + url.PathEscape(deploymentID) + "/route-review?" + query.Encode()
+	err := c.do(ctx, http.MethodGet, routeReleaseReviewPath(slug, deploymentID, opts), nil, &out)
+	return out, err
+}
+
+func (c *Client) SaveAppRouteReleaseReview(ctx context.Context, slug, deploymentID string, opts RouteReleaseReviewOptions, request SaveRouteReleaseReviewRequest) (RouteReleaseReviewSnapshot, error) {
+	var out RouteReleaseReviewSnapshot
+	err := c.do(ctx, http.MethodPost, routeReleaseReviewPath(slug, deploymentID, opts), request, &out)
+	return out, err
+}
+
+func (c *Client) ListAppRouteReleaseReviews(ctx context.Context, slug, deploymentID, environment, scope, before string) (RouteReleaseReviewSnapshotPage, error) {
+	var out RouteReleaseReviewSnapshotPage
+	query := url.Values{}
+	for name, value := range map[string]string{"environment": environment, "scope": scope, "before": before} {
+		if value != "" {
+			query.Set(name, value)
+		}
+	}
+	path := "/v1/apps/" + url.PathEscape(slug) + "/deployments/" + url.PathEscape(deploymentID) + "/route-reviews?" + query.Encode()
 	err := c.do(ctx, http.MethodGet, path, nil, &out)
 	return out, err
 }
