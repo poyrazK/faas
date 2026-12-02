@@ -118,6 +118,8 @@ from .agent_budget_response import AgentBudgetResponse
 from .agent_budget_response_source import AgentBudgetResponseSource
 from .agent_client_request import AgentClientRequest
 from .agent_connection_response import AgentConnectionResponse
+from .agent_connection_response_access_reduction import AgentConnectionResponseAccessReduction
+from .agent_connection_response_access_reduction_projects_item import AgentConnectionResponseAccessReductionProjectsItem
 from .agent_connection_response_approvals_item import AgentConnectionResponseApprovalsItem
 from .agent_connection_response_kind import AgentConnectionResponseKind
 from .agent_connections_response import AgentConnectionsResponse
@@ -559,6 +561,10 @@ from .app_wake_response import AppWakeResponse
 from .app_wake_timeline_response import AppWakeTimelineResponse
 from .app_wake_timeline_response_trigger_class_histogram import AppWakeTimelineResponseTriggerClassHistogram
 from .app_wake_timeline_response_trigger_histogram import AppWakeTimelineResponseTriggerHistogram
+from .app_webhook_data_change import AppWebhookDataChange
+from .app_webhook_data_change_rule import AppWebhookDataChangeRule
+from .app_webhook_data_change_rule_ops_item import AppWebhookDataChangeRuleOpsItem
+from .app_webhook_data_change_rule_when import AppWebhookDataChangeRuleWhen
 from .app_webhook_delivery_attempt_list_response import AppWebhookDeliveryAttemptListResponse
 from .app_webhook_delivery_attempt_response import AppWebhookDeliveryAttemptResponse
 from .app_webhook_delivery_attempt_response_outcome import AppWebhookDeliveryAttemptResponseOutcome
@@ -1341,9 +1347,16 @@ from .data_api_change_hook_report_publishing import DataAPIChangeHookReportPubli
 from .data_api_change_hook_report_version import DataAPIChangeHookReportVersion
 from .data_api_change_hook_status import DataAPIChangeHookStatus
 from .data_api_change_hook_status_publishing import DataAPIChangeHookStatusPublishing
+from .data_api_change_webhook_payload import DataAPIChangeWebhookPayload
+from .data_api_change_webhook_test_request import DataAPIChangeWebhookTestRequest
+from .data_api_change_webhook_test_request_op import DataAPIChangeWebhookTestRequestOp
 from .data_api_connection_budgets import DataAPIConnectionBudgets
 from .data_api_connection_budgets_state import DataAPIConnectionBudgetsState
 from .data_api_connection_budgets_version import DataAPIConnectionBudgetsVersion
+from .data_api_embedding_report import DataAPIEmbeddingReport
+from .data_api_embedding_report_version import DataAPIEmbeddingReportVersion
+from .data_api_embedding_status import DataAPIEmbeddingStatus
+from .data_api_embedding_table_report import DataAPIEmbeddingTableReport
 from .data_api_inspection_response import DataAPIInspectionResponse
 from .data_api_inspection_response_binding_identity import DataAPIInspectionResponseBindingIdentity
 from .data_api_inspection_response_binding_identity_status import DataAPIInspectionResponseBindingIdentityStatus
@@ -1375,6 +1388,11 @@ from .data_api_usage_report import DataAPIUsageReport
 from .data_api_usage_report_response import DataAPIUsageReportResponse
 from .data_api_usage_report_version import DataAPIUsageReportVersion
 from .data_api_user_auth import DataAPIUserAuth
+from .data_apimcp_request import DataAPIMCPRequest
+from .data_apimcp_request_operation import DataAPIMCPRequestOperation
+from .data_apimcp_response import DataAPIMCPResponse
+from .data_apimcp_settings_request import DataAPIMCPSettingsRequest
+from .data_apimcp_settings_response import DataAPIMCPSettingsResponse
 from .data_connection import DataConnection
 from .data_connection_check import DataConnectionCheck
 from .data_connection_check_mode import DataConnectionCheckMode
@@ -5280,6 +5298,7 @@ from .plan_workload_action import PlanWorkloadAction
 from .plan_workload_class import PlanWorkloadClass
 from .plan_workload_depends_on_conditions import PlanWorkloadDependsOnConditions
 from .plan_workload_depends_on_conditions_additional_property import PlanWorkloadDependsOnConditionsAdditionalProperty
+from .plan_workload_image_source import PlanWorkloadImageSource
 from .plan_workload_tier import PlanWorkloadTier
 from .plan_workload_unset_env_key_reasons import PlanWorkloadUnsetEnvKeyReasons
 from .plan_workload_unset_env_key_reasons_additional_property import PlanWorkloadUnsetEnvKeyReasonsAdditionalProperty
@@ -5621,6 +5640,7 @@ from .programmatic_signup_magic_link_response_200_status import ProgrammaticSign
 from .progressive_rollout import ProgressiveRollout
 from .project_apply_request import ProjectApplyRequest
 from .project_apply_request_app_slugs import ProjectApplyRequestAppSlugs
+from .project_apply_request_local_images import ProjectApplyRequestLocalImages
 from .project_binding_verification_review import ProjectBindingVerificationReview
 from .project_binding_verification_review_members import ProjectBindingVerificationReviewMembers
 from .project_binding_verification_review_review_digests import ProjectBindingVerificationReviewReviewDigests
@@ -5781,6 +5801,7 @@ from .project_environment_variable_change_response import ProjectEnvironmentVari
 from .project_environment_variable_change_response_kind import ProjectEnvironmentVariableChangeResponseKind
 from .project_environment_variable_response import ProjectEnvironmentVariableResponse
 from .project_environment_workload_diff_response import ProjectEnvironmentWorkloadDiffResponse
+from .project_image_upload_request import ProjectImageUploadRequest
 from .project_initial_secrets import ProjectInitialSecrets
 from .project_initial_secrets_additional_property import ProjectInitialSecretsAdditionalProperty
 from .project_migration import ProjectMigration
@@ -5879,6 +5900,7 @@ from .project_safe_release import ProjectSafeRelease
 from .project_safe_release_status import ProjectSafeReleaseStatus
 from .project_scan_request import ProjectScanRequest
 from .project_scan_request_app_slugs import ProjectScanRequestAppSlugs
+from .project_scan_request_local_images import ProjectScanRequestLocalImages
 from .project_service_connections import ProjectServiceConnections
 from .project_service_connections_additional_property import ProjectServiceConnectionsAdditionalProperty
 from .project_source_ref_scan_request import ProjectSourceRefScanRequest
@@ -6157,6 +6179,8 @@ from .record_release_outcome_check_request import RecordReleaseOutcomeCheckReque
 from .recover_rollout_request import RecoverRolloutRequest
 from .recover_rollout_request_action import RecoverRolloutRequestAction
 from .recovery_codes_response import RecoveryCodesResponse
+from .reduce_agent_connection_access_body import ReduceAgentConnectionAccessBody
+from .reduce_agent_connection_access_response_200 import ReduceAgentConnectionAccessResponse200
 from .refresh_automatic_route_check_response_202 import RefreshAutomaticRouteCheckResponse202
 from .refresh_automatic_route_check_response_202_status import RefreshAutomaticRouteCheckResponse202Status
 from .refund_account_invoice_body import RefundAccountInvoiceBody
@@ -7941,6 +7965,8 @@ __all__ = (
     "AgentBudgetResponseSource",
     "AgentClientRequest",
     "AgentConnectionResponse",
+    "AgentConnectionResponseAccessReduction",
+    "AgentConnectionResponseAccessReductionProjectsItem",
     "AgentConnectionResponseApprovalsItem",
     "AgentConnectionResponseKind",
     "AgentConnectionsResponse",
@@ -8486,6 +8512,10 @@ __all__ = (
     "AppWakeTimelineResponse",
     "AppWakeTimelineResponseTriggerClassHistogram",
     "AppWakeTimelineResponseTriggerHistogram",
+    "AppWebhookDataChange",
+    "AppWebhookDataChangeRule",
+    "AppWebhookDataChangeRuleOpsItem",
+    "AppWebhookDataChangeRuleWhen",
     "AppWebhookDeliveryAttemptListResponse",
     "AppWebhookDeliveryAttemptResponse",
     "AppWebhookDeliveryAttemptResponseOutcome",
@@ -9126,14 +9156,26 @@ __all__ = (
     "DataAPIChangeHookReportVersion",
     "DataAPIChangeHookStatus",
     "DataAPIChangeHookStatusPublishing",
+    "DataAPIChangeWebhookPayload",
+    "DataAPIChangeWebhookTestRequest",
+    "DataAPIChangeWebhookTestRequestOp",
     "DataAPIConnectionBudgets",
     "DataAPIConnectionBudgetsState",
     "DataAPIConnectionBudgetsVersion",
+    "DataAPIEmbeddingReport",
+    "DataAPIEmbeddingReportVersion",
+    "DataAPIEmbeddingStatus",
+    "DataAPIEmbeddingTableReport",
     "DataAPIInspectionResponse",
     "DataAPIInspectionResponseBindingIdentity",
     "DataAPIInspectionResponseBindingIdentityStatus",
     "DataAPIInspectionResponseObservation",
     "DataAPIInspectionResponseTaskStatus",
+    "DataAPIMCPRequest",
+    "DataAPIMCPRequestOperation",
+    "DataAPIMCPResponse",
+    "DataAPIMCPSettingsRequest",
+    "DataAPIMCPSettingsResponse",
     "DataAPIPoolEvidence",
     "DataAPIPoolEvidenceCode",
     "DataAPIPoolEvidenceSource",
@@ -12845,6 +12887,7 @@ __all__ = (
     "PlanWorkloadClass",
     "PlanWorkloadDependsOnConditions",
     "PlanWorkloadDependsOnConditionsAdditionalProperty",
+    "PlanWorkloadImageSource",
     "PlanWorkloadTier",
     "PlanWorkloadUnsetEnvKeyReasons",
     "PlanWorkloadUnsetEnvKeyReasonsAdditionalProperty",
@@ -13164,6 +13207,7 @@ __all__ = (
     "ProgressiveRollout",
     "ProjectApplyRequest",
     "ProjectApplyRequestAppSlugs",
+    "ProjectApplyRequestLocalImages",
     "ProjectBindingVerificationReview",
     "ProjectBindingVerificationReviewMembers",
     "ProjectBindingVerificationReviewReviewDigests",
@@ -13296,6 +13340,7 @@ __all__ = (
     "ProjectEnvironmentVariableChangeResponseKind",
     "ProjectEnvironmentVariableResponse",
     "ProjectEnvironmentWorkloadDiffResponse",
+    "ProjectImageUploadRequest",
     "ProjectInitialSecrets",
     "ProjectInitialSecretsAdditionalProperty",
     "ProjectMigration",
@@ -13392,6 +13437,7 @@ __all__ = (
     "ProjectSafeReleaseStatus",
     "ProjectScanRequest",
     "ProjectScanRequestAppSlugs",
+    "ProjectScanRequestLocalImages",
     "ProjectServiceConnections",
     "ProjectServiceConnectionsAdditionalProperty",
     "ProjectSourceRefScanRequest",
@@ -13664,6 +13710,8 @@ __all__ = (
     "RecoverRolloutRequest",
     "RecoverRolloutRequestAction",
     "RecoveryCodesResponse",
+    "ReduceAgentConnectionAccessBody",
+    "ReduceAgentConnectionAccessResponse200",
     "RefreshAutomaticRouteCheckResponse202",
     "RefreshAutomaticRouteCheckResponse202Status",
     "RefundAccountInvoiceBody",

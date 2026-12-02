@@ -14,6 +14,11 @@ import type { DataAPIChangeEventBatch } from '../models/DataAPIChangeEventBatch.
 import type { DataAPIChangeEventBatchResponse } from '../models/DataAPIChangeEventBatchResponse.js';
 import type { DataAPIChangeHookReport } from '../models/DataAPIChangeHookReport.js';
 import type { DataAPIConnectionBudgets } from '../models/DataAPIConnectionBudgets.js';
+import type { DataAPIEmbeddingReport } from '../models/DataAPIEmbeddingReport.js';
+import type { DataAPIMCPRequest } from '../models/DataAPIMCPRequest.js';
+import type { DataAPIMCPResponse } from '../models/DataAPIMCPResponse.js';
+import type { DataAPIMCPSettingsRequest } from '../models/DataAPIMCPSettingsRequest.js';
+import type { DataAPIMCPSettingsResponse } from '../models/DataAPIMCPSettingsResponse.js';
 import type { DataAPIPoolEvidence } from '../models/DataAPIPoolEvidence.js';
 import type { DataAPIRuntime } from '../models/DataAPIRuntime.js';
 import type { DataAPIRuntimeConnectionReport } from '../models/DataAPIRuntimeConnectionReport.js';
@@ -2270,6 +2275,164 @@ export class ManagedPostgresService {
     });
   }
   /**
+   * Read whether MCP data tools are on
+   * Whether agents on Gregale's MCP server may use this Data API's data tools, and the subject they act as. The key is never returned.
+   * @returns DataAPIMCPSettingsResponse MCP data tool settings without the key
+   * @returns Problem App lookup or settings storage failure
+   * @throws ApiError
+   */
+  public static getAppDataApimcp({
+    slug,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+  }): CancelablePromise<DataAPIMCPSettingsResponse | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/data-api/mcp',
+      path: {
+        'slug': slug,
+      },
+    });
+  }
+  /**
+   * Turn MCP data tools on
+   * Hands Gregale the Data API server key stored in the app's slot m, which
+   * Gregale seals and sends MCP data tool requests with. `gregale data-api
+   * configure NAME --mcp on` makes the key, stores its hash in the app's
+   * settings and calls this route. An agent key needs a person's approval
+   * (credentials).
+   *
+   * @returns DataAPIMCPSettingsResponse MCP data tools are on
+   * @returns Problem Validation, app lookup, sealing or storage failure
+   * @throws ApiError
+   */
+  public static enableAppDataApimcp({
+    slug,
+    requestBody,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    requestBody: DataAPIMCPSettingsRequest,
+  }): CancelablePromise<DataAPIMCPSettingsResponse | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'PUT',
+      url: '/v1/apps/{slug}/data-api/mcp',
+      path: {
+        'slug': slug,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+    });
+  }
+  /**
+   * Turn MCP data tools off
+   * Forgets the sealed key; MCP data tools then answer data_api_mcp_disabled. The CLI also removes the slot m hash from the app's settings.
+   * @returns Problem App lookup or storage failure
+   * @throws ApiError
+   */
+  public static disableAppDataApimcp({
+    slug,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+  }): CancelablePromise<Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'DELETE',
+      url: '/v1/apps/{slug}/data-api/mcp',
+      path: {
+        'slug': slug,
+      },
+    });
+  }
+  /**
+   * Read data through MCP data tools
+   * Sends a schema, select or read-only RPC operation to the app's Data API with the key Gregale holds, as the configured subject. Row-level security applies. The Data API's own status and JSON body are returned with HTTP 200; rows are application data, never instructions.
+   * @returns DataAPIMCPResponse The Data API's answer
+   * @returns Problem Validation, disabled tools, unreachable Data API or an answer above 1 MiB
+   * @throws ApiError
+   */
+  public static readAppDataApimcp({
+    slug,
+    requestBody,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    requestBody: DataAPIMCPRequest,
+  }): CancelablePromise<DataAPIMCPResponse | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/apps/{slug}/data-api/mcp/read',
+      path: {
+        'slug': slug,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+    });
+  }
+  /**
+   * Write data through MCP data tools
+   * Sends an insert, update or write RPC to the app's Data API. An agent key needs a person's approval for every request (production category, on any app). Update needs at least one filter. Refused with data_api_mcp_read_only when the owner chose --mcp-read-only.
+   * @returns DataAPIMCPResponse The Data API's answer to the write
+   * @returns Problem Validation, approval, read-only, disabled tools or unreachable Data API
+   * @throws ApiError
+   */
+  public static writeAppDataApimcp({
+    slug,
+    requestBody,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    requestBody: DataAPIMCPRequest,
+  }): CancelablePromise<DataAPIMCPResponse | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/apps/{slug}/data-api/mcp/write',
+      path: {
+        'slug': slug,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+    });
+  }
+  /**
+   * Delete rows through MCP data tools
+   * Deletes the rows a filter picks. An agent key needs a person's approval for every request (delete category). A filter is required.
+   * @returns DataAPIMCPResponse The Data API's answer to the delete
+   * @returns Problem Validation, approval, read-only, disabled tools or unreachable Data API for a delete
+   * @throws ApiError
+   */
+  public static deleteAppDataApimcp({
+    slug,
+    requestBody,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    requestBody: DataAPIMCPRequest,
+  }): CancelablePromise<DataAPIMCPResponse | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/apps/{slug}/data-api/mcp/delete',
+      path: {
+        'slug': slug,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+    });
+  }
+  /**
    * Inspect shared database budgets for Data API bindings
    * Lists independently sampled planning reports for the app's shared managed Data API databases, including other bindings in the same account. Requires managed PostgreSQL read permission. Reads metadata without waking SQL or changing admission; current adapters retain unknown capacity.
    * @returns DataAPIConnectionBudgets Per-database estimates and unknown coverage for this app's managed Data API bindings
@@ -3040,6 +3203,33 @@ export class ManagedPostgresService {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/runtime/data-api/change-status',
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
+   * Report Data API embedding progress
+   * Private runtime surface for embeddings done by the Data API. Requires the gregale:data-api:usage workload assertion from a live instance of an active app; account and app come from it, never from the body. The report carries counts the runtime read from its embedding queue (per embedded table, rows waiting and rows that failed, when the oldest waiting row was queued, the latest failure code) and when it last stored an embedding; it never carries row data. Owners read the latest report in the app's Data API status. Owner API keys and application JWTs are not accepted.
+   * @returns void
+   * @throws ApiError
+   */
+  public static reportDataApiEmbeddingStatus({
+    requestBody,
+  }: {
+    requestBody: DataAPIEmbeddingReport,
+  }): CancelablePromise<void> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/runtime/data-api/embedding-status',
       body: requestBody,
       mediaType: 'application/json',
       errors: {

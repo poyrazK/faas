@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import datetime
 from collections.abc import Mapping
-from typing import Any, TypeVar, cast
+from typing import TYPE_CHECKING, Any, TypeVar, cast
 from uuid import UUID
 
 from attrs import define as _attrs_define
@@ -14,6 +14,10 @@ from ..models.agent_connection_response_approvals_item import (
 )
 from ..models.agent_connection_response_kind import AgentConnectionResponseKind, check_agent_connection_response_kind
 from ..types import UNSET, Unset
+
+if TYPE_CHECKING:
+    from ..models.agent_connection_response_access_reduction import AgentConnectionResponseAccessReduction
+
 
 T = TypeVar("T", bound="AgentConnectionResponse")
 
@@ -40,6 +44,7 @@ class AgentConnectionResponse:
     created_at: datetime.datetime
     app_id: str | Unset = UNSET
     """Immutable app boundary of an app_agent connection."""
+    access_reduction: AgentConnectionResponseAccessReduction | Unset = UNSET
     client_name: str | Unset = UNSET
     """The client name a hosted sign-in's consent page showed."""
     client_site: str | Unset = UNSET
@@ -71,6 +76,10 @@ class AgentConnectionResponse:
         created_at = self.created_at.isoformat()
 
         app_id = self.app_id
+
+        access_reduction: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.access_reduction, Unset):
+            access_reduction = self.access_reduction.to_dict()
 
         client_name = self.client_name
 
@@ -116,6 +125,8 @@ class AgentConnectionResponse:
         )
         if app_id is not UNSET:
             field_dict["app_id"] = app_id
+        if access_reduction is not UNSET:
+            field_dict["access_reduction"] = access_reduction
         if client_name is not UNSET:
             field_dict["client_name"] = client_name
         if client_site is not UNSET:
@@ -139,6 +150,8 @@ class AgentConnectionResponse:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.agent_connection_response_access_reduction import AgentConnectionResponseAccessReduction
+
         d = dict(src_dict)
         id = d.pop("id")
 
@@ -151,6 +164,13 @@ class AgentConnectionResponse:
         created_at = datetime.datetime.fromisoformat(d.pop("created_at"))
 
         app_id = d.pop("app_id", UNSET)
+
+        _access_reduction = d.pop("access_reduction", UNSET)
+        access_reduction: AgentConnectionResponseAccessReduction | Unset
+        if isinstance(_access_reduction, Unset):
+            access_reduction = UNSET
+        else:
+            access_reduction = AgentConnectionResponseAccessReduction.from_dict(_access_reduction)
 
         client_name = d.pop("client_name", UNSET)
 
@@ -199,6 +219,7 @@ class AgentConnectionResponse:
             scopes=scopes,
             created_at=created_at,
             app_id=app_id,
+            access_reduction=access_reduction,
             client_name=client_name,
             client_site=client_site,
             label=label,
