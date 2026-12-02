@@ -750,6 +750,7 @@ var CliSessionMetadataPath = cliSessionMetadataPath
 var CmdAI = cmdAI
 var CmdReleaseGates = cmdReleaseGates
 var CmdRedis = cmdRedis
+var CmdSecretGroup = cmdSecretGroup
 var CmdApprovals = cmdApprovals
 var CmdAITokens = cmdAITokens
 var CmdAccount = cmdAccount

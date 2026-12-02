@@ -17674,6 +17674,8 @@ type SandboxSession struct {
 	BrowserProfileID   pgtype.UUID
 	BrowserProfileMode pgtype.Text
 	Record             bool
+	// ADR-20261124075005: a desktop session's screen as WIDTHxHEIGHT; agentd starts gregale-desktop at it. NULL: not a desktop.
+	DesktopResolution pgtype.Text
 }
 
 type SandboxSessionCapture struct {
@@ -18125,6 +18127,53 @@ type SecretGrant struct {
 	GrantedByNodeID pgtype.UUID
 	GrantedAt       pgtype.Timestamptz
 	ExpiresAt       pgtype.Timestamptz
+}
+
+type SecretGroup struct {
+	ID        pgtype.UUID
+	AccountID pgtype.UUID
+	Name      string
+	CreatedBy pgtype.UUID
+	CreatedAt pgtype.Timestamptz
+	UpdatedAt pgtype.Timestamptz
+}
+
+type SecretGroupLink struct {
+	ID              pgtype.UUID
+	GroupID         pgtype.UUID
+	AccountID       pgtype.UUID
+	TargetKind      string
+	ProjectID       pgtype.UUID
+	EnvironmentSlug pgtype.Text
+	AppID           pgtype.UUID
+	Scope           pgtype.Text
+	CreatedBy       pgtype.UUID
+	CreatedAt       pgtype.Timestamptz
+}
+
+type SecretGroupValue struct {
+	GroupID       pgtype.UUID
+	AccountID     pgtype.UUID
+	Key           string
+	Ciphertext    []byte
+	Kid           string
+	ValueHash     string
+	SecretVersion int64
+	CreatedAt     pgtype.Timestamptz
+	UpdatedAt     pgtype.Timestamptz
+}
+
+type SecretGroupValueVersion struct {
+	ID            int64
+	GroupID       pgtype.UUID
+	AccountID     pgtype.UUID
+	Key           string
+	Ciphertext    []byte
+	Kid           string
+	ValueHash     string
+	SecretVersion int64
+	ReplacedBy    string
+	ReplacedAt    pgtype.Timestamptz
 }
 
 type SecretOpenAudit struct {

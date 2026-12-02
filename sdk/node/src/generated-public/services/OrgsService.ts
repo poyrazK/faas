@@ -3,6 +3,7 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { AccountOverageCapResponse } from '../models/AccountOverageCapResponse.js';
+import type { AddOrgOwnerRequest } from '../models/AddOrgOwnerRequest.js';
 import type { AgentActivityResponse } from '../models/AgentActivityResponse.js';
 import type { AgentConnectionsResponse } from '../models/AgentConnectionsResponse.js';
 import type { AgentConnectionsRevokeAllResponse } from '../models/AgentConnectionsRevokeAllResponse.js';
@@ -1291,9 +1292,11 @@ export class OrgsService {
   /**
    * Change a member's role.
    * Owner-only (`org.change_role`). Role cannot be `owner` on
-   * this endpoint; transfer-ownership is the only path to owner.
-   * The exactly-one-owner invariant lives::UpdateOrgMemberRole`'s tx; demoting the last
-   * active owner surfaces as 409 `org_last_owner`.
+   * this endpoint; add an owner with `POST /v1/orgs/{slug}/owners`
+   * or transfer ownership. Demoting an owner needs a signed-in
+   * browser session (`browser_session_required` for an API key) and
+   * step-up; demoting the last active owner surfaces as 409
+   * `org_last_owner`.
    *
    * @returns OrgMemberResponse The updated member row.
    * @throws ApiError
@@ -1342,10 +1345,8 @@ export class OrgsService {
         another tenant (IDOR-safe cross-tenant collapse).
         Stable code \`org_role_forbidden\`.
         `,
-        409: `\`409 Conflict\` — caller attempted to demote or remove
-        the only remaining active owner of the org. The
-        exactly-one-owner invariant lives on the
-        \`org_memberships_one_owner_idx\` partial unique index. Stable code \`org_last_owner\`.
+        409: `\`409 Conflict\` — caller attempted to demote the last
+        active owner of the org. Stable code \`org_last_owner\`.
         `,
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
@@ -1361,8 +1362,9 @@ export class OrgsService {
    * Remove a member.
    * Owner-only (`org.remove_members`). Stamps `removed_at` on
    * the row (the row stays for audit; live-cap count drops).
-   * Self-removal is rejected at the boundary; the last-owner
-   * invariant surfaces as 409 `org_last_owner`. The member whose email
+   * Self-removal is rejected at the boundary. Removing an owner
+   * needs a signed-in browser session and step-up; removing the
+   * last owner surfaces as 409 `org_last_owner`. The member whose email
    * the organization bills to cannot be removed while the organization
    * has a billing customer (409 `billing_contact_member`); set another
    * billing email with `PUT /v1/orgs/{slug}/billing/email` first.
@@ -1412,10 +1414,8 @@ export class OrgsService {
         to another tenant (IDOR-safe cross-tenant collapse).
         Stable codes \`org_role_forbidden\` | \`NotFound\`.
         `,
-        409: `\`409 Conflict\` — caller attempted to remove (DELETE) the only
-        the only remaining active owner of the org. The
-        exactly-one-owner invariant lives on the
-        \`org_memberships_one_owner_idx\` partial unique index. Stable code \`org_last_owner\`.
+        409: `\`409 Conflict\` — caller attempted to remove (DELETE) the
+        last active owner of the org. Stable code \`org_last_owner\`.
         `,
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
@@ -1433,8 +1433,9 @@ export class OrgsService {
   }
   /**
    * Leave an org.
-   * Ends the caller's own membership. Any role except owner may leave;
-   * the owner transfers ownership first. A personal org cannot be left,
+   * Ends the caller's own membership. Any role may leave; the last
+   * owner adds another owner or transfers ownership first
+   * (`org_last_owner`). A personal org cannot be left,
    * and the org's billing contact must be replaced first
    * (`billing_contact_member`).
    *
@@ -1477,8 +1478,8 @@ export class OrgsService {
    * Atomically promotes `new_owner_account_id` to owner and
    * demotes the caller to admin via `Store.TransferOrgOwnership`
    * (a single PostgreSQL tx with `FOR UPDATE` locks on both
-   * rows). The exactly-one-owner invariant is enforced by the
-   * partial unique `org_memberships_one_owner_idx`. The new owner must already be an active
+   * rows). To keep your own ownership, add an owner with
+   * `POST /v1/orgs/{slug}/owners` instead. The new owner must already be an active
    * member of the org whose account is active. For a Free organization, the recipient must have
    * available Free-organization ownership capacity; admission is serialized
    * with organization creation and other incoming transfers. Needs a
@@ -1518,6 +1519,62 @@ export class OrgsService {
         `,
         404: `code: NotFound (new owner is not a member)`,
         409: `code: org_last_owner (caller not the active owner OR new owner already owner), or conflict (new owner's account is suspended or pending deletion)`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Make an active member another owner.
+   * Promotes `account_id` to owner. Owners are equal and nobody is
+   * demoted; the last owner cannot step down, leave or be removed
+   * (`org_last_owner`). Only an owner may call it, from a signed-in
+   * browser session (an API key gets `browser_session_required`) with
+   * step-up, or a recent sign-in for an account without two-factor.
+   * The member's account must be active. For a Free organization the
+   * member must have Free-organization ownership capacity. Every owner
+   * and the new owner are emailed. Answers 404 where adding owners is
+   * not available.
+   *
+   * @returns OrgMemberResponse The member, now an owner.
+   * @throws ApiError
+   */
+  public static addOrgOwner({
+    slug,
+    requestBody,
+  }: {
+    /**
+     * Org slug. Lowercase letters, digits, hyphens; must start
+     * and end with alnum. 3..32 chars. Mirrors `OrgSlugPattern` exactly so the spec drift gate
+     * (`make spec-check`) stays green.
+     *
+     */
+    slug: string,
+    requestBody: AddOrgOwnerRequest,
+  }): CancelablePromise<OrgMemberResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/orgs/{slug}/owners',
+      path: {
+        'slug': slug,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `\`403 Forbidden\` — the caller is not an owner (\`org_role_forbidden\`),
+        is not in a signed-in browser (\`browser_session_required\`), or the
+        member already owns the maximum number of Free organizations
+        (\`org_free_limit_exceeded\`, with limit and observed count).
+        `,
+        404: `code: not_found (the member is not an active member, or adding owners is not available)`,
+        409: `code: conflict (the member is already an owner, or their account is suspended or pending deletion)`,
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and

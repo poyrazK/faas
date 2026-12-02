@@ -37,6 +37,10 @@ const (
 	edgeRuleSuggestScanMinRequests  = 20
 	edgeRuleSuggestMaxAuthRoutes    = 2
 	edgeRuleSuggestMax              = 5
+	// The WAF suggestion (amendment 2): requests that write (POST, PUT,
+	// PATCH, DELETE) carry the injection surface the WAF scores; scanner
+	// probes reuse edgeRuleSuggestScanMinRequests.
+	edgeRuleSuggestWAFMinWrites = 200
 )
 
 // EdgeRuleRecipeSuggestionRoute is one route's traffic over the window. Path is
@@ -65,6 +69,9 @@ type EdgeRuleRecipeSuggestionSignals struct {
 	BotRequests   int64
 	Routes        []EdgeRuleRecipeSuggestionRoute
 	Rules         []EdgeRuleRecipeSuggestionRule
+	// WAFAllowed reports that the plan includes WAF rules; a plan without
+	// them is not suggested one.
+	WAFAllowed bool
 }
 
 // authPathSegments mark a sign-in, sign-up or credential path.
@@ -86,6 +93,9 @@ func SuggestEdgeRuleRecipes(s EdgeRuleRecipeSuggestionSignals) []EdgeRuleRecipeS
 		out = append(out, suggestion(EdgeRuleRecipeBlockUnverifiedBots, nil,
 			fmt.Sprintf("%d requests (%d%%) in %s came from clients that call themselves bots. Verified crawlers such as Googlebot stay allowed.",
 				s.BotRequests, s.BotRequests*100/s.TotalRequests, s.window())))
+	}
+	if waf := s.wafSuggestion(); waf != nil {
+		out = append(out, *waf)
 	}
 	out = append(out, s.authSuggestions()...)
 	if admin := s.adminSuggestion(); admin != nil {
@@ -198,6 +208,48 @@ func (s EdgeRuleRecipeSuggestionSignals) scannerSuggestion() *EdgeRuleRecipeSugg
 		reason += " Paths your app answers are left out."
 	}
 	sg := suggestion(EdgeRuleRecipeBlockScannerPaths, params, reason)
+	return &sg
+}
+
+// wafSuggestion suggests inspect-attacks when the app takes writes or is
+// being probed and has no enabled WAF rule (ADR-20261020105000 amendment 2).
+// It reads only request telemetry: an app without a WAF rule is never
+// scored, so the evidence is the attack surface, not detections.
+func (s EdgeRuleRecipeSuggestionSignals) wafSuggestion() *EdgeRuleRecipeSuggestion {
+	if !s.WAFAllowed || s.recipeAdded(EdgeRuleRecipeInspectAttacks) {
+		return nil
+	}
+	for _, r := range s.Rules {
+		if r.Enabled && r.Kind == "waf" {
+			return nil
+		}
+	}
+	var writes, probes int64
+	for _, r := range s.Routes {
+		switch strings.ToUpper(r.Method) {
+		case "POST", "PUT", "PATCH", "DELETE":
+			writes += r.Requests
+		}
+		for _, sp := range EdgeRuleScannerPaths {
+			if strings.HasPrefix(r.Path, sp.Prefix) {
+				probes += r.Requests
+				break
+			}
+		}
+	}
+	var seen []string
+	if writes >= edgeRuleSuggestWAFMinWrites {
+		seen = append(seen, fmt.Sprintf("%d POST, PUT, PATCH or DELETE requests", writes))
+	}
+	if probes >= edgeRuleSuggestScanMinRequests {
+		seen = append(seen, fmt.Sprintf("%d requests probing scanner paths", probes))
+	}
+	if len(seen) == 0 {
+		return nil
+	}
+	sg := suggestion(EdgeRuleRecipeInspectAttacks, nil, fmt.Sprintf(
+		"The app received %s in %s, and no WAF inspects them. Observe mode scores requests for SQL injection, XSS and other attacks without blocking; switch to block once the WAF review shows no false positives.",
+		strings.Join(seen, " and "), s.window()))
 	return &sg
 }
 

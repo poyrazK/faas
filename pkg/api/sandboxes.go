@@ -343,6 +343,12 @@ type CreateSandboxRequest struct {
 	// its DevTools protocol exposed privately on SandboxBrowserCDPPort
 	// (ADR-20261116182615 §1). It needs SandboxBrowserRAMMBMin.
 	Browser bool `json:"browser,omitempty"`
+	// Resolution is a desktop session's screen, WIDTHxHEIGHT, from
+	// SandboxDesktopWidthMin x SandboxDesktopHeightMin to
+	// SandboxDesktopWidthMax x SandboxDesktopHeightMax; empty is
+	// SandboxDesktopDefaultResolution. Only preset desktop takes it
+	// (ADR-20261124075005 §1).
+	Resolution string `json:"resolution,omitempty"`
 	// BrowserProfile starts the browser with a saved browser profile
 	// (ADR-20261128180713 §2): created on first use, saved back on close
 	// when its mode is read_write (the default). It needs Browser.
@@ -387,6 +393,21 @@ const SandboxPresetCodeInterpreter = "code-interpreter"
 // record preset image.
 const SandboxPresetUbuntu = "ubuntu"
 
+// SandboxPresetDesktop boots the platform's desktop image: Xfce on a virtual
+// screen, driven with gregale-desktop and watched over noVNC
+// (ADR-20261124075005). Sessions record preset desktop and their
+// desktop_resolution, and boot the shared desktop base as drive0
+// (amendment 2), not an image.
+const SandboxPresetDesktop = "desktop"
+
+// SandboxDesktopViewPort serves a desktop's interactive noVNC view and
+// SandboxDesktopViewOnlyPort its view-only one; both are exposed privately
+// with the session (ADR-20261124075005 §5).
+const (
+	SandboxDesktopViewPort     = 6080
+	SandboxDesktopViewOnlyPort = 6081
+)
+
 // SandboxTemplateRefPrefix starts the image reference a template session
 // records: template:<name>.
 const SandboxTemplateRefPrefix = "template:"
@@ -407,6 +428,16 @@ const SandboxBrowserLivePort = 9223
 // gregale-browser act takes them.
 var SandboxBrowserActionKinds = []string{"navigate", "click", "type", "press", "scroll", "back", "snapshot",
 	"select", "hover", "wait", "upload", "tab_open", "tab_switch", "tab_close"}
+
+// SandboxDesktopActionKinds are a desktop session's action kinds
+// (ADR-20261124075005 amendment 4): gregale_desktop's actions, each a
+// gregale-desktop command that vmmd runs under act with a screenshot after
+// it. desktop_screenshot runs no command.
+var SandboxDesktopActionKinds = []string{"desktop_screenshot", "desktop_click", "desktop_move", "desktop_drag", "desktop_mouse_down",
+	"desktop_mouse_up", "desktop_scroll", "desktop_type", "desktop_key", "desktop_launch", "desktop_open", "desktop_windows"}
+
+// SandboxDesktopButtons are the mouse buttons a desktop action presses.
+var SandboxDesktopButtons = []string{"left", "middle", "right"}
 
 // SandboxBrowserWaitFor are the conditions a wait action takes.
 var SandboxBrowserWaitFor = []string{"text", "ref_gone", "url_contains", "load", "ms"}
@@ -599,6 +630,9 @@ type Sandbox struct {
 	Template string `json:"template,omitempty"`
 	// Browser is a session created with the sandbox browser running.
 	Browser bool `json:"browser,omitempty"`
+	// Resolution is a desktop session's screen, WIDTHxHEIGHT
+	// (ADR-20261124075005 §1).
+	Resolution string `json:"resolution,omitempty"`
 	// Persistent sessions (ADR-20261122132055): the shape and volume, the
 	// pending pause or resume, when the session paused, where its capture
 	// is kept (node, then remote once uploaded), whether its last resume

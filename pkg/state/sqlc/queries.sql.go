@@ -98370,7 +98370,21 @@ SELECT (SELECT values_json FROM deployment_release_secret_snapshots WHERE deploy
         'value_hash',p.value_hash,'secret_version',p.secret_version,'created_at',p.created_at,'updated_at',p.updated_at) ORDER BY p.key)
         FROM project_environment_secrets p
         WHERE owner.inherits_project_environment AND p.account_id=owner.account_id AND p.project_id=owner.project_id
-            AND p.environment_slug=CASE WHEN owner.scope='default' THEN 'production' ELSE owner.scope END),'[]'::jsonb)::jsonb AS project_secrets
+            AND p.environment_slug=CASE WHEN owner.scope='default' THEN 'production' ELSE owner.scope END),'[]'::jsonb)::jsonb AS project_secrets,
+    -- ADR-20261130214124: secret group values linked to the project
+    -- environment the deployment inherits (layer 'environment') or to the
+    -- app and scope (layer 'app'), within the app's namespace.
+    COALESCE((SELECT jsonb_agg(jsonb_build_object('layer',l.target_kind,'group',g.name,'key',v.key,
+        'ciphertext',encode(v.ciphertext,'base64'),'kid',v.kid,'value_hash',v.value_hash,'secret_version',v.secret_version,
+        'created_at',v.created_at,'updated_at',v.updated_at) ORDER BY l.target_kind,v.key,g.name)
+        FROM secret_group_links l
+        JOIN secret_groups g ON g.id=l.group_id AND g.account_id=owner.account_id
+        JOIN secret_group_values v ON v.group_id=g.id AND v.account_id=owner.account_id
+        WHERE l.account_id=owner.account_id AND (
+            (l.target_kind='environment' AND owner.inherits_project_environment AND l.project_id=owner.project_id
+                AND l.environment_slug=CASE WHEN owner.scope='default' THEN 'production' ELSE owner.scope END)
+            OR (l.target_kind='app' AND l.app_id=owner.app_id
+                AND l.scope=CASE WHEN owner.scope IN ('', 'production') THEN 'default' ELSE owner.scope END))),'[]'::jsonb)::jsonb AS group_secrets
 FROM owner
 `
 
@@ -98399,6 +98413,7 @@ type ReadRuntimeAppValuesForDeploymentRow struct {
 	ProjectConfig              []byte
 	ProjectID                  pgtype.UUID
 	ProjectSecrets             []byte
+	GroupSecrets               []byte
 }
 
 func (q *Queries) ReadRuntimeAppValuesForDeployment(ctx context.Context, db DBTX, arg ReadRuntimeAppValuesForDeploymentParams) (ReadRuntimeAppValuesForDeploymentRow, error) {
@@ -98423,6 +98438,7 @@ func (q *Queries) ReadRuntimeAppValuesForDeployment(ctx context.Context, db DBTX
 		&i.ProjectConfig,
 		&i.ProjectID,
 		&i.ProjectSecrets,
+		&i.GroupSecrets,
 	)
 	return i, err
 }

@@ -30860,6 +30860,21 @@ func (s *PgStore) AddOrgMember(ctx context.Context, orgID, accountID string, rol
 	if !orgExists {
 		return ErrNotFound
 	}
+	// AddOrgMember seeds an organization's first owner only; another owner
+	// is an existing member promoted by AddOrgOwnerWithActivity
+	// (ADR-20261201201442), which replaced the one-owner unique index.
+	if role == OrgRoleOwner {
+		if err := lockOrgOwnersTx(ctx, tx, orgID); err != nil {
+			return err
+		}
+		var owners int
+		if err := tx.QueryRow(ctx, `select count(*) from org_memberships where org_id = $1 and role = 'owner' and removed_at is null`, orgID).Scan(&owners); err != nil {
+			return fmt.Errorf("state: add org member owner probe: %w", err)
+		}
+		if owners > 0 {
+			return ErrOrgLastOwner
+		}
+	}
 
 	// Defence-in-depth note (IAM-6 / ADR-061 PR 2):
 	// AddOrgMember does NOT enforce the OrgMembersMax cap here. The
@@ -30873,8 +30888,7 @@ func (s *PgStore) AddOrgMember(ctx context.Context, orgID, accountID string, rol
 	// always adds exactly one row at a time, with a pre-checked role
 	// from the caller, so a third cap layer would only add a redundant
 	// SQL count + the test-fixture friction of pre-promoting Free orgs
-	// to Hobby. The single-owner partial unique index (`org_memberships_one_owner_idx`)
-	// is the authoritative "one owner per non-personal org" guard.
+	// to Hobby.
 
 	var inv *string
 	if invitedBy != nil {
@@ -30889,10 +30903,9 @@ func (s *PgStore) AddOrgMember(ctx context.Context, orgID, accountID string, rol
 		var pgErr *pgconn.PgError
 		switch {
 		case errors.As(err, &pgErr) && pgErr.Code == pgerrcode.UniqueViolation:
-			// Partial unique org_memberships_one_owner_idx trips as 23505
-			// (and PK collision is also 23505). Disambiguate by role:
-			// adding an owner that's not the first → ErrOrgLastOwner,
-			// otherwise the caller already had a row → ErrConflict.
+			// A PK collision trips as 23505: the account already had a
+			// row. A release-N-1 database still has the one-owner index,
+			// whose violation means a second owner → ErrOrgLastOwner.
 			if role == OrgRoleOwner {
 				return ErrOrgLastOwner
 			}
@@ -30912,14 +30925,17 @@ func (s *PgStore) AddOrgMember(ctx context.Context, orgID, accountID string, rol
 }
 
 // RemoveOrgMember stamps removed_at = now() and rejects removing the
-// only active owner. ErrOrgLastOwner when the row IS the only active
-// owner; ErrNotFound when the row is missing.
+// last active owner (ADR-20261201201442). ErrOrgLastOwner when no other
+// active owner remains; ErrNotFound when the row is missing.
 func (s *PgStore) RemoveOrgMember(ctx context.Context, orgID, accountID string) error {
 	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
 		return fmt.Errorf("state: remove org member tx: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }() //nolint:errcheck
+	if err := lockOrgOwnersTx(ctx, tx, orgID); err != nil {
+		return err
+	}
 
 	var role string
 	var removedAt *time.Time
@@ -30936,14 +30952,16 @@ func (s *PgStore) RemoveOrgMember(ctx context.Context, orgID, accountID string) 
 		return fmt.Errorf("state: remove org member probe: %w", err)
 	}
 	if role == string(OrgRoleOwner) && removedAt == nil {
-		return ErrOrgLastOwner
+		if err := requireAnotherOrgOwnerTx(ctx, tx, orgID, accountID); err != nil {
+			return err
+		}
 	}
 	if removedAt != nil {
 		// already removed; idempotent no-op
 		return nil
 	}
 	tag, err := tx.Exec(ctx, `
-		update org_memberships set removed_at = now()
+		update org_memberships set removed_at = now(), role = case when role = 'owner' then 'admin' else role end
 		 where org_id = $1 and account_id = $2
 	`, orgID, accountID)
 	if err != nil {
@@ -30969,6 +30987,9 @@ func (s *PgStore) UpdateOrgMemberRole(ctx context.Context, orgID, accountID stri
 		return fmt.Errorf("state: update org member role tx: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }() //nolint:errcheck
+	if err := lockOrgOwnersTx(ctx, tx, orgID); err != nil {
+		return err
+	}
 
 	var currentRole string
 	var removedAt *time.Time
@@ -30985,7 +31006,9 @@ func (s *PgStore) UpdateOrgMemberRole(ctx context.Context, orgID, accountID stri
 		return fmt.Errorf("state: update org member role probe: %w", err)
 	}
 	if currentRole == string(OrgRoleOwner) && role != OrgRoleOwner && removedAt == nil {
-		return ErrOrgLastOwner
+		if err := requireAnotherOrgOwnerTx(ctx, tx, orgID, accountID); err != nil {
+			return err
+		}
 	}
 	tag, err := tx.Exec(ctx, `
 		update org_memberships set role = $3

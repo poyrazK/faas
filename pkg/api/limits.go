@@ -6200,6 +6200,13 @@ type Limits struct {
 	// ProjectSecretCountMax bounds the secrets one project environment shares
 	// with its services (ADR-1139); each value uses SecretValueMaxBytes.
 	ProjectSecretCountMax int // (Free 8, Hobby 25, Pro 50, Scale 100)
+	// SecretGroupCountMax bounds the secret groups one owner (personal
+	// account or organization) keeps; SecretGroupKeyCountMax the keys of one
+	// group, each value using SecretValueMaxBytes; SecretGroupLinkCountMax the
+	// targets one group is linked into (ADR-20261130214124).
+	SecretGroupCountMax     int // (Free 2, Hobby 10, Pro 50, Scale 200)
+	SecretGroupKeyCountMax  int // = ProjectSecretCountMax (Free 8, Hobby 25, Pro 50, Scale 100)
+	SecretGroupLinkCountMax int // 100 on every plan
 	// PostgresBindingsPerAppMax bounds the live managed PostgreSQL bindings
 	// one app holds across every scope. Each binding issues its own provider
 	// role, so the count is capped on its own now that managed values left
@@ -7746,6 +7753,9 @@ var planLimits = map[Plan]Limits{
 		ServiceTCPSessionsPerAccount:   16,
 		SecretCountMax:                 8,
 		ProjectSecretCountMax:          8,
+		SecretGroupCountMax:            2,
+		SecretGroupKeyCountMax:         8,
+		SecretGroupLinkCountMax:        100,
 		PostgresBindingsPerAppMax:      8,
 		SecretValueMaxBytes:            4 * 1024,
 		EnvVarsMax:                     16,
@@ -8169,6 +8179,9 @@ var planLimits = map[Plan]Limits{
 		ServiceTCPSessionsPerAccount:   64,
 		SecretCountMax:                 25,
 		ProjectSecretCountMax:          25,
+		SecretGroupCountMax:            10,
+		SecretGroupKeyCountMax:         25,
+		SecretGroupLinkCountMax:        100,
 		PostgresBindingsPerAppMax:      25,
 		SecretValueMaxBytes:            8 * 1024,
 		EnvVarsMax:                     32,
@@ -8626,6 +8639,9 @@ var planLimits = map[Plan]Limits{
 		ServiceTCPSessionsPerAccount:   256,
 		SecretCountMax:                 50,
 		ProjectSecretCountMax:          50,
+		SecretGroupCountMax:            50,
+		SecretGroupKeyCountMax:         50,
+		SecretGroupLinkCountMax:        100,
 		PostgresBindingsPerAppMax:      50,
 		SecretValueMaxBytes:            16 * 1024,
 		EnvVarsMax:                     64,
@@ -9049,6 +9065,9 @@ var planLimits = map[Plan]Limits{
 		ServiceTCPSessionsPerAccount:   1024,
 		SecretCountMax:                 100,
 		ProjectSecretCountMax:          100,
+		SecretGroupCountMax:            200,
+		SecretGroupKeyCountMax:         100,
+		SecretGroupLinkCountMax:        100,
 		PostgresBindingsPerAppMax:      100,
 		SecretValueMaxBytes:            32 * 1024,
 		EnvVarsMax:                     256,
@@ -10662,6 +10681,12 @@ const (
 	// groups it returns (ADR-831 amendment 13).
 	EdgeWAFReviewMaxEvents = 5000
 	EdgeWAFReviewMaxGroups = 50
+	// EdgeWAFPromotionMinRuleAgeDays is how old an observe or warn WAF rule
+	// must be before suggestions offer to switch it to block
+	// (ADR-20261020105000 amendment 2). The review behind the offer reads
+	// the plan's event window (7 days on Pro and Scale), and the rule must
+	// be unchanged across all of it.
+	EdgeWAFPromotionMinRuleAgeDays = 14
 	// EdgeWAFReviewMinClients is how many distinct clients one CRS rule
 	// must flag on one path, none of them sending most of the detections,
 	// before the review says the group is spread like a false positive. It
@@ -12470,6 +12495,48 @@ var (
 	// screenshots outlive it (ADR-20261117065818 §5).
 	SandboxScreenshotMaxBytes     = 1 << 20
 	SandboxScreenshotRetentionSec = 86_400
+	// Sandbox desktops (ADR-20261124075005). SandboxDesktopEnabled admits
+	// preset desktop on the plan. A desktop has at least
+	// SandboxDesktopRAMMBMin and defaults to SandboxDesktopDefaultRAMMB, within
+	// the plan's RAM cap: an idle desktop resides near 500 MB and one with
+	// Chromium open near 950 MB, so the minimum leaves Chromium about 600 MB
+	// of headroom and the default room for a heavier page. Its screen
+	// is SandboxDesktopDefaultResolution unless the create names one from
+	// SandboxDesktopWidthMin x SandboxDesktopHeightMin to
+	// SandboxDesktopWidthMax x SandboxDesktopHeightMax. The desktop must be
+	// ready within SandboxDesktopReadyTimeoutSec, and one gregale-desktop type
+	// call enters at most SandboxDesktopTypeMaxChars.
+	SandboxDesktopEnabled           = [4]bool{false, false, true, true}
+	SandboxDesktopRAMMBMin          = 1536
+	SandboxDesktopDefaultRAMMB      = 2048
+	SandboxDesktopDefaultResolution = "1024x768"
+	SandboxDesktopWidthMin          = 640
+	SandboxDesktopHeightMin         = 480
+	SandboxDesktopWidthMax          = 1920
+	SandboxDesktopHeightMax         = 1080
+	SandboxDesktopReadyTimeoutSec   = 45
+	SandboxDesktopTypeMaxChars      = 8192
+	// A gregale_desktop action (ADR-20261124075005 amendment 4) types at
+	// most SandboxDesktopActionTypeMaxChars, which gregale-desktop's 8 ms a
+	// key enters well within SandboxBrowserActionTimeoutSec; waits at most
+	// SandboxDesktopSettleMaxMS after its input before the screenshot; and
+	// presses at most SandboxDesktopActionKeysMax keys or chords. Every
+	// desktop action, from gregale_desktop or the MCP act tool (amendment 3),
+	// scrolls at most SandboxDesktopScrollMax wheel clicks, launches a program
+	// with at most SandboxDesktopAppArgsMax arguments of at most
+	// SandboxDesktopArgMaxBytes each, and opens a target of at most
+	// SandboxDesktopTargetMaxBytes. The MCP act tool runs gregale-desktop
+	// through a 50 s exec rather than a 30 s action, so one call types up to
+	// SandboxDesktopMCPTypeMaxChars.
+	SandboxDesktopActionTypeMaxChars = 1000
+	SandboxDesktopMCPTypeMaxChars    = 4096
+	SandboxDesktopSettleMaxMS        = 5000
+	SandboxDesktopSettleDefaultMS    = 500
+	SandboxDesktopActionKeysMax      = 16
+	SandboxDesktopScrollMax          = 50
+	SandboxDesktopAppArgsMax         = 16
+	SandboxDesktopArgMaxBytes        = 1024
+	SandboxDesktopTargetMaxBytes     = 2048
 	// SandboxWebDistinctDomains bounds the registrable domains one web-mode
 	// session may reach (ADR-20261112121456 §4); vmmd grants no new one past
 	// it. A browser touches many domains per page, so it is above the per-run
@@ -21836,4 +21903,45 @@ const (
 	PostgresSchemaRunMaxBytes              = 1 << 20
 	PostgresSchemaRunDefaultTimeoutSeconds = 600
 	PostgresSchemaRunMaxTimeoutSeconds     = 1800
+)
+
+// Sandbox MCP tool limits are constants so the tools compare them with
+// any integer type.
+const (
+	// The management MCP's sandbox tools (ADR-20261128213000): a wait for a
+	// session waits at most SandboxMCPWaitMaxSec; a foreground command runs
+	// at most SandboxMCPForegroundMaxSec, a background one
+	// SandboxMCPBackgroundMaxSec; a command answers at most
+	// SandboxMCPOutputMaxBytes of output, a background command's read
+	// SandboxMCPStreamMaxBytes; a file read returns at most
+	// SandboxMCPReadMaxBytes and a write takes SandboxMCPWriteMaxBytes; a
+	// listing holds SandboxMCPListEntriesMax entries; a code cell is at most
+	// SandboxMCPCodeMaxBytes and answers values of
+	// SandboxMCPCodeValueMaxBytes; a command is at most
+	// SandboxMCPCommandArgsMax arguments of SandboxMCPCommandArgMaxBytes, or
+	// SandboxMCPShellMaxBytes of shell.
+	SandboxMCPWaitMaxSec         = 45
+	SandboxMCPForegroundMaxSec   = 60
+	SandboxMCPBackgroundMaxSec   = 3600
+	SandboxMCPOutputMaxBytes     = 96 << 10
+	SandboxMCPStreamMaxBytes     = 48 << 10
+	SandboxMCPReadMaxBytes       = 64 << 10
+	SandboxMCPWriteMaxBytes      = 256 << 10
+	SandboxMCPListEntriesMax     = 500
+	SandboxMCPCodeMaxBytes       = 64 << 10
+	SandboxMCPCodeValueMaxBytes  = 16 << 10
+	SandboxMCPCommandArgsMax     = 64
+	SandboxMCPCommandArgMaxBytes = 4096
+	SandboxMCPShellMaxBytes      = 16 << 10
+	// The MCP desktop tools (ADR-20261124075005 amendment 3) run each
+	// gregale-desktop command within SandboxDesktopMCPRunTimeoutSec, take a
+	// JPEG quality from SandboxDesktopMCPQualityMin to
+	// SandboxDesktopMCPQualityMax, answer a screenshot of at most
+	// SandboxDesktopMCPScreenshotMaxBytes as base64 and list at most
+	// SandboxDesktopMCPWindowsMax windows.
+	SandboxDesktopMCPRunTimeoutSec      = 50
+	SandboxDesktopMCPQualityMin         = 30
+	SandboxDesktopMCPQualityMax         = 95
+	SandboxDesktopMCPScreenshotMaxBytes = 3 << 20
+	SandboxDesktopMCPWindowsMax         = 100
 )

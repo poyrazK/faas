@@ -129,7 +129,12 @@ the session, runs, and answers a fresh `X-Gregale-Sandbox-Token`; the TCP
 port reaches the session again after. Persist, previews, public TCP ports and
 persistent sessions skip when their switches are off (`sandbox_unsupported`,
 `sandbox_previews_off`) or the plan has none (`SandboxPersistentMax`,
-`SandboxForkMax`, `SandboxTCPPublicPortsMax`). The OpenAI Agents SDK client
+`SandboxForkMax`, `SandboxTCPPublicPortsMax`). On its own `desktop` preset
+session (ADR-20261124075005) it checks the screen size, a PNG screenshot and a
+pointer move through `gregale-desktop`, and with previews on, the noVNC page on
+6080 and 6081 each with its own token and the view-only token refused on 6080;
+it skips when desktops are off (`sandbox_unsupported`) or the plan has none
+(`SandboxDesktopEnabled`). The OpenAI Agents SDK client
 and the E2B shim are not driven here yet.
 
 Application Auth (ADR-1190) is dark-launched, so it is not a GA row either.
@@ -188,7 +193,7 @@ pushes and PR previews stay with the package tests.
 | 47 | Health probes and auto-restart | `TestHealthGate`, `TestDeployOverrides` (health path) | liveness restarts, restart policy, stop signal |
 | 49 | Resource sizing | `TestResourcesAndAutoscaling` (RAM, CPU, effective limits), `TestRecoverableScaling` (durable scaling receipts) | scratch disk, disk I/O profile, workload classes |
 | 60 | Env vars | `TestEnvLifecycle` (push, deliver, pull preview with local content preserved, key-only pull, diff, history, rollback), `TestEnvPullPreview` (built CLI with isolated metadata API: preview/apply parity, CRLF and no-op identity), `TestSecrets/env_history`, `TestEnvExec` (`env exec` on a per-run non-production scope of the shared probe: `production_refused_by_cli` (refused before a code is asked for), `set_values`, `code_required` without a terminal; with `GREGALE_E2E_TOTP_SECRET`: `wrong_code_refused`, `exec_runs` (sealed and plain values reach the child process; never reuses a 30-second code window), `production_refused_by_apid` (raw API call with a valid code)), `TestMultiServiceProject/environment_env_set` and `environment_env_unset` (`environment env` key by key: sealed by default, `--plain`, one kind per key, list never shows a sealed value) | environment clone (preview projects); `env exec` without the test account's authenticator secret; the browser-session step-up path of `env exec`; the hourly open limit |
-| 61 | Secrets | `TestSecrets`, `TestDockerfileTarballAndSecretReload` (hot reload without restart, ACK, revocation) | secret references (project environments) |
+| 61 | Secrets | `TestSecrets`, `TestDockerfileTarballAndSecretReload` (hot reload without restart, ACK, revocation), `TestSecretGroups` (account secret group: `create_and_link` to an app, `first_value_delivered`, `rotate_restart` (receipt names the app, new value delivered), `history_hides_values`, `undo_restores_previous` (`rotate --undo --restart`)) | secret references (project environments) |
 | 63 | Custom domains with managed TLS | `TestCustomDomainBinding` (add, pending, records, remove) | DNS verification, TLS issuance, serving (no test DNS zone). On 2026-10-27 production refused `domains add` ("not available on this Gregale installation"), so the step is a known failure |
 | 64 | Streaming, SSE, WebSockets, gRPC | `TestServeAndObserve/server_sent_events`, `TestWebSockets` | gRPC |
 | 65 | Internal services (call apps by name) | `TestMultiServiceProject`: `api_has_no_public_url`, `call_by_internal_name` (`<service>.internal`), `call_over_private_https` (`https://<service>.internal`), `parked_service_wakes_on_call` | raw TCP services; the HTTPS step skips where the installation has not enabled private service HTTPS, as on production on 2026-10-29 |
