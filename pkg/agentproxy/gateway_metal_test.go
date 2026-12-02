@@ -354,6 +354,25 @@ func (g *gwTopo) agentTunnel() {
 	g.in(g.node, "sysctl", "-qw", "net.ipv4.conf.wg-agent.rp_filter=2")
 	gwRun(t, "ip", "-n", g.node, "route", "replace", "default", "dev", "wg-agent", "table", gwRouteTable)
 	gwRun(t, "ip", "-n", g.node, "route", "replace", g.gwAddr.String()+"/32", "dev", "wg-agent", "src", g.nodeAddr.String())
+	if g.wireGuard {
+		g.waitHandshake()
+	}
+}
+
+// waitHandshake pings the gateway's tunnel address until wg-agent has shaken
+// hands, as vmmd refuses to boot an agent VM before a fresh handshake.
+func (g *gwTopo) waitHandshake() {
+	g.t.Helper()
+	deadline := time.Now().Add(20 * time.Second)
+	for {
+		_ = exec.Command("ip", "netns", "exec", g.node, "ping", "-c", "1", "-W", "1", g.gwAddr.String()).Run()
+		if _, ok := latestHandshake(g.in(g.node, "wg", "show", "wg-agent", "latest-handshakes")); ok {
+			return
+		}
+		if time.Now().After(deadline) {
+			g.t.Fatalf("wg-agent did not shake hands in 20 s:\n%s", g.in(g.node, "wg", "show", "wg-agent"))
+		}
+	}
 }
 
 func (g *gwTopo) wireGuardTunnel() {
@@ -387,7 +406,10 @@ func (g *gwTopo) wireGuardTunnel() {
 		"allowed-ips", "0.0.0.0/0", "persistent-keepalive", "25")
 	gwRun(t, "ip", "-n", g.node, "addr", "add", g.nodeAddr.String()+"/32", "dev", "wg-agent")
 	gwRun(t, "ip", "-n", g.gw, "addr", "add", g.gwAddr.String()+"/32", "dev", "wg-agent")
-	for _, ns := range []string{g.node, g.gw} {
+	// The gateway's end first, as the roles converge it: a node end that
+	// comes up first sends its first handshake to a closed port, and
+	// WireGuard retries only after REKEY_TIMEOUT (5 s).
+	for _, ns := range []string{g.gw, g.node} {
 		gwRun(t, "ip", "-n", ns, "link", "set", "wg-agent", "mtu", "1420", "up")
 	}
 	gwRun(t, "ip", "-n", g.gw, "route", "add", g.slice.String(), "dev", "wg-agent")
@@ -399,6 +421,16 @@ func (g *gwTopo) wireGuardTunnel() {
 func (g *gwTopo) handshakeAge() time.Duration {
 	g.t.Helper()
 	out := g.in(g.node, "wg", "show", "wg-agent", "latest-handshakes")
+	at, ok := latestHandshake(out)
+	if !ok {
+		g.t.Fatalf("wg-agent has not shaken hands:\n%s", out)
+	}
+	return time.Since(at)
+}
+
+// latestHandshake is the newest handshake in `wg show <if> latest-handshakes`
+// output: one "<public key>\t<unix seconds>" line per peer, 0 before any.
+func latestHandshake(out string) (time.Time, bool) {
 	var newest int64
 	for line := range strings.SplitSeq(strings.TrimSpace(out), "\n") {
 		fields := strings.Fields(line)
@@ -409,10 +441,7 @@ func (g *gwTopo) handshakeAge() time.Duration {
 			newest = sec
 		}
 	}
-	if newest == 0 {
-		g.t.Fatalf("wg-agent has not shaken hands:\n%s", out)
-	}
-	return time.Since(time.Unix(newest, 0))
+	return time.Unix(newest, 0), newest != 0
 }
 
 // nodePolicy loads vmmd's host policy with vm1 as a live agent VM, and adds
