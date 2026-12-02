@@ -157,6 +157,9 @@ type gwTopo struct {
 	nodeAddr, gwAddr, agentIP, wantEgress    netip.Addr
 	inetLog, tenantLog, proxyLog, proxyBlock string
 	proxy                                    *exec.Cmd
+	// wireGuard is set when wg-agent is a real WireGuard tunnel, not the
+	// veth stand-in.
+	wireGuard bool
 	// extra are more agent VMs, as further addresses on vm1's interface,
 	// each with its own account.
 	extra []netns.AgentEgressRule
@@ -333,6 +336,7 @@ func (g *gwTopo) dumpOnFailure() {
 func (g *gwTopo) agentTunnel() {
 	t := g.t
 	if _, err := exec.LookPath("wg"); err == nil {
+		g.wireGuard = true
 		g.wireGuardTunnel()
 	} else {
 		t.Log("wg not on PATH: the agent tunnel is a veth named wg-agent")
@@ -387,6 +391,28 @@ func (g *gwTopo) wireGuardTunnel() {
 		gwRun(t, "ip", "-n", ns, "link", "set", "wg-agent", "mtu", "1420", "up")
 	}
 	gwRun(t, "ip", "-n", g.gw, "route", "add", g.slice.String(), "dev", "wg-agent")
+}
+
+// handshakeAge reads the node's wg-agent the way vmmd does before it boots an
+// agent VM (`wg show wg-agent latest-handshakes`, fcvm's
+// agentEgressHandshakeFresh) and returns the newest handshake's age.
+func (g *gwTopo) handshakeAge() time.Duration {
+	g.t.Helper()
+	out := g.in(g.node, "wg", "show", "wg-agent", "latest-handshakes")
+	var newest int64
+	for line := range strings.SplitSeq(strings.TrimSpace(out), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) != 2 {
+			continue
+		}
+		if sec, err := strconv.ParseInt(fields[1], 10, 64); err == nil && sec > newest {
+			newest = sec
+		}
+	}
+	if newest == 0 {
+		g.t.Fatalf("wg-agent has not shaken hands:\n%s", out)
+	}
+	return time.Since(time.Unix(newest, 0))
 }
 
 // nodePolicy loads vmmd's host policy with vm1 as a live agent VM, and adds
@@ -660,6 +686,15 @@ func TestMetalAgentEgressGatewayPath(t *testing.T) {
 	}
 	if accepted != 2 {
 		t.Errorf("accepted proxied connections = %d, want 2 (80 and 443): %v", accepted, recs)
+	}
+	if g.wireGuard {
+		// The traffic above crossed a real tunnel, so vmmd's boot check
+		// would pass: the handshake is younger than its bound.
+		if age, bound := g.handshakeAge(), time.Duration(api.AgentEgressHandshakeMaxAgeSec)*time.Second; age > bound {
+			t.Errorf("wg-agent's latest handshake is %s old, over vmmd's %s bound", age.Round(time.Second), bound)
+		}
+	} else {
+		t.Log("wg not on PATH: the handshake check needs a real WireGuard tunnel")
 	}
 
 	if got := g.connect(g.vm1, "http", 80, "blocked.test"); strings.HasPrefix(got, "peer") {
