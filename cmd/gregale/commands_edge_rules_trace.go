@@ -4,6 +4,7 @@ package main
 // dashboard so both surfaces show the same selectors and outcomes.
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"flag"
@@ -31,6 +32,7 @@ func cmdEdgeRulesTrace(args []string) int {
 	project := fs.String("project", "", "project slug (required with --environment)")
 	environment := fs.String("environment", "", "simulate the workload's effective policy in this project environment")
 	rawURL := fs.String("url", "", "absolute HTTP(S) request URL")
+	pathOnly := fs.String("path", "", "request path (and query) on the app's own URL; use instead of --url")
 	scenarioFile := fs.String("config", "", "load a versioned trace scenario JSON file (or - for stdin)")
 	method := fs.String("method", http.MethodGet, "request method (default GET)")
 	clientIP := fs.String("client-ip", "", "simulated client IP for kind=ip rules")
@@ -75,8 +77,24 @@ func cmdEdgeRulesTrace(args []string) int {
 			return printErr("Invalid --config", err)
 		}
 	} else {
+		if *pathOnly != "" {
+			// Prod hunt r87: trace took only a full URL.
+			if *rawURL != "" {
+				return printErr("Invalid --path", fmt.Errorf("use --path or --url, not both"))
+			}
+			if !strings.HasPrefix(*pathOnly, "/") {
+				return printErr("Invalid --path", fmt.Errorf("--path must start with /, got %q", *pathOnly))
+			}
+			if *slug != "" {
+				built, buildErr := edgeRuleTraceAppURL(*slug, *pathOnly)
+				if buildErr != nil {
+					return printErr("Could not read the app's URL", buildErr)
+				}
+				*rawURL = built
+			}
+		}
 		if *slug == "" || *rawURL == "" {
-			PrintUsage(os.Stderr, "usage: gregale edge rule trace (--config <file|-> | --app <slug> --url <http(s)://host/path> [--project <slug> --environment <slug>] [--method GET] [--header Name:Value]... [--client-ip IP] [--country CC] [--asn AS] [--verified-bot] [--body-file <path|->]) [--proposal <file|->] [--add-rule JSON|@file]... [--remove-rule ID]...", "edge-rules")
+			PrintUsage(os.Stderr, "usage: gregale edge rule trace (--config <file|-> | --app <slug> (--url <http(s)://host/path> | --path </path>) [--project <slug> --environment <slug>] [--method GET] [--header Name:Value]... [--client-ip IP] [--country CC] [--asn AS] [--verified-bot] [--body-file <path|->]) [--proposal <file|->] [--add-rule JSON|@file]... [--remove-rule ID]...", "edge-rules")
 			return 1
 		}
 		u, parseErr := url.Parse(*rawURL)
@@ -512,4 +530,22 @@ func emptyAsDash(value string) string {
 		return "-"
 	}
 	return value
+}
+
+// edgeRuleTraceAppURL is the app's own URL with path appended, for
+// `edge rule trace --path`.
+func edgeRuleTraceAppURL(slug, requestPath string) (string, error) {
+	client, err := authedClient()
+	if err != nil {
+		return "", err
+	}
+	app, err := client.GetApp(context.Background(), slug)
+	if err != nil {
+		return "", err
+	}
+	base := strings.TrimRight(cmp.Or(app.URL, app.CanonicalURL), "/")
+	if base == "" {
+		return "", fmt.Errorf("app %s has no URL yet; pass --url", slug)
+	}
+	return base + requestPath, nil
 }

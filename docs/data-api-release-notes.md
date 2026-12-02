@@ -562,7 +562,7 @@ Command-based authorization checks remain supported. Saved writes execute on the
 hosted app and are not automatically rolled back or retried. Live staging
 qualification remains pending.
 
-`gregale data-api check` combines schema compatibility and exact committed-type
+`gregale data-api advanced check` combines schema compatibility and exact committed-type
 freshness in one read-only CI report. Hosted checks inspect once and render from
 that snapshot; `--current FILE` supports offline checks without account or
 database credentials. Unapproved breaking changes and stale, missing or oversized
@@ -690,7 +690,7 @@ results and add consumer impacts with matching changes and approval status.
 Coverage is explicit and does not infer SQL lineage; existing breaking-change
 checks retain their semantics.
 
-`gregale data-api migration preview --baseline FILE` rehearses the configured
+`gregale data-api advanced migration preview --baseline FILE` rehearses the configured
 migration history in a disposable local database and emits a consolidated report
 for schema compatibility, declared consumer impacts, committed types, client
 checks, authorization, optional saved-request replay, and cleanup. Failures retain
@@ -705,7 +705,7 @@ backfills, with results in the consolidated report. Source mismatches, fixture
 errors, existing-row migration failures, and failed assertions return failing CI
 exits while preserving input files and cleaning up disposable services.
 
-`gregale data-api fixture build` exports representative local/test database rows
+`gregale data-api advanced fixture build` exports representative local/test database rows
 using explicit table/column allowlists, equality filters, replacement/null masks,
 and consistent grouped text hashes. Declared relationships are included without
 silent truncation. A read-only source transaction produces typed SQL, basic key
@@ -713,7 +713,7 @@ and reference assertions, an API contract, and metadata in a new private package
 Upgrade preview checks generated fixture payloads and source fingerprints before
 loading them. Initial support requires primary keys and acyclic table dependencies.
 
-- Added local `gregale data-api explain`: identity-aware estimated plans for saved
+- Added local `gregale data-api advanced explain`: identity-aware estimated plans for saved
   reads, redacted scan/sort reports, reviewable index candidates, and baseline cost
   comparison with disposable database cleanup. No hosted credentials required.
 

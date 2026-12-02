@@ -77,6 +77,8 @@ func cmdCronsAddOneOff(original, args []string) int {
 			return printErr("Invalid cron options", fmt.Errorf("--at and --in schedule one request; --%s belongs to a recurring cron (use --schedule without --at or --in)", name))
 		}
 	}
+	delayedTaskAtFlag, delayedTaskDelayFlag = "at", "in"
+	defer func() { delayedTaskAtFlag, delayedTaskDelayFlag = "scheduled-at", "delay" }()
 	return cmdDelayedTaskAdd(args)
 }
 

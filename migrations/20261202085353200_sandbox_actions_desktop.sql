@@ -1,4 +1,4 @@
--- filename: 20261201184036200_sandbox_actions_desktop.sql
+-- filename: 20261202085353200_sandbox_actions_desktop.sql
 -- migration-compat: expand
 
 -- +goose Up

@@ -30,6 +30,11 @@ type dataAPIHooksReceipt struct {
 	Parked    bool     `json:"parked,omitempty"`
 	// DrainEvery is the drain schedule that wakes a parked API, if any.
 	DrainEvery string `json:"drain_every,omitempty"`
+	// DrainKept is set when disable left the schedule for embeddings.
+	DrainKept bool `json:"drain_kept_for_embeddings,omitempty"`
+	// DrainUnverified is set when disable kept the schedule because the
+	// platform could not say whether the API embeds rows.
+	DrainUnverified bool `json:"drain_kept_unverified,omitempty"`
 	// RuntimeReports is "unavailable" when the installation accepts no
 	// runtime reports: changes then wait in gregale_change_events.
 	RuntimeReports string `json:"runtime_reports,omitempty"`
@@ -39,7 +44,7 @@ type dataAPIHooksReceipt struct {
 
 func cmdDataAPIHooks(args []string) int {
 	if len(args) == 0 {
-		PrintUsage(os.Stderr, "usage: gregale data-api hooks <sql|enable|status|disable>", "data-api")
+		PrintUsage(os.Stderr, "usage: gregale data-api hooks <sql|enable|status|disable|subscribe|unsubscribe|actions|test>", "data-api")
 		return 1
 	}
 	switch args[0] {
@@ -47,6 +52,14 @@ func cmdDataAPIHooks(args []string) int {
 		return cmdDataAPIHooksSQL(args[1:])
 	case "enable", "status", "disable":
 		return cmdDataAPIHooksSetting(args[0], args[1:])
+	case "subscribe":
+		return cmdDataAPIHooksOn(args[1:])
+	case "unsubscribe":
+		return cmdDataAPIHooksOff(args[1:])
+	case "actions":
+		return cmdDataAPIHooksActions(args[1:])
+	case "test":
+		return cmdDataAPIHooksTest(args[1:])
 	default:
 		printCommandValidation(os.Stderr, "unknown data-api hooks subcommand %q\n", args[0])
 		return 1
@@ -240,7 +253,16 @@ func disableDataAPIHooks(ctx context.Context, client *api.Client, slug, scope st
 		return receipt, err
 	}
 	receipt.Enabled, receipt.Changed = false, []string{"change_hooks"}
-	if receipt.DrainEvery != "" && scope == api.DefaultEnvScope {
+	// Embeddings share the schedule (ADR-20261129170000 amendment 1): an API
+	// that reports embedded tables keeps it, and so does one whose status
+	// cannot be read: removing a schedule search still needs is worse than
+	// leaving one the owner can remove.
+	status, ok := dataAPIPlatformStatus(ctx, client, slug)
+	if !ok || (status.Embeddings != nil && len(status.Embeddings.Tables) > 0) {
+		receipt.DrainKept = receipt.DrainEvery != ""
+		receipt.DrainUnverified = receipt.DrainKept && !ok
+	}
+	if receipt.DrainEvery != "" && scope == api.DefaultEnvScope && !receipt.DrainKept {
 		app, err := client.GetApp(ctx, slug)
 		if err == nil {
 			err = setDataAPIDrainSchedule(ctx, client, slug, app.ID, "")
@@ -299,6 +321,11 @@ func printDataAPIHooks(verb string, receipt dataAPIHooksReceipt) {
 		_, _ = fmt.Fprintf(osStdout, "Hooked tables keep recording changes, up to %d, then leave them out; they publish when hooks are on again.\n"+
 			"To stop recording, unhook each table in a migration: SELECT gregale_hooks.disable('api.orders');\n"+
 			"To drop what waits: SELECT gregale_hooks.discard_waiting();\n", api.DataAPIChangeHooksBacklogMax)
+		if receipt.DrainUnverified {
+			_, _ = fmt.Fprintf(osStdout, "The drain schedule (every %s) stays: the platform could not say whether it also embeds rows for search. Remove it with gregale data-api search drain %s --every off\n", receipt.DrainEvery, receipt.App)
+		} else if receipt.DrainKept {
+			_, _ = fmt.Fprintf(osStdout, "The drain schedule (every %s) stays: it also embeds rows for search. Remove it with gregale data-api search drain %s --every off\n", receipt.DrainEvery, receipt.App)
+		}
 	case "status":
 		_, _ = fmt.Fprintf(osStdout, "change hooks  %s\nsource        %s\n", onOff(receipt.Enabled), receipt.Source)
 		if receipt.Enabled {

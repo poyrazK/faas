@@ -22,7 +22,7 @@ from .errors import (
     UnsupportedException,
 )
 from .filesystem import OUTSIDE_MAX_BYTES, WORKSPACE, EntryInfo, FileType, Filesystem, WriteEntry, WriteInfo
-from .sandbox import Sandbox, SandboxInfo, SandboxPaginator, SandboxQuery, SandboxState, SnapshotInfo
+from .sandbox import BrowserEndpoint, Sandbox, SandboxInfo, SandboxPaginator, SandboxQuery, SandboxState, SnapshotInfo
 
 __all__ = [
     "DEFAULT_API_BASE",
@@ -32,6 +32,7 @@ __all__ = [
     "WORKSPACE",
     "ApiError",
     "AuthenticationException",
+    "BrowserEndpoint",
     "CommandExitException",
     "CommandHandle",
     "CommandResult",

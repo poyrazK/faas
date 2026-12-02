@@ -1,4 +1,4 @@
--- filename: 20261201184036100_sandbox_sessions_desktop.sql
+-- filename: 20261202085353100_sandbox_sessions_desktop.sql
 -- migration-compat: expand
 -- ADR-20261124075005 sandbox desktops. The column is nullable with no
 -- default, so no row is rewritten and older binaries keep working. Its CHECK

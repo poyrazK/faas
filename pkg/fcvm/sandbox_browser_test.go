@@ -197,9 +197,9 @@ func TestRunSandboxTaskKeepsStdoutWithinItsCap(t *testing.T) {
 
 func TestBrowserStartCommandNamesThePlansLiveView(t *testing.T) {
 	for plan, want := range map[api.Plan]string{
-		api.PlanFree:  "gregale-browser --live-viewers 0",
-		api.PlanHobby: "gregale-browser --live-viewers 2 --live-fps 5",
-		api.PlanScale: "gregale-browser --live-viewers 10 --live-fps 10",
+		api.PlanFree:  "GREGALE_BROWSER_DOWNLOAD_MAX_MB=0 gregale-browser --live-viewers 0",
+		api.PlanHobby: "GREGALE_BROWSER_DOWNLOAD_MAX_MB=100 gregale-browser --live-viewers 2 --live-fps 5",
+		api.PlanScale: "GREGALE_BROWSER_DOWNLOAD_MAX_MB=1024 gregale-browser --live-viewers 10 --live-fps 10",
 	} {
 		if got := sandboxBrowserStartCommand(plan); got != want {
 			t.Errorf("%s: start command %q; want %q", plan, got, want)

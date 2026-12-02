@@ -43,6 +43,18 @@ const (
 // toolsetOf assigns every tool a primary toolset. Shared plan helpers are also
 // included in the workflow groups below. TestEveryToolHasAToolset keeps this complete.
 var toolsetOf = map[string]string{
+	// MCP data tools (ADR-20261129150000): reads beside the PostgreSQL
+	// query tools, approval-gated writes with the other operations.
+	"gregale_get_data_schema":          ToolsetDiagnose,
+	"gregale_get_data_insights":        ToolsetDiagnose,
+	"gregale_query_data":               ToolsetDiagnose,
+	"gregale_call_data_function":       ToolsetDiagnose,
+	"gregale_insert_data":              ToolsetOperate,
+	"gregale_update_data":              ToolsetOperate,
+	"gregale_delete_data":              ToolsetOperate,
+	"gregale_call_data_write_function": ToolsetOperate,
+	"gregale_restore_data_history":     ToolsetOperate,
+
 	"gregale_invoke_tool":                       ToolsetInvoke,
 	"gregale_get_tool_invocation":               ToolsetInvoke,
 	"gregale_get_tool_connection":               ToolsetInvoke,
