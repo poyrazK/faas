@@ -41,7 +41,20 @@ type AgentConnectionResponse struct {
 	Projects []string `json:"projects,omitempty"`
 	// Approvals are the kinds of action the connection must have a person
 	// approve, including its organization's floor (ADR-20261104140058).
-	Approvals []string `json:"approvals"`
+	Approvals       []string               `json:"approvals"`
+	AccessReduction *AgentConnectionAccess `json:"access_reduction,omitempty"`
+}
+
+// AgentConnectionAccess exposes only immutable IDs and display names for a
+// reduction the current console can make. A nil Projects slice cannot be edited.
+type AgentConnectionAccess struct {
+	CanSwitchToInspectOnly bool                     `json:"can_switch_to_inspect_only"`
+	Projects               []AgentConnectionProject `json:"projects,omitempty"`
+}
+
+type AgentConnectionProject struct {
+	ID   string `json:"id"`
+	Slug string `json:"slug"`
 }
 
 // AgentConnectionsResponse lists the account's connected agents, newest

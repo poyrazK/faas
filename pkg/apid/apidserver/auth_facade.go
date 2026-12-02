@@ -323,6 +323,12 @@ func (s *server) requireStepUpStrict(ttl time.Duration) func(accountHandler) acc
 // Invitations need the invitee's browser session. Its MFA policy remains
 // optional, while a bearer key never substitutes for interactive acceptance.
 func (s *server) requireInvitationSession(ttl time.Duration) func(accountHandler) accountHandler {
+	return s.requireCustomerBrowserSession(ttl)
+}
+
+// requireCustomerBrowserSession accepts a signed-in customer, using standard
+// customer MFA policy. An API key cannot substitute for a browser session.
+func (s *server) requireCustomerBrowserSession(ttl time.Duration) func(accountHandler) accountHandler {
 	return func(next accountHandler) accountHandler {
 		strict, customer := s.requireStepUpStrict(ttl)(next), s.requireStepUp(ttl)(next)
 		return func(w http.ResponseWriter, r *http.Request, acct state.Account) {

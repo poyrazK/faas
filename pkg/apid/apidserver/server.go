@@ -5077,11 +5077,16 @@ func (s *server) handler() http.Handler {
 	// /v1/keys/{id}. A hosted MCP key may name its own client and retire
 	// itself.
 	agentConnections := s.agentConnectionDeps()
+	agentConnections.AccessReduction = os.Getenv("FAAS_HOSTED_AGENT_ACCESS_REDUCTION") == "1"
 	mux.HandleFunc("GET /v1/agent-connections", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(agentconnections.List(agentConnections)))))
 	mux.HandleFunc("PUT /v1/agent-connections/self", s.authLimited(s.requireScope(api.ScopesReadSurface...)(agentconnections.Name(agentConnections))))
 	mux.HandleFunc("DELETE /v1/agent-connections/self", s.authLimited(s.requireScope(api.ScopesReadSurface...)(agentconnections.Disconnect(agentConnections))))
 	mux.HandleFunc("DELETE /v1/agent-connections/{id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesAdminOnly...)(agentconnections.Revoke(agentConnections)))))
 	mux.HandleFunc("POST /v1/agent-connections/revoke_all", s.authLimited(s.requireMFA(s.requireScope(api.ScopesAdminOnly...)(agentconnections.RevokeAll(agentConnections)))))
+	// Keep dark until both apid and the MCP bridge are on the verified release.
+	if agentConnections.AccessReduction {
+		mux.HandleFunc("PATCH /v1/agent-connections/{id}/access", s.authLimited(s.requireMFA(s.requireScope(api.ScopesAdminOnly...)(s.requireCustomerBrowserSession(5*time.Minute)(agentconnections.ReduceAccess(agentConnections))))))
+	}
 	// ADR-20261107220000: an agent's write requests, for the person who
 	// connected it and for the agent itself.
 	mux.HandleFunc("GET /v1/agent-connections/self/activity", s.authLimited(s.requireScope(api.ScopesReadSurface...)(agentconnections.SelfActivity(agentConnections))))

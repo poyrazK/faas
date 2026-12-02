@@ -10,6 +10,13 @@ export type AgentConnectionResponse = {
    * Immutable app boundary of an app_agent connection.
    */
   app_id?: string;
+  access_reduction?: {
+    can_switch_to_inspect_only: boolean;
+    projects?: Array<{
+      id: string;
+      slug: string;
+    }>;
+  };
   /**
    * The agent's API key id.
    */

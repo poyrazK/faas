@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/onebox-faas/faas/pkg/api"
 )
 
 // idleServerTTL is how long an approved connection keeps its MCP server after
@@ -16,7 +17,7 @@ const idleServerTTL = 10 * time.Minute
 
 // grantOptions are the per-connection server options consent approved.
 func (r *remoteServer) grantOptions(g *oauthGrant, apps map[string]string, environments *EnvironmentConsent) Options {
-	return Options{AllowPrivateToolInvocation: r.opts.AllowPrivateToolInvocation && slices.Contains(g.scopes, scopePrivateInvoke), AllowToolPublishing: r.opts.AllowToolPublishing && slices.Contains(g.scopes, scopePublish) && len(g.projects) == 0, AllowToolInvocation: r.opts.AllowToolInvocation && slices.Contains(g.scopes, scopeInvoke), Lifecycle: r.opts.Lifecycle, Telemetry: r.opts.Telemetry, auditLogger: r.opts.AuditLogger, accountID: g.accountID, grantID: g.id, AllowedApps: apps, Environments: environments, planStore: r.opts.StateStore, planNamespace: g.id, Profile: "oauth", APIBase: r.opts.APIBase, LogsAPIBase: r.opts.LogsAPIBase, Version: r.opts.Version, Timeout: r.opts.Timeout, Token: g.client.Token(), AllowWrites: r.opts.AllowWrites && slices.Contains(g.scopes, scopeWrite), Toolsets: effectiveToolsets(g.toolsets, r.opts.Toolsets), MaxListedTools: r.opts.MaxListedTools, HideUnavailableCapabilities: r.opts.HideUnavailableCapabilities, Capabilities: g.capabilities, LocalCLI: r.grantCLI(g.accountID, g.client.Token()), uploads: r.uploads, docs: r.docs, Org: g.org}
+	return Options{AllowPrivateToolInvocation: !g.inspectOnly && r.opts.AllowPrivateToolInvocation && slices.Contains(g.scopes, scopePrivateInvoke), AllowToolPublishing: !g.inspectOnly && r.opts.AllowToolPublishing && slices.Contains(g.scopes, scopePublish) && len(g.projects) == 0, AllowToolInvocation: !g.inspectOnly && r.opts.AllowToolInvocation && slices.Contains(g.scopes, scopeInvoke), Lifecycle: r.opts.Lifecycle, Telemetry: r.opts.Telemetry, auditLogger: r.opts.AuditLogger, accountID: g.accountID, grantID: g.id, AllowedApps: apps, Environments: environments, planStore: r.opts.StateStore, planNamespace: g.id, Profile: "oauth", APIBase: r.opts.APIBase, LogsAPIBase: r.opts.LogsAPIBase, Version: r.opts.Version, Timeout: r.opts.Timeout, Token: g.client.Token(), AllowWrites: !g.inspectOnly && r.opts.AllowWrites && slices.Contains(g.scopes, scopeWrite), Toolsets: effectiveToolsets(g.toolsets, r.opts.Toolsets), MaxListedTools: r.opts.MaxListedTools, HideUnavailableCapabilities: r.opts.HideUnavailableCapabilities, Capabilities: activeGrantCapabilities(g), LocalCLI: r.grantCLI(g.accountID, g.client.Token()), uploads: r.uploads, docs: r.docs, Org: g.org}
 }
 
 // serverLocked returns an approved connection's MCP server, building it from
@@ -28,20 +29,52 @@ func (r *remoteServer) serverLocked(g *oauthGrant) (*mcp.Server, error) {
 			return nil, err
 		}
 		g.server, g.management = server, management
+		g.serverInspectOnly = g.inspectOnly
 	}
 	return g.server, nil
 }
 
-var errStaleAccess = errors.New("access token no longer names this connection")
+func activeGrantCapabilities(g *oauthGrant) []string {
+	if g.inspectOnly {
+		return []string{}
+	}
+	return g.capabilities
+}
+
+var (
+	errStaleAccess             = errors.New("access token no longer names this connection")
+	errGrantReadOnlyTransition = errors.New("previous agent requests are draining after access was reduced")
+)
+
+// observeInspectOnlyLocked only narrows. A slow request carrying an older
+// Whoami response must never restore a tool catalog that exposed writes.
+func observeInspectOnlyLocked(g *oauthGrant, scopes []string) error {
+	if !g.renewable || !slices.Contains(g.scopes, scopeWrite) {
+		return nil
+	}
+	if scopes != nil && !slices.Contains(scopes, api.ScopeDeployWrite) && !slices.Contains(scopes, api.ScopeAdmin) {
+		g.inspectOnly = true
+	}
+	if g.inspectOnly && g.server != nil && !g.serverInspectOnly {
+		if g.inflight != 0 {
+			return errGrantReadOnlyTransition
+		}
+		g.server, g.management = nil, nil
+	}
+	return nil
+}
 
 // holdServer re-checks that the access token still names g and holds g's
 // server for one request; release lets it be dropped once idle again.
-func (r *remoteServer) holdServer(key string, g *oauthGrant) (*mcp.Server, time.Time, func(), error) {
+func (r *remoteServer) holdServer(key string, g *oauthGrant, scopes []string) (*mcp.Server, time.Time, func(), error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	current, expiry, valid := r.accessLeaseLocked(key)
 	if !valid || current != g {
 		return nil, time.Time{}, nil, errStaleAccess
+	}
+	if err := observeInspectOnlyLocked(g, scopes); err != nil {
+		return nil, time.Time{}, nil, err
 	}
 	server, err := r.serverLocked(g)
 	if err != nil {
