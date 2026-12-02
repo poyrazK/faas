@@ -116,19 +116,18 @@ func showSavedRouteReview(ctx context.Context, app, digest string, fetch func(co
 		snapshot = items[index]
 		return found
 	})
-	switch err {
-	case nil:
+	if err == nil {
 		return printErr("Saved route review not found", errors.New("check the candidate, scope, and digest from the saved review"))
-	case found:
-		if jsonOutput {
-			return jsonOut(writeJSON(snapshot))
-		}
-		renderRouteReleaseReview(app, snapshot.Evidence, "")
-		_, _ = fmt.Fprintf(osStdout, "\nSaved review  %s\nSaved at      %s\n", snapshot.EvidenceSHA256, snapshot.SavedAt.Format(time.RFC3339Nano))
-		return 0
-	default:
+	}
+	if !errors.Is(err, found) {
 		return printErr("Could not read saved route review", err)
 	}
+	if jsonOutput {
+		return jsonOut(writeJSON(snapshot))
+	}
+	renderRouteReleaseReview(app, snapshot.Evidence, "")
+	_, _ = fmt.Fprintf(osStdout, "\nSaved review  %s\nSaved at      %s\n", snapshot.EvidenceSHA256, snapshot.SavedAt.Format(time.RFC3339Nano))
+	return 0
 }
 
 func renderSavedRouteReviewList(app, scope, candidate string, items []api.RouteReleaseReviewSnapshot, next string) {
