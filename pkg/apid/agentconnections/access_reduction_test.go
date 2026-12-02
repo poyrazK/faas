@@ -12,11 +12,28 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/agentconnections"
 	authmw "github.com/onebox-faas/faas/pkg/auth/middleware"
+	"github.com/onebox-faas/faas/pkg/state"
 )
 
 func TestHostedConnectionReductionHandler(t *testing.T) {
 	f := newFixture(t)
-	key := f.key(api.MCPLoginKeyLabel, []string{api.ScopeAppsRead, api.ScopeDeployWrite}, time.Hour)
+	ctx := t.Context()
+	owner, err := f.store.CreateAccountWithPersonalOrg(ctx, state.CreateAccountWithPersonalOrgParams{
+		Email: "personal-agent@example.com",
+		Plan:  api.PlanPro,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, hash, err := api.GenerateAPIKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	expiry := time.Now().Add(time.Hour)
+	key, err := f.store.CreateOrgAPIKey(ctx, owner.PersonalOrg.ID, owner.Account.ID, hash, api.MCPLoginKeyLabel, []string{api.ScopeAppsRead, api.ScopeDeployWrite}, &expiry)
+	if err != nil {
+		t.Fatal(err)
+	}
 	a, b := uuid.NewString(), uuid.NewString()
 	if err := f.store.SetAPIKeyProjectLimit(t.Context(), key.ID, []string{a, b}); err != nil {
 		t.Fatal(err)
@@ -26,10 +43,10 @@ func TestHostedConnectionReductionHandler(t *testing.T) {
 		r := httptest.NewRequest(http.MethodPatch, "/v1/agent-connections/"+key.ID+"/access", strings.NewReader(body))
 		r.SetPathValue("id", key.ID)
 		if agent {
-			r = r.WithContext(authmw.WithPrincipal(r.Context(), f.acct, &key, nil))
+			r = r.WithContext(authmw.WithPrincipal(r.Context(), owner.Account, &key, nil))
 		}
 		w := httptest.NewRecorder()
-		handler(w, r, f.acct)
+		handler(w, r, owner.Account)
 		return w
 	}
 	want := `{"inspect_only":true,"keep_projects":["` + a + `"]}`

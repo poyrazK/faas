@@ -6,6 +6,7 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/api"
@@ -14,10 +15,16 @@ import (
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
-func exerciseHostedConnectionAccess(t *testing.T, st contractTestStore) {
+// Production PostgreSQL stamps personal browser-login credentials with the
+// personal org ID. MemStore's legacy key creation helpers do not; create the
+// same kind of key explicitly so both stores exercise the same eligibility rule.
+func hostedConnectionFixture(t *testing.T, st contractTestStore, scopes []string) (state.Account, state.APIKey, []byte) {
 	t.Helper()
 	ctx := t.Context()
-	acct, err := st.CreateAccount(ctx, uuid.NewString()+"@example.com", api.PlanPro)
+	owner, err := st.CreateAccountWithPersonalOrg(ctx, state.CreateAccountWithPersonalOrgParams{
+		Email: uuid.NewString() + "@example.com",
+		Plan:  api.PlanPro,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -25,11 +32,19 @@ func exerciseHostedConnectionAccess(t *testing.T, st contractTestStore) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	scopes := []string{api.ScopeAppsRead, api.ScopeDeployWrite, api.ScopeEnvWrite}
-	key, err := st.CreateAPIKey(ctx, acct.ID, hash, api.MCPLoginKeyLabel, scopes)
+	expiry := time.Now().Add(time.Hour)
+	key, err := st.CreateOrgAPIKey(ctx, owner.PersonalOrg.ID, owner.Account.ID, hash, api.MCPLoginKeyLabel, scopes, &expiry)
 	if err != nil {
 		t.Fatal(err)
 	}
+	return owner.Account, key, hash
+}
+
+func exerciseHostedConnectionAccess(t *testing.T, st contractTestStore) {
+	t.Helper()
+	ctx := t.Context()
+	scopes := []string{api.ScopeAppsRead, api.ScopeDeployWrite, api.ScopeEnvWrite}
+	acct, key, hash := hostedConnectionFixture(t, st, scopes)
 	reducer := st.(state.HostedConnectionAccessStore)
 	a, b := uuid.NewString(), uuid.NewString()
 	if _, err := reducer.ReduceHostedConnectionAccess(ctx, acct.ID, key.ID, state.HostedConnectionReduction{KeepProjects: []string{a}}); !errors.Is(err, state.ErrConflict) {
@@ -69,18 +84,7 @@ func TestMemHostedConnectionReduction(t *testing.T) {
 
 func TestMemHostedConnectionReductionSerializesCompetingChanges(t *testing.T) {
 	st, ctx := state.NewMemStore(), t.Context()
-	acct, err := st.CreateAccount(ctx, uuid.NewString()+"@example.com", api.PlanPro)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, hash, err := api.GenerateAPIKey()
-	if err != nil {
-		t.Fatal(err)
-	}
-	key, err := st.CreateAPIKey(ctx, acct.ID, hash, api.MCPLoginKeyLabel, []string{api.ScopeAppsRead})
-	if err != nil {
-		t.Fatal(err)
-	}
+	acct, key, _ := hostedConnectionFixture(t, st, []string{api.ScopeAppsRead})
 	a, b := uuid.NewString(), uuid.NewString()
 	if err := st.SetAPIKeyProjectLimit(ctx, key.ID, []string{a, b}); err != nil {
 		t.Fatal(err)
