@@ -632,7 +632,7 @@ func checkAlertAnomalyEvaluation(t *testing.T, s alertAnomalyTestStore, ctx cont
 		t.Helper()
 		written, err := s.RecordAlertAnomalyEvaluation(ctx, base, when, evidence)
 		if err != nil || written != want {
-			t.Fatalf("record: written=%v err=%v, want written=%v", written, err, want)
+			t.Fatalf("record %q at %s: written=%v err=%v, want written=%v", evidence.Reason, when, written, err, want)
 		}
 	}
 	record(rule, at, traffic, true)
@@ -652,17 +652,21 @@ func checkAlertAnomalyEvaluation(t *testing.T, s alertAnomalyTestStore, ctx cont
 	}
 	eligibleAt := at.Add(30 * time.Minute)
 	cooldown := api.AlertAnomalyEvaluation{Reason: api.AlertAnomalyNotificationCooldown, NextNotificationEligibleAt: &eligibleAt}
-	record(current, at.Add(2*time.Second), cooldown, true)
+	record(current, at.Add(2*time.Second), cooldown, false)
+	if changed, err := s.SetAlertRuleState(ctx, rule.ID, state.AlertStateFiring, at.Add(2*time.Second)); err != nil || !changed {
+		t.Fatalf("open episode for cooldown: changed=%v err=%v", changed, err)
+	}
+	record(read(), at.Add(3*time.Second), cooldown, true)
 	current = read()
 	if got := current.AnomalyEvaluation; got.Reason != cooldown.Reason || got.NextNotificationEligibleAt == nil || !got.NextNotificationEligibleAt.Equal(eligibleAt) {
 		t.Fatalf("want cooldown until %s, got %+v", eligibleAt, got)
 	}
-	record(current, at.Add(3*time.Second), api.AlertAnomalyEvaluation{}, true)
+	record(current, at.Add(4*time.Second), api.AlertAnomalyEvaluation{}, true)
 	current = read()
 	if current.AnomalyEvaluation.Reason != "" {
 		t.Fatalf("a breach must clear the old quiet explanation, got %+v", current.AnomalyEvaluation)
 	}
-	record(current, at.Add(4*time.Second), degraded, true)
+	record(current, at.Add(5*time.Second), degraded, true)
 	current = read()
 	if current.State != state.AlertStateDegraded || current.AnomalyEvaluation.Reason != degraded.Reason {
 		t.Fatalf("want a degraded evaluation, got state=%s evidence=%+v", current.State, current.AnomalyEvaluation)
@@ -671,7 +675,7 @@ func checkAlertAnomalyEvaluation(t *testing.T, s alertAnomalyTestStore, ctx cont
 	if _, err = s.UpdateAlertRule(ctx, rule.ID, state.UpdateAlertRuleParams{Threshold: &threshold}); err != nil {
 		t.Fatal(err)
 	}
-	record(current, at.Add(5*time.Second), traffic, false)
+	record(current, at.Add(6*time.Second), traffic, false)
 	if got := read(); got.AnomalyEvaluation.Reason != "" || got.Threshold != 4 {
 		t.Fatalf("rule edit must clear the explanation, got threshold=%v evidence=%+v", got.Threshold, got.AnomalyEvaluation)
 	}
