@@ -507,7 +507,7 @@ func authAdminDo(method, origin, key, path string, body any) (int, []byte, error
 		if err := encoder.Encode(body); err != nil {
 			return 0, nil, err
 		}
-		// Encode ends the body with a newline the batch count did not include.
+		// Encode appends a newline; send the JSON document alone.
 		reader = bytes.NewReader(bytes.TrimSuffix(payload.Bytes(), []byte("\n")))
 	}
 	request, err := http.NewRequest(method, origin+path, reader)

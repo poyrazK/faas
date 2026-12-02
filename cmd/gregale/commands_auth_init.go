@@ -816,14 +816,14 @@ func authNextSteps(project authProject, result *authInitResult) []string {
 		if !project.ESM && !project.TypeScript {
 			load = "require('dotenv/config')"
 		}
-		run := fmt.Sprintf("Run it with the Auth URL from %[1]s: node --env-file=%[1]s <your entry file> (Node 20.6+), or put %[2]s first in your entry file", env, load)
+		run := fmt.Sprintf("Run it with the Auth URL from %[1]s: node --env-file=%[1]s <your entry file> (Node 20.6+), or npm install dotenv and put %[2]s first in your entry file", env, load)
 		if project.TypeScript {
-			run = fmt.Sprintf("Run it with the Auth URL from %[1]s: pass it to your TypeScript runner (for example tsx --env-file=%[1]s <your entry file>), or put %[2]s first in your entry file", env, load)
+			run = fmt.Sprintf("Run it with the Auth URL from %[1]s: pass it to your TypeScript runner (for example tsx --env-file=%[1]s <your entry file>), or npm install dotenv and put %[2]s first in your entry file", env, load)
 		}
 		steps = append(steps, "Use requireUser (Express) or verifyRequest (fetch handlers) from the gregale-auth module on your API routes", run)
 	case "python":
 		env := authFirstNonEmpty(authEnvFileName(result), ".env")
-		load := fmt.Sprintf("Load the Auth URL from %[1]s before importing gregale_auth (python-dotenv: load_dotenv(%[2]q)), or export GREGALE_AUTH_URL", env, env)
+		load := fmt.Sprintf("Load the Auth URL from %[1]s before importing gregale_auth (pip install python-dotenv, then load_dotenv(%[2]q)), or export GREGALE_AUTH_URL", env, env)
 		if project.FastAPI {
 			load = fmt.Sprintf("Load the Auth URL from %[1]s when you run it locally (uvicorn --env-file %[1]s, which needs python-dotenv), or export GREGALE_AUTH_URL", env)
 		}
