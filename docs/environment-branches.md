@@ -147,8 +147,9 @@ Only a `live` branch can join private networks.
 ## Pull request previews
 
 A project connected to GitHub can preview each pull request as a branch of
-production instead of as preview apps. New projects start this way. A
-project made before 2026-12-03 keeps preview apps until you switch it:
+production instead of as preview apps. Where environment branches are
+enabled, new projects start this way. A project made before branch previews
+became the default keeps preview apps until you switch it:
 
 ```sh
 gregale github setup --preview-mode branch   # branch previews

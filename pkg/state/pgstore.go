@@ -5738,14 +5738,14 @@ func (s *PgStore) CreateProject(ctx context.Context, p Project) (Project, error)
 	defer func() { _ = tx.Rollback(ctx) }()
 	row := tx.QueryRow(ctx, `
 		insert into projects
-		    (account_id, slug, repo_full_name, production_branch, install_id, scan_source, org_id)
-		values ($1, $2, $3, $4, $5, $6, $7)
+		    (account_id, slug, repo_full_name, production_branch, install_id, scan_source, org_id, default_preview_mode)
+		values ($1, $2, $3, $4, $5, $6, $7, $8)
 		returning id, account_id, slug, coalesce(repo_full_name,''),
 		          coalesce(production_branch,''), coalesce(install_id,0),
 		          scan_source, created_at, updated_at, org_id
 	`,
 		p.AccountID, p.Slug, nullString(p.RepoFullName), nullString(p.ProductionBranch),
-		p.InstallID, string(p.ScanSource), nullString(p.OrgID),
+		p.InstallID, string(p.ScanSource), nullString(p.OrgID), string(NewProjectPreviewMode),
 	)
 	proj, err := scanProject(row)
 	if err != nil {
@@ -5766,9 +5766,6 @@ func (s *PgStore) CreateProject(ctx context.Context, p Project) (Project, error)
 		on conflict (project_id, slug) do nothing
 	`, proj.AccountID, proj.ID); err != nil {
 		return Project{}, mapErr(err)
-	}
-	if err := insertNewProjectGitHubDeployPolicyTx(ctx, tx, proj); err != nil {
-		return Project{}, err
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return Project{}, fmt.Errorf("state: commit create project: %w", err)
@@ -6387,14 +6384,15 @@ func (s *PgStore) ApplyProjectPlan(
 	}
 	projRow := tx.QueryRow(ctx, `
 		insert into projects
-		    (account_id, slug, repo_full_name, production_branch, install_id, scan_source, org_id)
-		values ($1, $2, $3, $4, $5, $6, $7)
+		    (account_id, slug, repo_full_name, production_branch, install_id, scan_source, org_id, default_preview_mode)
+		values ($1, $2, $3, $4, $5, $6, $7, $8)
 		returning id, account_id, slug, coalesce(repo_full_name,''),
 		          coalesce(production_branch,''), coalesce(install_id,0),
 		          scan_source, created_at, updated_at, org_id
 	`,
 		project.AccountID, project.Slug, nullString(project.RepoFullName),
 		nullString(project.ProductionBranch), project.InstallID, string(scanSrc), nullString(project.OrgID),
+		string(NewProjectPreviewMode),
 	)
 	insertedProject, err := scanProject(projRow)
 	if err != nil {
@@ -6409,9 +6407,6 @@ func (s *PgStore) ApplyProjectPlan(
 		values ($1, $2, 'production', true)
 	`, insertedProject.AccountID, insertedProject.ID); err != nil {
 		return Project{}, nil, nil, mapErr(err)
-	}
-	if err := insertNewProjectGitHubDeployPolicyTx(ctx, tx, insertedProject); err != nil {
-		return Project{}, nil, nil, err
 	}
 
 	// 5. Insert apps one at a time, inside the same Tx, populating

@@ -1682,6 +1682,9 @@ type MemStore struct {
 	// githubDeployPolicies stores the optional project-level GitHub policy.
 	// Missing entries resolve to DefaultGitHubDeployPolicy.
 	githubDeployPolicies map[string]GitHubDeployPolicy
+	// projectDefaultPreviewModes mirrors projects.default_preview_mode: the
+	// preview mode a project with no policy reads (branch for a new project).
+	projectDefaultPreviewModes map[string]PreviewMode
 	// clock is the seam CurrentMonthOverageCents uses to compute the
 	// UTC month-start cutoff. Default is time.Now (production); tests
 	// install a fixture via SetClockForTest so a usage row planted at
@@ -1933,19 +1936,20 @@ func NewMemStore(options ...StoreOption) *MemStore {
 
 		privateNetworkAttachmentNodeStatuses: map[string]PrivateNetworkAttachmentNodeStatus{},
 
-		privateNetworks:         map[string]PrivateNetwork{},
-		privateNetworkAddresses: map[string]PrivateNetworkAddress{},
-		privateNetworkPeerings:  map[string]PrivateNetworkPeering{},
-		reservedIPLeases:        map[string]ReservedIP{},
-		reservedIPInventory:     map[string]ReservedIPInventory{},
-		appDeletionClaims:       map[string]struct{}{},
-		serviceAddressCursors:   map[string]int{},
-		serviceAddressIndex:     map[string]int{},
-		serviceAddressReadyAt:   map[string]time.Time{},
-		githubDeployBranches:    map[string]map[string]string{},
-		githubDeployPolicies:    map[string]GitHubDeployPolicy{},
-		githubBindings:          map[string]GitHubBinding{},
-		githubInstalls:          map[string]GitHubInstall{},
+		privateNetworks:            map[string]PrivateNetwork{},
+		privateNetworkAddresses:    map[string]PrivateNetworkAddress{},
+		privateNetworkPeerings:     map[string]PrivateNetworkPeering{},
+		reservedIPLeases:           map[string]ReservedIP{},
+		reservedIPInventory:        map[string]ReservedIPInventory{},
+		appDeletionClaims:          map[string]struct{}{},
+		serviceAddressCursors:      map[string]int{},
+		serviceAddressIndex:        map[string]int{},
+		serviceAddressReadyAt:      map[string]time.Time{},
+		githubDeployBranches:       map[string]map[string]string{},
+		githubDeployPolicies:       map[string]GitHubDeployPolicy{},
+		projectDefaultPreviewModes: map[string]PreviewMode{},
+		githubBindings:             map[string]GitHubBinding{},
+		githubInstalls:             map[string]GitHubInstall{},
 		// PR-D / ADR-012 §7 amendment: per-tenant webhook secret
 		// store (mirror of github_webhook_secrets).
 		githubWebhookSecrets:    map[int64]GithubWebhookSecret{},
@@ -4088,7 +4092,7 @@ func (m *MemStore) CreateProject(ctx context.Context, p Project) (Project, error
 		m.projectsByInstallRepo[installRepoKey{AccountID: p.AccountID, InstallID: p.InstallID, RepoFullName: p.RepoFullName}] = p.ID
 	}
 	m.seedProjectProductionEnvironmentLocked(p)
-	m.seedNewProjectGitHubDeployPolicyLocked(p, now)
+	m.projectDefaultPreviewModes[p.ID] = NewProjectPreviewMode
 	return p, nil
 }
 
@@ -5036,7 +5040,7 @@ func (m *MemStore) ApplyProjectPlan(
 	}
 	m.projects[project.ID] = project
 	m.projectEnvironments[environment.ID] = environment
-	m.seedNewProjectGitHubDeployPolicyLocked(project, now)
+	m.projectDefaultPreviewModes[project.ID] = NewProjectPreviewMode
 	for _, app := range insertedApps {
 		m.ensureServiceAddressIndexLocked(&app)
 		m.apps[app.ID] = app

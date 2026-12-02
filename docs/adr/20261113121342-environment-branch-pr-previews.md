@@ -171,11 +171,16 @@ The production trials (2026-11-28 to 2026-12-02) passed: a PR build waits for it
 data, a binding production adds later reaches the branch on the next PR build, and the branch
 idles out like any environment. Owner decisions for the default (slice 4):
 
-- **New projects only.** A project gets a GitHub deployment policy row with
-  `preview_mode = branch` in the transaction that makes it (`CreateProject`,
-  `ApplyProjectPlan`). Projects made before keep `app`: no migration moves them, and a
-  project with no policy row still reads `app`. Decision 1 above ("per-project opt-in") now
-  holds for existing projects only.
+- **New projects only.** The preview mode a project reads until it saves a GitHub
+  deployment policy lives on the project, `projects.default_preview_mode` (expand
+  migration `20261202222233100`, default `app`). `CreateProject` and `ApplyProjectPlan`
+  write `branch`; projects made before keep `app`, and no migration moves them. Decision 1
+  above ("per-project opt-in") now holds for existing projects only.
+- **Not a policy row.** Writing a `github_deploy_policies` row at project creation was the
+  first cut: its insert fires `capture_service_binding_revision`, which bumps the binding
+  revision of every service-binding app in the account and so resets binding qualification
+  and canary fences that have nothing to do with the new project. The column carries the
+  default without touching that table.
 - **Why not every project.** A branch preview runs the PR's code with production's
   configuration and secrets; an app preview never gets production's values, only the app's
   `pr-preview` scope, and the preview docs tell customers to keep test credentials there.

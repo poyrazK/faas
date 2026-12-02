@@ -137,17 +137,25 @@ func DefaultGitHubDeployPolicy(projectID, accountID string) GitHubDeployPolicy {
 	}
 }
 
-// NewProjectGitHubDeployPolicy is the policy a project is made with: the
-// defaults, with pull requests previewed as environment branches of
-// production (ADR-20261113121342 amendment 2026-12-03). A project made
-// before has no row, or one it saved, and keeps app previews: a branch
-// preview runs the pull request with production's secrets, which app
-// previews never get, so only a new project starts on it. Where the
-// platform or account has no environment branches, apid answers githubd
-// with no branch and no reason and the pull request gets an app preview.
-func NewProjectGitHubDeployPolicy(projectID, accountID string) GitHubDeployPolicy {
+// NewProjectPreviewMode is the preview mode a project made from now on reads
+// until it saves a policy (ADR-20261113121342 amendment 2026-12-03): pull
+// requests previewed as environment branches of production. It is kept on
+// the project (projects.default_preview_mode), not in a policy row, whose
+// insert would bump every service-binding app's revision in the account. A
+// project made before reads app: a branch preview runs the pull request
+// with production's secrets, which app previews never get, so only a new
+// project starts on it. Where the platform or account has no environment
+// branches, apid answers githubd with no branch and no reason and the pull
+// request gets an app preview.
+const NewProjectPreviewMode = PreviewModeBranch
+
+// defaultGitHubDeployPolicyFor is the policy of a project with no row: the
+// defaults with the project's own default preview mode.
+func defaultGitHubDeployPolicyFor(projectID, accountID string, mode PreviewMode) GitHubDeployPolicy {
 	policy := DefaultGitHubDeployPolicy(projectID, accountID)
-	policy.PreviewMode = PreviewModeBranch
+	if mode.Valid() {
+		policy.PreviewMode = mode
+	}
 	return policy
 }
 
@@ -254,7 +262,7 @@ func (m *MemStore) GetGitHubDeployPolicy(_ context.Context, projectID, accountID
 	}
 	policy, ok := m.githubDeployPolicies[projectID]
 	if !ok {
-		return DefaultGitHubDeployPolicy(projectID, accountID), nil
+		return defaultGitHubDeployPolicyFor(projectID, accountID, m.projectDefaultPreviewModes[projectID]), nil
 	}
 	policy.IgnoredPaths = append([]string(nil), policy.IgnoredPaths...)
 	return policy, nil
@@ -299,7 +307,11 @@ func (s *PgStore) GetGitHubDeployPolicy(ctx context.Context, projectID, accountI
 		&policy.PreviewServicePolicy, &policy.ProductionTrigger, &policy.PreviewMode, &updatedAt)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return DefaultGitHubDeployPolicy(projectID, accountID), nil
+			mode, modeErr := s.projectDefaultPreviewMode(ctx, projectID, accountID)
+			if modeErr != nil {
+				return GitHubDeployPolicy{}, modeErr
+			}
+			return defaultGitHubDeployPolicyFor(projectID, accountID, mode), nil
 		}
 		return GitHubDeployPolicy{}, err
 	}
@@ -366,29 +378,18 @@ func (s *PgStore) UpsertGitHubDeployPolicy(ctx context.Context, policy GitHubDep
 	return stored, nil
 }
 
-// insertNewProjectGitHubDeployPolicyTx stores a new project's policy in the
-// transaction that makes the project.
-func insertNewProjectGitHubDeployPolicyTx(ctx context.Context, tx pgx.Tx, project Project) error {
-	policy := NewProjectGitHubDeployPolicy(project.ID, project.AccountID)
-	if _, err := tx.Exec(ctx, `
-		insert into github_deploy_policies
-		    (project_id, account_id, preview_enabled, preview_ttl_hours, preview_service_policy,
-		     production_trigger, preview_bot_prs, preview_draft_prs, preview_mode)
-		values ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-		on conflict (project_id) do nothing
-	`, policy.ProjectID, policy.AccountID, policy.PreviewEnabled, policy.PreviewTTLHours, string(policy.PreviewServicePolicy),
-		string(policy.ProductionTrigger), policy.PreviewBotPRs, policy.PreviewDraftPRs, string(policy.PreviewMode)); err != nil {
-		return fmt.Errorf("state: new project GitHub deploy policy: %w", mapErr(err))
+// projectDefaultPreviewMode reads the preview mode a project with no policy
+// row has; a missing project reads app, as before.
+func (s *PgStore) projectDefaultPreviewMode(ctx context.Context, projectID, accountID string) (PreviewMode, error) {
+	var mode PreviewMode
+	err := s.pool.QueryRow(ctx, `
+		select default_preview_mode from projects where id = $1 and account_id = $2`,
+		projectID, accountID).Scan(&mode)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return PreviewModeApp, nil
 	}
-	return nil
-}
-
-// seedNewProjectGitHubDeployPolicyLocked is the in-memory counterpart.
-func (m *MemStore) seedNewProjectGitHubDeployPolicyLocked(project Project, now time.Time) {
-	if _, ok := m.githubDeployPolicies[project.ID]; ok {
-		return
+	if err != nil {
+		return "", fmt.Errorf("state: project default preview mode: %w", err)
 	}
-	policy := NewProjectGitHubDeployPolicy(project.ID, project.AccountID)
-	policy.UpdatedAt = now
-	m.githubDeployPolicies[project.ID] = policy
+	return mode, nil
 }

@@ -70,7 +70,7 @@ func cmdGithubSetup(args []string) int {
 	previewDrafts := fs.Bool("preview-drafts", false, "preview draft pull requests (the default)")
 	noPreviewDrafts := fs.Bool("no-preview-drafts", false, "preview a draft pull request only once it is ready for review")
 	previewServicePolicy := fs.String("preview-service-policy", "", "preview-to-production service calls: deny|allow_marked")
-	previewMode := fs.String("preview-mode", "", "how pull requests are previewed: branch, an environment branch of production per pull request with production's secrets (new projects start here), or app, preview apps without production values")
+	previewMode := fs.String("preview-mode", "", "how pull requests are previewed: branch, an environment branch of production per pull request with production's secrets (new projects start here where environment branches are enabled), or app, preview apps without production values")
 	rootDir := fs.String("root-dir", "", "repository-relative source root for the root workload")
 	ignore := fs.String("ignore", "", "comma-separated ignored change paths")
 	rollout := fs.String("rollout", githubSetupRolloutStandard, "production rollout mode: standard|safe")
@@ -839,7 +839,7 @@ func renderGithubSetupReceipt(receipt githubSetupReceipt, existing []byte, exist
 			// A branch preview runs the pull request's code with production's
 			// secrets, which app previews never get (ADR-20261113121342
 			// amendment 2026-12-03).
-			_, _ = fmt.Fprintln(osStdout, "  note:              each pull request runs as a branch of production, with production's secrets (never for forks); --preview-mode app keeps them out")
+			_, _ = fmt.Fprintln(osStdout, "  note:              where environment branches are enabled, each pull request runs as a branch of production, with production's secrets (never for forks); --preview-mode app keeps them out")
 		}
 		_, _ = fmt.Fprintf(osStdout, "  preview_bots:      %t\n  preview_drafts:    %t\n", receipt.Policy.PreviewBotPRs, receipt.Policy.PreviewDraftPRs)
 	}
