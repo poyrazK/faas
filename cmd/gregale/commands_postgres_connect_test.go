@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net"
 	"os"
@@ -23,18 +24,24 @@ func TestChoosePostgresConnectBinding(t *testing.T) {
 		{ID: "mig", AppID: "a1", EnvironmentKey: "MIGRATION_DATABASE_URL", Access: "migration", State: "ready"},
 		{ID: "dead", AppID: "a1", EnvironmentKey: "OLD_URL", Access: "read_write", State: "failed"},
 		{ID: "api", AppID: "a1", EnvironmentKey: "DATA_API", Access: "data_api", State: "ready"},
+		{ID: "replica", AppID: "a1", EnvironmentKey: "REPLICA_DATABASE_URL", Access: "replica_only", State: "ready"},
 		{ID: "session", AppID: "a1", EnvironmentKey: "SESSION_DATABASE_URL", Access: "session", State: "ready"},
 		{ID: "hidden", AppID: "other-account", EnvironmentKey: "DATABASE_URL", Access: "read_write", State: "ready"},
 	}
 	for _, tc := range []struct {
 		name, app, env, access, wantID, wantSlug string
-		wantErr                                  bool
+		wantErr, wantReleaseOnly                 bool
 	}{
 		{name: "prefers read_write", wantID: "rw", wantSlug: "store"},
-		{name: "app filter", app: "gateway", wantID: "mig", wantSlug: "gateway"},
+		// A migration credential reaches only the release task; the task
+		// VM this command reads from never has it.
+		{name: "app filter skips the release-only binding", app: "gateway", wantID: "session", wantSlug: "gateway"},
+		{name: "migration access is release-only", access: "migration", wantErr: true, wantReleaseOnly: true},
 		{name: "access filter", access: "read_only", wantID: "ro", wantSlug: "gateway"},
+		{name: "replica-only access filter", access: "replica_only", wantID: "replica", wantSlug: "gateway"},
 		{name: "session access filter", access: "session", wantID: "session", wantSlug: "gateway"},
-		{name: "env filter", env: "MIGRATION_DATABASE_URL", wantID: "mig", wantSlug: "gateway"},
+		{name: "env filter", env: "SESSION_DATABASE_URL", wantID: "session", wantSlug: "gateway"},
+		{name: "migration env is release-only", env: "MIGRATION_DATABASE_URL", wantErr: true, wantReleaseOnly: true},
 		{name: "failed binding is skipped", env: "OLD_URL", wantErr: true},
 		{name: "data_api is not a psql binding", env: "DATA_API", wantErr: true},
 		{name: "unknown app", app: "nope", wantErr: true},
@@ -44,6 +51,12 @@ func TestChoosePostgresConnectBinding(t *testing.T) {
 			if tc.wantErr {
 				if err == nil {
 					t.Fatalf("got binding %s, want error", binding.ID)
+				}
+				if releaseOnly := errors.Is(err, errPostgresBindingReleaseOnly); releaseOnly != tc.wantReleaseOnly {
+					t.Fatalf("err = %v, release-only = %v, want %v", err, releaseOnly, tc.wantReleaseOnly)
+				}
+				if !tc.wantReleaseOnly && strings.Contains(err.Error(), "migration") {
+					t.Fatalf("err = %v names migration, which is never chosen", err)
 				}
 				return
 			}

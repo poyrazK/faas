@@ -27,6 +27,7 @@ type wakePageCycle struct {
 	wakeID           string
 	acceptedAt       time.Time
 	firstByteClaimed bool
+	pageServed       bool
 	pending          []wakePageVisit
 }
 
@@ -58,7 +59,7 @@ func writeWakePage(w http.ResponseWriter, wakeID string) {
 	w.Header().Set("X-Robots-Tag", "noindex, nofollow, noarchive")
 	w.Header().Set(wakePageHeader, "1")
 	if wakeID != "" {
-		w.Header().Set("x-faas-wake-id", wakeID)
+		w.Header().Set("X-Faas-Wake-Id", wakeID)
 	}
 	w.WriteHeader(http.StatusOK)
 
@@ -182,6 +183,13 @@ func (h *Handler) armWakeFirstByte(r *http.Request, appID string, target Target,
 	return r, target
 }
 
+func (h *Handler) servedWakePage(appID, wakeID string) bool {
+	h.wakePageMu.Lock()
+	defer h.wakePageMu.Unlock()
+	cycle := h.wakePageCycles[appID]
+	return cycle != nil && cycle.wakeID == wakeID && cycle.pageServed
+}
+
 func (h *Handler) noteWakePageServed(ctx context.Context, appID, accountID, requestID string, servedAt time.Time) {
 	if h == nil || appID == "" {
 		return
@@ -196,6 +204,7 @@ func (h *Handler) noteWakePageServed(ctx context.Context, appID, accountID, requ
 		cycle = &wakePageCycle{}
 		h.wakePageCycles[appID] = cycle
 	}
+	cycle.pageServed = true
 	if cycle.wakeID == "" {
 		// A browser may refresh the page repeatedly while a long boot is
 		// running. Keep one timeline row per wake generation rather than

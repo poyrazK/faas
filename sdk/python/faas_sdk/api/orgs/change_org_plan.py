@@ -121,6 +121,10 @@ def sync_detailed(
     Asking for the organization's current plan keeps its subscription,
     undoing a scheduled cancellation or downgrade; while a cancellation is
     scheduled any other plan answers 409 `billing_subscription_ending`.
+    A plan whose seats the active members exceed (the owner always keeps
+    one), or whose pending-invitation limit the pending invitations
+    exceed, answers 409 `conflict` naming how many to remove or revoke
+    first.
 
     Args:
         slug (str):
@@ -167,6 +171,10 @@ def sync(
     Asking for the organization's current plan keeps its subscription,
     undoing a scheduled cancellation or downgrade; while a cancellation is
     scheduled any other plan answers 409 `billing_subscription_ending`.
+    A plan whose seats the active members exceed (the owner always keeps
+    one), or whose pending-invitation limit the pending invitations
+    exceed, answers 409 `conflict` naming how many to remove or revoke
+    first.
 
     Args:
         slug (str):
@@ -208,6 +216,10 @@ async def asyncio_detailed(
     Asking for the organization's current plan keeps its subscription,
     undoing a scheduled cancellation or downgrade; while a cancellation is
     scheduled any other plan answers 409 `billing_subscription_ending`.
+    A plan whose seats the active members exceed (the owner always keeps
+    one), or whose pending-invitation limit the pending invitations
+    exceed, answers 409 `conflict` naming how many to remove or revoke
+    first.
 
     Args:
         slug (str):
@@ -252,6 +264,10 @@ async def asyncio(
     Asking for the organization's current plan keeps its subscription,
     undoing a scheduled cancellation or downgrade; while a cancellation is
     scheduled any other plan answers 409 `billing_subscription_ending`.
+    A plan whose seats the active members exceed (the owner always keeps
+    one), or whose pending-invitation limit the pending invitations
+    exceed, answers 409 `conflict` naming how many to remove or revoke
+    first.
 
     Args:
         slug (str):

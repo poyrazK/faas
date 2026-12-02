@@ -26,6 +26,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"math"
@@ -115,6 +116,10 @@ func cmdDelayedTaskAdd(args []string) int {
 	if err := fs.Parse(flags); err != nil {
 		return 1
 	}
+	// `cron create --in 1m --path /x` in the app's checkout lands here and
+	// printed this command's usage: the recurring form took the linked app,
+	// the one-off form did not (prod hunt r53).
+	fillLinkedApp(app)
 	// The help has always advertised `delayed-task add --app <slug> <duration>`;
 	// production-us hunt #4 found the parser rejecting that spelling. A lone
 	// positional is the relative delay, and it cannot be combined with
@@ -156,16 +161,16 @@ func cmdDelayedTaskAdd(args []string) int {
 	if *scheduledAt != "" {
 		when, err := time.Parse(time.RFC3339, *scheduledAt)
 		if err != nil {
-			return printErr("Invalid --scheduled-at", fmt.Errorf("--scheduled-at must be RFC 3339; got %q (%w)", *scheduledAt, err))
+			return printErr("Invalid --"+delayedTaskAtFlag, fmt.Errorf("--%s must be RFC 3339; got %q (%w)", delayedTaskAtFlag, *scheduledAt, err))
 		}
 		if !when.After(time.Now()) {
-			return printErr("Invalid --scheduled-at", fmt.Errorf("--scheduled-at must be in the future; got %s", when.Format(time.RFC3339)))
+			return printErr("Invalid --"+delayedTaskAtFlag, fmt.Errorf("--%s must be in the future; got %s", delayedTaskAtFlag, when.Format(time.RFC3339)))
 		}
 		req.ScheduledAt = when
 	} else {
 		d, err := time.ParseDuration(*delay)
 		if err != nil || d < time.Second || d%time.Second != 0 {
-			return printErr("Invalid --delay", fmt.Errorf("--delay must be a positive whole-second duration; got %q", *delay))
+			return printErr("Invalid --"+delayedTaskDelayFlag, fmt.Errorf("--%s must be a positive whole-second duration; got %q", delayedTaskDelayFlag, *delay))
 		}
 		req.DelaySeconds = int64(d / time.Second)
 	}
@@ -181,8 +186,17 @@ func cmdDelayedTaskAdd(args []string) int {
 		return jsonOut(writeJSON(resp))
 	}
 	PrintOK(osStdout, "Delayed task %s scheduled for %s.", resp.ID, resp.ScheduledAt.Format(time.RFC3339))
+	// `cron create --in` lands here too; its id is not a cron, so `cron runs`
+	// answered "no such cron" and nothing said how to see the result (prod
+	// hunt 2026-11-21).
+	_, _ = fmt.Fprintf(osStdout, "Check its result: gregale cron get --one-off %s\n", resp.ID)
 	return 0
 }
+
+// delayedTaskAtFlag and delayedTaskDelayFlag are the timing flags errors
+// name: `cron create --at/--in` runs this command, and its errors named
+// --scheduled-at, a flag the user never typed (prod hunt r86).
+var delayedTaskAtFlag, delayedTaskDelayFlag = "scheduled-at", "delay"
 
 func delayedTaskRequestFromFlags(fs *flag.FlagSet, payload json.RawMessage, method, path string, headerValues []string, maxAttempts int, retryBaseSeconds, retryMaxSeconds, retryJitterSeconds float64, retention time.Duration, onSuccessWebhook, onFailureWebhook string) (api.DelayedTaskRequest, error) {
 	req := api.DelayedTaskRequest{Payload: payload, Method: method, Path: path}
@@ -473,6 +487,8 @@ func cmdDelayedTaskCancel(args []string) int {
 func validateDelayedTaskAddFlags(app, scheduledAt, delay *string) bool {
 	if *app == "" {
 		PrintUsage(os.Stderr, "usage: gregale delayed-task add --app <slug> (--scheduled-at <RFC3339>|--delay <duration>) [--payload <J|@file|->]", "delayed-task")
+		// `cron create --in|--at` reaches this usage too; say what is missing.
+		printErr("App required", errors.New("pass --app <slug>, or run in a checkout linked to the app"))
 		return false
 	}
 	if (*scheduledAt == "") == (*delay == "") {

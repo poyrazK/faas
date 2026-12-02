@@ -116,6 +116,20 @@ func TestScopeMatrix(t *testing.T) {
 		rec = e.do(t, http.MethodPost, "/v1/apps", api.CreateAppRequest{Slug: "forbidden-deploy"}, nil)
 		assertProblem(t, rec, http.StatusForbidden, api.CodeForbidden)
 	})
+	t.Run("apps-invoke-key/invokes-but-cannot-deploy", func(t *testing.T) {
+		e := setupWithScopes(t, []string{api.ScopeAppsInvoke})
+		mustSeedApp(t, e, "worker")
+		// The sync route shares the surface; it long-polls the drain, so the
+		// async route stands for both here.
+		for _, path := range []string{"/v1/apps/worker/invoke/async"} {
+			rec := e.do(t, http.MethodPost, path, api.InvokeRequest{Payload: json.RawMessage(`{}`)}, nil)
+			if rec.Code == http.StatusForbidden && strings.Contains(rec.Body.String(), api.CodeForbidden) {
+				t.Errorf("apps:invoke rejected on %s: %s", path, rec.Body)
+			}
+		}
+		rec := e.do(t, http.MethodPost, "/v1/apps", api.CreateAppRequest{Slug: "forbidden-deploy"}, nil)
+		assertProblem(t, rec, http.StatusForbidden, api.CodeForbidden)
+	})
 	t.Run("queues-send-key/cannot-publish-event", func(t *testing.T) {
 		e := setupWithScopes(t, []string{api.ScopeQueuesSend})
 		rec := e.do(t, http.MethodPost, "/v1/events:publish", api.PublishEventRequest{

@@ -80,7 +80,11 @@ BINDIR  := bin
 # the operator invokes make.
 ANSIBLE_CONFIG ?= $(CURDIR)/deploy/ansible/ansible.cfg
 ANSIBLE_INVENTORY ?= deploy/ansible/inventory/hosts.ini
-ANSIBLE_PLAYBOOK = ANSIBLE_CONFIG="$(ANSIBLE_CONFIG)" ansible-playbook
+# ANSIBLE_VARS_FILE: operator variables kept outside the repository (what CD
+# passes as --ansible-vars-file from CP_ANSIBLE_VARS_B64), e.g. for a control
+# plane rebuilt from backups (docs/runbooks/ControlPlaneStateBackup.md).
+ANSIBLE_VARS_FILE ?=
+ANSIBLE_PLAYBOOK = ANSIBLE_CONFIG="$(ANSIBLE_CONFIG)" ansible-playbook $(if $(ANSIBLE_VARS_FILE),-e @$(ANSIBLE_VARS_FILE))
 
 .DEFAULT_GOAL := help
 
@@ -92,6 +96,14 @@ test-data-repair: ## Run strict internal repair PostgreSQL, SDK and isolated ope
 
 test-commit: ## Run strict PostgreSQL and Linux process acceptance for Gregale Commit
 	@GO="$(GO)" sh scripts/test-commit.sh
+
+.PHONY: test-commit-load
+test-commit-load: ## Run isolated sustained Commit relay and reconciliation recovery qualification
+	@GO="$(GO)" sh scripts/test-commit-load.sh
+
+.PHONY: test-commit-consumer-load
+test-commit-consumer-load: ## Run sustained Commit producer-to-consumer recovery acceptance
+	@GO="$(GO)" sh scripts/test-commit-consumer-load.sh
 
 .PHONY: test-commit-native
 test-commit-native: ## Run native x86 KVM Commit snapshot and cold-boot completion gates
@@ -248,7 +260,7 @@ build-release-unit: ## Build one release binary: UNIT=<cmd> VERSION=unit-<commit
 	@case "$(VERSION)" in unit-*) ;; *) echo "VERSION=$(VERSION) must be unit-<commit>"; exit 2;; esac
 	@mkdir -p $(BINDIR)
 	@CGO_ENABLED=$(BUILD_CGO_ENABLED) $(GO) build $(GO_BUILD_FLAGS) $(if $(filter $(UNIT),$(DAEMONS)),-tags $(DAEMON_TAGS)) \
-	  -ldflags '$(LDFLAGS) -s -w' -o $(BINDIR)/$(UNIT) ./cmd/$(UNIT)
+	  -ldflags '$(LDFLAGS) -s -w -buildid=' -o $(BINDIR)/$(UNIT) ./cmd/$(UNIT)
 
 # Issue #295: images.yml attests an SPDX SBOM for every platform image,
 # release.yml one for the CLI archives, and the release ships release.sbom.json
@@ -370,8 +382,8 @@ test-apid: ## apidserver tests with bounded compiler memory (ADR-982); RUN='^Tes
 	$(GO_TEST) -count=1 $(if $(RACE),-race) $(if $(RUN),-run '$(RUN)') ./pkg/apid/apidserver/
 
 .PHONY: monetization-sandbox
-monetization-sandbox: ## API monetization end to end against real Stripe/Paddle/Lago sandboxes; keys in GREGALE_SANDBOX_* (docs/ops/api-monetization-release.md)
-	$(GO_TEST) -count=1 -tags monetization_sandbox -timeout=20m -v -run '^TestMonetizationSandbox' ./pkg/apid/apidserver/
+monetization-sandbox: ## API monetization against real provider sandboxes; RUN narrows the tests; keys in GREGALE_SANDBOX_*
+	$(GO_TEST) -count=1 -tags monetization_sandbox -timeout=20m -v -run '$(or $(RUN),^TestMonetizationSandbox)' ./pkg/apid/apidserver/
 
 .PHONY: product-control-provider-qualification
 product-control-provider-qualification: ## Qualify Product Control exports against real Stripe test mode, Paddle sandbox and a Lago test org; set FAAS_QUALIFY_* (docs/ops/product-control.md)
@@ -457,6 +469,10 @@ adr-number-uniqueness-check-test: ## Exercise the ADR-number gate against synthe
 .PHONY: cloudflare-ranges-check
 cloudflare-ranges-check: ## Compare the pinned Cloudflare ranges with Cloudflare's published lists (network; ADR-20261102081618)
 	bash scripts/ci/check_cloudflare_ranges.sh "$(CURDIR)"
+
+.PHONY: ai-prices-check
+ai-prices-check: ## Compare the AI gateway price catalog with LiteLLM's newest prices (network; ADR-994)
+	bash scripts/ci/check_ai_price_catalog.sh "$(CURDIR)"
 
 .PHONY: cloudflare-ranges-check-test
 cloudflare-ranges-check-test: ## Exercise the Cloudflare range check offline
@@ -1521,7 +1537,7 @@ sqlc-check: sqlc ## CI gate: verify checked-in sqlc output matches what would be
 	  cp pkg/mcpmanagement/statepg/queries.sql pkg/mcpmanagement/statepg/schema.sql "$$tmp/pkg/mcpmanagement/statepg/"; \
 	  mkdir -p "$$tmp/pkg/ci/db"; \
 	  cp pkg/ci/db/*.sql "$$tmp/pkg/ci/db/"; \
-	  for source_package in pkg/state/toolpublicationdb pkg/referrals pkg/apid/support pkg/edgecert/certpg pkg/signd/signpg pkg/secretd/secretpg pkg/neond/neondpg pkg/releasehistory pkg/state/accountrisk pkg/state/signupfacts pkg/state/abusestrikes pkg/state/supportgrants pkg/state/realtimettl pkg/state/realtimebulk pkg/state/livekeys pkg/state/agents pkg/state/dataapiusage pkg/state/dataapibudget pkg/state/orgaccess pkg/state/resourceownership pkg/state/appquota pkg/state/applabels pkg/state/resourcelabels pkg/state/scenariopg pkg/state/scenariopgfault pkg/state/scenarioobj pkg/rehearsalpg/runtime pkg/managedpostgres/credentialprobe pkg/tasktoolbinding/probedb; do \
+	  for source_package in pkg/state/toolpublicationdb pkg/referrals pkg/apid/support pkg/edgecert/certpg pkg/signd/signpg pkg/secretd/secretpg pkg/neond/neondpg pkg/releasehistory pkg/state/accountrisk pkg/state/signupfacts pkg/state/abusestrikes pkg/state/supportgrants pkg/state/realtimettl pkg/state/realtimebulk pkg/state/livekeys pkg/state/agents pkg/state/dataapiusage pkg/state/dataapimcp pkg/state/dataapibudget pkg/state/orgaccess pkg/state/resourceownership pkg/state/appquota pkg/state/applabels pkg/state/resourcelabels pkg/state/scenariopg pkg/state/scenariopgfault pkg/state/scenarioobj pkg/rehearsalpg/runtime pkg/managedpostgres/credentialprobe pkg/tasktoolbinding/probedb; do \
 	    mkdir -p "$$tmp/$$source_package"; \
 	    cp "$$source_package/queries.sql" "$$source_package/schema.sql" "$$tmp/$$source_package/"; \
 	  done; \
@@ -1540,7 +1556,7 @@ sqlc-check: sqlc ## CI gate: verify checked-in sqlc output matches what would be
 	  mkdir -p "$$tmp/pkg/managedpostgres/connectioncapacity"; \
 	  cp pkg/managedpostgres/connectioncapacity/queries.sql pkg/managedpostgres/connectioncapacity/schema.sql "$$tmp/pkg/managedpostgres/connectioncapacity/"; \
 	  (cd "$$tmp" && $(SQLC) generate); \
-	  for package in pkg/state/toolpublicationdb pkg/referrals/sqlc pkg/state/accountrisk/sqlc pkg/state/signupfacts/sqlc pkg/state/abusestrikes/sqlc pkg/state/supportgrants/sqlc pkg/apid/support/sqlc pkg/edgecert/certpg/sqlc pkg/signd/signpg/sqlc pkg/secretd/secretpg/sqlc pkg/apid/mailoutbox/sqlc pkg/releasehistory/sqlc pkg/internalmail/sqlc pkg/productemail/sqlc pkg/mcpmanagement/statepg/sqlc pkg/ci/db/sqlc pkg/state/realtimettl/sqlc pkg/state/realtimebulk/sqlc pkg/state/livekeys/sqlc pkg/state/agents/sqlc pkg/state/dataapibudget/sqlc pkg/state/orgaccess/sqlc pkg/state/resourceownership/sqlc pkg/state/appquota/sqlc pkg/state/scenariopg/sqlc pkg/state/scenariopgfault/sqlc pkg/state/scenarioobj/sqlc pkg/rehearsalpg/runtime/sqlc pkg/state/sqlc pkg/db/migrationsqlc pkg/managedpostgres/connectionfence/sqlc pkg/managedpostgres/copyinventory/sqlc pkg/managedpostgres/copyroles/sqlc pkg/managedpostgres/copydatabases/sqlc pkg/managedpostgres/copycontents/sqlc pkg/managedpostgres/credentialdelivery/sqlc pkg/managedpostgres/credentialprobe/sqlc pkg/tasktoolbinding/probedb pkg/managedpostgres/connectioncapacity/sqlc pkg/connectioncapacity/sqlc pkg/datapipeline/sqlc pkg/e2etest/migrationprobe/sqlc; do \
+	  for package in pkg/state/toolpublicationdb pkg/state/responsecachepublicationdb pkg/referrals/sqlc pkg/state/accountrisk/sqlc pkg/state/signupfacts/sqlc pkg/state/abusestrikes/sqlc pkg/state/supportgrants/sqlc pkg/apid/support/sqlc pkg/edgecert/certpg/sqlc pkg/signd/signpg/sqlc pkg/secretd/secretpg/sqlc pkg/apid/mailoutbox/sqlc pkg/releasehistory/sqlc pkg/internalmail/sqlc pkg/productemail/sqlc pkg/mcpmanagement/statepg/sqlc pkg/ci/db/sqlc pkg/state/realtimettl/sqlc pkg/state/realtimebulk/sqlc pkg/state/livekeys/sqlc pkg/state/agents/sqlc pkg/state/dataapibudget/sqlc pkg/state/orgaccess/sqlc pkg/state/resourceownership/sqlc pkg/state/appquota/sqlc pkg/state/scenariopg/sqlc pkg/state/scenariopgfault/sqlc pkg/state/scenarioobj/sqlc pkg/rehearsalpg/runtime/sqlc pkg/state/sqlc pkg/db/migrationsqlc pkg/managedpostgres/connectionfence/sqlc pkg/managedpostgres/copyinventory/sqlc pkg/managedpostgres/copyroles/sqlc pkg/managedpostgres/copydatabases/sqlc pkg/managedpostgres/copycontents/sqlc pkg/managedpostgres/credentialdelivery/sqlc pkg/managedpostgres/credentialprobe/sqlc pkg/tasktoolbinding/probedb pkg/managedpostgres/connectioncapacity/sqlc pkg/connectioncapacity/sqlc pkg/datapipeline/sqlc pkg/e2etest/migrationprobe/sqlc; do \
 	    diff -r "$$package" "$$tmp/$$package" || \
 	      { echo "sqlc-check: generated $$package is out of sync; run 'make sqlc-generate' and commit the diff"; exit 1; }; \
 	  done
@@ -1743,6 +1759,10 @@ docs-links-check: ## Verify every Gregale docs URL maps to a customer page sourc
 	@$(GO) run ./cmd/docs-links-check
 	@python3 scripts/ops/check_live_docs_test.py
 
+.PHONY: docs-commands-check
+docs-commands-check: ## Verify every gregale command in the customer docs runs as written, in the command tree's names
+	@$(GO) test -count=1 -run '^(TestDocsCommandsRunAsWritten|TestDocsSpellCommandsInTheTree)$$' ./cmd/gregale
+
 .PHONY: docs-live-check
 docs-live-check: ## Verify deployed docs headings and require real 404s (DOCS_BASE_URL optional)
 	@python3 scripts/ops/check_live_docs.py $(if $(DOCS_BASE_URL),--base-url "$(DOCS_BASE_URL)")
@@ -1767,6 +1787,21 @@ sdk-check: ## CI gate: every OpenAPI route has a typed SDK method on pkg/api.Cli
 .PHONY: object-storage-qualify
 object-storage-qualify: ## Operator-only: run the opt-in live object-storage provider qualification
 	@FAAS_OBJECT_STORAGE_LIVE_TEST=1 $(GO) test ./pkg/objectstorage -run '^TestLiveProviderQualification$$' -count=1 -v
+
+.PHONY: object-storage-download-qualify
+object-storage-download-qualify: ## Operator-only: record live verified-download qualification for one backend
+	@python3 scripts/ops/s3_download_qualification.py record --go "$(GO)" \
+		--config "$${FAAS_OBJECT_STORAGE_CONFIG:?set the isolated qualification config}" \
+		--backend "$${FAAS_OBJECT_STORAGE_TEST_BACKEND:?set the backend ID}" \
+		--region "$${FAAS_OBJECT_STORAGE_TEST_REGION:?set the backend region}" \
+		--evidence-dir "$${GREGALE_S3_DOWNLOAD_EVIDENCE_DIR:?set the evidence directory}"
+
+.PHONY: object-storage-download-preflight
+object-storage-download-preflight: ## Read-only: check the candidate registry for matching live download qualification
+	@python3 scripts/ops/s3_download_qualification.py check \
+		--config "$${GREGALE_S3_RELEASE_CONFIG:?set the candidate storage registry}" \
+		--commit "$${GREGALE_S3_RELEASE_COMMIT:?set the candidate release commit}" \
+		--evidence-dir "$${GREGALE_S3_DOWNLOAD_EVIDENCE_DIR:?set the evidence directory}"
 
 .PHONY: object-storage-gateway-smoke
 object-storage-gateway-smoke: ## Operator-only: exercise s3.gregale.dev and delete all temporary data
@@ -1861,13 +1896,16 @@ auth-staging-check: ## Application Auth canary harness contracts without provide
 auth-staging-canary: ## Opt-in application Auth native acceptance through Gregale's remote builder (ADR-1190)
 	@bash scripts/ci/run-auth-staging-canary.sh
 
-.PHONY: data-api-staging-check data-api-staging-canary
+.PHONY: data-api-staging-check data-api-staging-canary data-api-staging-smoke
 data-api-staging-check: ## Staging canary harness contracts without provider calls
 	@npm run build --prefix sdk/data
 	@node --test tests/data-api/staging/*.test.mjs
 
 data-api-staging-canary: ## Opt-in isolated Data API deployment through Gregale's remote builder
 	@bash scripts/ci/run-data-api-staging-canary.sh
+
+data-api-staging-smoke: ## Opt-in Data API staging check for candidate readiness, schema sync and SDK behavior
+	@bash scripts/ci/run-data-api-staging-canary.sh --mode smoke
 
 .PHONY: sdk-gen-python
 sdk-gen-python: ## Regenerate sdk/python/faas_sdk from api/openapi.yaml
@@ -1949,18 +1987,19 @@ sdk-smoke-python: ## Build fakeapid fixture + run Python SDK smoke + unit tests
 
 .PHONY: sdk-unit-python
 sdk-unit-python: ## Run Python SDK unit tests (no fixture required)
-	@cd sdk/python && .venv/bin/python -m pytest tests/test_client.py tests/test_sse.py tests/test_dev_bridge.py tests/test_flags.py tests/test_flags_track.py tests/test_object_storage_runtime.py tests/test_trigger_batch.py
+	@cd sdk/python && .venv/bin/python -m pytest tests/test_client.py tests/test_sse.py tests/test_dev_bridge.py tests/test_flags.py tests/test_flags_attributes.py tests/test_flags_track.py tests/test_object_storage_runtime.py tests/test_trigger_batch.py
 
 .PHONY: test-flags
 test-flags: ## Validate customer-aware flag release, SDK and request evidence against disposable Postgres
 	@test -n "$(DATABASE_URL)" || (echo "DATABASE_URL is required for Flags acceptance"; exit 1)
-	@cd sdk/node && npm ci --ignore-scripts --no-audit --no-fund && npm run build && npm run test:build && node --test dist-test/test/flags.test.js dist-test/test/flags-track.test.js
+	@cd sdk/node && npm ci --ignore-scripts --no-audit --no-fund && npm run build && npm run test:build && node --test dist-test/test/flags.test.js dist-test/test/flags-attributes.test.js dist-test/test/flags-track.test.js
 	@cd sdk/go && $(GO) test -count=1 ./...
 	@$(GO) test -p 1 ./pkg/flags ./pkg/workloadidentity
 	@DATABASE_URL="$(DATABASE_URL)" $(GO) test -p 1 ./pkg/flagsintegration
-	@$(GO) test -p 1 ./pkg/gateway -run 'TestFeatureFlag|TestFlagEvidence' -count=1
-	@GREGALE_FLAGS_ACCEPTANCE=1 DATABASE_URL="$(DATABASE_URL)" $(GO_TEST) -p 1 ./pkg/apid/apidserver -run '^TestFeatureFlags' -count=1
-	@$(GO) test -p 1 ./cmd/gregale -run '^TestCmdFlags' -count=1
+	@DATABASE_URL="$(DATABASE_URL)" $(GO_TEST) -p 1 ./pkg/state -run '^TestPg_FeatureFlag' -count=1
+	@$(GO) test -p 1 ./pkg/gateway -run 'TestFeatureFlag|TestFlagEvidence|TestFlagKill|TestFlagRequestAttributes|TestClientAttributeHeaders' -count=1
+	@GREGALE_FLAGS_ACCEPTANCE=1 DATABASE_URL="$(DATABASE_URL)" $(GO_TEST) -p 1 ./pkg/apid/apidserver -run '^TestFeatureFlag' -count=1
+	@$(GO) test -p 1 ./cmd/gregale -run '^(TestCmdFlags|TestFlags)' -count=1
 
 .PHONY: test-flags-metal
 test-flags-metal: ## Validate Node Flags refresh after native VM restore (root, KVM, FAAS_TEST_KERNEL, FAAS_BUILDER_BASE_PATH)

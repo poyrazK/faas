@@ -8,10 +8,12 @@ import (
 	"context"
 	"net"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
@@ -35,6 +37,40 @@ type fakeSandboxSchedd struct {
 	persists []persistAnswer
 	// actions are the browser actions the "actions" script was sent.
 	actions []*scheddpb.SandboxRunAction
+	// pauses are the capture IDs pauses named; the "pause-busy" script
+	// refuses the first, "pause-refused" every one, "pause-late" answers
+	// the first only after lateBy, and "pause-break" breaks the stream.
+	pauses []string
+	lateBy time.Duration
+	// volumeBackups are the backups the fake vmmd reported, in order (a
+	// running session's one, then each pause's); volumeDeletes the volume
+	// deletions agentd asked for, as node/session.
+	volumeBackups []string
+	volumeDeletes []string
+	// forks are the capture IDs fork frames named.
+	forks []string
+}
+
+func (f *fakeSandboxSchedd) DeleteSandboxVolume(_ context.Context, req *scheddpb.DeleteSandboxVolumeRequest) (*scheddpb.DeleteSandboxVolumeResponse, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.volumeDeletes = append(f.volumeDeletes, req.GetNodeId()+"/"+req.GetSandboxId())
+	return &scheddpb.DeleteSandboxVolumeResponse{Deleted: true}, nil
+}
+
+func (f *fakeSandboxSchedd) volumeState() (backups, deletes []string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.volumeBackups...), append([]string(nil), f.volumeDeletes...)
+}
+
+// echoBase is the base the fake schedd reports booting: the one asked for,
+// or none for the "old-schedd" script, a schedd from before bases.
+func echoBase(script string, start *scheddpb.SandboxRunStart) string {
+	if script == "old-schedd" {
+		return ""
+	}
+	return start.GetBase()
 }
 
 func (f *fakeSandboxSchedd) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) error {
@@ -55,15 +91,52 @@ func (f *fakeSandboxSchedd) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) 
 	case "no-workspace":
 		return status.Error(codes.DataLoss, "the workspace could not be unpacked")
 	}
+	if script == "capture-node-busy" && start.GetResume() != nil {
+		return status.Error(codes.Unavailable, "the capture's node cannot take it now")
+	}
+	if start.GetReattach() != nil && script == "lose-vm-gone" {
+		// The VM did not outlive its stream (ADR-20261122132055 §7).
+		return status.Error(codes.NotFound, "no running VM of the session")
+	}
+	if start.GetReattach() != nil && script == "lose-vm-canceled" {
+		// schedd restarting mid-reattach: the VM may still run.
+		return status.Error(codes.Canceled, "schedd is stopping")
+	}
+	if start.GetReattach() != nil && script == "lose-vm-refused" {
+		// A reattach that cannot succeed: an older schedd or vmmd, or a
+		// session outside the plan (ADR-20261122132055 §7).
+		return status.Error(codes.Internal, "schedd booted a session agentd asked to reattach")
+	}
+	node := "agents-1"
+	if script == "elsewhere" {
+		node = "agents-2"
+	}
 	if err := stream.Send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_Placed{Placed: &scheddpb.AgentRunPlaced{
-		Instance: "sandbox-" + start.GetSandboxId(), NodeId: "agents-1"}}}); err != nil {
+		Instance: "sandbox-" + start.GetSandboxId(), NodeId: node}}}); err != nil {
 		return err
 	}
 	if frame, err := stream.Recv(); err != nil || frame.GetProceed() == nil {
 		return status.Error(codes.Aborted, "not told to proceed")
 	}
-	if err := stream.Send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_Booted{Booted: &scheddpb.AgentRunBooted{Method: "WAKE_COLD_BOOT", BootMs: 700,
-		Actions: script == "actions", EgressPolicy: script == "egress"}}}); err != nil {
+	if script == "resume-stall" && start.GetResume() != nil {
+		// The restore never reports booted; a close ends it.
+		for {
+			frame, err := stream.Recv()
+			if err != nil {
+				return err
+			}
+			if frame.GetClose() != nil {
+				return nil
+			}
+		}
+	}
+	method := "WAKE_COLD_BOOT"
+	if start.GetResume() != nil && script != "restore-fails" {
+		method = "WAKE_RESTORE"
+	}
+	if err := stream.Send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_Booted{Booted: &scheddpb.AgentRunBooted{Method: method, BootMs: 700,
+		Actions: script == "actions", EgressPolicy: script == "egress", Reattached: start.GetReattach() != nil,
+		Base: echoBase(script, start)}}}); err != nil {
 		return err
 	}
 	// vmmd's usage of the session VM, cumulative (step 11).
@@ -80,7 +153,26 @@ func (f *fakeSandboxSchedd) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) 
 			return err
 		}
 	}
-	if script == "lose-vm" {
+	if start.GetVolumeGb() > 0 {
+		// vmmd backs a running session's volume up (ADR-20261122132055 §4).
+		id := uuid.NewString()
+		f.mu.Lock()
+		f.volumeBackups = append(f.volumeBackups, id)
+		f.mu.Unlock()
+		if err := stream.Send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_VolumeBackup{VolumeBackup: &scheddpb.SandboxRunVolumeBackup{
+			BackupId: id, SizeBytes: 10 << 30, DataChunks: 3, UploadedBytes: 9000, BackupMs: 250}}}); err != nil {
+			return err
+		}
+	}
+	if script == "evacuate" && start.GetResume() == nil {
+		// The node drains (ADR-20261122132055 §7).
+		if err := stream.Send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_Evacuate{Evacuate: &scheddpb.SandboxRunEvacuate{
+			Reason: "node_draining"}}}); err != nil {
+			return err
+		}
+	}
+	if (script == "lose-vm" || script == "lose-vm-gone" || script == "lose-vm-refused" || script == "lose-vm-canceled") &&
+		start.GetReattach() == nil {
 		time.Sleep(50 * time.Millisecond)
 		return status.Error(codes.Unavailable, "vmmd went away")
 	}
@@ -98,6 +190,11 @@ func (f *fakeSandboxSchedd) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) 
 	}
 	if script == "persist" {
 		if err := f.persist(stream); err != nil {
+			return err
+		}
+	}
+	if script == "profile-save" {
+		if err := f.profileSave(stream); err != nil {
 			return err
 		}
 	}
@@ -124,6 +221,60 @@ func (f *fakeSandboxSchedd) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) 
 			f.freezes++
 			f.mu.Unlock()
 			_ = stream.Send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_Frozen{Frozen: &scheddpb.SandboxRunFrozen{}}})
+		case frame.GetPause() != nil:
+			id := frame.GetPause().GetCaptureId()
+			f.mu.Lock()
+			f.pauses = append(f.pauses, id)
+			refuse := script == "pause-busy" && len(f.pauses) == 1 || script == "pause-refused"
+			lateBy := f.lateBy
+			f.mu.Unlock()
+			if script == "pause-late" {
+				// vmmd captures inline: it reads no frame until it answers.
+				time.Sleep(lateBy)
+			}
+			if script == "pause-break" {
+				// The stream breaks after vmmd captured and destroyed the VM.
+				return status.Error(codes.Unavailable, "the stream was reset")
+			}
+			if refuse {
+				_ = stream.Send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_PauseRefused{PauseRefused: &scheddpb.SandboxRunPauseRefused{Reason: "busy"}}})
+				continue
+			}
+			// vmmd captures the VM, sends its last records and paused, and
+			// ends the stream (ADR-20261122132055 §2).
+			mem := "snap/sandbox-session-" + start.GetAccountId() + "/captures/" + id + "/v2/mem"
+			var volumeBackup string
+			if start.GetVolumeGb() > 0 {
+				volumeBackup = uuid.NewString()
+				f.mu.Lock()
+				f.volumeBackups = append(f.volumeBackups, volumeBackup)
+				f.mu.Unlock()
+			}
+			return stream.Send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_Paused{Paused: &scheddpb.SandboxRunPaused{
+				StorageKey: mem, VmstateStorageKey: strings.TrimSuffix(mem, "/mem") + "/vmstate", FcVersion: "1.10.0",
+				MemBytes: 2 << 30, VmstateBytes: 40_000, PauseMs: 900, VolumeBackupId: volumeBackup}}})
+		case frame.GetFork() != nil:
+			// vmmd takes a fork capture and the VM runs on
+			// (ADR-20261122132055 §3).
+			id := frame.GetFork().GetCaptureId()
+			f.mu.Lock()
+			f.forks = append(f.forks, id)
+			f.mu.Unlock()
+			if script == "no-fork" {
+				// A vmmd from before forks never answers one.
+				continue
+			}
+			mem := "snap/sandbox-session-" + start.GetAccountId() + "/captures/" + id + "/v2/mem"
+			var volumeBackup string
+			f.mu.Lock()
+			if start.GetVolumeGb() > 0 {
+				volumeBackup = uuid.NewString()
+				f.volumeBackups = append(f.volumeBackups, volumeBackup)
+			}
+			f.mu.Unlock()
+			_ = stream.Send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_Forked{Forked: &scheddpb.SandboxRunForked{
+				StorageKey: mem, VmstateStorageKey: strings.TrimSuffix(mem, "/mem") + "/vmstate", FcVersion: "1.10.0",
+				MemBytes: 2 << 30, VmstateBytes: 40_000, ForkMs: 120, VolumeBackupId: volumeBackup}}})
 		case frame.GetClose() != nil:
 			f.mu.Lock()
 			f.closes++
@@ -143,6 +294,13 @@ func (f *fakeSandboxSchedd) counts() (starts, freezes, closes int) {
 
 func newSandboxes(t *testing.T, store *agentstore.Store, fake *fakeSandboxSchedd, scfg agentd.SandboxConfig) *agentd.Sandboxes {
 	t.Helper()
+	return newSandboxesLease(t, store, fake, scfg, 300*time.Millisecond)
+}
+
+// newSandboxesLease is newSandboxes with a lease TTL of its own; a long one
+// renews only when nudged within a test's time.
+func newSandboxesLease(t *testing.T, store *agentstore.Store, fake *fakeSandboxSchedd, scfg agentd.SandboxConfig, ttl time.Duration) *agentd.Sandboxes {
+	t.Helper()
 	srv := grpc.NewServer()
 	scheddpb.RegisterScheddServer(srv, fake)
 	lis := bufconn.Listen(1 << 20)
@@ -155,7 +313,7 @@ func newSandboxes(t *testing.T, store *agentstore.Store, fake *fakeSandboxSchedd
 	}
 	t.Cleanup(func() { _ = conn.Close() })
 	client := scheddpb.NewScheddClient(conn)
-	replica := agentd.New(store, client, agentd.Config{Owner: "agentd-test", LeaseTTL: 300 * time.Millisecond,
+	replica := agentd.New(store, client, agentd.Config{Owner: "agentd-test", LeaseTTL: ttl,
 		PollInterval: 10 * time.Millisecond}, nil)
 	if scfg.Tick == 0 {
 		scfg.Tick = 20 * time.Millisecond

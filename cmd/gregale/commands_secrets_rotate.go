@@ -27,7 +27,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"os"
 	"slices"
 	"strings"
 	"time"
@@ -54,9 +53,10 @@ func secretsRotate(args []string) int {
 	restart := fs.Bool("restart", false, "restart app with the rotated secret")
 	waitForAck := fs.Bool("wait-for-ack", false, "wait until every active authorized runtime confirms it applied the rotated secret")
 	timeout := fs.Duration("timeout", 2*time.Minute, "maximum time to wait for application acknowledgements")
+	undo := fs.Bool("undo", false, "restore KEY's previous value from its retained history (kept 30 days) instead of setting a new one")
 	orderedArgs, err := reorderSecretsSetArgs(args)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "secret rotate:", err)
+		_, _ = fmt.Fprintln(osStderr, "env rotate:", err)
 		return 1
 	}
 	if err := fs.Parse(orderedArgs); err != nil {
@@ -70,7 +70,7 @@ func secretsRotate(args []string) int {
 	*app = resolvedApp
 
 	if *timeout <= 0 {
-		fmt.Fprintln(os.Stderr, "secret rotate: --timeout must be greater than zero")
+		_, _ = fmt.Fprintln(osStderr, "env rotate: --timeout must be greater than zero")
 		return 1
 	}
 	timeoutSpecified := false
@@ -80,7 +80,7 @@ func secretsRotate(args []string) int {
 		}
 	})
 	if timeoutSpecified && !*waitForAck {
-		fmt.Fprintln(os.Stderr, "secret rotate: --timeout requires --wait-for-ack")
+		_, _ = fmt.Fprintln(osStderr, "env rotate: --timeout requires --wait-for-ack")
 		return 1
 	}
 	resolvedScope, resolveErr := resolveEnvironmentFlagOrContext(*scope)
@@ -89,11 +89,14 @@ func secretsRotate(args []string) int {
 	}
 	scopeSource := targetValueSource(*scope, resolvedScope)
 	*scope = resolvedScope
+	if *undo {
+		return secretsRotateUndo(fs.Args(), *app, *scope, appSource, scopeSource, *fromStdin || *dryRun || *waitForAck)
+	}
 
 	var pair secretsPair
 	if *fromStdin {
 		if fs.NArg() != 0 {
-			fmt.Fprintln(os.Stderr, "secret rotate: --from-stdin takes no positional pair")
+			_, _ = fmt.Fprintln(osStderr, "env rotate: --from-stdin takes no positional pair")
 			return 1
 		}
 		scanner := newKeyValueScanner(bufio.NewScanner(osStdin))
@@ -104,32 +107,32 @@ func secretsRotate(args []string) int {
 			if line == "" || strings.HasPrefix(line, "#") {
 				continue
 			}
-			p, err := parseSecretsPair(line)
+			p, err := parseDotenvLine(line)
 			if err != nil {
-				fmt.Fprintln(os.Stderr, err)
+				_, _ = fmt.Fprintln(osStderr, "env rotate:", err)
 				return 1
 			}
 			pair = p
 			break
 		}
 		if err := scanner.Err(); err != nil && !errors.Is(err, io.EOF) {
-			fmt.Fprintln(os.Stderr, "read stdin:", keyValueScanErr(err))
+			_, _ = fmt.Fprintln(osStderr, "read stdin:", keyValueScanErr(err))
 			return 1
 		}
 		if pair.Key == "" {
-			fmt.Fprintln(os.Stderr, "secret rotate: no KEY=VALUE pair found on stdin")
+			_, _ = fmt.Fprintln(osStderr, "env rotate: no KEY=VALUE pair found on stdin")
 			return 1
 		}
 	} else {
 		if fs.NArg() != 1 {
-			fmt.Fprintln(os.Stderr,
-				"secret rotate: exactly one KEY=VALUE pair is required (got "+
+			_, _ = fmt.Fprintln(osStderr,
+				"env rotate: exactly one KEY=VALUE pair is required (got "+
 					fmt.Sprint(fs.NArg())+")")
 			return 1
 		}
 		p, err := parseSecretsPair(fs.Arg(0))
 		if err != nil {
-			fmt.Fprintln(os.Stderr, err)
+			_, _ = fmt.Fprintln(osStderr, "env rotate:", err)
 			return 1
 		}
 		pair = p

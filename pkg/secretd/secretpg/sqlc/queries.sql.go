@@ -30,6 +30,39 @@ func (q *Queries) AppSecretCiphertext(ctx context.Context, db DBTX, arg AppSecre
 	return ciphertext, err
 }
 
+const appSecretKeysInScope = `-- name: AppSecretKeysInScope :many
+SELECT key FROM app_secrets
+ WHERE app_id = $1::uuid AND scope = $2::text
+ ORDER BY key
+ LIMIT 512
+`
+
+type AppSecretKeysInScopeParams struct {
+	AppID pgtype.UUID
+	Scope string
+}
+
+// Every sealed key of the app in one scope, for env exec.
+func (q *Queries) AppSecretKeysInScope(ctx context.Context, db DBTX, arg AppSecretKeysInScopeParams) ([]string, error) {
+	rows, err := db.Query(ctx, appSecretKeysInScope, arg.AppID, arg.Scope)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var key string
+		if err := rows.Scan(&key); err != nil {
+			return nil, err
+		}
+		items = append(items, key)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const buildRunner = `-- name: BuildRunner :one
 SELECT d.app_id, b.status, coalesce(b.started_at, '-infinity'::timestamptz)::timestamptz AS started_at,
        coalesce(b.builder_node_name, '')::text AS builder_node_name,
@@ -63,6 +96,24 @@ func (q *Queries) BuildRunner(ctx context.Context, db DBTX, id pgtype.UUID) (Bui
 		&i.BuildRegistryScope,
 	)
 	return i, err
+}
+
+const countDeveloperOpensSince = `-- name: CountDeveloperOpensSince :one
+SELECT count(*)::integer AS opens FROM secret_developer_open_audit
+ WHERE user_id = $1::uuid AND opened_at >= $2::timestamptz
+`
+
+type CountDeveloperOpensSinceParams struct {
+	UserID pgtype.UUID
+	Since  pgtype.Timestamptz
+}
+
+// A person's env exec opens since a time, for the hourly limit.
+func (q *Queries) CountDeveloperOpensSince(ctx context.Context, db DBTX, arg CountDeveloperOpensSinceParams) (int32, error) {
+	row := db.QueryRow(ctx, countDeveloperOpensSince, arg.UserID, arg.Since)
+	var opens int32
+	err := row.Scan(&opens)
+	return opens, err
 }
 
 const crashCaptureSealedKey = `-- name: CrashCaptureSealedKey :one
@@ -107,6 +158,28 @@ func (q *Queries) DeploymentAppID(ctx context.Context, db DBTX, id pgtype.UUID) 
 	return app_id, err
 }
 
+const developerExecScopeProtected = `-- name: DeveloperExecScopeProtected :one
+SELECT EXISTS (
+    SELECT 1 FROM apps a
+      JOIN project_environments pe ON pe.project_id = a.project_id AND pe.slug = $1::text
+     WHERE a.id = $2::uuid AND pe.protected
+) AS protected
+`
+
+type DeveloperExecScopeProtectedParams struct {
+	Scope string
+	AppID pgtype.UUID
+}
+
+// Whether scope is a protected environment of appID's project
+// (ADR-20261128195037 §3). Apps outside a project have none.
+func (q *Queries) DeveloperExecScopeProtected(ctx context.Context, db DBTX, arg DeveloperExecScopeProtectedParams) (bool, error) {
+	row := db.QueryRow(ctx, developerExecScopeProtected, arg.Scope, arg.AppID)
+	var protected bool
+	err := row.Scan(&protected)
+	return protected, err
+}
+
 const edgeHeaderSecretSealed = `-- name: EdgeHeaderSecretSealed :one
 SELECT s.ciphertext FROM edge_rule_header_secrets s
  WHERE s.id = $1::uuid AND s.app_id = $2::uuid
@@ -129,6 +202,30 @@ func (q *Queries) EdgeHeaderSecretSealed(ctx context.Context, db DBTX, arg EdgeH
 	var ciphertext []byte
 	err := row.Scan(&ciphertext)
 	return ciphertext, err
+}
+
+const insertDeveloperOpenAudit = `-- name: InsertDeveloperOpenAudit :exec
+INSERT INTO secret_developer_open_audit (account_id, app_id, scope, user_id, entries)
+VALUES ($1::uuid, $2::uuid, $3::text, $4::uuid, $5::integer)
+`
+
+type InsertDeveloperOpenAuditParams struct {
+	AccountID pgtype.UUID
+	AppID     pgtype.UUID
+	Scope     string
+	UserID    pgtype.UUID
+	Entries   int32
+}
+
+func (q *Queries) InsertDeveloperOpenAudit(ctx context.Context, db DBTX, arg InsertDeveloperOpenAuditParams) error {
+	_, err := db.Exec(ctx, insertDeveloperOpenAudit,
+		arg.AccountID,
+		arg.AppID,
+		arg.Scope,
+		arg.UserID,
+		arg.Entries,
+	)
+	return err
 }
 
 const insertJobSecretOpenAudit = `-- name: InsertJobSecretOpenAudit :exec
@@ -235,6 +332,17 @@ func (q *Queries) JobRegistryCredentialSealed(ctx context.Context, db DBTX, arg 
 	var i JobRegistryCredentialSealedRow
 	err := row.Scan(&i.Username, &i.PasswordEncrypted)
 	return i, err
+}
+
+const lockDeveloperOpens = `-- name: LockDeveloperOpens :exec
+SELECT pg_advisory_xact_lock(hashtextextended('gregale:secretd:developer-open:'||$1::uuid::text,0))
+`
+
+// Serializes one person's env exec opens, so the hourly count and the audit
+// append are atomic.
+func (q *Queries) LockDeveloperOpens(ctx context.Context, db DBTX, userID pgtype.UUID) error {
+	_, err := db.Exec(ctx, lockDeveloperOpens, userID)
+	return err
 }
 
 const logDrainHeaderSealed = `-- name: LogDrainHeaderSealed :one
@@ -590,4 +698,43 @@ func (q *Queries) UpsertSecretGrant(ctx context.Context, db DBTX, arg UpsertSecr
 	var expires_at pgtype.Timestamptz
 	err := row.Scan(&expires_at)
 	return expires_at, err
+}
+
+const verificationLease = `-- name: VerificationLease :one
+SELECT l.app_id, l.node_name, l.expires_at, d.status, d.scope,
+       c.contract::jsonb AS contract,
+       COALESCE(m.probe_secret, '')::text AS probe_secret
+  FROM deployment_verification_leases l
+  JOIN deployments d ON d.id = l.deployment_id AND d.app_id = l.app_id
+  LEFT JOIN app_verification_contracts c ON c.app_id = l.app_id
+  LEFT JOIN mcp_listings m ON m.app_id = l.app_id AND m.contract IS NOT NULL
+ WHERE l.deployment_id = $1::uuid
+`
+
+type VerificationLeaseRow struct {
+	AppID       pgtype.UUID
+	NodeName    string
+	ExpiresAt   pgtype.Timestamptz
+	Status      string
+	Scope       string
+	Contract    []byte
+	ProbeSecret string
+}
+
+// The node verifying a deployment, the deployment's status and scope, and the
+// app's stored verification contract (ADR-20261122220000 amendment 2), and
+// the probe secret its MCP listing names (ADR-20261127191645).
+func (q *Queries) VerificationLease(ctx context.Context, db DBTX, deploymentID pgtype.UUID) (VerificationLeaseRow, error) {
+	row := db.QueryRow(ctx, verificationLease, deploymentID)
+	var i VerificationLeaseRow
+	err := row.Scan(
+		&i.AppID,
+		&i.NodeName,
+		&i.ExpiresAt,
+		&i.Status,
+		&i.Scope,
+		&i.Contract,
+		&i.ProbeSecret,
+	)
+	return i, err
 }

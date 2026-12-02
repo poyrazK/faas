@@ -1,6 +1,8 @@
 package api
 
 import (
+	"net/http"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -9,14 +11,20 @@ import (
 // ObjectBucket is a customer-owned logical bucket. Physical upstream names,
 // operator identities, credentials and operation leases are not public fields.
 type ObjectBucket struct {
-	ID        string    `json:"id"`
-	Name      string    `json:"name"`
-	Scope     string    `json:"scope"`
-	Region    string    `json:"region"`
-	State     string    `json:"state"`
-	Public    bool      `json:"public"`
-	ServeAt   string    `json:"serve_at,omitempty"`
-	CreatedAt time.Time `json:"created_at"`
+	ID                              string    `json:"id"`
+	Name                            string    `json:"name"`
+	Scope                           string    `json:"scope"`
+	Region                          string    `json:"region"`
+	State                           string    `json:"state"`
+	Public                          bool      `json:"public"`
+	ServeAt                         string    `json:"serve_at,omitempty"`
+	ConditionalMultipart            bool      `json:"conditional_multipart,omitempty"`
+	MultipartChecksumSHA256         bool      `json:"multipart_checksum_sha256,omitempty"`
+	SignedPutChecksumSHA256         bool      `json:"signed_put_checksum_sha256,omitempty"`
+	VerifiedDownloadSHA256          bool      `json:"verified_download_sha256,omitempty"`
+	VerifiedMultipartDownloadSHA256 bool      `json:"verified_multipart_download_sha256,omitempty"`
+	ResumableVerifiedDownloads      bool      `json:"resumable_verified_downloads,omitempty"`
+	CreatedAt                       time.Time `json:"created_at"`
 	// Retry is set while a create or delete has failed at least once and
 	// Gregale is retrying it, so a bucket stuck in provisioning or deleting
 	// says why and when the next attempt runs.
@@ -76,31 +84,92 @@ type ObjectBucketList struct {
 	UploadProfile          string         `json:"upload_profile,omitempty"`
 }
 
+// ObjectDownloadResumeRange identifies the remaining bytes of a multipart download.
+type ObjectDownloadResumeRange struct {
+	Offset    int64 `json:"offset"`
+	SizeBytes int64 `json:"size_bytes"`
+}
+
 type ObjectSignRequest struct {
-	Method             string                 `json:"method"`
-	Key                string                 `json:"key"`
-	VersionID          string                 `json:"version_id,omitempty"`
-	IfMatch            string                 `json:"if_match,omitempty"`
-	IfNoneMatch        string                 `json:"if_none_match,omitempty"`
-	ExpiresIn          int64                  `json:"expires_in,omitempty"`
-	SizeBytes          *int64                 `json:"size_bytes,omitempty"`
-	ContentType        string                 `json:"content_type,omitempty"`
-	CacheControl       string                 `json:"cache_control,omitempty"`
-	ContentDisposition string                 `json:"content_disposition,omitempty"`
-	ContentEncoding    string                 `json:"content_encoding,omitempty"`
-	ContentLanguage    string                 `json:"content_language,omitempty"`
-	Metadata           map[string]string      `json:"metadata,omitempty"`
-	Tags               map[string]string      `json:"tags,omitempty"`
-	Encryption         *ObjectEncryption      `json:"encryption,omitempty"`
-	Protection         *ObjectWriteProtection `json:"protection,omitempty"`
+	Method             string                     `json:"method"`
+	Key                string                     `json:"key"`
+	VersionID          string                     `json:"version_id,omitempty"`
+	IfMatch            string                     `json:"if_match,omitempty"`
+	IfNoneMatch        string                     `json:"if_none_match,omitempty"`
+	ExpiresIn          int64                      `json:"expires_in,omitempty"`
+	SizeBytes          *int64                     `json:"size_bytes,omitempty"`
+	ChecksumSHA256     string                     `json:"checksum_sha256,omitempty"`
+	ChecksumMode       string                     `json:"checksum_mode,omitempty"`
+	VerifyMultipart    bool                       `json:"verify_multipart,omitempty"`
+	ResumeRange        *ObjectDownloadResumeRange `json:"resume_range,omitempty"`
+	ContentType        string                     `json:"content_type,omitempty"`
+	CacheControl       string                     `json:"cache_control,omitempty"`
+	ContentDisposition string                     `json:"content_disposition,omitempty"`
+	ContentEncoding    string                     `json:"content_encoding,omitempty"`
+	ContentLanguage    string                     `json:"content_language,omitempty"`
+	Metadata           map[string]string          `json:"metadata,omitempty"`
+	Tags               map[string]string          `json:"tags,omitempty"`
+	Encryption         *ObjectEncryption          `json:"encryption,omitempty"`
+	Protection         *ObjectWriteProtection     `json:"protection,omitempty"`
+}
+
+func (r ObjectDownloadResumeRange) Valid() bool {
+	return r.Offset > 0 && r.Offset < r.SizeBytes && r.SizeBytes <= MaxObjectUploadBytes
+}
+
+// RangeHeader fixes both ends so a provider cannot serve bytes beyond the selected object.
+func (r ObjectDownloadResumeRange) RangeHeader() string {
+	return "bytes=" + r.byteInterval()
+}
+
+func (r ObjectDownloadResumeRange) ContentRangeHeader() string {
+	return "bytes " + r.byteInterval() + "/" + strconv.FormatInt(r.SizeBytes, 10)
+}
+
+func (r ObjectDownloadResumeRange) byteInterval() string {
+	return strconv.FormatInt(r.Offset, 10) + "-" + strconv.FormatInt(r.SizeBytes-1, 10)
+}
+
+// ValidSignedChecksumRead freezes a GET to one current ETag or owned version.
+func (r ObjectSignRequest) ValidSignedChecksumRead() bool {
+	if r.Method != http.MethodGet || r.ChecksumMode != "ENABLED" || r.IfNoneMatch != "" ||
+		r.ResumeRange != nil && (!r.VerifyMultipart || !r.ResumeRange.Valid()) {
+		return false
+	}
+	if r.VersionID != "" {
+		return r.IfMatch == ""
+	}
+	tag := r.IfMatch
+	if len(tag) < 3 || len(tag) > MaxObjectWriteETagBytes || tag[0] != '"' || tag[len(tag)-1] != '"' {
+		return false
+	}
+	for _, b := range []byte(tag[1 : len(tag)-1]) {
+		if b < '!' || b > '~' || b == '"' {
+			return false
+		}
+	}
+	return true
+}
+
+// ObjectMultipartDownloadChecksum describes a checksummed object's ordered parts.
+type ObjectMultipartDownloadChecksum struct {
+	ChecksumSHA256 string                        `json:"checksum_sha256"`
+	Parts          []ObjectMultipartDownloadPart `json:"parts"`
+}
+
+type ObjectMultipartDownloadPart struct {
+	PartNumber     int32  `json:"part_number"`
+	SizeBytes      int64  `json:"size_bytes"`
+	ChecksumSHA256 string `json:"checksum_sha256"`
 }
 
 type ObjectSignedRequest struct {
-	URL       string            `json:"url"`
-	Method    string            `json:"method"`
-	Headers   map[string]string `json:"headers"`
-	ExpiresAt time.Time         `json:"expires_at"`
-	UploadID  string            `json:"upload_id,omitempty"`
+	URL               string                           `json:"url"`
+	Method            string                           `json:"method"`
+	Headers           map[string]string                `json:"headers"`
+	ExpiresAt         time.Time                        `json:"expires_at"`
+	UploadID          string                           `json:"upload_id,omitempty"`
+	MultipartChecksum *ObjectMultipartDownloadChecksum `json:"multipart_checksum,omitempty"`
 }
 
 // ObjectMultipartUpload is Gregale's durable upload session. The upstream S3
@@ -112,6 +181,11 @@ type ObjectMultipartUpload struct {
 	PartSizeBytes       int64             `json:"part_size_bytes"`
 	PartCount           int32             `json:"part_count"`
 	ContentType         string            `json:"content_type"`
+	ResumeFingerprint   string            `json:"resume_fingerprint,omitempty"`
+	ChecksumAlgorithm   string            `json:"checksum_algorithm,omitempty"`
+	ChecksumSHA256      string            `json:"checksum_sha256,omitempty"`
+	IfMatch             string            `json:"if_match,omitempty"`
+	IfNoneMatch         string            `json:"if_none_match,omitempty"`
 	State               string            `json:"state"`
 	CompletionErrorCode string            `json:"completion_error_code,omitempty"`
 	ETag                string            `json:"etag,omitempty"`
@@ -127,30 +201,54 @@ type ObjectMultipartUploadList struct {
 }
 
 type CreateObjectMultipartUploadRequest struct {
-	Key         string                 `json:"key"`
-	SizeBytes   int64                  `json:"size_bytes"`
-	ContentType string                 `json:"content_type,omitempty"`
-	Encryption  *ObjectEncryption      `json:"encryption,omitempty"`
-	Protection  *ObjectWriteProtection `json:"protection,omitempty"`
+	Key               string                 `json:"key"`
+	SizeBytes         int64                  `json:"size_bytes"`
+	ContentType       string                 `json:"content_type,omitempty"`
+	ResumeFingerprint string                 `json:"resume_fingerprint,omitempty"`
+	ChecksumAlgorithm string                 `json:"checksum_algorithm,omitempty"`
+	IfMatch           string                 `json:"if_match,omitempty"`
+	IfNoneMatch       string                 `json:"if_none_match,omitempty"`
+	Encryption        *ObjectEncryption      `json:"encryption,omitempty"`
+	Protection        *ObjectWriteProtection `json:"protection,omitempty"`
+}
+
+// ValidObjectMultipartResumeFingerprint accepts a lowercase 256-bit
+// hexadecimal file fingerprint. Legacy clients may leave it empty.
+func ValidObjectMultipartResumeFingerprint(fingerprint string) bool {
+	if fingerprint == "" {
+		return true
+	}
+	if len(fingerprint) != 64 {
+		return false
+	}
+	for _, c := range fingerprint {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
 }
 
 type ObjectMultipartPartSignRequest struct {
-	ExpiresIn int64 `json:"expires_in,omitempty"`
+	ExpiresIn      int64  `json:"expires_in,omitempty"`
+	ChecksumSHA256 string `json:"checksum_sha256,omitempty"`
 }
 
 type ObjectMultipartCompletedPart struct {
-	PartNumber int32  `json:"part_number"`
-	ETag       string `json:"etag"`
+	PartNumber     int32  `json:"part_number"`
+	ETag           string `json:"etag"`
+	ChecksumSHA256 string `json:"checksum_sha256,omitempty"`
 }
 
 // ObjectMultipartPart is provider-confirmed state for an in-progress upload.
 // The provider upload ID remains private; clients use the ETag when completing
 // the Gregale session.
 type ObjectMultipartPart struct {
-	PartNumber   int32     `json:"part_number"`
-	ETag         string    `json:"etag"`
-	SizeBytes    int64     `json:"size_bytes"`
-	LastModified time.Time `json:"last_modified"`
+	PartNumber     int32     `json:"part_number"`
+	ETag           string    `json:"etag"`
+	SizeBytes      int64     `json:"size_bytes"`
+	LastModified   time.Time `json:"last_modified"`
+	ChecksumSHA256 string    `json:"checksum_sha256,omitempty"`
 }
 
 type ObjectMultipartPartList struct {
@@ -344,3 +442,52 @@ func (c ObjectWriteConditions) Valid() bool {
 	}
 	return true
 }
+
+// ObjectWorkloadCredentialRequest asks for a short-lived credential for one
+// bucket the calling app's gregale.yaml `uses:` grants (ADR-20261122191423).
+// Bucket may be empty when the app holds exactly one bucket grant.
+type ObjectWorkloadCredentialRequest struct {
+	Bucket string `json:"bucket,omitempty"`
+}
+
+// ObjectWorkloadCredentialResponse is a workload S3 credential in the AWS
+// container credential shape, so AWS SDKs read it unchanged through
+// AWS_CONTAINER_CREDENTIALS_FULL_URI. Bucket, KeyPrefix, Endpoint and Region
+// tell the workload where it may write.
+type ObjectWorkloadCredentialResponse struct {
+	AccessKeyID     string    `json:"AccessKeyId"`
+	SecretAccessKey string    `json:"SecretAccessKey"`
+	Token           string    `json:"Token"`
+	Expiration      time.Time `json:"Expiration"`
+	Bucket          string    `json:"Bucket"`
+	KeyPrefix       string    `json:"KeyPrefix,omitempty"`
+	Endpoint        string    `json:"Endpoint,omitempty"`
+	Region          string    `json:"Region,omitempty"`
+}
+
+// WorkloadObjectCredentialsPath is the guest-init loopback route that serves
+// workload S3 credentials (ADR-20261122191423 slice 2); a `bucket` query
+// parameter selects one of several bucket grants.
+const WorkloadObjectCredentialsPath = "/v1/credentials/object-storage"
+
+// WorkloadObjectCredentialsEndpoint is the full loopback URL project apply
+// stamps as AWS_CONTAINER_CREDENTIALS_FULL_URI for services with a bucket
+// grant. AWS SDKs accept http container-credential URIs on loopback.
+const WorkloadObjectCredentialsEndpoint = "http://127.0.0.1:2773" + WorkloadObjectCredentialsPath
+
+// WorkloadCredentialsEnv is the AWS SDK variable project apply sets to
+// WorkloadObjectCredentialsEndpoint for a service with a bucket grant.
+const WorkloadCredentialsEnv = "AWS_CONTAINER_CREDENTIALS_FULL_URI"
+
+// WorkloadS3EndpointEnv is the AWS SDKs' service-specific endpoint variable,
+// which schedd sets beside WorkloadCredentialsEnv (with AWS_REGION) so an
+// SDK reaches the platform's S3 API without code. The gateway serves
+// path-style addressing only, so clients still set forcePathStyle.
+const WorkloadS3EndpointEnv = "AWS_ENDPOINT_URL_S3"
+
+// DefaultObjectStoragePublicEndpoint and DefaultObjectStoragePublicRegion
+// are the public S3 API's address when the installation configures none.
+const (
+	DefaultObjectStoragePublicEndpoint = "https://s3.gregale.dev"
+	DefaultObjectStoragePublicRegion   = "us-east-1"
+)

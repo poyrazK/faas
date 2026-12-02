@@ -91,6 +91,10 @@ type endpoint struct {
 	SuspendTimeoutSecond int64   `json:"suspend_timeout_seconds"`
 }
 
+func (e endpoint) endpointSettings() endpointSettings {
+	return endpointSettings{MinimumCU: e.MinimumCU, MaximumCU: e.MaximumCU, SuspendTimeoutSecond: e.SuspendTimeoutSecond}
+}
+
 type projectResponse struct {
 	Project project `json:"project"`
 }
@@ -112,7 +116,8 @@ type createBranchRequest struct {
 	Branch    struct {
 		Name            string `json:"name"`
 		ParentID        string `json:"parent_id"`
-		ParentTimestamp string `json:"parent_timestamp"`
+		ParentTimestamp string `json:"parent_timestamp,omitempty"`
+		ParentLSN       string `json:"parent_lsn,omitempty"`
 		InitSource      string `json:"init_source"`
 	} `json:"branch"`
 }
@@ -193,6 +198,7 @@ func (p *Provider) Capabilities() managedpostgres.Capabilities {
 			managedpostgres.MeterComputeUnitSeconds,
 			managedpostgres.MeterStorageByteSeconds,
 			managedpostgres.MeterHistoryByteSeconds,
+			managedpostgres.MeterSnapshotByteSeconds,
 			managedpostgres.MeterEgressBytes,
 		},
 	}
@@ -287,7 +293,9 @@ func (p *Provider) RestoreWithCreationReceipt(ctx context.Context, request manag
 		}
 		return p.awaitRestoredBranch(ctx, source.projectID, parentID, branchName, target, request)
 	}
+	findStarted := time.Now()
 	existing, err := p.findBranch(ctx, source.projectID, branchName)
+	managedpostgres.TimeStage(ctx, "neon_find_branch", findStarted)
 	if err != nil {
 		return managedpostgres.ObservedDatabase{}, err
 	}
@@ -297,26 +305,58 @@ func (p *Provider) RestoreWithCreationReceipt(ctx context.Context, request manag
 	payload := createBranchRequest{}
 	payload.Branch.Name = branchName
 	payload.Branch.ParentID = parentID
-	payload.Branch.ParentTimestamp = request.PointInTime.UTC().Format(time.RFC3339Nano)
 	payload.Branch.InitSource = "parent-data"
+	// An exact source's target forks at the LSN an independent historical
+	// connection maps the requested point to (ADR-1259 amendment 2026-11-29).
+	// That mapping is ADR-677's proof, taken before the fork: Neon maps a
+	// timestamp to the WAL head of the moment, so a mapping taken after a
+	// timestamp fork can drift past the fork's LSN, and on an idle source
+	// the proof then never matches.
+	resolvedLSN := ""
+	if p.historicalPoints != nil && source.branchID != "" {
+		// The same deadline as every mapping after a fork: a historical host
+		// that is slow to wake fails this pass as unavailable, to be retried.
+		mapContext, cancel := context.WithTimeout(ctx, restoreLineageTimeout)
+		mapStarted := time.Now()
+		mapped, err := p.historicalPointLSN(mapContext, resourceRef{projectID: source.projectID, branchID: parentID}, request.PointInTime)
+		managedpostgres.TimeStage(ctx, "neon_map_point", mapStarted)
+		cancel()
+		if err != nil {
+			if mapContext.Err() != nil && ctx.Err() == nil {
+				err = managedpostgres.Reasonf(managedpostgres.ErrUnavailable, "historical point: mapping before the fork timed out")
+			}
+			return managedpostgres.ObservedDatabase{}, err
+		}
+		lsn, err := parseLSN(mapped)
+		if err != nil {
+			return managedpostgres.ObservedDatabase{}, err
+		}
+		resolvedLSN = formatLSN(lsn)
+		payload.Branch.ParentLSN = resolvedLSN
+	} else {
+		payload.Branch.ParentTimestamp = request.PointInTime.UTC().Format(time.RFC3339Nano)
+	}
 	// Branch endpoints otherwise inherit today's project defaults. Those can
 	// differ from the immutable configuration selected for an environment clone.
-	payload.Endpoints = []createBranchEndpoint{{Type: "read_write", endpointSettings: endpointSettingsForSpec(request.Spec)}}
+	payload.Endpoints = []createBranchEndpoint{{Type: "read_write", endpointSettings: p.endpointSettingsForSpec(request.Spec)}}
 	var created createdBranchResponse
 	path := "/projects/" + url.PathEscape(source.projectID) + "/branches"
-	if err := p.doJSON(ctx, http.MethodPost, path, nil, payload, &created, http.StatusCreated); err != nil {
+	createStarted := time.Now()
+	err = p.doJSON(ctx, http.MethodPost, path, nil, payload, &created, http.StatusCreated)
+	managedpostgres.TimeStage(ctx, "neon_create_branch", createStarted)
+	if err != nil {
 		if errors.Is(err, managedpostgres.ErrUnavailable) && ctx.Err() == nil {
 			recovered, recoveryErr := p.findBranch(ctx, source.projectID, branchName)
 			if recoveryErr != nil {
 				return managedpostgres.ObservedDatabase{}, recoveryErr
 			}
 			if recovered.ID != "" {
-				return p.awaitRestoredBranch(ctx, source.projectID, parentID, branchName, recovered, request)
+				return p.awaitRestoredBranchWithCreation(ctx, source.projectID, parentID, branchName, recovered, request, nil, resolvedLSN)
 			}
 		}
 		return managedpostgres.ObservedDatabase{}, err
 	}
-	return p.awaitRestoredBranchWithCreation(ctx, source.projectID, parentID, branchName, created.Branch, request, record)
+	return p.awaitRestoredBranchWithCreation(ctx, source.projectID, parentID, branchName, created.Branch, request, record, resolvedLSN)
 }
 
 func (p *Provider) Inspect(ctx context.Context, providerResourceID string) (managedpostgres.ObservedDatabase, error) {
@@ -339,7 +379,9 @@ func (p *Provider) inspect(ctx context.Context, providerResourceID string, resto
 	if err != nil {
 		return managedpostgres.ObservedDatabase{}, err
 	}
+	metadataStarted := time.Now()
 	metadata, err := p.readDatabaseMetadata(ctx, ref, true)
+	managedpostgres.TimeStage(ctx, "neon_inspect_metadata", metadataStarted)
 	if err != nil {
 		return managedpostgres.ObservedDatabase{}, err
 	}
@@ -367,13 +409,23 @@ func (p *Provider) inspect(ctx context.Context, providerResourceID string, resto
 		}
 		dataID = (resourceRef{projectID: ref.projectID, branchID: selectedBranch.ID}).String()
 	}
-	if ref.branchID != "" && status == managedpostgres.ProviderStatusReady {
+	// A held database's endpoint is disabled (the delete grace period, or the
+	// compute cap sweep holding it at its ceiling) and refuses every
+	// connection, so the inherited-login restriction cannot run and nothing
+	// can log in to need it. Report the endpoint's own state instead of
+	// failing: the cap qualification of 2026-11-22 saw Inspect answer
+	// unavailable for a held database until its hold was released, and the
+	// next Inspect after a release restricts again before anyone connects.
+	if ref.branchID != "" && status == managedpostgres.ProviderStatusReady && !endpointDisabled(primaryEndpoint) {
 		owner, err := p.ownerCredentials(ctx, ref.projectID, ref.branchID)
 		if err != nil {
 			return managedpostgres.ObservedDatabase{}, err
 		}
 		role := p.credentialRole(managedpostgres.CredentialRequest{ProviderResourceID: providerResourceID, Access: managedpostgres.CredentialReadWrite})
-		if err := p.roles.RestrictInherited(ctx, owner, role.scope); err != nil {
+		restrictStarted := time.Now()
+		err = p.roles.RestrictInherited(ctx, owner, role.scope)
+		managedpostgres.TimeStage(ctx, "neon_restrict_inherited", restrictStarted)
+		if err != nil {
 			return managedpostgres.ObservedDatabase{}, credentialSQLError(err)
 		}
 		observedComputeState = managedpostgres.ComputeStateActive
@@ -604,7 +656,7 @@ func (p *Provider) projectPayload(name string, spec managedpostgres.Spec) create
 	request.Project.PostgresMajor = spec.PostgresMajor
 	request.Project.StorePasswords = true
 	request.Project.HistoryRetentionSeconds = spec.RestoreWindowSeconds
-	request.Project.DefaultEndpointSettings = endpointSettingsForSpec(spec)
+	request.Project.DefaultEndpointSettings = p.endpointSettingsForSpec(spec)
 	request.Project.Settings.Quota.LogicalSizeBytes = &spec.StorageLimitBytes
 	request.Project.Branch.Name = "production"
 	request.Project.Branch.RoleName = ownerLogin
@@ -612,13 +664,47 @@ func (p *Provider) projectPayload(name string, spec managedpostgres.Spec) create
 	return request
 }
 
-func endpointSettingsForSpec(spec managedpostgres.Spec) endpointSettings {
+var _ managedpostgres.SuspendTimeoutSetter = (*Provider)(nil)
+
+// SetSuspendTimeout implements managedpostgres.SuspendTimeoutSetter.
+func (p *Provider) SetSuspendTimeout(seconds int64) {
+	p.suspendTimeout.Store(seconds)
+}
+
+func (p *Provider) suspendTimeoutSeconds() int64 {
+	if seconds := p.suspendTimeout.Load(); seconds > 0 {
+		return seconds
+	}
+	return managedpostgres.DefaultSuspendTimeoutSeconds
+}
+
+// endpointSettingsForSpec is the compute a spec asks for now. A scale-to-zero
+// endpoint's timeout follows the live setting, so an existing endpoint is
+// compared with sameEndpointSettings, not ==.
+func (p *Provider) endpointSettingsForSpec(spec managedpostgres.Spec) endpointSettings {
 	profile := profiles[spec.Class]
 	suspendTimeout := int64(-1)
 	if spec.ScaleToZero {
-		suspendTimeout = 300
+		suspendTimeout = p.suspendTimeoutSeconds()
 	}
 	return endpointSettings{MinimumCU: profile.minimumCU, MaximumCU: profile.maximumCU, SuspendTimeoutSecond: suspendTimeout}
+}
+
+// sameEndpointSettings compares sizes by the class they map to (an accepted
+// range is its class's; sizes of no class must be equal) and the suspend timeout only as scale-to-zero or
+// always-on (-1): the timeout of a scale-to-zero endpoint moves with the
+// operator setting and is not drift.
+func sameEndpointSettings(actual, want endpointSettings) bool {
+	class := classForSize(want.MinimumCU, want.MaximumCU)
+	sameSize := classForSize(actual.MinimumCU, actual.MaximumCU) == class
+	if class == "" {
+		sameSize = actual.MinimumCU == want.MinimumCU && actual.MaximumCU == want.MaximumCU
+	}
+	return sameSize && sameSuspendPolicy(actual.SuspendTimeoutSecond, want.SuspendTimeoutSecond)
+}
+
+func sameSuspendPolicy(actual, want int64) bool {
+	return (actual == -1) == (want == -1)
 }
 
 func (p *Provider) projectName(resourceID string) string {
@@ -740,13 +826,22 @@ func (p *Provider) observedSpec(project project, primary endpoint) managedpostgr
 	if project.RegionID != p.regionID {
 		observed.Region = ""
 	}
-	for class, profile := range profiles {
-		if closeFloat(primary.MinimumCU, profile.minimumCU) && closeFloat(primary.MaximumCU, profile.maximumCU) {
-			observed.Class = class
-			break
+	observed.Class = classForSize(primary.MinimumCU, primary.MaximumCU)
+	return observed
+}
+
+// classForSize maps an endpoint's autoscaling range to its service class:
+// the provisioned profiles, then the accepted ones, so an endpoint at a range
+// another release provisions keeps its class instead of reading as drift.
+func classForSize(minimumCU, maximumCU float64) managedpostgres.ServiceClass {
+	for _, table := range []map[managedpostgres.ServiceClass]classProfile{profiles, acceptedProfiles} {
+		for class, profile := range table {
+			if closeFloat(minimumCU, profile.minimumCU) && closeFloat(maximumCU, profile.maximumCU) {
+				return class
+			}
 		}
 	}
-	return observed
+	return ""
 }
 
 func closeFloat(left, right float64) bool {

@@ -115,6 +115,9 @@ func (s *PgStore) cloneProjectEnvironmentOnce(ctx context.Context, clone Project
 		}
 		clone.capturedCrons = capturedCloneCrons(records)
 		clone.capturedEventSubscriptions = capturedCloneEventSubscriptions(records)
+		clone.capturedConsumers = capturedCloneConsumers(records)
+		clone.capturedAlertRules = capturedCloneAlertRules(records)
+		clone.capturedStoredWorkflows = capturedCloneStoredWorkflows(records)
 	} else {
 		source, err := readCloneFeatureFlagsTx(ctx, tx, clone.AccountID, clone.ProjectID, clone.SourceSlug)
 		if err != nil {
@@ -182,6 +185,14 @@ func (s *PgStore) cloneProjectEnvironmentOnce(ctx context.Context, clone Project
 	if err := checkCloneCronQuotaTx(ctx, tx, clone.capturedCrons, limits, true); err != nil {
 		return ProjectEnvironment{}, ProjectEnvironmentCloneResult{}, err
 	}
+	// Copied keys and alert rules count against the plan's caps
+	// (ADR-20261104120000 amendment 2026-11-28).
+	if err := checkCloneIdentityQuotaTx(ctx, tx, clone, limits); err != nil {
+		return ProjectEnvironment{}, ProjectEnvironmentCloneResult{}, err
+	}
+	if err := checkCloneStoredWorkflowQuotaTx(ctx, tx, clone.capturedStoredWorkflows, limits); err != nil {
+		return ProjectEnvironment{}, ProjectEnvironmentCloneResult{}, err
+	}
 	created, err := insertClonedProjectEnvironment(ctx, tx, clone)
 	if err != nil {
 		return ProjectEnvironment{}, ProjectEnvironmentCloneResult{}, err
@@ -203,6 +214,15 @@ func (s *PgStore) cloneProjectEnvironmentOnce(ctx context.Context, clone Project
 	}
 	result, err := copyProjectEnvironmentRows(ctx, tx, clone)
 	if err != nil {
+		return ProjectEnvironment{}, ProjectEnvironmentCloneResult{}, err
+	}
+	if err := copyCapturedConsumersTx(ctx, tx, clone, created, &result); err != nil {
+		return ProjectEnvironment{}, ProjectEnvironmentCloneResult{}, err
+	}
+	if err := copyCapturedAlertRulesTx(ctx, tx, clone, created, &result); err != nil {
+		return ProjectEnvironment{}, ProjectEnvironmentCloneResult{}, err
+	}
+	if err := copyCapturedStoredWorkflowsTx(ctx, tx, clone, created, &result); err != nil {
 		return ProjectEnvironment{}, ProjectEnvironmentCloneResult{}, err
 	}
 	if err := validateClonedEnvironmentPolicyProjections(ctx, tx, clone); err != nil {
@@ -500,6 +520,24 @@ func copyProjectEnvironmentRows(ctx context.Context, tx pgx.Tx, clone ProjectEnv
 		result.SecretReferencesCopied = int(refsCopied)
 		if err := sqlc.New().CopyProjectEnvironmentSecretSuppressions(ctx, tx, sqlc.CopyProjectEnvironmentSecretSuppressionsParams{AccountID: mustPgUUID(clone.AccountID), ProjectID: mustPgUUID(clone.ProjectID), SourceSlug: clone.SourceSlug, TargetSlug: clone.TargetSlug, ValueScopes: clone.sourceValueScopesJSON}); err != nil {
 			return result, mapErr(err)
+		}
+	} else if clone.CloneOperationID != "" {
+		// A durable clone writes the shared secrets it captured
+		// (ADR-20261104120000 amendment 2026-11-21).
+		records, err := cloneWorkloadRecordsDB(ctx, tx, clone.AccountID, clone.ProjectID, clone.CloneOperationID)
+		if err != nil {
+			return result, err
+		}
+		if len(records) > 0 {
+			shared, err := capturedCloneSharedSecrets(records)
+			if err != nil {
+				return result, err
+			}
+			if shared != nil {
+				if result.ProjectSecretsCopied, result.SecretReferencesCopied, err = materializeCloneSharedSecretsTx(ctx, tx, clone, *shared); err != nil {
+					return result, err
+				}
+			}
 		}
 	}
 	if err := tx.QueryRow(ctx, `

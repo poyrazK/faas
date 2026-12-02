@@ -181,6 +181,13 @@ func objectMultipartPartURLFence(t *testing.T, st accountingStore, expire func(s
 	if err != nil || !stored.PartURLUnsafeUntil.Equal(deadline) {
 		t.Fatal("URL fence shortened or lost on restart", stored, err)
 	}
+	preview := st.(state.ObjectLifecycleMultipartPreviewStore)
+	for _, asOf := range []time.Time{expires, deadline} {
+		rows, _, err := preview.ListObjectLifecycleMultipartPreview(ctx, b, asOf)
+		if err != nil || len(rows) != 1 || rows[0].ID != u.ID || rows[0].PartsBusy != asOf.Before(deadline) {
+			t.Fatalf("preview at %s disagrees with the signed URL fence: %+v, %v", asOf, rows, err)
+		}
+	}
 	if after, err := st.ObjectUsage(ctx, b.AccountID, time.Now()); err != nil || !reflect.DeepEqual(before, after) {
 		t.Fatal("URL fence changed admission accounting", before, after, err)
 	}

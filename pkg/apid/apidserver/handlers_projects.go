@@ -61,6 +61,19 @@ func (s *server) getProject(w http.ResponseWriter, r *http.Request, acct state.A
 		api.WriteProblem(w, problem)
 		return
 	}
+	if r.URL.Query().Get("include_rollback") == "true" {
+		store, ok := s.store.(state.ProjectDeployRollbackStore)
+		if !ok {
+			api.WriteProblem(w, api.ErrCapacity("project deployment membership is unavailable"))
+			return
+		}
+		batch, err := store.LatestProjectRollbackBatch(r.Context(), project.AccountID, project.ID)
+		if err != nil {
+			api.WriteProblem(w, api.ErrCapacity("could not read project deployment membership"))
+			return
+		}
+		response.RollbackBatch = batch
+	}
 	writeJSON(w, http.StatusOK, response)
 }
 
@@ -302,6 +315,9 @@ func (s *server) projectResponse(r *http.Request, acct state.Account, project st
 		if deployErr == nil {
 			workload.DeploymentStatus = string(deployment.Status)
 			workload.RolloutState = deployment.RolloutState
+			if deployment.Status == state.DeployLive {
+				workload.TrafficPercent = deployment.TrafficPercent
+			}
 			if deployment.BuildID != "" {
 				if build, buildErr := s.store.BuildByID(r.Context(), deployment.BuildID); buildErr == nil {
 					workload.BuildStatus = string(build.Status)
@@ -665,6 +681,11 @@ func (s *server) deleteProjectEnvironment(w http.ResponseWriter, r *http.Request
 	if s.deleteProjectEnvironmentBranch(w, r, acct, project, environment) {
 		return
 	}
+	retire := r.URL.Query().Get("retire_deployments") == "true"
+	if retire {
+		// Prod hunt r89: the caller confirmed tearing the environment down.
+		r = r.WithContext(state.WithEnvironmentDeleteRetiresDeployments(r.Context()))
+	}
 	resourceCleanup, err := s.planProjectEnvironmentManagedResourceCleanup(r.Context(), acct, project, environmentSlug)
 	if err != nil {
 		s.logEnvironmentDeleteFailure(project.ID, environmentSlug, "inspect managed resources", err)
@@ -707,8 +728,7 @@ func (s *server) deleteProjectEnvironment(w http.ResponseWriter, r *http.Request
 			api.WriteProblem(w, environmentHasBranchesProblem(environmentSlug))
 		case errors.Is(err, state.ErrConflict):
 			api.WriteProblem(w, api.NewProblem(http.StatusConflict, api.CodeConflict,
-				"Project environment cannot be deleted",
-				"only unprotected, non-production environments without live or in-progress deployments can be deleted"))
+				"Project environment cannot be deleted", environmentDeleteConflictDetail(retire)))
 		default:
 			s.logEnvironmentDeleteFailure(project.ID, environmentSlug, "delete environment", err)
 			api.WriteProblem(w, api.ErrCapacity("could not delete project environment"))
@@ -718,6 +738,7 @@ func (s *server) deleteProjectEnvironment(w http.ResponseWriter, r *http.Request
 	s.audit.Emit(r.Context(), "project.environment.deleted", &acct.ID, map[string]any{
 		"project_id": project.ID, "project_slug": project.Slug,
 		"environment_id": environment.ID, "environment_slug": environment.Slug,
+		"retired_deployments": retire,
 	})
 	if cleanupJob.ID != "" {
 		cleanupErr := s.cleanupProjectEnvironmentManagedResourcePayload(context.WithoutCancel(r.Context()), acct, cleanupJob.Resources)
@@ -756,4 +777,14 @@ func projectEnvironmentResponse(environment state.ProjectEnvironment) api.Projec
 func projectEnvironmentNotFound(projectSlug, environmentSlug string) *api.Problem {
 	return api.NewProblem(http.StatusNotFound, api.CodeNotFound,
 		"Project environment not found", "no environment "+environmentSlug+" exists in project "+projectSlug)
+}
+
+// environmentDeleteConflictDetail names the way through a refused delete: a
+// live deployment is retired by confirming the teardown.
+func environmentDeleteConflictDetail(retired bool) string {
+	if retired {
+		return "only unprotected, non-production environments can be deleted"
+	}
+	return "only unprotected, non-production environments without live or in-progress deployments can be deleted; " +
+		"to stop and remove the environment's deployments with it, repeat with retire_deployments=true (CLI: --yes)"
 }

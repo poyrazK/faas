@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"net/http"
 	"time"
 )
 
@@ -25,7 +26,10 @@ type ProjectWorkloadResponse struct {
 	Status           string `json:"status"`
 	DeploymentStatus string `json:"deployment_status,omitempty"`
 	RolloutState     string `json:"rollout_state,omitempty"`
-	BuildStatus      string `json:"build_status,omitempty"`
+	// TrafficPercent is the latest deployment's share of the service's
+	// traffic while it is live; a canary at 1% read as plain "live".
+	TrafficPercent int    `json:"traffic_percent,omitempty"`
+	BuildStatus    string `json:"build_status,omitempty"`
 	// DependsOn are the project services this one declares it calls
 	// (Compose depends_on), sorted (ADR-20261026193018).
 	DependsOn []string `json:"depends_on,omitempty"`
@@ -38,6 +42,25 @@ type ProjectResponse struct {
 	Exclusions               []string                  `json:"exclusions"`
 	LastReconciliationStatus string                    `json:"last_reconciliation_status,omitempty"`
 	LastBuildStatus          string                    `json:"last_build_status,omitempty"`
+	RollbackBatch            *ProjectRollbackBatch     `json:"rollback_batch,omitempty"`
+}
+
+// ProjectRollbackBatch identifies an exact production fan-out and its recorded lineage.
+type ProjectRollbackBatch struct {
+	ID      string                  `json:"id"`
+	Members []ProjectRollbackMember `json:"members"`
+}
+
+type ProjectRollbackMember struct {
+	Slug                string `json:"slug,omitempty"`
+	DeploymentID        string `json:"deployment_id"`
+	Revision            int    `json:"revision"`
+	Scope               string `json:"scope"`
+	Status              string `json:"status"`
+	PreviouslyServed    bool   `json:"previously_served"`
+	PredecessorID       string `json:"predecessor_id,omitempty"`
+	PredecessorRevision int    `json:"predecessor_revision,omitempty"`
+	Restorable          bool   `json:"-"`
 }
 
 // UpdateProjectRequest changes the customer-managed source binding. Nil fields
@@ -432,6 +455,21 @@ func DeriveProjectEnvironmentApprovalStatus(consumedAt *time.Time, expiresAt, no
 // canonicalizes it and returns the resulting version and hash.
 type UpdateProjectEnvironmentConfigRequest struct {
 	Values json.RawMessage `json:"values"`
+	// ExpectedVersion, when set, is the version the caller read; the write
+	// answers 409 project_environment_config_changed if another version was
+	// stored since. 0 means the environment had no configuration.
+	ExpectedVersion *int64 `json:"expected_version,omitempty"`
+}
+
+// CodeProjectEnvironmentConfigChanged: the configuration changed after the
+// caller read it (UpdateProjectEnvironmentConfigRequest.ExpectedVersion).
+const CodeProjectEnvironmentConfigChanged = "project_environment_config_changed"
+
+// ErrProjectEnvironmentConfigChanged answers a stale ExpectedVersion.
+func ErrProjectEnvironmentConfigChanged() *Problem {
+	return NewProblem(http.StatusConflict, CodeProjectEnvironmentConfigChanged, "Environment configuration changed",
+		"Someone changed this environment's configuration after you read it; nothing was written.").
+		WithHint("Retry the command; it reads the latest configuration first.")
 }
 
 // ProjectEnvironmentConfigResponse is the latest immutable configuration

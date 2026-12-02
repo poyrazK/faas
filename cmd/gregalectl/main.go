@@ -68,6 +68,7 @@ Commands:
   support-access  Customer-granted support access (request|grants|status|deploy|retry|cancel|rollback|restart)
   billing      Operator billing catalog, credits, refunds, Postgres accounting, reconciliation, and webhook diagnostics
   config       Inspect and safely change hot runtime configuration (list|show|history|set|rollback)
+  static-egress-ips  Static egress address inventory: node routing and account assignment (list|set|move|remove)
   audit        Correlate operator intents and events by trace ID (audit trace)
   builds       Authenticated recovery for stuck builds (builds sweep-stuck)
   ci           Internal CI planning and metadata (compute disabled)
@@ -79,6 +80,7 @@ Commands:
   github        GitHub delivery + Check Run recovery and legacy webhook secrets (status|retry-delivery|retry-check|webhook-secret)
   status        Publish incidents and maintenance (status incident|maintenance ...)
   release-acceptance  Mint and revoke short-lived production acceptance credentials
+  journey-fixture  Mint and revoke short-lived keys of the Free/Hobby journey fixture accounts
   promotion-rollout  Inspect readiness and manage signed promotion rollout approvals
   version      Print the CLI version
   completion   Print a shell completion script (bash|zsh|fish|powershell)
@@ -225,6 +227,12 @@ func run(args []string) int {
 		return cmdDatabaseNodes(args[1:])
 	case "release-acceptance":
 		return cmdReleaseAcceptanceDispatch(args[1:])
+	case "journey-fixture":
+		// Plan-specific journey fixture accounts (tests/journeys).
+		return cmdJourneyFixtureDispatch(args[1:])
+	case "unit-smoke":
+		// The unit lane's smoke account and key (ADR-20261122170000).
+		return cmdUnitSmokeDispatch(args[1:])
 	case dispatchOperatorAuth:
 		// Password + TOTP session used by strict provider mutations.
 		return cmdOperatorAuthDispatch(args[1:])
@@ -248,6 +256,9 @@ func run(args []string) int {
 		// Runtime configuration reads and hot-only mutations through
 		// apid. The CLI refuses apply modes that require a rollout.
 		return cmdConfigDispatch(args[1:])
+	case dispatchStaticEgress:
+		// ADR-20261128090000: the static egress address inventory.
+		return cmdStaticEgressIPs(args[1:])
 	case dispatchFlags:
 		// ADR-1700 platform flags: per-account release gates, written
 		// through the hot runtime-configuration path with a version check.

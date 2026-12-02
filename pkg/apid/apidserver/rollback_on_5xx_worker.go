@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -96,12 +97,103 @@ func (s *server) evaluateRollbackOn5xx(ctx context.Context, telemetry rollbackOn
 	if serverErrors -= known; !rollbackOn5xxBreached(requests, serverErrors) {
 		return nil
 	}
-	if lost, err := s.releaseTelemetryLost(ctx, telemetry, since, until); err != nil || lost {
+	tail, covered, err := s.releaseTelemetryCoveredFrom(ctx, telemetry, since, until)
+	if err != nil || !covered {
 		// A gateway may have dropped rows in the window: the 2xx it lost
 		// would read as a higher error rate. Judge again once coverage holds.
 		return err
 	}
+	if tail.After(since) {
+		// A gateway restart split the window: judge the part after it, which
+		// must breach on its own.
+		if requests, serverErrors, err = s.rollbackOn5xxCounts(ctx, telemetry, c, tail, until); err != nil || !rollbackOn5xxBreached(requests, serverErrors) {
+			return err
+		}
+	}
+	owned, closedAt, err := s.configGuardOwnsFailure(ctx, c)
+	if err != nil || owned {
+		return err
+	}
+	if closedAt.After(since) && closedAt.Before(until) {
+		// The guard restored or blamed the config: only requests served
+		// after it closed are the code's, and they must breach on their own.
+		if requests, serverErrors, err = s.rollbackOn5xxCounts(ctx, telemetry, c, closedAt, until); err != nil || !rollbackOn5xxBreached(requests, serverErrors) {
+			return err
+		}
+	}
 	return s.autoRollbackOn5xx(ctx, c, requests, serverErrors)
+}
+
+// configGuardOwnsFailure reports whether the release's configuration changed
+// after it was created and that change's guard is still judging it
+// (ADR-1451). Prod hunt r85: a crashing variable set after a deploy rolled
+// back the innocent code while the guard closed clean. The release is judged
+// again on the next sweep. A guard that restored or blamed the config does
+// not own later failures (code review): closedAt names when it closed, and
+// only the requests after it are the code's.
+func (s *server) configGuardOwnsFailure(ctx context.Context, c state.RollbackOn5xxCandidate) (owned bool, closedAt time.Time, err error) {
+	guards, ok := s.store.(state.ConfigRevisionStore)
+	if !ok {
+		return false, time.Time{}, nil
+	}
+	scopes := []string{"default"}
+	if scope := strings.TrimSpace(c.Scope); scope != "" && scope != "default" {
+		scopes = append(scopes, scope)
+	}
+	for _, scope := range scopes {
+		guard, err := guards.LatestConfigGuard(ctx, c.AppID, scope)
+		if errors.Is(err, state.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return false, time.Time{}, fmt.Errorf("read config guard: %w", err)
+		}
+		if !guard.LastChangeAt.After(c.CreatedAt) {
+			continue
+		}
+		switch guard.Status {
+		case state.ConfigGuardWatching:
+			return true, time.Time{}, nil
+		case state.ConfigGuardRestored, state.ConfigGuardRegressed:
+			if guard.ClosedAt != nil && guard.ClosedAt.After(closedAt) {
+				closedAt = *guard.ClosedAt
+			}
+		}
+	}
+	return false, closedAt, nil
+}
+
+// rollbackOn5xxCounts reads the release's requests and the 5xx its
+// predecessor did not already return over [since, until).
+func (s *server) rollbackOn5xxCounts(ctx context.Context, telemetry rollbackOn5xxTelemetry, c state.RollbackOn5xxCandidate, since, until time.Time) (int64, int64, error) {
+	requests, serverErrors, _, _, _, _, _, err := telemetry.RequestTelemetryCircuitBreakerSummary(ctx, c.AppID, c.DeploymentID, since, until)
+	if err != nil {
+		return 0, 0, fmt.Errorf("read request telemetry: %w", err)
+	}
+	known, err := s.firstWakeKnownServerErrors(ctx, telemetry, c, since, until)
+	if err != nil {
+		return 0, 0, err
+	}
+	return requests, serverErrors - known, nil
+}
+
+// releaseTelemetryCoveredFrom returns the start of the longest tail of
+// [from, until) request telemetry fully covers, falling back to the all-or-
+// nothing loss check for a store that cannot find one.
+func (s *server) releaseTelemetryCoveredFrom(ctx context.Context, telemetry any, from, until time.Time) (time.Time, bool, error) {
+	reader, ok := telemetry.(state.RequestTelemetryCoverageReader)
+	if !ok {
+		reader, ok = s.store.(state.RequestTelemetryCoverageReader)
+	}
+	if !ok {
+		lost, err := s.releaseTelemetryLost(ctx, telemetry, from, until)
+		return from, err == nil && !lost, err
+	}
+	tail, covered, err := reader.RequestTelemetryCoveredFrom(ctx, from, until)
+	if err != nil {
+		return time.Time{}, false, fmt.Errorf("read request telemetry coverage: %w", err)
+	}
+	return tail, covered, nil
 }
 
 // knownServerErrorTelemetry is the optional reader for 5xx a predecessor

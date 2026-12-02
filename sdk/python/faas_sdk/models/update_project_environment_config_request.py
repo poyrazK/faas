@@ -5,6 +5,8 @@ from typing import TYPE_CHECKING, Any, TypeVar
 
 from attrs import define as _attrs_define
 
+from ..types import UNSET, Unset
+
 if TYPE_CHECKING:
     from ..models.update_project_environment_config_request_values import UpdateProjectEnvironmentConfigRequestValues
 
@@ -17,9 +19,16 @@ class UpdateProjectEnvironmentConfigRequest:
     """Non-secret JSON configuration to append as a new environment version."""
 
     values: UpdateProjectEnvironmentConfigRequestValues
+    expected_version: int | Unset = UNSET
+    """The version the caller read. When set, the write answers 409
+    `project_environment_config_changed` if another version was stored
+    since; 0 means the environment had no configuration.
+    """
 
     def to_dict(self) -> dict[str, Any]:
         values = self.values.to_dict()
+
+        expected_version = self.expected_version
 
         field_dict: dict[str, Any] = {}
 
@@ -28,6 +37,8 @@ class UpdateProjectEnvironmentConfigRequest:
                 "values": values,
             }
         )
+        if expected_version is not UNSET:
+            field_dict["expected_version"] = expected_version
 
         return field_dict
 
@@ -40,8 +51,11 @@ class UpdateProjectEnvironmentConfigRequest:
         d = dict(src_dict)
         values = UpdateProjectEnvironmentConfigRequestValues.from_dict(d.pop("values"))
 
+        expected_version = d.pop("expected_version", UNSET)
+
         update_project_environment_config_request = cls(
             values=values,
+            expected_version=expected_version,
         )
 
         return update_project_environment_config_request

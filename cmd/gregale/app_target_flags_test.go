@@ -25,7 +25,8 @@ func TestAppAndOrgTargetsTakeEitherSpelling(t *testing.T) {
 		{"cors get --app", []string{"cors", "get", "--app", "my-api"}, []string{"cors", "get", "my-api"}, false},
 		{"same app both ways", []string{"bucket", "list", "my-api", "--app", "my-api"}, []string{"bucket", "list", "my-api"}, false},
 		{"two apps", []string{"bucket", "list", "a", "--app", "b"}, nil, true},
-		{"orgs members list --org", []string{"orgs", "members", "list", "--org", "acme"}, []string{"orgs", "members", "list", "acme"}, false},
+		// members list declares --org itself (ADR-20261128120000), so the flag stays.
+		{"orgs members list --org", []string{"orgs", "members", "list", "--org", "acme"}, []string{"orgs", "members", "list", "--org", "acme"}, false},
 		{"orgs keys list ORG", []string{"orgs", "keys", "list", "acme"}, []string{"orgs", "keys", "list", "--org", "acme"}, false},
 		// Hunt 32 H32-22: a UUID is the event id, not a second app.
 		{"dlq inspect EVENT --app", []string{"dlq", "inspect", "eca7e025-362c-4c47-973e-74bc5494fcb2", "--app", "h32-qw"}, []string{"dlq", "inspect", "h32-qw", "eca7e025-362c-4c47-973e-74bc5494fcb2"}, false},

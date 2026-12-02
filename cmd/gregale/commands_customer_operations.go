@@ -92,7 +92,7 @@ func cmdCustomerOperations(args []string) int {
 		return unknownSubcommandChoices(os.Stderr, "customer-operations", nestedCliCommand("customer-operations"), args[0])
 	}
 	if err != nil {
-		return printErr("Invalid customer-operations command", err)
+		return printErr("Invalid operation command", err)
 	}
 	client, err := authedClient()
 	if err != nil {
@@ -181,6 +181,13 @@ func parseCustomerOperationCommand(args []string) (customerOperationCommand, err
 	expected := 1
 	if c.verb == "list" {
 		expected = 0
+	}
+	if !c.self && strings.TrimSpace(c.app) == "" {
+		// Prod hunt r85: a linked checkout names the app, as for other
+		// app-scoped commands.
+		if linked, err := resolveAppFlagOrContext(""); err == nil {
+			c.app = linked
+		}
 	}
 	if len(positionals) != expected || fs.NArg() != 0 || (!c.self && strings.TrimSpace(c.app) == "") || c.timeout < 0 {
 		// "list requires --app and 0 operation ID positional argument(s)"

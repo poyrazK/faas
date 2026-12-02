@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/url"
+	"slices"
 
 	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/api"
@@ -50,7 +51,7 @@ func (s *Service) inspectIngress(r *http.Request, scope Scope, data *dashboard.S
 
 func validEndpoint(scope Scope, endpoint api.InboundWebhookEndpointResponse, id string) bool {
 	return endpoint.ID == id && endpoint.AppID == scope.AppID && endpoint.AccountID == scope.AccountID &&
-		(endpoint.Provider == "stripe" || endpoint.Provider == "generic")
+		slices.Contains(api.AllowedInboundWebhookProviders, endpoint.Provider)
 }
 
 func endpointView(endpoint api.InboundWebhookEndpointResponse) dashboard.StoredWorkflowInboundEndpoint {

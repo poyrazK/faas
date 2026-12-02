@@ -214,6 +214,8 @@ func BucketProblem(w http.ResponseWriter, err error) {
 		status, code, detail = 503, "object_storage_checkpoint_active", "Bucket writes are temporarily paused for checkpoint capture."
 	case errors.Is(err, state.ErrObjectUsageStale):
 		status, code, detail = 503, "object_storage_usage_stale", "Storage accounting is not configured or usage data is stale; new provider requests and transfer authorizations are blocked."
+	case errors.Is(err, objectstorage.ErrObjectLockRequiresNewBucket):
+		status, code, detail = 409, "object_lock_requires_new_bucket", "This bucket's storage accepts Object Lock only when a bucket is created, and this bucket was created without it. Create a new bucket with Object Lock (`object_lock: true`, `gregale add bucket --object-lock`) and move the objects there."
 	case errors.Is(err, objectstorage.ErrObjectLockPlan):
 		status, code, detail = 403, "object_lock_plan_limit", "The bucket owner's plan does not include this much Object Lock protection: Free includes none, Hobby 90 days, Pro 1 year and Scale 7 years of retention. Choose a shorter retention or upgrade the plan."
 	case errors.Is(err, state.ErrObjectBudget):
@@ -225,7 +227,7 @@ func BucketProblem(w http.ResponseWriter, err error) {
 	case errors.Is(err, state.ErrNotFound), errors.Is(err, objectstorage.ErrNotFound):
 		status, code, detail = 404, "object_storage_not_found", "Bucket or object not found."
 	case errors.Is(err, objectstorage.ErrPreconditionFailed):
-		status, code, detail = 412, "object_storage_precondition_failed", "The completion condition was not satisfied."
+		status, code, detail = 412, "object_storage_precondition_failed", "The object no longer matches the requested condition."
 	case errors.Is(err, objectstorage.ErrConditionalConflict):
 		status, code, detail = 409, "object_storage_conditional_conflict", "Start a new multipart upload after a conflicting write."
 	case errors.Is(err, objectstorage.ErrConditionalNotFound):
@@ -244,15 +246,30 @@ func BucketProblem(w http.ResponseWriter, err error) {
 	case errors.Is(err, state.ErrObjectBucketBusy):
 		status, code, detail = 503, "object_storage_busy", "Other work on this object has not settled yet; retry after the Retry-After delay."
 		w.Header().Set("Retry-After", "1")
+	case errors.Is(err, state.ErrObjectMultipartResumeMismatch):
+		status, code, detail = 409, "object_multipart_resume_mismatch", "Choose the original file for this upload. To upload a different file, abort the unfinished session first."
+	case errors.Is(err, errMultipartChecksumMismatch):
+		status, code, detail = 409, "object_multipart_checksum_mismatch", "Storage could not verify the selected parts. Check the unfinished upload before completing it again."
 	case errors.Is(err, state.ErrConflict), errors.Is(err, objectstorage.ErrConflict):
 		status, code, detail = 409, "object_storage_conflict", "Bucket is busy, conflicts with this request, or the bucket limit was reached."
 	}
 	problem := api.NewProblem(status, code, http.StatusText(status), detail)
 	var limit *state.ObjectStorageLimitError
 	if errors.As(err, &limit) {
-		problem.Limit, problem.Observed = &limit.Limit, &limit.Observed
+		problem.Limit, problem.Observed, problem.LimitKind = &limit.Limit, &limit.Observed, limit.Kind
 		problem.Detail = detail + " Limit: " + limit.Kind + "."
 		problem.DocsURL = api.ObjectStorageLimitsDocsURL
+	}
+	if errors.Is(err, objectstorage.ErrNotEmpty) {
+		// The refusal named no way to empty the bucket, and the CLI has no
+		// one-step empty (prod hunt r25).
+		problem.Hint = "List what it holds with gregale bucket version list APP BUCKET_ID, delete each object with gregale bucket deletion create APP BUCKET_ID KEY REQUEST_UUID (retained versions with gregale bucket version delete), then delete the bucket again."
+	}
+	if errors.Is(err, ErrObjectStorageDisabled) {
+		// Without its own hint the CLI's 5xx fallback said "check Gregale's
+		// service status … before retrying a deploy" for a feature the
+		// installation does not run (prod hunt 2026-11-21).
+		problem.Hint = "Object storage is not enabled on this Gregale installation; retrying will not help. Ask its operator to enable it."
 	}
 	api.WriteProblem(w, problem)
 }
@@ -304,7 +321,15 @@ func (s *Service) ListBuckets(w http.ResponseWriter, r *http.Request, acct state
 	}
 	items := make([]BucketView, 0, len(buckets))
 	for _, b := range buckets {
-		items = append(items, viewBucket(b))
+		view := viewBucket(b)
+		backend := s.controlBucketBackend(b)
+		view.ConditionalMultipart = backend.ConditionalMultipart
+		view.MultipartChecksumSHA256 = backend.MultipartChecksumSHA256
+		view.SignedPutChecksumSHA256 = backend.SignedPutChecksumSHA256
+		view.VerifiedDownloadSHA256 = backend.VerifiedDownloadSHA256
+		view.VerifiedMultipartDownloadSHA256 = backend.VerifiedMultipartDownloadSHA256
+		view.ResumableVerifiedDownloads = backend.ResumableVerifiedDownloads
+		items = append(items, view)
 	}
 	httpkit.WriteJSON(w, 200, s.objectBucketCatalog(items))
 }
@@ -345,6 +370,10 @@ type CreateBucketRequest struct {
 	Region  string `json:"region"`
 	Public  bool   `json:"public"`
 	ServeAt string `json:"serve_at"`
+	// ObjectLock asks for a bucket created with Object Lock. Some providers
+	// accept Object Lock only at creation (ADR-20261119065000). The bucket
+	// is permanently versioned.
+	ObjectLock bool `json:"object_lock,omitempty"`
 }
 
 func (s *Service) CreateBucket(w http.ResponseWriter, r *http.Request, acct state.Account) {
@@ -393,6 +422,10 @@ func (s *Service) CreateBucket(w http.ResponseWriter, r *http.Request, acct stat
 	}
 	if s.providerRefusingCredentials() {
 		BucketProblem(w, ErrObjectStorageProviderRefused)
+		return
+	}
+	if req.ObjectLock && !s.objectLockCreationCapable(req.Region) {
+		BucketProblem(w, objectstorage.ErrUnsupported)
 		return
 	}
 	if req.Public && !s.Host.ObjectStorage().Accounting.Valid() {
@@ -463,6 +496,11 @@ func (s *Service) reserveBucket(ctx context.Context, st state.ObjectBucketStore,
 			if old.PublicRead != req.Public || old.ServeAt != req.ServeAt {
 				return old, state.ErrConflict
 			}
+			if req.ObjectLock {
+				if locked, err := objectLockRequired(ctx, st, old); err != nil || !locked {
+					return old, errors.Join(state.ErrConflict, err)
+				}
+			}
 			return old, nil
 		}
 	}
@@ -475,7 +513,7 @@ func (s *Service) reserveBucket(ctx context.Context, st state.ObjectBucketStore,
 		req.Region = s.Host.ObjectStorage().DefaultRegion
 	}
 	id := uuid.NewString()
-	want := state.ObjectBucket{ID: id, AccountID: account, AppID: app, Name: req.Name, Scope: req.Scope, Region: req.Region, PhysicalName: objectstorage.PhysicalBucketPrefix + strings.ReplaceAll(id, "-", ""), PublicRead: req.Public, ServeAt: req.ServeAt}
+	want := state.ObjectBucket{ID: id, AccountID: account, AppID: app, Name: req.Name, Scope: req.Scope, Region: req.Region, PhysicalName: objectstorage.PhysicalBucketPrefix + strings.ReplaceAll(id, "-", ""), PublicRead: req.Public, ServeAt: req.ServeAt, ObjectLockAtCreation: req.ObjectLock}
 	return s.ReserveRegionBucket(ctx, st, want)
 }
 

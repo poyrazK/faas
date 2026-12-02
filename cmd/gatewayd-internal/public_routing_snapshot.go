@@ -47,7 +47,15 @@ func publicRoutingPinner(store state.PublicRoutingSnapshotStore, verifyHostPolic
 			return result, errors.New("public routing owner is unavailable")
 		}
 		err := store.WithPublicRoutingSnapshot(ctx, func(reader state.PublicRoutingPolicyReader) error {
-			if err := reader.VerifyPublicRoutingOwner(ctx, app.ID, app.AccountID, app.ProjectID); err != nil {
+			if owner, ok := reader.(interface {
+				PublicRoutingOwnerWithCacheStage(context.Context, string, string, string) (string, int64, error)
+			}); ok {
+				var err error
+				result.CacheStageID, result.CacheStageRevision, err = owner.PublicRoutingOwnerWithCacheStage(ctx, app.ID, app.AccountID, app.ProjectID)
+				if err != nil {
+					return err
+				}
+			} else if err := reader.VerifyPublicRoutingOwner(ctx, app.ID, app.AccountID, app.ProjectID); err != nil {
 				return err
 			}
 			if verifyHostPolicy {
@@ -122,9 +130,12 @@ func readPublicReleaseSnapshot(ctx context.Context, reader state.PublicRoutingPo
 	result.ReleaseResolved, result.ReleaseVerdict = true, "allowed"
 	var err error
 	if canary, ok := reader.(interface {
+		ResolvePublicProjectCanaryWithExclusivity(context.Context, string, string, string) (string, string, bool, error)
+	}); ok && inputs.RequestedReleaseID == "" {
+		result.ReleaseID, result.ReleaseDeploymentID, result.ReleaseExclusive, err = canary.ResolvePublicProjectCanaryWithExclusivity(ctx, app, inputs.Scope, uuid.NewString())
+	} else if canary, ok := reader.(interface {
 		ResolvePublicProjectCanary(context.Context, string, string, string) (string, string, error)
 	}); ok && inputs.RequestedReleaseID == "" {
-		// A running project canary splits unpinned traffic in the same view.
 		result.ReleaseID, result.ReleaseDeploymentID, err = canary.ResolvePublicProjectCanary(ctx, app, inputs.Scope, uuid.NewString())
 	} else {
 		result.ReleaseID, result.ReleaseDeploymentID, err = reader.ResolvePublicProjectRelease(ctx, app, inputs.Scope, inputs.RequestedReleaseID)

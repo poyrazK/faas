@@ -74,6 +74,14 @@ func newServiceTCPTargetResolver(store state.Store) gateway.ServiceTCPTargetReso
 			TCPPorts:    serviceTCPPorts(app, live),
 			IdleTimeout: serviceTCPIdleTimeout(resolved),
 		}
+		// A managed Redis cache gets the RESP-aware session (ADR-20261116192126).
+		if caches, ok := store.(state.ManagedValkeyStore); ok {
+			if _, cacheErr := caches.GetManagedValkeyCache(ctx, app.ID); cacheErr == nil {
+				result.Redis = true
+			} else if !errors.Is(cacheErr, state.ErrNotFound) {
+				return gateway.ServiceTCPTarget{}, false, fmt.Errorf("service TCP: managed cache: %w", cacheErr)
+			}
+		}
 		if caller.PreviewOfSlug != "" && caller.PreviewPrNumber == 0 {
 			member, memberErr := store.ScenarioTestMemberByApp(ctx, caller.ID)
 			if memberErr != nil && !errors.Is(memberErr, state.ErrNotFound) {
@@ -199,6 +207,10 @@ func startServiceTCPProxy(ctx context.Context, deps runDeps, addr string, servic
 	}
 	metrics := tcpmetrics.New(deps.metrics.Registry(), "gatewayd_internal_service")
 	forwarder := gateway.TCPForwarder{Nodes: deps.nodeCache.cache, Metrics: metrics}
+	// Managed Redis usage samples (ADR-20261116192126 amendment 2); nil on a
+	// store that cannot hold them.
+	redisStats := gateway.NewRedisStatsRecorder(store, log)
+	go redisStats.Run(ctx)
 	proxy, err := gateway.NewServiceTCPProxy(gateway.ServiceTCPProxyConfig{
 		Services:           services,
 		ResolveChaos:       newServiceTCPChaosResolver(store),
@@ -217,6 +229,7 @@ func startServiceTCPProxy(ctx context.Context, deps runDeps, addr string, servic
 		WakeTimeout:         api.ServiceTCPWakeTimeout,
 		Metrics:             metrics,
 		Log:                 log,
+		RedisStats:          redisStats,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("gatewayd: service TCP proxy: %w", err)

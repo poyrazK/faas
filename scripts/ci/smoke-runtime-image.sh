@@ -22,9 +22,21 @@ case "${runtime_image}" in
     fixture_body='import numpy as np, pandas as pd; assert pd.DataFrame({"x": [1, 2]}).x.sum() == 3; assert np.mean([1, 3]) == 2; print("runtime-smoke-ok")'
     runtime_command=(/usr/local/bin/python3 -I "/tmp/gregale-runtime-smoke/${fixture_name}")
     ;;
+  sandbox-code-interpreter)
+    fixture_name=handler.py
+    fixture_body='import numpy, pandas, scipy, sklearn, matplotlib, ipykernel, jupyter_client; assert pandas.DataFrame({"x": [1, 2]}).x.sum() == 3; print("runtime-smoke-ok")'
+    runtime_command=(/usr/local/bin/python3 -I "/tmp/gregale-runtime-smoke/${fixture_name}")
+    ;;
+  sandbox-ubuntu)
+    # ADR-20261128180407: a glibc system whose Node and Python both start.
+    fixture_name=handler.py
+    fixture_body='import platform, subprocess; assert platform.libc_ver()[0] == "glibc", platform.libc_ver(); assert subprocess.run(["/usr/local/bin/node", "-e", "process.exit(0)"]).returncode == 0; print("runtime-smoke-ok")'
+    runtime_command=(/usr/bin/python3 -I "/tmp/gregale-runtime-smoke/${fixture_name}")
+    ;;
   runner-python312|runner-python313)
     fixture_name=handler.py
-    fixture_body='print("runtime-smoke-ok")'
+    # zoneinfo needs the system tz database; Django's USE_TZ pages fail without it.
+    fixture_body='import zoneinfo; zoneinfo.ZoneInfo("UTC"); zoneinfo.ZoneInfo("Europe/Istanbul"); print("runtime-smoke-ok")'
     runtime_command=(/usr/local/bin/python3 "/tmp/gregale-runtime-smoke/${fixture_name}")
     ;;
   runner-go124|runner-go124-alpine)

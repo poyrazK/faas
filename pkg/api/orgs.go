@@ -110,6 +110,9 @@ type PatchOrgRequest struct {
 type InviteMemberRequest struct {
 	Email string `json:"email"`
 	Role  string `json:"role"`
+	// SendEmail false skips mailing the invitee; the token is returned
+	// either way. Absent means true (ADR-20261129120000).
+	SendEmail *bool `json:"send_email,omitempty"`
 }
 
 // ChangeRoleRequest is the PATCH /v1/orgs/{slug}/members/{user_id}
@@ -221,6 +224,9 @@ type OrgAppSummary struct {
 	CreatedAt string `json:"created_at"`
 	// ProjectID is the parent project's UUID; omitted for standalone apps.
 	ProjectID string `json:"project_id,omitempty"`
+	// URL is the app's public address (ADR-20261128120000). An older apid
+	// leaves it out.
+	URL string `json:"url,omitempty"`
 }
 
 // OrgAppListResponse is the inventory envelope for GET /v1/orgs/{slug}/apps.
@@ -359,6 +365,9 @@ type OrgInvitationRow struct {
 type InvitationWithTokenResponse struct {
 	OrgInvitationResponse
 	Token string `json:"token"`
+	// Emailed reports that the invitee is being mailed the invitation link
+	// (ADR-20261129120000).
+	Emailed bool `json:"emailed,omitempty"`
 }
 
 // OrgInvitationWithToken is the historic name; renamed to
@@ -419,6 +428,10 @@ func ValidateOrgSlug(slug string) string {
 	}
 	if strings.ContainsAny(slug, "_") {
 		return "slug may not contain underscores"
+	}
+	if strings.HasPrefix(slug, "purged-") {
+		// Purged organizations' tombstone slugs (ADR-061 amendment 1).
+		return "slugs starting with purged- are reserved"
 	}
 	matched, err := regexp.MatchString(OrgSlugPattern, slug)
 	if err != nil {

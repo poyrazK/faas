@@ -14,17 +14,18 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/gregalemanifest"
 )
 
 var (
 	addFunctionTriggers   = []string{"http", "cron", "queue", "bucket", "webhook"}
 	addFunctionLangs      = []string{"node", "python"}
-	addFunctionProviders  = []string{"stripe", "generic"}
+	addFunctionProviders  = api.AllowedInboundWebhookProviders
 	addFunctionResourceRE = regexp.MustCompile(`^[a-z][a-z0-9-]{0,62}$`)
 )
 
-const addFunctionUsage = "usage: gregale add function NAME [--trigger http|cron|queue|bucket|webhook] [--lang node|python] [--schedule CRON] [--queue NAME] [--bucket NAME] [--provider stripe|generic] [--path DIR] [--dry-run]"
+const addFunctionUsage = "usage: gregale add function NAME [--trigger http|cron|queue|bucket|webhook] [--lang node|python] [--schedule CRON] [--queue NAME] [--bucket NAME] [--provider stripe|generic|standard_webhooks|github|shopify] [--path DIR] [--dry-run]"
 
 // addFunctionOptions are the parsed flags of one scaffold.
 type addFunctionOptions struct {
@@ -89,7 +90,7 @@ func parseAddFunctionFlags(args []string) (addFunctionOptions, bool) {
 	fs.StringVar(&opts.Schedule, "schedule", "0 * * * *", "cron schedule for --trigger cron")
 	fs.StringVar(&opts.Queue, "queue", "", "queue name for --trigger queue (default: the function name)")
 	fs.StringVar(&opts.Bucket, "bucket", "", "bucket name for --trigger bucket (required)")
-	fs.StringVar(&opts.Provider, "provider", "generic", "webhook provider for --trigger webhook: stripe|generic")
+	fs.StringVar(&opts.Provider, "provider", "generic", "webhook provider for --trigger webhook: stripe|generic|standard_webhooks|github|shopify")
 	fs.StringVar(&opts.ProjectDir, "path", ".", "project directory")
 	fs.BoolVar(&opts.DryRun, "dry-run", false, "show the files without writing them")
 	if err := parseInterspersed(fs, args); err != nil {
@@ -127,7 +128,7 @@ func (o addFunctionOptions) validate() error {
 	case o.Trigger == "bucket" && !addFunctionResourceRE.MatchString(o.Bucket):
 		return errors.New("--trigger bucket needs --bucket NAME (lowercase letters, digits and hyphens)")
 	case o.Trigger == "webhook" && !containsString(addFunctionProviders, o.Provider):
-		return errors.New("--provider must be stripe or generic")
+		return errors.New("--provider must be one of " + strings.Join(addFunctionProviders, ", "))
 	}
 	return nil
 }
@@ -174,6 +175,9 @@ func addFunctionDiscovery(o addFunctionOptions) (bool, string, string, error) {
 	m, found, err := gregalemanifest.Load(o.ProjectDir)
 	if err != nil {
 		return false, "", "", err
+	}
+	if !found && rootAppLeftOut(o.ProjectDir) {
+		return true, "", rootAppLeftOutNote, nil
 	}
 	if !found || gregalemanifest.AllowsFunctionDiscovery(m) {
 		return true, "", "", nil

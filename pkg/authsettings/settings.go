@@ -79,7 +79,28 @@ const (
 	secretSingleSession   = "AUTH_SINGLE_SESSION"
 	secretOrgDomains      = "AUTH_ORG_DOMAINS"
 	secretServiceAccounts = "AUTH_SERVICE_ACCOUNTS"
+	secretNewDeviceAlerts = "AUTH_NEW_DEVICE_ALERTS"
+	secretMessagesPerTo   = "AUTH_MESSAGES_PER_RECIPIENT"
+	secretMessagesPerNet  = "AUTH_MESSAGES_PER_NETWORK"
+	secretSecurityLogDays = "AUTH_SECURITY_LOG_DAYS"
+	secretTestUsers       = "AUTH_TEST_USERS"
+	secretTestCode        = "AUTH_TEST_CODE"
+	secretTestApp         = "AUTH_TEST_APP"
+	secretTestScope       = "AUTH_TEST_SCOPE"
 )
+
+// ProductionScope reports a scope that may serve real users: the default
+// scope and production. Test users stay off there unless the app is marked
+// as a test app (ADR-20261129091127).
+func ProductionScope(scope string) bool {
+	return scope == "" || scope == "default" || scope == "production"
+}
+
+var testCodeDigits = regexp.MustCompile(fmt.Sprintf(`^[0-9]{%d,%d}$`, api.AuthTestCodeMinDigits, api.AuthTestCodeMaxDigits))
+
+// ValidTestCode reports a test code of AuthTestCodeMinDigits to
+// AuthTestCodeMaxDigits digits.
+func ValidTestCode(code string) bool { return testCodeDigits.MatchString(code) }
 
 // SignupAccessModes are who may sign up: anyone, invited or approved
 // addresses only, or those plus a waitlist that refused sign-ups join.
@@ -197,6 +218,28 @@ type Change struct {
 	// ServiceAccounts lets organizations make machine principals that get
 	// tokens with the client-credentials grant.
 	ServiceAccounts *bool
+	// NewDeviceAlerts emails a person when their account signs in from a
+	// network and a device it has not used recently; on by default, sent
+	// only when the app has an email provider.
+	NewDeviceAlerts *bool
+	// MessagesPerRecipient bounds the sign-in codes, links, resets and
+	// confirmations sent an hour to one address or number (0 returns to the
+	// default); MessagesPerNetwork bounds those one network asks for (0
+	// turns the limit off, as it is by default).
+	MessagesPerRecipient *int
+	MessagesPerNetwork   *int
+	// SecurityLogDays is how long security events are kept (0 returns to
+	// the default, api.AuthSecurityLogDaysDefault).
+	SecurityLogDays *int
+	// TestUsers lets test addresses (.test emails, +1 555 555 0100 to 0199)
+	// sign in with TestCode and admin keys mint test sessions, in TestScope,
+	// the scope the change is applied to; the Auth app refuses them in a
+	// production scope unless TestApp marks the app as one that is not
+	// production.
+	TestUsers *bool
+	TestCode  *string
+	TestApp   *bool
+	TestScope string
 }
 
 var sessionLimit = regexp.MustCompile(`^([1-9][0-9]{0,5})([mhd])$`)
@@ -392,6 +435,9 @@ func (c Change) Secrets() (map[string]string, []string, error) {
 	if c.Impersonation != nil {
 		set[secretImpersonation] = flag(*c.Impersonation)
 	}
+	if err := c.testUserSecrets(set); err != nil {
+		return nil, nil, err
+	}
 	if c.Web3 != nil {
 		on := map[string]bool{}
 		for _, chain := range *c.Web3 {
@@ -427,6 +473,35 @@ func (c Change) Secrets() (map[string]string, []string, error) {
 	}
 	if c.ServiceAccounts != nil {
 		set[secretServiceAccounts] = flag(*c.ServiceAccounts)
+	}
+	if c.NewDeviceAlerts != nil {
+		set[secretNewDeviceAlerts] = flag(*c.NewDeviceAlerts)
+	}
+	for _, limit := range []struct {
+		count        *int
+		max          int
+		secret, name string
+	}{{c.MessagesPerRecipient, api.AuthMessagesPerRecipientMax, secretMessagesPerTo, "messages per recipient"}, {c.MessagesPerNetwork, api.AuthMessagesPerNetworkMax, secretMessagesPerNet, "messages per network"}} {
+		switch {
+		case limit.count == nil:
+		case *limit.count == 0:
+			unset = append(unset, limit.secret)
+		case *limit.count < 0 || *limit.count > limit.max:
+			return nil, nil, fmt.Errorf("%s must be 1 to %d an hour; got %d", limit.name, limit.max, *limit.count)
+		default:
+			set[limit.secret] = strconv.Itoa(*limit.count)
+		}
+	}
+	if c.SecurityLogDays != nil {
+		days := *c.SecurityLogDays
+		switch {
+		case days == 0:
+			unset = append(unset, secretSecurityLogDays)
+		case days < 0 || days > api.AuthSecurityLogMaxDays:
+			return nil, nil, fmt.Errorf("security events must be kept 1 to %d days; got %d", api.AuthSecurityLogMaxDays, days)
+		default:
+			set[secretSecurityLogDays] = strconv.Itoa(days)
+		}
 	}
 	if c.AnonymousRetentionDays != nil {
 		days := *c.AnonymousRetentionDays
@@ -528,6 +603,31 @@ func requiredCharacters(classes []string) (string, error) {
 		}
 	}
 	return strings.Join(parts, ":"), nil
+}
+
+// testUserSecrets sets the test-user settings. Turning test users on needs
+// the test code, and records the scope so the Auth app can refuse them in a
+// production scope.
+func (c Change) testUserSecrets(set map[string]string) error {
+	if c.TestCode != nil {
+		if !ValidTestCode(*c.TestCode) {
+			return fmt.Errorf("the test code must be %d to %d digits", api.AuthTestCodeMinDigits, api.AuthTestCodeMaxDigits)
+		}
+		set[secretTestCode] = *c.TestCode
+	}
+	if c.TestUsers != nil {
+		if *c.TestUsers && c.TestCode == nil {
+			return errors.New("turning test users on needs the test code they sign in with (--test-code); a stored code cannot be read back, so pass it again even if it is unchanged")
+		}
+		set[secretTestUsers] = flag(*c.TestUsers)
+		if *c.TestUsers {
+			set[secretTestScope] = c.TestScope
+		}
+	}
+	if c.TestApp != nil {
+		set[secretTestApp] = flag(*c.TestApp)
+	}
+	return nil
 }
 
 func flag(enabled bool) string {

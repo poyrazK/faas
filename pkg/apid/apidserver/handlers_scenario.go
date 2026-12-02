@@ -21,6 +21,10 @@ func (s *server) registerScenarioTest(w http.ResponseWriter, r *http.Request, ac
 		api.WriteProblem(w, api.NewProblem(http.StatusBadRequest, api.CodeValidation, "Bad request", err.Error()))
 		return
 	}
+	if !s.scenarioRegistrationCapabilityAllowed(r, acct, req) {
+		writeMissingRoute(w, r)
+		return
+	}
 	if !s.scenarioSuspendResumeSupported(w, req) {
 		return
 	}

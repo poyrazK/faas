@@ -27,6 +27,12 @@ type VerificationUnavailableError struct {
 func (e *VerificationUnavailableError) Error() string {
 	switch e.Code {
 	case SmokeErrorTransportUnavailable:
+		// The bounded class, never the cause text: prod 2026-11-22 (rc.367)
+		// failed every candidate for six minutes because the verifier's
+		// origin had no DNS record, and nothing said so.
+		if class := transportFailureClass(e.Cause); class != "" {
+			return "candidate verification transport is temporarily unavailable (" + class + ")"
+		}
 		return "candidate verification transport is temporarily unavailable"
 	case SmokeErrorGatewayUnavailable:
 		if e.StatusCode != 0 {
@@ -77,6 +83,13 @@ type verificationRecoveryDeadlineKey struct{}
 func WithVerificationRecoveryDeadline(ctx context.Context, deadline time.Time) context.Context {
 	ctx = WithChallengePublicationDeadline(ctx, deadline)
 	return context.WithValue(ctx, verificationRecoveryDeadlineKey{}, deadline)
+}
+
+// VerificationRecoveryDeadline is the deadline WithVerificationRecoveryDeadline
+// put on ctx; ok is false on a context without one.
+func VerificationRecoveryDeadline(ctx context.Context) (time.Time, bool) {
+	deadline, ok := ctx.Value(verificationRecoveryDeadlineKey{}).(time.Time)
+	return deadline, ok && !deadline.IsZero()
 }
 
 func unavailableSmoke(result SmokeResult, code string, cause error) (SmokeResult, error) {

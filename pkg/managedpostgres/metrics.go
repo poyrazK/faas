@@ -30,6 +30,14 @@ type Metrics struct {
 	fleetMaxDatabases  prometheus.Gauge
 	fleetMaxCost       prometheus.Gauge
 	productionApproval prometheus.Gauge
+	// Scale-to-zero idle tail by service class: compute used, idle suspends
+	// and the compute those suspends' timeouts held (IdleTail).
+	idleTailReadsTotal   *prometheus.CounterVec
+	idleTailComputeTotal *prometheus.CounterVec
+	idleTailSuspends     *prometheus.CounterVec
+	idleTailTotal        *prometheus.CounterVec
+	// Databases started because a bound app woke (ADR-20261125105038).
+	wakeStartsTotal *prometheus.CounterVec
 }
 
 const (
@@ -47,6 +55,9 @@ const (
 	metricsUsageRecorded         = "recorded"
 	metricsUsageDeferred         = "deferred"
 	metricsUsageIncludedInSource = "included_in_source"
+	// metricsUsageSettledUnreported is a deleted database's final window the
+	// provider published the hour without and the sweep settled at zero.
+	metricsUsageSettledUnreported = "settled_unreported"
 
 	metricsSweepSuccess  = "success"
 	metricsSweepDegraded = "degraded"
@@ -77,6 +88,26 @@ func NewMetrics(reg prometheus.Registerer, prefix string, usageEnabled bool) (*M
 		return nil, ErrInvalid
 	}
 	m := &Metrics{
+		wakeStartsTotal: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: prefix + "_managed_postgres_wake_starts_total",
+			Help: "Managed PostgreSQL computes started because an app bound to them woke (opt-in wake with app), by outcome.",
+		}, []string{"outcome"}),
+		idleTailReadsTotal: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: prefix + "_managed_postgres_idle_tail_reads_total",
+			Help: "Scale-to-zero managed PostgreSQL usage windows by idle tail read outcome.",
+		}, []string{"outcome"}),
+		idleTailComputeTotal: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: prefix + "_managed_postgres_scale_to_zero_compute_unit_seconds_total",
+			Help: "Compute unit seconds used by scale-to-zero managed PostgreSQL databases, by service class.",
+		}, []string{"class"}),
+		idleTailSuspends: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: prefix + "_managed_postgres_idle_suspends_total",
+			Help: "Idle suspends of scale-to-zero managed PostgreSQL computes (restarts excluded), by service class.",
+		}, []string{"class"}),
+		idleTailTotal: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: prefix + "_managed_postgres_idle_tail_compute_unit_seconds_total",
+			Help: "Estimated compute unit seconds scale-to-zero managed PostgreSQL databases held idle before suspending (suspend timeout x minimum CU per idle suspend; restarts excluded), by service class.",
+		}, []string{"class"}),
 		reconcileTotal: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: prefix + "_managed_postgres_reconcile_total",
 			Help: "Managed PostgreSQL lifecycle reconciliation attempts by resource, operation, and outcome.",
@@ -144,6 +175,8 @@ func NewMetrics(reg prometheus.Registerer, prefix string, usageEnabled bool) (*M
 		m.usagePolicyEnabled, m.provisioningEnabled, m.canaryAdmissionTotal,
 		m.admissionDeniedTotal, m.fleetDatabases, m.fleetCost, m.fleetMaxDatabases,
 		m.fleetMaxCost, m.productionApproval,
+		m.idleTailReadsTotal, m.idleTailComputeTotal, m.idleTailSuspends, m.idleTailTotal,
+		m.wakeStartsTotal,
 	}
 	for _, collector := range collectors {
 		if err := reg.Register(collector); err != nil {
@@ -158,13 +191,13 @@ func NewMetrics(reg prometheus.Registerer, prefix string, usageEnabled bool) (*M
 			m.reconcileDuration.WithLabelValues(resource, operation)
 		}
 	}
-	for _, outcome := range []string{metricsUsageRecorded, metricsUsageDeferred, metricsUsageIncludedInSource} {
+	for _, outcome := range []string{metricsUsageRecorded, metricsUsageDeferred, metricsUsageIncludedInSource, metricsUsageSettledUnreported} {
 		m.usageDatabaseTotal.WithLabelValues(outcome).Add(0)
 	}
 	for _, outcome := range []string{metricsSweepSuccess, metricsSweepDegraded, metricsSweepError, metricsSweepDisabled} {
 		m.usageSweepTotal.WithLabelValues(outcome).Add(0)
 	}
-	for _, state := range []string{"discovered", "recorded", metricsUsageIncludedInSource, "deferred"} {
+	for _, state := range []string{"discovered", "recorded", metricsUsageIncludedInSource, metricsUsageSettledUnreported, "deferred"} {
 		m.usageDatabases.WithLabelValues(state).Set(0)
 	}
 	for _, outcome := range []string{metricsAdmissionAllowed, metricsAdmissionDenied} {
@@ -172,6 +205,17 @@ func NewMetrics(reg prometheus.Registerer, prefix string, usageEnabled bool) (*M
 	}
 	for _, reason := range []string{metricsDenialInvalid, metricsDenialUnavailable, metricsDenialQuota, metricsDenialStale, metricsDenialUnsupported, metricsDenialConflict} {
 		m.admissionDeniedTotal.WithLabelValues(reason).Add(0)
+	}
+	for _, outcome := range []WakeStartOutcome{WakeStartStarted, WakeStartRunning, WakeStartFailed, WakeStartUnsupported} {
+		m.wakeStartsTotal.WithLabelValues(string(outcome)).Add(0)
+	}
+	for _, outcome := range []string{IdleTailRead, IdleTailNoCompute, IdleTailUnsupported, IdleTailUnavailable, IdleTailSkipped} {
+		m.idleTailReadsTotal.WithLabelValues(outcome).Add(0)
+	}
+	for _, class := range []ServiceClass{ClassDevelopment, ClassBurstable, ClassProduction} {
+		m.idleTailComputeTotal.WithLabelValues(string(class)).Add(0)
+		m.idleTailSuspends.WithLabelValues(string(class)).Add(0)
+		m.idleTailTotal.WithLabelValues(string(class)).Add(0)
 	}
 	m.usagePolicyEnabled.Set(boolGauge(usageEnabled))
 	m.usageLastSuccess.Set(0)
@@ -279,9 +323,34 @@ func (m *Metrics) ObserveUsage(observation UsageCollectionObservation) {
 		return
 	}
 	switch observation.Outcome {
-	case metricsUsageRecorded, metricsUsageDeferred, metricsUsageIncludedInSource:
+	case metricsUsageRecorded, metricsUsageDeferred, metricsUsageIncludedInSource, metricsUsageSettledUnreported:
 		m.usageDatabaseTotal.WithLabelValues(observation.Outcome).Inc()
 	}
+}
+
+// ObserveIdleTail records one scale-to-zero window. Compute counts only with
+// a successful read (or none needed), so the idle share's two series cover
+// the same windows.
+func (m *Metrics) ObserveIdleTail(observation IdleTailObservation) {
+	if m == nil {
+		return
+	}
+	switch observation.Class {
+	case ClassDevelopment, ClassBurstable, ClassProduction:
+	default:
+		return
+	}
+	switch observation.Outcome {
+	case IdleTailRead, IdleTailNoCompute:
+		class := string(observation.Class)
+		m.idleTailComputeTotal.WithLabelValues(class).Add(float64(observation.ComputeUnitSeconds))
+		m.idleTailSuspends.WithLabelValues(class).Add(float64(observation.Tail.Suspends))
+		m.idleTailTotal.WithLabelValues(class).Add(float64(observation.Tail.ComputeUnitSeconds))
+	case IdleTailUnsupported, IdleTailUnavailable, IdleTailSkipped:
+	default:
+		return
+	}
+	m.idleTailReadsTotal.WithLabelValues(observation.Outcome).Inc()
 }
 
 // ObserveUsageSweep records the latest usage sweep and its freshness point.
@@ -292,6 +361,7 @@ func (m *Metrics) ObserveUsageSweep(summary UsageCollectionSummary, sweepErr err
 	m.usageDatabases.WithLabelValues("discovered").Set(float64(summary.Discovered))
 	m.usageDatabases.WithLabelValues("recorded").Set(float64(summary.Recorded))
 	m.usageDatabases.WithLabelValues(metricsUsageIncludedInSource).Set(float64(summary.IncludedInSourceUsage))
+	m.usageDatabases.WithLabelValues(metricsUsageSettledUnreported).Set(float64(summary.SettledUnreported))
 	m.usageDatabases.WithLabelValues("deferred").Set(float64(summary.Deferred))
 	if !summary.Enabled {
 		m.usageSweepTotal.WithLabelValues(metricsSweepDisabled).Inc()
@@ -333,4 +403,12 @@ func (m *Metrics) SetProductionApprovalUntil(until time.Time) {
 		return
 	}
 	m.productionApproval.Set(float64(until.Unix()))
+}
+
+// ObserveWakeStart counts one start of a database for a waking app.
+func (m *Metrics) ObserveWakeStart(outcome WakeStartOutcome) {
+	if m == nil {
+		return
+	}
+	m.wakeStartsTotal.WithLabelValues(string(outcome)).Inc()
 }

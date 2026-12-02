@@ -19,6 +19,8 @@ func TestCmdAddPostgresCreatesAndBindsWithoutSecrets(t *testing.T) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/apps/api":
 			_, _ = w.Write([]byte(`{"id":"app-1","slug":"api"}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/postgres/capabilities":
+			_, _ = w.Write([]byte(`{"region":"eu","availability":["single_zone"],"credential_access":["read_write"]}`))
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/postgres/databases":
 			_, _ = w.Write([]byte(`{"items":[]}`))
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/postgres/databases":
@@ -57,7 +59,7 @@ func TestCmdAddPostgresCreatesAndBindsWithoutSecrets(t *testing.T) {
 	(*main.OsStdout), (*main.JsonOutput) = &out, false
 	t.Cleanup(func() { (*main.OsStdout), (*main.JsonOutput) = previousOut, previousJSON })
 
-	if code := main.Run([]string{"--json", "add", "postgres", "--app", "api", "--env", "production", "--region", "eu"}); code != 0 {
+	if code := main.Run([]string{"--json", "add", "postgres", "--app", "api", "--env", "production"}); code != 0 {
 		t.Fatalf("exit = %d, output = %s", code, out.String())
 	}
 	var got main.AddPostgresResult
@@ -69,6 +71,46 @@ func TestCmdAddPostgresCreatesAndBindsWithoutSecrets(t *testing.T) {
 	}
 	if strings.Contains(out.String(), "postgres://") || strings.Contains(out.String(), "password") || strings.Contains(out.String(), "secret") {
 		t.Fatalf("resource add output exposed credential material: %s", out.String())
+	}
+}
+
+func TestCmdAddPostgresRejectsReplicaOnlyBeforeCreating(t *testing.T) {
+	for _, tc := range []struct {
+		name, class, region string
+	}{
+		{name: "development", class: "development", region: "eu"},
+		{name: "unreadable explicit region", class: "production", region: "eu"},
+		{name: "unreadable default region", class: "production"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var creates atomic.Int64
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				switch r.Method + " " + r.URL.Path {
+				case "GET /v1/apps/api":
+					_, _ = w.Write([]byte(`{"id":"app-1","slug":"api"}`))
+				case "GET /v1/postgres/databases":
+					_, _ = w.Write([]byte(`{"items":[]}`))
+				case "GET /v1/postgres/capabilities":
+					w.WriteHeader(http.StatusServiceUnavailable)
+				case "POST /v1/postgres/databases":
+					creates.Add(1)
+					http.NotFound(w, r)
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer srv.Close()
+			t.Setenv("FAAS_API", srv.URL)
+			t.Setenv("FAAS_TOKEN", "fp_live_test")
+			args := []string{"add", "postgres", "--app", "api", "--env", "production", "--access", "replica_only", "--class", tc.class}
+			if tc.region != "" {
+				args = append(args, "--region", tc.region)
+			}
+			if code := main.Run(args); code == 0 || creates.Load() != 0 {
+				t.Fatalf("exit = %d, create requests = %d; want failure before creation", code, creates.Load())
+			}
+		})
 	}
 }
 

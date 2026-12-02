@@ -202,10 +202,19 @@ func customerRangeNote(e netns.DenyEntry) string {
 // renderCustomer emits docs/egress-denylist.md. Pure and deterministic, like
 // render. blockedPorts are the ports closed even to allowlisted destinations;
 // reason names each one's category.
+// customerIPv4Notes explains the two IPv4 ranges customers meet inside an
+// app (prod hunt r84–r95: the metadata address and the service range).
+const customerIPv4Notes = "`169.254.169.254` inside your app is not the host's or the cloud's metadata\n" +
+	"service: Gregale's own guest init answers there, inside the VM, with the\n" +
+	"app's own metadata (for example `/v1/metadata/env`). Nothing on that range\n" +
+	"leaves the VM.\n\n" +
+	"`198.19.0.0/16` holds Gregale service addresses. You reach another app there\n" +
+	"through a [binding](service-bindings.md), never through the egress\n" +
+	"allowlist, so the allowlist refuses entries inside it.\n\n"
+
 func renderCustomer(ds netns.DenySet, ociOnly []netns.DenyEntry, blockedPorts []int, reason func(int) string) string {
 	var b strings.Builder
 	b.WriteString("# Blocked outbound destinations\n\n")
-	b.WriteString("<!-- GENERATED — do not edit by hand; regenerate with `make denylist-md`. -->\n\n")
 	b.WriteString("Apps can't open connections to the addresses and ports on this page. The\n")
 	b.WriteString("rules apply to every app on every plan, and an egress allowlist entry does not\n")
 	b.WriteString("open them. See [Networking](networking.md#outbound-connections) for what an app\n")
@@ -228,6 +237,9 @@ func renderCustomer(ds netns.DenySet, ociOnly []netns.DenyEntry, blockedPorts []
 			fmt.Fprintf(&b, "| `%s` | %s |\n", e.Prefix, customerRangeNote(e))
 		}
 		b.WriteString("\n")
+		if family.f == netns.FamilyV4 {
+			b.WriteString(customerIPv4Notes)
+		}
 	}
 
 	b.WriteString("## Blocked ports\n\n")

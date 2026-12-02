@@ -25,7 +25,10 @@ from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.managed_postgres_health import ManagedPostgresHealth
+    from ..models.managed_postgres_restore_drill_run import ManagedPostgresRestoreDrillRun
     from ..models.managed_postgres_restore_range import ManagedPostgresRestoreRange
+    from ..models.managed_postgres_restore_readiness import ManagedPostgresRestoreReadiness
+    from ..models.managed_postgres_restore_verification import ManagedPostgresRestoreVerification
 
 
 T = TypeVar("T", bound="ManagedPostgresDatabase")
@@ -44,6 +47,7 @@ class ManagedPostgresDatabase:
     scale_to_zero: bool
     storage_limit_bytes: int
     restore_window_seconds: int
+    """Configured point-in-time restore window in seconds."""
     state: ManagedPostgresDatabaseState
     created_at: datetime.datetime
     updated_at: datetime.datetime
@@ -51,8 +55,16 @@ class ManagedPostgresDatabase:
     """Cached read-only provider observation, separate from lifecycle state. Healthy does not prove SQL
     connectivity. Failed checks update checked_at while retaining last_success_at; stale observations must not imply
     current availability."""
+    suspend_timeout_seconds: int | Unset = UNSET
+    """Seconds a scale-to-zero database stays up after its last activity; absent for an always-on database."""
+    suspend_timeout_custom: bool | Unset = UNSET
+    """True when the database has its own suspend timeout rather than the platform default."""
+    wake_with_app: bool | Unset = UNSET
+    """True when the database starts when an app bound to it wakes."""
     restore_source_database_id: None | str | Unset = UNSET
     restore_point_in_time: datetime.datetime | None | Unset = UNSET
+    masked_branch: bool | Unset = UNSET
+    """True for a branch created by a masked logical copy."""
     last_error_code: None | str | Unset = UNSET
     deleted_at: datetime.datetime | None | Unset = UNSET
     restorable_until: datetime.datetime | Unset = UNSET
@@ -74,8 +86,18 @@ class ManagedPostgresDatabase:
     preview for a PR preview database once the account used 80% of its compute. Its data is kept. Omitted while
     nothing holds it; the platform applies a change within a few minutes."""
     restore_range: ManagedPostgresRestoreRange | Unset = UNSET
-    """The span a point-in-time restore from this database can target now. Absent while the database cannot be
-    restored from."""
+    """Retention-based time bounds for a restore from the source database."""
+    restore_readiness: ManagedPostgresRestoreReadiness | Unset = UNSET
+    """Evidence about restore bounds from the single-database metadata read. Provider retention settings establish
+    a time limit. Recovering data at a given point is verified by restoring a copy."""
+    latest_restore_verification: ManagedPostgresRestoreVerification | Unset = UNSET
+    """Latest recorded provider lineage verification for a visible restore of the selected source's current data
+    resource. Included in single-database reads. A verified result describes provider lineage. SQL checks are
+    performed separately."""
+    latest_restore_drill: ManagedPostgresRestoreDrillRun | Unset = UNSET
+    """Recorded progress and outcome of one restore drill."""
+    latest_restore_drill_attempt: ManagedPostgresRestoreDrillRun | Unset = UNSET
+    """Recorded progress and outcome of one restore drill."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -107,6 +129,12 @@ class ManagedPostgresDatabase:
         if not isinstance(self.health, Unset):
             health = self.health.to_dict()
 
+        suspend_timeout_seconds = self.suspend_timeout_seconds
+
+        suspend_timeout_custom = self.suspend_timeout_custom
+
+        wake_with_app = self.wake_with_app
+
         restore_source_database_id: None | str | Unset
         if isinstance(self.restore_source_database_id, Unset):
             restore_source_database_id = UNSET
@@ -120,6 +148,8 @@ class ManagedPostgresDatabase:
             restore_point_in_time = self.restore_point_in_time.isoformat()
         else:
             restore_point_in_time = self.restore_point_in_time
+
+        masked_branch = self.masked_branch
 
         last_error_code: None | str | Unset
         if isinstance(self.last_error_code, Unset):
@@ -159,6 +189,22 @@ class ManagedPostgresDatabase:
         if not isinstance(self.restore_range, Unset):
             restore_range = self.restore_range.to_dict()
 
+        restore_readiness: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.restore_readiness, Unset):
+            restore_readiness = self.restore_readiness.to_dict()
+
+        latest_restore_verification: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.latest_restore_verification, Unset):
+            latest_restore_verification = self.latest_restore_verification.to_dict()
+
+        latest_restore_drill: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.latest_restore_drill, Unset):
+            latest_restore_drill = self.latest_restore_drill.to_dict()
+
+        latest_restore_drill_attempt: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.latest_restore_drill_attempt, Unset):
+            latest_restore_drill_attempt = self.latest_restore_drill_attempt.to_dict()
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -179,10 +225,18 @@ class ManagedPostgresDatabase:
         )
         if health is not UNSET:
             field_dict["health"] = health
+        if suspend_timeout_seconds is not UNSET:
+            field_dict["suspend_timeout_seconds"] = suspend_timeout_seconds
+        if suspend_timeout_custom is not UNSET:
+            field_dict["suspend_timeout_custom"] = suspend_timeout_custom
+        if wake_with_app is not UNSET:
+            field_dict["wake_with_app"] = wake_with_app
         if restore_source_database_id is not UNSET:
             field_dict["restore_source_database_id"] = restore_source_database_id
         if restore_point_in_time is not UNSET:
             field_dict["restore_point_in_time"] = restore_point_in_time
+        if masked_branch is not UNSET:
+            field_dict["masked_branch"] = masked_branch
         if last_error_code is not UNSET:
             field_dict["last_error_code"] = last_error_code
         if deleted_at is not UNSET:
@@ -199,13 +253,24 @@ class ManagedPostgresDatabase:
             field_dict["hold"] = hold
         if restore_range is not UNSET:
             field_dict["restore_range"] = restore_range
+        if restore_readiness is not UNSET:
+            field_dict["restore_readiness"] = restore_readiness
+        if latest_restore_verification is not UNSET:
+            field_dict["latest_restore_verification"] = latest_restore_verification
+        if latest_restore_drill is not UNSET:
+            field_dict["latest_restore_drill"] = latest_restore_drill
+        if latest_restore_drill_attempt is not UNSET:
+            field_dict["latest_restore_drill_attempt"] = latest_restore_drill_attempt
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.managed_postgres_health import ManagedPostgresHealth
+        from ..models.managed_postgres_restore_drill_run import ManagedPostgresRestoreDrillRun
         from ..models.managed_postgres_restore_range import ManagedPostgresRestoreRange
+        from ..models.managed_postgres_restore_readiness import ManagedPostgresRestoreReadiness
+        from ..models.managed_postgres_restore_verification import ManagedPostgresRestoreVerification
 
         d = dict(src_dict)
         id = d.pop("id")
@@ -239,6 +304,12 @@ class ManagedPostgresDatabase:
         else:
             health = ManagedPostgresHealth.from_dict(_health)
 
+        suspend_timeout_seconds = d.pop("suspend_timeout_seconds", UNSET)
+
+        suspend_timeout_custom = d.pop("suspend_timeout_custom", UNSET)
+
+        wake_with_app = d.pop("wake_with_app", UNSET)
+
         def _parse_restore_source_database_id(data: object) -> None | str | Unset:
             if data is None:
                 return data
@@ -264,6 +335,8 @@ class ManagedPostgresDatabase:
             return cast(datetime.datetime | None | Unset, data)
 
         restore_point_in_time = _parse_restore_point_in_time(d.pop("restore_point_in_time", UNSET))
+
+        masked_branch = d.pop("masked_branch", UNSET)
 
         def _parse_last_error_code(data: object) -> None | str | Unset:
             if data is None:
@@ -333,6 +406,34 @@ class ManagedPostgresDatabase:
         else:
             restore_range = ManagedPostgresRestoreRange.from_dict(_restore_range)
 
+        _restore_readiness = d.pop("restore_readiness", UNSET)
+        restore_readiness: ManagedPostgresRestoreReadiness | Unset
+        if isinstance(_restore_readiness, Unset):
+            restore_readiness = UNSET
+        else:
+            restore_readiness = ManagedPostgresRestoreReadiness.from_dict(_restore_readiness)
+
+        _latest_restore_verification = d.pop("latest_restore_verification", UNSET)
+        latest_restore_verification: ManagedPostgresRestoreVerification | Unset
+        if isinstance(_latest_restore_verification, Unset):
+            latest_restore_verification = UNSET
+        else:
+            latest_restore_verification = ManagedPostgresRestoreVerification.from_dict(_latest_restore_verification)
+
+        _latest_restore_drill = d.pop("latest_restore_drill", UNSET)
+        latest_restore_drill: ManagedPostgresRestoreDrillRun | Unset
+        if isinstance(_latest_restore_drill, Unset):
+            latest_restore_drill = UNSET
+        else:
+            latest_restore_drill = ManagedPostgresRestoreDrillRun.from_dict(_latest_restore_drill)
+
+        _latest_restore_drill_attempt = d.pop("latest_restore_drill_attempt", UNSET)
+        latest_restore_drill_attempt: ManagedPostgresRestoreDrillRun | Unset
+        if isinstance(_latest_restore_drill_attempt, Unset):
+            latest_restore_drill_attempt = UNSET
+        else:
+            latest_restore_drill_attempt = ManagedPostgresRestoreDrillRun.from_dict(_latest_restore_drill_attempt)
+
         managed_postgres_database = cls(
             id=id,
             name=name,
@@ -347,8 +448,12 @@ class ManagedPostgresDatabase:
             created_at=created_at,
             updated_at=updated_at,
             health=health,
+            suspend_timeout_seconds=suspend_timeout_seconds,
+            suspend_timeout_custom=suspend_timeout_custom,
+            wake_with_app=wake_with_app,
             restore_source_database_id=restore_source_database_id,
             restore_point_in_time=restore_point_in_time,
+            masked_branch=masked_branch,
             last_error_code=last_error_code,
             deleted_at=deleted_at,
             restorable_until=restorable_until,
@@ -357,6 +462,10 @@ class ManagedPostgresDatabase:
             plan_excess=plan_excess,
             hold=hold,
             restore_range=restore_range,
+            restore_readiness=restore_readiness,
+            latest_restore_verification=latest_restore_verification,
+            latest_restore_drill=latest_restore_drill,
+            latest_restore_drill_attempt=latest_restore_drill_attempt,
         )
 
         managed_postgres_database.additional_properties = d

@@ -4,6 +4,7 @@ package apidserver
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 
@@ -37,6 +38,9 @@ func (s *server) selectBindingVerificationDeployment(ctx context.Context, app st
 	if err != nil {
 		return state.Deployment{}, api.ErrInternal("could not read binding verification deployment")
 	}
+	if problem := functionAppTaskUnavailable(app, deployment); problem != nil {
+		return state.Deployment{}, problem
+	}
 	if deployment.Status != state.DeployLive && !preparedBindingRollback(ctx, deployment) || deployment.RootfsKey == "" || deployment.ImageDigest == "" {
 		return state.Deployment{}, appTaskDeploymentUnavailableProblem()
 	}
@@ -50,7 +54,32 @@ func (s *server) selectAppTaskDeployment(ctx context.Context, app state.App, res
 	if resolved.VerificationDeploymentID != "" {
 		return s.selectBindingVerificationDeployment(ctx, app, resolved.VerificationDeploymentID)
 	}
-	deployment, err := s.store.LiveDeployment(ctx, app.ID)
+	if env := resolved.Environment; env != "" && env != "production" && env != state.DefaultEnvScope {
+		// Prod hunt r89: `app exec --env staging` runs where that
+		// environment serves.
+		deployment, err := state.ResolveEnvironmentDeployment(ctx, s.store, app.ID, env)
+		if errors.Is(err, state.ErrNotFound) || errors.Is(err, state.ErrConflict) {
+			return state.Deployment{}, api.NewProblem(http.StatusConflict, api.CodeConflict, "App task deployment unavailable", fmt.Sprintf("app %s has no live deployment in environment %q", app.Slug, env))
+		}
+		if err != nil {
+			return state.Deployment{}, api.ErrInternal("could not select the app task deployment")
+		}
+		return deployment, nil
+	}
+	// Prod hunt r89: the newest live deployment of a project app could be
+	// its staging stage, so `app exec` ran there instead of in production.
+	// A task runs where production traffic is served. Only an app outside a
+	// project, which has no environments, falls back to its newest live
+	// deployment; a project app without a serving production lane is
+	// refused rather than run in another environment.
+	deployment, err := state.ResolveProductionDeployment(ctx, s.store, app.ID)
+	if errors.Is(err, state.ErrNotFound) || errors.Is(err, state.ErrConflict) {
+		if app.ProjectID != "" {
+			return state.Deployment{}, api.NewProblem(http.StatusConflict, api.CodeConflict, "App task deployment unavailable",
+				fmt.Sprintf("app %s has no live deployment serving production; pass --env to run in another environment", app.Slug))
+		}
+		deployment, err = s.store.LiveDeployment(ctx, app.ID)
+	}
 	if errors.Is(err, state.ErrNotFound) {
 		return state.Deployment{}, appTaskDeploymentUnavailableProblem()
 	}

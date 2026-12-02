@@ -152,9 +152,13 @@ type Loop struct {
 	// runs on one work-pool slot, so it needs no lock.
 	eventRoutingHealthAt time.Time
 	// eventRoutingPaused remembers the events kill switch state for its log.
-	eventRoutingPaused    bool
-	now                   func() time.Time
-	flowCounts            FlowCounter
+	eventRoutingPaused bool
+	now                func() time.Time
+	flowCounts         FlowCounter
+	// inboundFlowsOnly, when it reports true, makes G7 count only the open
+	// flows a peer opened toward an instance (runtime config
+	// idle_inbound_flows_only_enabled). Nil keeps every open flow.
+	inboundFlowsOnly      func() bool
 	flowReaderUnavailable sync.Once
 	ops                   *wire.OpsMetrics // issue #171 shared registry; nil safe
 	// ownedApps is the previous reaper tick's owned app set, for
@@ -195,6 +199,7 @@ type Loop struct {
 	targets               *targets.Trigger                        // issue #462 (PR-C) concurrent_requests target trigger; nil opts out
 	floor                 *floor.Trigger                          // issue #557 / ADR-071 proactive min-instances floor reconciler; nil opts out
 	prewarm               *prewarm.Trigger                        // scheduled/predicted demand-window capacity restore; nil opts out
+	cronPrewake           *cronPrewake                            // ADR-20261107122928 amendment 3: prewarm intents before HTTP cron fires; nil opts out
 	recentLoad            *recentload.RecentLoad                  // issue #171 aggressive-reaper signal mirror; nil opts out
 	fleetRates            fleetRequestRates                       // H4-70 fleet-wide demand from instances.request_count
 	livenessWindow        *LivenessWindow                         // issue #554 / ADR-078 per-deployment liveness-restart tracker; nil opts out (Engine does not call ParkDeployment)
@@ -274,6 +279,7 @@ type Loop struct {
 	workflowScheduleAfter             string
 	workflowScheduleComplete          bool
 	workflowScheduleFailed            bool
+	stageWorkflowSchedules            stageWorkflowSchedulePass
 	tenantWorkflowScheduleMinute      int64
 	tenantWorkflowScheduleAfterApp    string
 	tenantWorkflowScheduleAfterTenant string
@@ -721,6 +727,30 @@ func (l *Loop) WithFlowCounter(fc FlowCounter) *Loop {
 		l.flowCounts = fc
 	}
 	return l
+}
+
+// WithInboundFlowsOnly wires the switch that makes G7 count only inbound
+// flows (ADR-20261107122928 amendment 10). Nil leaves every open flow
+// counted.
+func (l *Loop) WithInboundFlowsOnly(enabled func() bool) *Loop {
+	l.inboundFlowsOnly = enabled
+	return l
+}
+
+// openFlows is the G7 open flow count for instance. With the inbound-only
+// switch on it is the count of flows a peer opened toward the instance, so
+// connections the guest holds open itself (an agent dialing home, an idle
+// database pool) no longer keep it out of idle parking. Where the node does
+// not split flows by direction it is the total, as with the switch off.
+func (l *Loop) openFlows(ctx context.Context, instance string) (int64, error) {
+	if l.inboundFlowsOnly != nil && l.inboundFlowsOnly() {
+		if counter, ok := l.flowCounts.(flowcount.InboundCounter); ok {
+			if inbound, err := counter.OpenInbound(ctx, instance); err == nil {
+				return inbound, nil
+			}
+		}
+	}
+	return l.flowCounts.Open(ctx, instance)
 }
 
 // WithOpsMetrics attaches the per-daemon Prometheus bundle to the
@@ -1884,6 +1914,7 @@ func (l *Loop) dispatchRetention(ctx context.Context) {
 		l.runRetention(ctx)
 		l.runDeadLetterRetention(ctx)
 		l.runCronHistoryRetention(ctx)
+		l.runCronPrewakeRetention(ctx)
 	})
 }
 
@@ -2210,6 +2241,20 @@ const maxConcurrentPrimes = api.SnapshotPrimeConcurrentSlots
 
 const maxSnapshotPrimeAttempts = 2
 
+// finalPrimeAttemptKey marks the context of dispatchPrime's last attempt, so a
+// transient capture failure there activates the release without a snapshot
+// instead of failing it (prod hunt r71).
+type finalPrimeAttemptKey struct{}
+
+func withFinalPrimeAttempt(ctx context.Context) context.Context {
+	return context.WithValue(ctx, finalPrimeAttemptKey{}, true)
+}
+
+func finalPrimeAttempt(ctx context.Context) bool {
+	final, _ := ctx.Value(finalPrimeAttemptKey{}).(bool)
+	return final
+}
+
 // maxPrimeRuntimeValuesRetries bounds how often a prime boots again because
 // the app's config or secrets changed while it booted.
 const maxPrimeRuntimeValuesRetries = 3
@@ -2292,7 +2337,11 @@ func (l *Loop) dispatchPrime(ctx context.Context, appID, deploymentID string) {
 		attempts, valuesChanged := 0, 0
 		for attempt := 1; attempt <= maxSnapshotPrimeAttempts; attempt++ {
 			attempts++
-			err = l.engine.Prime(ctx, appID, deploymentID)
+			primeCtx := ctx
+			if attempt == maxSnapshotPrimeAttempts {
+				primeCtx = withFinalPrimeAttempt(ctx)
+			}
+			err = l.engine.Prime(primeCtx, appID, deploymentID)
 			if err == nil || errors.Is(err, state.ErrSnapshotPrimeStale) {
 				return
 			}
@@ -2577,6 +2626,15 @@ func (l *Loop) handleNotification(ctx context.Context, n db.Notification) {
 				deadline := l.now().Add(api.SupersededInstanceDrainGrace)
 				l.submitWork(workDeploymentReconcile, "drain\x00"+id, func() {
 					l.drainSupersededDeployment(context.WithoutCancel(ctx), id, deadline)
+				})
+			}
+			if p.Status == string(state.DeployLive) {
+				// A branch's deployment activates without a boot; boot it
+				// now so the branch's first request finds it running. Own
+				// key: the boot must not hold up the reconcile below.
+				id := deploymentID
+				l.submitWork(workDeploymentReconcile, "warm\x00"+id, func() {
+					l.engine.WarmEnvironmentBranchDeployment(context.WithoutCancel(ctx), id)
 				})
 			}
 			// Live activates the new mode. Failed/superseded/cancelled signals
@@ -2917,6 +2975,7 @@ func (l *Loop) runReaper(ctx context.Context) {
 	}
 	liveByApp := l.reaperLiveInstances(ctx, store, apps)
 	probeWakes := l.recentPlatformProbeWakes(ctx, now)
+	managedCaches := l.reaperManagedCaches(ctx, store, apps)
 	for _, a := range apps {
 		plan := api.Plan("")
 		ladderHold := false
@@ -2961,7 +3020,7 @@ func (l *Loop) runReaper(ctx context.Context) {
 			var flowSummaries []flowcount.FlowSummary
 			flowSummaryDegraded := false
 			if l.flowCounts != nil {
-				if v, err := l.flowCounts.Open(ctx, ins.ID); err == nil {
+				if v, err := l.openFlows(ctx, ins.ID); err == nil {
 					open = v
 				} else {
 					flowCountDegraded = true
@@ -2991,6 +3050,7 @@ func (l *Loop) runReaper(ctx context.Context) {
 				Started:         ins.StartedAt,
 				ProbeWakeDoneAt: probeWakes[ins.ID],
 				IdleTimeoutS:    a.IdleTimeoutS,
+				ManagedCache:    managedCaches[a.ID],
 				AppType:         string(a.Type),
 				NodeID:          ins.NodeID,
 				// Filled with the pinned environment policy below.
@@ -3175,7 +3235,7 @@ func (l *Loop) runReaper(ctx context.Context) {
 	l.engine.CompressFrozenForDensity(ctx, now)
 	l.evictForMeasuredMemory(ctx, snapshot, activityByInstance, now)
 	for _, id := range reservationEvictions(l.engine.Ledger(), now, snapshot) {
-		if err := l.engine.EvictUnderPressure(ctx, id); err != nil {
+		if err := l.engine.EvictUnderPressure(ctx, id, EvictionReasonRAMPressure); err != nil {
 			l.log.Warn("reaper: eviction", "instance", id, "err", err)
 			continue
 		}
@@ -3354,7 +3414,7 @@ func (l *Loop) freshGuestActivity(instance string) func(context.Context) (GuestA
 			}
 		}
 		if l.flowCounts != nil {
-			if open, err := l.flowCounts.Open(ctx, instance); err == nil {
+			if open, err := l.openFlows(ctx, instance); err == nil {
 				guest.OpenConns, ok = open, true
 			}
 		}
@@ -4484,6 +4544,13 @@ func (h *httpGatewaySynth) invokeWithStatusUsing(ctx context.Context, client *ht
 		responseLimit = api.MaxExclusiveGatewayResponseBytes
 	}
 	if err := httpjson.Decode(resp.Body, responseLimit, &out); err != nil {
+		if errors.Is(err, httpjson.ErrResponseTooLarge) {
+			// The gateway answered 200: the handler ran to completion and
+			// only its result is too large to keep. Running it again would
+			// repeat its side effects and hit the same bound (gateways that
+			// predate the result cap, 2026-11-29 async review).
+			return inv, 0, fmt.Errorf("%w: sched: invocation response: %w", ErrPermanentInvoke, err)
+		}
 		return inv, 0, fmt.Errorf("sched: invocation response: %w", err)
 	}
 	if out.State != "" {
@@ -4934,6 +5001,7 @@ const cronSweepSlice = 10 * time.Second
 func (l *Loop) runCronTick(ctx context.Context) {
 	l.cronSweepTried = map[string]struct{}{}
 	l.runCronSweep(ctx)
+	l.runCronPrewake(ctx)
 }
 
 // cronAppBudgetHeld reports an app a compute budget holds. The drain defers
@@ -5957,7 +6025,7 @@ func (l *Loop) evictForMeasuredMemory(ctx context.Context, snapshot []InstanceIn
 	}
 	infos := indexInstanceInfos(snapshot)
 	for _, id := range SelectMemoryEvictions(now, snapshot, used, ceiling, resident) {
-		if err := l.engine.EvictUnderPressure(ctx, id); err != nil {
+		if err := l.engine.EvictUnderPressure(ctx, id, EvictionReasonMeasuredMemory); err != nil {
 			l.log.Warn("reaper: measured memory eviction", "instance", id, "err", err)
 			continue
 		}

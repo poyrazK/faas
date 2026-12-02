@@ -26,15 +26,39 @@
 //   GET  /outbound?integration=ID&route=echo|denied  calls a managed outbound
 //                     integration through GREGALE_OUTBOUND_URL on a fixed path
 //                     (never a caller-chosen target) and reports the answer
+//   GET  /source-ip   the public IPv4 its outbound traffic leaves from, as a
+//                     fixed what-is-my-IP service reports it
+//   POST /v1/chat/completions  OpenAI-compatible provider stand-in for the AI
+//                     gateway journey: a fixed answer and usage (12 prompt, 30
+//                     completion tokens), the output ceiling it was sent and
+//                     the SHA-256 of the Authorization it received
+//   POST /v1/embeddings  OpenAI-compatible embeddings stand-in for the Data
+//                     API search journey: each input's vector (of the
+//                     requested dimensions, default 1536) counts its
+//                     lower-case words hashed into buckets, so texts sharing
+//                     words are near and a query equal to a row's text is
+//                     nearest
+//   GET  /ai?max_tokens=N  calls the AI gateway the way the OpenAI SDK does,
+//                     at OPENAI_BASE_URL with OPENAI_API_KEY (set by
+//                     gregale add ai), on a fixed request, and reports the
+//                     status, the answer and the gateway's headers
+//   GET  /grow?mb=N   retains N more MB (1-128, at most 384 in all) and
+//                     reports it with the VM's memory, so a route split
+//                     journey sees which app, sized how, served it
+//   GET  /release     drops what /grow retained
 
 import http from "node:http";
 import net from "node:net";
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { readFileSync } from "node:fs";
+import os from "node:os";
 
 const version = readFileSync(new URL("./version.txt", import.meta.url), "utf8").trim();
 const started = Date.now();
 let cronHits = 0;
+// Memory /grow holds until /release.
+let retained = [];
+const vmMB = () => Math.round(os.totalmem() / (1024 * 1024));
 
 // In-process secret reload (docs/secrets.md): on SIGHUP reread the atomic
 // snapshot, adopt its secrets map and acknowledge its revision.
@@ -122,6 +146,27 @@ function probeMetadata() {
   });
 }
 
+// sourceIP asks fixed what-is-my-IP services (never a caller-chosen one) which
+// address the app's outbound traffic leaves from; the first answer wins.
+const sourceIPServices = ["https://api.ipify.org", "https://ifconfig.me/ip"];
+
+async function sourceIP() {
+  const errors = [];
+  for (const service of sourceIPServices) {
+    try {
+      const res = await fetch(service, { signal: AbortSignal.timeout(5000), headers: { accept: "text/plain" } });
+      const text = (await res.text()).trim();
+      if (res.ok && /^\d{1,3}(\.\d{1,3}){3}$/.test(text)) {
+        return { ip: text, service };
+      }
+      errors.push(`${service}: HTTP ${res.status}`);
+    } catch (err) {
+      errors.push(`${service}: ${err.code || err.name || String(err)}`);
+    }
+  }
+  return { ip: null, errors };
+}
+
 function tryConnect(host, port) {
   return new Promise((resolve) => {
     const started = Date.now();
@@ -181,8 +226,126 @@ async function callOutbound(integration, route) {
   }
 }
 
+// The AI gateway journey's provider stand-in: an OpenAI chat completion that
+// reports the output ceiling it was sent.
+// fakeEmbeddings answers /v1/embeddings with bag-of-words vectors.
+function fakeEmbeddings(req, res) {
+  let raw = "";
+  let truncated = false;
+  req.setEncoding("utf8");
+  req.on("data", (chunk) => {
+    if (raw.length + chunk.length > 1048576) truncated = true;
+    else raw += chunk;
+  });
+  req.on("end", () => {
+    if (truncated) {
+      return json(res, 413, { error: { message: "the provider stand-in reads at most 1 MiB" } });
+    }
+    let body;
+    try {
+      body = JSON.parse(raw);
+    } catch {
+      return json(res, 400, { error: { message: "the provider stand-in got a body that is not JSON" } });
+    }
+    const inputs = Array.isArray(body.input) ? body.input : [body.input];
+    const dimensions = Number.isInteger(body.dimensions) && body.dimensions > 0 && body.dimensions <= 4096 ? body.dimensions : 1536;
+    if (inputs.length > 256 || inputs.some((input) => typeof input !== "string")) {
+      return json(res, 400, { error: { message: "input must be a string or at most 256 strings" } });
+    }
+    let tokens = 0;
+    const data = inputs.map((input, index) => {
+      const vector = new Array(dimensions).fill(0);
+      const words = input.toLowerCase().match(/[a-z0-9]+/g) || [];
+      tokens += words.length;
+      for (const word of words) {
+        vector[createHash("sha256").update(word).digest().readUInt32BE(0) % dimensions] += 1;
+      }
+      // A text without words still gets a direction.
+      if (!words.length) vector[0] = 1;
+      return { object: "embedding", index, embedding: vector };
+    });
+    json(res, 200, { object: "list", model: body.model, data, usage: { prompt_tokens: tokens, total_tokens: tokens } });
+  });
+}
+
+function fakeChatCompletion(req, res) {
+  let raw = "";
+  let truncated = false;
+  req.setEncoding("utf8");
+  req.on("data", (chunk) => {
+    if (raw.length + chunk.length > 65536) truncated = true;
+    else raw += chunk;
+  });
+  req.on("end", () => {
+    // A body the stand-in cannot read is reported, never read as one that
+    // named no output ceiling.
+    if (truncated) {
+      return json(res, 413, { error: { message: "the provider stand-in reads at most 64 KiB" } });
+    }
+    let body;
+    try {
+      body = JSON.parse(raw);
+    } catch {
+      return json(res, 400, { error: { message: "the provider stand-in got a body that is not JSON" } });
+    }
+    const ceiling = body.max_completion_tokens ?? body.max_tokens ?? null;
+    const auth = req.headers.authorization;
+    json(res, 200, {
+      id: "chatcmpl-e2e",
+      object: "chat.completion",
+      model: "gpt-e2e-probe",
+      choices: [{ index: 0, message: { role: "assistant", content: "pong" }, finish_reason: "stop" }],
+      usage: { prompt_tokens: 12, completion_tokens: 30, total_tokens: 42 },
+      e2e: {
+        output_ceiling: ceiling,
+        authorization_sha256: auth ? createHash("sha256").update(auth).digest("hex") : null,
+      },
+    });
+  });
+}
+
+// callAI calls the AI gateway as the OpenAI SDK would, on a fixed request
+// (never a caller-chosen target); maxTokens is a number or null.
+async function callAI(maxTokens) {
+  const base = process.env.OPENAI_BASE_URL || "";
+  if (!base) {
+    return { configured: false };
+  }
+  const request = { model: "gpt-e2e-probe", messages: [{ role: "user", content: "ping" }] };
+  if (maxTokens !== null) request.max_tokens = maxTokens;
+  try {
+    const r = await fetch(`${base.replace(/\/+$/, "")}/chat/completions`, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${process.env.OPENAI_API_KEY || ""}` },
+      body: JSON.stringify(request),
+      signal: AbortSignal.timeout(30000),
+    });
+    const text = (await r.text()).slice(0, 4096);
+    let body = text;
+    try {
+      body = JSON.parse(text);
+    } catch {}
+    return {
+      configured: true,
+      status: r.status,
+      body,
+      output_capped: r.headers.get("x-gregale-ai-output-capped"),
+      rejection: r.headers.get("x-gregale-outbound-rejection"),
+      retry_after: r.headers.get("retry-after"),
+    };
+  } catch (err) {
+    return { configured: true, error: String(err) };
+  }
+}
+
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, "http://probe.invalid");
+  if (url.pathname === "/v1/chat/completions" && req.method === "POST") {
+    return fakeChatCompletion(req, res);
+  }
+  if (url.pathname === "/v1/embeddings" && req.method === "POST") {
+    return fakeEmbeddings(req, res);
+  }
   if (url.pathname.startsWith("/outbound-echo/")) {
     const auth = req.headers.authorization;
     return json(res, 200, {
@@ -217,10 +380,33 @@ const server = http.createServer((req, res) => {
     case "/slow": {
       // Holds the response so the gateway reports a slow request and the
       // platform captures the instance automatically (ADR-1155).
+      // An optional code (default 200) lets a journey tag its requests
+      // with a status nothing else sends, so analytics can count them.
       const ms = Math.min(Math.max(Number(url.searchParams.get("ms")) || 0, 0), 20000);
-      setTimeout(() => json(res, 200, { slept_ms: ms }), ms);
+      const code = Number(url.searchParams.get("code") || 200);
+      if (!Number.isInteger(code) || code < 200 || code > 599) {
+        return json(res, 400, { error: "code must be an HTTP status from 200 to 599" });
+      }
+      setTimeout(() => json(res, code, { slept_ms: ms }), ms);
       return;
     }
+    case "/grow": {
+      const mb = Math.min(Math.max(Math.trunc(Number(url.searchParams.get("mb")) || 0), 1), 128);
+      const add = Math.min(mb, 384 - retained.length);
+      for (let i = 0; i < add; i++) {
+        // fill() touches every page, so the memory is resident, not reserved.
+        retained.push(Buffer.alloc(1024 * 1024).fill(i + 1));
+      }
+      // The marker's log line shows which app served the request.
+      const marker = url.searchParams.get("marker") || "";
+      if (/^[a-z0-9-]{1,64}$/.test(marker)) {
+        console.log(`e2e-probe-marker ${marker}`);
+      }
+      return json(res, 200, { retained_mb: retained.length, vm_mb: vmMB(), version });
+    }
+    case "/release":
+      retained = [];
+      return json(res, 200, { retained_mb: 0, vm_mb: vmMB(), version });
     case "/status": {
       // Answers with the requested status, so a release can fail its
       // requests while its health check passes (automatic 5xx rollback).
@@ -289,6 +475,18 @@ const server = http.createServer((req, res) => {
         return json(res, 400, { error: "integration must be a UUID and route echo or denied" });
       }
       callOutbound(integration, route).then((out) => json(res, 200, out));
+      return;
+    }
+    case "/source-ip":
+      sourceIP().then((out) => json(res, out.ip ? 200 : 502, out));
+      return;
+    case "/ai": {
+      const raw = url.searchParams.get("max_tokens");
+      const maxTokens = raw === null ? null : Number(raw);
+      if (maxTokens !== null && !(Number.isInteger(maxTokens) && maxTokens > 0 && maxTokens <= 1000000)) {
+        return json(res, 400, { error: "max_tokens must be a positive integer" });
+      }
+      callAI(maxTokens).then((out) => json(res, 200, out));
       return;
     }
     case "/entropy":

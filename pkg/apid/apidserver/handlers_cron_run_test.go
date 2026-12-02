@@ -196,11 +196,13 @@ func TestFireCronNow_CrossAccountIs404(t *testing.T) {
 	}
 }
 
-func TestFireCronNow_FreePlanBlocks(t *testing.T) {
-	// The plan-tier gate runs BEFORE InsertFireNowRequest — a Free
-	// customer never creates a row that schedd would stamp as
-	// failed. 402 with the canonical plan-crons-not-allowed code.
-	e := apidserver.Setup(t, api.PlanFree)
+func TestFireCronNow_NoCronPlanBlocks(t *testing.T) {
+	// The plan-tier gate runs BEFORE InsertFireNowRequest — an account
+	// whose plan has no crons never creates a row that schedd would
+	// stamp as failed. 402 with the canonical plan-crons-not-allowed
+	// code. Free has one cron (ADR-20261130160000), so an unknown plan,
+	// which fails closed, stands in for a cronless one.
+	e := apidserver.Setup(t, api.Plan("enterprise"))
 	cronID, _ := seedCron(t, e, "fire-cron-free", "0 3 * * *")
 
 	rec := e.Do(t, "POST", "/v1/crons/"+cronID+"/run", nil, nil)
@@ -219,7 +221,7 @@ func TestFireCronNow_FreePlanBlocks(t *testing.T) {
 	// no row to claim. Cheap assertion: ClaimPendingFireNowRequest
 	// must return ErrFireNowRequestNotFound.
 	if _, err := (*e.Store()).ClaimPendingFireNowRequest(context.Background()); err == nil {
-		t.Errorf("ClaimPendingFireNowRequest succeeded; want ErrFireNowRequestNotFound (Free plan should have inserted nothing)")
+		t.Errorf("ClaimPendingFireNowRequest succeeded; want ErrFireNowRequestNotFound (a plan without crons should have inserted nothing)")
 	}
 }
 

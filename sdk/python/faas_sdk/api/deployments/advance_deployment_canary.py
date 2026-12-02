@@ -7,6 +7,7 @@ import httpx
 from ... import errors
 from ...client import AuthenticatedClient, Client
 from ...models.advance_canary_request import AdvanceCanaryRequest
+from ...models.advance_deployment_canary_response_202 import AdvanceDeploymentCanaryResponse202
 from ...models.canary_advance_response import CanaryAdvanceResponse
 from ...models.problem import Problem
 from ...types import Response
@@ -36,11 +37,16 @@ def _get_kwargs(
 
 def _parse_response(
     *, client: AuthenticatedClient | Client, response: httpx.Response
-) -> CanaryAdvanceResponse | Problem | None:
+) -> AdvanceDeploymentCanaryResponse202 | CanaryAdvanceResponse | Problem | None:
     if response.status_code == 200:
         response_200 = CanaryAdvanceResponse.from_dict(response.json())
 
         return response_200
+
+    if response.status_code == 202:
+        response_202 = AdvanceDeploymentCanaryResponse202.from_dict(response.json())
+
+        return response_202
 
     if response.status_code == 400:
         response_400 = Problem.from_dict(response.json())
@@ -80,7 +86,7 @@ def _parse_response(
 
 def _build_response(
     *, client: AuthenticatedClient | Client, response: httpx.Response
-) -> Response[CanaryAdvanceResponse | Problem]:
+) -> Response[AdvanceDeploymentCanaryResponse202 | CanaryAdvanceResponse | Problem]:
     return Response(
         status_code=HTTPStatus(response.status_code),
         content=response.content,
@@ -94,7 +100,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
     body: AdvanceCanaryRequest,
-) -> Response[CanaryAdvanceResponse | Problem]:
+) -> Response[AdvanceDeploymentCanaryResponse202 | CanaryAdvanceResponse | Problem]:
     """Advance one persisted canary stage.
 
      Atomically advances the deployment's canary ladder by one stage.
@@ -114,6 +120,9 @@ def sync_detailed(
     other rollout gates still apply. Worker-only opt-in profiling rollback
     atomically aborts the candidate and restores the exact stable predecessor
     after lease, stage, policy, evidence and binding checks.
+    A cache recovery choice applies to the exact hold_id from this release.
+    It returns 202 without moving traffic. Regular refresh is applied only
+    when Safe Deploy can advance the same release through its usual checks.
 
     Args:
         id (str):
@@ -126,7 +135,7 @@ def sync_detailed(
         httpx.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        Response[CanaryAdvanceResponse | Problem]
+        Response[AdvanceDeploymentCanaryResponse202 | CanaryAdvanceResponse | Problem]
     """
 
     kwargs = _get_kwargs(
@@ -146,7 +155,7 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
     body: AdvanceCanaryRequest,
-) -> CanaryAdvanceResponse | Problem | None:
+) -> AdvanceDeploymentCanaryResponse202 | CanaryAdvanceResponse | Problem | None:
     """Advance one persisted canary stage.
 
      Atomically advances the deployment's canary ladder by one stage.
@@ -166,6 +175,9 @@ def sync(
     other rollout gates still apply. Worker-only opt-in profiling rollback
     atomically aborts the candidate and restores the exact stable predecessor
     after lease, stage, policy, evidence and binding checks.
+    A cache recovery choice applies to the exact hold_id from this release.
+    It returns 202 without moving traffic. Regular refresh is applied only
+    when Safe Deploy can advance the same release through its usual checks.
 
     Args:
         id (str):
@@ -178,7 +190,7 @@ def sync(
         httpx.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        CanaryAdvanceResponse | Problem
+        AdvanceDeploymentCanaryResponse202 | CanaryAdvanceResponse | Problem
     """
 
     return sync_detailed(
@@ -193,7 +205,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
     body: AdvanceCanaryRequest,
-) -> Response[CanaryAdvanceResponse | Problem]:
+) -> Response[AdvanceDeploymentCanaryResponse202 | CanaryAdvanceResponse | Problem]:
     """Advance one persisted canary stage.
 
      Atomically advances the deployment's canary ladder by one stage.
@@ -213,6 +225,9 @@ async def asyncio_detailed(
     other rollout gates still apply. Worker-only opt-in profiling rollback
     atomically aborts the candidate and restores the exact stable predecessor
     after lease, stage, policy, evidence and binding checks.
+    A cache recovery choice applies to the exact hold_id from this release.
+    It returns 202 without moving traffic. Regular refresh is applied only
+    when Safe Deploy can advance the same release through its usual checks.
 
     Args:
         id (str):
@@ -225,7 +240,7 @@ async def asyncio_detailed(
         httpx.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        Response[CanaryAdvanceResponse | Problem]
+        Response[AdvanceDeploymentCanaryResponse202 | CanaryAdvanceResponse | Problem]
     """
 
     kwargs = _get_kwargs(
@@ -243,7 +258,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
     body: AdvanceCanaryRequest,
-) -> CanaryAdvanceResponse | Problem | None:
+) -> AdvanceDeploymentCanaryResponse202 | CanaryAdvanceResponse | Problem | None:
     """Advance one persisted canary stage.
 
      Atomically advances the deployment's canary ladder by one stage.
@@ -263,6 +278,9 @@ async def asyncio(
     other rollout gates still apply. Worker-only opt-in profiling rollback
     atomically aborts the candidate and restores the exact stable predecessor
     after lease, stage, policy, evidence and binding checks.
+    A cache recovery choice applies to the exact hold_id from this release.
+    It returns 202 without moving traffic. Regular refresh is applied only
+    when Safe Deploy can advance the same release through its usual checks.
 
     Args:
         id (str):
@@ -275,7 +293,7 @@ async def asyncio(
         httpx.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        CanaryAdvanceResponse | Problem
+        AdvanceDeploymentCanaryResponse202 | CanaryAdvanceResponse | Problem
     """
 
     return (

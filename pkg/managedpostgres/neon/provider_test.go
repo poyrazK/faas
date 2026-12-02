@@ -98,6 +98,17 @@ func testProvider(t *testing.T, handler http.Handler) *Provider {
 	return p
 }
 
+// timestampForkProvider is testProvider without a historical reader, so a
+// restore forks at the requested timestamp, as a provider without one still
+// does. Tests of LSN forks (ADR-1259 amendment 2026-11-29) use testProvider
+// with a fakeHistoricalPointReader.
+func timestampForkProvider(t *testing.T, handler http.Handler) *Provider {
+	t.Helper()
+	p := testProvider(t, handler)
+	p.historicalPoints = nil
+	return p
+}
+
 func writeResponse(t *testing.T, writer http.ResponseWriter, status int, value any) {
 	t.Helper()
 	writer.Header().Set("Content-Type", "application/json")
@@ -572,7 +583,9 @@ func TestUsageNormalizesComputeAndNetworkMeters(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Usage: %v", err)
 	}
-	if len(usage.Readings) != 4 || usage.Readings[0].Quantity != 15 || usage.Readings[1].Quantity != 5*744*int64(time.Hour/time.Second) || usage.Readings[2].Quantity != 9*744*int64(time.Hour/time.Second) || usage.Readings[3].Quantity != 4 {
+	if len(usage.Readings) != 5 || usage.Readings[0].Quantity != 15 || usage.Readings[1].Quantity != 5*744*int64(time.Hour/time.Second) ||
+		usage.Readings[2].Quantity != 4*744*int64(time.Hour/time.Second) || usage.Readings[3].Meter != managedpostgres.MeterSnapshotByteSeconds ||
+		usage.Readings[3].Quantity != 5*744*int64(time.Hour/time.Second) || usage.Readings[4].Quantity != 4 {
 		// Egress is public transfer only: private network transfer never
 		// leaves for the internet (ADR-20261110160000).
 		t.Fatalf("usage = %+v", usage)

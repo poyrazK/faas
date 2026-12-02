@@ -30,6 +30,8 @@ images=(
   runner-go124
   runner-go124-alpine
   agent-base
+  sandbox-code-interpreter
+  sandbox-ubuntu
 )
 
 mkdir -p "${output_dir}"

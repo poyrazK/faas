@@ -30,13 +30,23 @@ func (s *Service) edgeRuleVersions() (state.EdgeRuleSetVersionStore, bool) {
 // setEdgeRuleSetETag stamps the app's current rule-set version as the ETag.
 // Best effort: a store without versioning, or a read error, omits it.
 func (s *Service) setEdgeRuleSetETag(ctx context.Context, w http.ResponseWriter, appID string) {
+	if etag := s.edgeRuleSetETag(ctx, appID); etag != "" {
+		w.Header().Set("ETag", etag)
+	}
+}
+
+// edgeRuleSetETag is the app's current rule-set version as an ETag, or ""
+// when the store has no versioning or the read fails.
+func (s *Service) edgeRuleSetETag(ctx context.Context, appID string) string {
 	store, ok := s.edgeRuleVersions()
 	if !ok {
-		return
+		return ""
 	}
-	if version, err := store.LatestEdgeRuleSetVersion(ctx, appID); err == nil {
-		w.Header().Set("ETag", api.EdgeRuleSetETag(version))
+	version, err := store.LatestEdgeRuleSetVersion(ctx, appID)
+	if err != nil {
+		return ""
 	}
+	return api.EdgeRuleSetETag(version)
 }
 
 // edgeRuleIfMatchFailed enforces an optional If-Match on an edge-rule
@@ -208,7 +218,7 @@ func (s *Service) RollbackEdgeRules(w http.ResponseWriter, r *http.Request, acct
 	restored, err := store.RestoreEdgeRuleSetVersion(r.Context(), app.ID, req.Version, limits)
 	if err != nil {
 		convergence.Abort(r.Context())
-		s.writeEdgeRuleRestoreError(w, err)
+		s.writeEdgeRuleRestoreError(w, app.ID, err)
 		return
 	}
 	s.Host.Logger().Info("edge rules rolled back",
@@ -252,7 +262,7 @@ func edgeRuleRollbackHosts(current, restored []state.EdgeRule) []string {
 	return hosts
 }
 
-func (s *Service) writeEdgeRuleRestoreError(w http.ResponseWriter, err error) {
+func (s *Service) writeEdgeRuleRestoreError(w http.ResponseWriter, appID string, err error) {
 	var qe *state.EdgeRuleQuotaError
 	switch {
 	case listMissingProblem(err) != nil:
@@ -265,6 +275,8 @@ func (s *Service) writeEdgeRuleRestoreError(w http.ResponseWriter, err error) {
 	case errors.Is(err, state.ErrNotFound):
 		httpkit.NotFound(w, "no such edge-rule version")
 	default:
+		// The answer is a generic 503; keep the cause for the operator.
+		s.Host.Logger().Warn("edge rules rollback failed", "app", appID, "err", err)
 		api.WriteProblem(w, trafficproblem.Policy(err, api.ErrCapacity("could not roll back edge rules")))
 	}
 }

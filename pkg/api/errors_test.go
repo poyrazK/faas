@@ -397,6 +397,7 @@ func TestCodeConstants_UniqueAndNonEmpty(t *testing.T) {
 		CodeImageNotFound, CodeImageEgressDenied, CodeImageManifestInvalid,
 		CodeCliAuthPending, CodeCliAuthUnavailable,
 		CodeInvalidCredentials, CodeEmailNotVerified, CodeEmailVerificationRequired, CodePasswordTooWeak,
+		CodeClaimRequired, CodeAnonymousDeploysUnavailable,
 		CodeResetTokenInvalid, CodeResetTokenExpired, CodeAccountExists,
 		// IAM-6 / ADR-061 (issue #190). One cluster per ADR table.
 		CodeOrgNotFound, CodeOrgSlugInvalid, CodeOrgSlugTaken,
@@ -680,24 +681,26 @@ func TestErrPlanQueueDepth_DistinctFromDelayedCap(t *testing.T) {
 	if q.Code == d.Code {
 		t.Errorf("queue + delayed share code %q — must be distinct", q.Code)
 	}
-	if q.Status != http.StatusForbidden {
-		t.Errorf("queue status = %d, want 403", q.Status)
+	// A full queue drains, so it is retryable (2026-11-29 async review).
+	if q.Status != http.StatusTooManyRequests || StatusForCode(q.Code) != http.StatusTooManyRequests || len(q.HasHeader("Retry-After")) != 1 {
+		t.Errorf("queue status = %d Retry-After %v, want 429 with one Retry-After", q.Status, q.HasHeader("Retry-After"))
 	}
 	if d.Status != http.StatusForbidden {
 		t.Errorf("delayed status = %d, want 403", d.Status)
 	}
 }
 
-// ADR-20261022105723: the account byte cap has its own code, a 403 that
-// carries the limit and the observed bytes.
+// ADR-20261022105723: the account byte cap has its own code, a 429 (it
+// drains; 2026-11-29 async review) that carries the limit and the observed
+// bytes.
 func TestErrPlanQueueBacklogBytes(t *testing.T) {
 	l := MustLimitsFor(PlanHobby)
 	p := ErrPlanQueueBacklogBytes(l.MaxQueueBacklogBytesPerAccount, l.MaxQueueBacklogBytesPerAccount+5)
 	if p.Code != CodePlanQueueBacklogBytes || p.Code == ErrPlanQueueDepth(1, 1).Code {
 		t.Errorf("code = %q, want %q distinct from the depth cap", p.Code, CodePlanQueueBacklogBytes)
 	}
-	if p.Status != http.StatusForbidden || StatusForCode(p.Code) != http.StatusForbidden {
-		t.Errorf("status = %d, want 403", p.Status)
+	if p.Status != http.StatusTooManyRequests || StatusForCode(p.Code) != http.StatusTooManyRequests || len(p.HasHeader("Retry-After")) != 1 {
+		t.Errorf("status = %d Retry-After %v, want 429 with one Retry-After", p.Status, p.HasHeader("Retry-After"))
 	}
 	if p.Limit == nil || *p.Limit != l.MaxQueueBacklogBytesPerAccount || p.Observed == nil || *p.Observed != l.MaxQueueBacklogBytesPerAccount+5 {
 		t.Errorf("limit/observed = %v/%v", p.Limit, p.Observed)

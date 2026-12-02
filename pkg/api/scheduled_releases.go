@@ -19,6 +19,46 @@ const (
 	ScheduledReleaseStateSuperseded = "superseded"
 )
 
+const (
+	ScheduledCacheHold           = "hold"
+	ScheduledCacheRegularRefresh = "regular_refresh"
+	ScheduledCacheOff            = "off"
+	ScheduledCachePrepared       = "prepared"
+	CodeScheduledCacheHeld       = "cache_preparation_unavailable"
+
+	ScheduledCacheCandidateStarting       = "starting"
+	ScheduledCacheCandidateAlreadyRunning = "already_running"
+	ScheduledCacheCandidateStarted        = "started"
+	ScheduledCacheCandidateFailed         = "failed"
+	ScheduledCacheCandidateStartLead      = 45 * time.Second
+)
+
+const (
+	ScheduledCachePrestageLead   = 30 * time.Second
+	CachePreparationMinRemaining = 10 * time.Second
+
+	ScheduledCacheDelayCandidate   = "candidate"
+	ScheduledCacheDelayPreparation = "cache_preparation"
+	ScheduledCacheDelayReleaseGate = "release_gate"
+)
+
+// ScheduledCacheStaging describes private gateway readiness for a pending schedule.
+type ScheduledCacheStaging struct {
+	State           string     `json:"state"`
+	ReadyGateways   int        `json:"ready_gateways"`
+	ServingGateways int        `json:"serving_gateways"`
+	FreshUntil      *time.Time `json:"fresh_until,omitempty"`
+}
+
+// ScheduledCachePreparation pins the saved cache plan for a full cutover.
+type ScheduledCachePreparation struct {
+	PlanVersion string `json:"plan_version,omitempty"`
+	// FailurePolicy defaults to hold. Off removes preparation when moving a schedule.
+	FailurePolicy string `json:"failure_policy,omitempty"`
+	// StartCandidate permits one bounded attempt to make this release ready.
+	StartCandidate bool `json:"start_candidate,omitempty"`
+}
+
 // ScheduledRelease is a release built ahead of time that starts its rollout
 // at ReleaseAt.
 type ScheduledRelease struct {
@@ -40,12 +80,20 @@ type ScheduledRelease struct {
 	OverriddenFreezes []string `json:"overridden_freezes,omitempty"`
 	// OutcomeCode and OutcomeDetail say why a schedule ended without
 	// starting, such as release_frozen.
-	OutcomeCode   string `json:"outcome_code,omitempty"`
-	OutcomeDetail string `json:"outcome_detail,omitempty"`
-	ScheduledBy   string `json:"scheduled_by"`
-	CreatedAt     string `json:"created_at"`
-	UpdatedAt     string `json:"updated_at"`
-	StartedAt     string `json:"started_at,omitempty"`
+	OutcomeCode               string                     `json:"outcome_code,omitempty"`
+	OutcomeDetail             string                     `json:"outcome_detail,omitempty"`
+	ScheduledBy               string                     `json:"scheduled_by"`
+	CreatedAt                 string                     `json:"created_at"`
+	UpdatedAt                 string                     `json:"updated_at"`
+	StartedAt                 string                     `json:"started_at,omitempty"`
+	CachePreparation          *ScheduledCachePreparation `json:"cache_preparation,omitempty"`
+	CacheOutcome              string                     `json:"cache_outcome,omitempty"`
+	CacheDetail               string                     `json:"cache_detail,omitempty"`
+	CacheCandidateStart       string                     `json:"cache_candidate_start,omitempty"`
+	CacheCandidateStartDetail string                     `json:"cache_candidate_start_detail,omitempty"`
+	CacheStaging              *ScheduledCacheStaging     `json:"cache_staging,omitempty"`
+	CacheUsedPrestage         bool                       `json:"cache_used_prestage,omitempty"`
+	CacheCutoverDelayReason   string                     `json:"cache_cutover_delay_reason,omitempty"`
 }
 
 // ScheduledReleaseListResponse is the body of GET /v1/scheduled-releases.
@@ -65,6 +113,8 @@ type ScheduleReleaseRequest struct {
 	NotifyChannels []string `json:"notify_channels,omitempty"`
 	// OverrideFreeze releases into the freezes active at ReleaseAt, audited.
 	OverrideFreeze string `json:"override_freeze,omitempty"`
+	// CachePreparation is optional. Omission keeps the settings of a pending schedule being moved.
+	CachePreparation *ScheduledCachePreparation `json:"cache_preparation,omitempty"`
 }
 
 // ParseReleaseAt validates a release time against now.

@@ -1221,8 +1221,8 @@ process group; ordinary scenario cleanup and hosted resource expiry still apply.
 Real-VM execution runs the applications in microVMs, but recipe commands still
 run on the invoking machine unless the recipe uses `command_execution`: `setup`,
 `trigger`, `command`, step commands and `cleanup` start inside each extracted
-revision, so a candidate's scripts run there with your environment (`FAAS_TOKEN`
-is removed). The command prints a warning before it starts. Rehearse only
+revision, so a candidate's scripts run there with your environment
+(`GREGALE_TOKEN` and `FAAS_TOKEN` are removed). The command prints a warning before it starts. Rehearse only
 revisions you trust.
 
 When the platform has not enabled a capability the scenario needs, it answers
@@ -1258,6 +1258,71 @@ production snapshots and intentional-change approval remain separate capabilitie
 The [export acceptance example](../tests/scenario-acceptance/behavior/README.md#two-committed-implementations)
 compares two real commits and detects successful notifications changing from one
 to two while the selected response and generated file stay equal.
+
+### Compare efficiency under the same load
+
+Enable the comparison on a warm real-VM rehearsal for one app. Use a single
+synthetic GET or HEAD in the scenario's `requests` list, with its normal
+behavior observations and fixtures. Choose a route that reaches the app.
+
+```sh
+gregale test rehearse --base main --candidate HEAD --scenario catalog \
+  --efficiency --efficiency-idle-gap 75s --max-workload-minutes 30 \
+  --report efficiency.json
+```
+
+Each revision runs 30 open-loop requests at two per second. The steady pattern
+delivers them continuously. The burst pattern inserts the same idle gap between
+two groups of 15 requests on both revisions. The runner parks the pinned
+deployment before each pattern and waits for the start of a full metering
+minute. Use a gap long enough to exercise the application's idle behavior.
+Supported gaps range from 5 seconds to 3 minutes.
+
+The report pairs metered compute per 1,000 successful responses, distinct
+request-triggered wakes per 1,000 requests, p95 latency and 5xx rate on the same
+pattern and attempt. It includes the exact candidate commit, temporary
+deployment, and measured window. The runner verifies that both the load driver
+and gateway telemetry counted the scheduled requests. A dropped arrival,
+background workload or missing metering prevents the compute comparison.
+The comparison is advisory and an inconclusive requested measurement exits
+nonzero.
+
+Use the same commit for `--base` and `--candidate` with `--repeat 2` and
+`--max-workload-minutes 60` to measure normal variation with the default
+scenario timeout. Then compare the candidate under the same settings.
+
+
+#### Check a compute regression budget
+
+Add an advisory budget to measure same-build variation before comparing the
+candidate. For example, a 10% budget with three paired attempts uses this
+command.
+
+```sh
+gregale test rehearse --base main --candidate HEAD --scenario catalog \
+  --efficiency --repeat 3 --efficiency-compute-budget 10 \
+  --max-workload-minutes 180 --report efficiency-budget.json \
+  --markdown efficiency-budget.md
+```
+
+The runner first executes three baseline-against-baseline pairs. It then
+executes three baseline–candidate pairs, alternating which revision runs
+first. Every run uses a fresh developer session. With the default 15-minute
+scenario timeout, the workload cap covers all twelve runs.
+
+For steady and burst traffic, the receipt reports the median, minimum and
+maximum paired changes. Same-build variation is the largest absolute compute
+change observed in the calibration pairs. A pattern reports a regression
+when every candidate pair exceeds both that variation and the configured
+percentage budget. It reports within budget when all candidate pairs are
+within the budget. Missing measurements, pairs that disagree about the
+budget, and changes within same-build variation above the budget produce
+an inconclusive result. The receipt also shows p95, wake-rate and 5xx changes
+when those measurements are available.
+
+The budget verdict is advisory. Rehearsal status follows the existing
+behavior and measurement checks.
+
 
 ### Capture managed webhook actions
 
@@ -2669,7 +2734,7 @@ command exits unsuccessfully if any row fails. Interruption stops new rows.
 Commands receive `GREGALE_TEST_CASE` (`row-1`, `row-2`, etc.) and
 `GREGALE_TEST_DATA_JSON`, plus the local URL, run ID, engine, profile, and scenario
 name. Without a data file, there is one unnamed case with empty `{}` data.
-The CLI strips its `FAAS_TOKEN` account credential from command environments.
+The CLI strips its `GREGALE_TOKEN` and `FAAS_TOKEN` account credential from command environments.
 Command output goes to stderr under `--json`.
 
 JSON and JUnit reports identify the row and attempt, including request evidence
@@ -3152,7 +3217,7 @@ such as `http://worker.svc.gregale:10081` inside the platform. Local commands re
 `GREGALE_TEST_SERVICE_WORKER_APP_SLUG`. Each service has its own source directory
 and developer session. The base project plus service name must fit in 40
 characters; plan developer-session quotas apply to every workload.
-The CLI does not pass its `FAAS_TOKEN` account credential to scenario commands;
+The CLI does not pass its `GREGALE_TOKEN` or `FAAS_TOKEN` account credential to scenario commands;
 use the run-scoped credentials below for customer requests.
 Declared `consumers` are created for the primary app before deployment. Local
 commands receive each consumer's ID and key as

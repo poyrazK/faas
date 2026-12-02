@@ -841,6 +841,7 @@ func ActionFromBody(kind string, raw json.RawMessage) state.EdgeRuleAction {
 			// the customer ask for stale-on-error" by reading
 			// the row.
 			out.Cache = &state.EdgeRuleCacheAction{
+				RefreshOnlyWhenAwake:        a.RefreshOnlyWhenAwake,
 				MaxAgeSeconds:               a.MaxAgeSeconds,
 				StaleWhileRevalidateSeconds: a.StaleWhileRevalidateSeconds,
 				StaleIfErrorSeconds:         a.StaleIfErrorSeconds,
@@ -907,6 +908,7 @@ func ActionFromBody(kind string, raw json.RawMessage) state.EdgeRuleAction {
 				AnomalyThreshold: a.AnomalyThreshold,
 				ExcludeRuleIDs:   a.ExcludeRuleIDs,
 				InspectBodyBytes: a.InspectBodyBytes,
+				GraphQLPaths:     a.GraphQLPaths,
 			}
 		}
 	case state.EdgeRuleKindChallenge:
@@ -939,6 +941,19 @@ func (s *Service) GetEdgeRule(w http.ResponseWriter, r *http.Request, acct state
 	if row.AccountID != acct.ID {
 		httpkit.NotFound(w, "no such edge rule")
 		return
+	}
+	// The ETag (ADR-961) lets a read-modify-write client send If-Match. It
+	// is read before the row it is returned with: a mutation after the
+	// version read moves the version on, so an If-Match from this response
+	// refuses it rather than overwrite it.
+	if etag := s.edgeRuleSetETag(r.Context(), row.AppID); etag != "" {
+		fresh, err := s.Host.Store().GetEdgeRuleByID(r.Context(), id)
+		if err != nil || fresh.AccountID != acct.ID {
+			httpkit.NotFound(w, "no such edge rule")
+			return
+		}
+		row = fresh
+		w.Header().Set("ETag", etag)
 	}
 	httpkit.WriteJSON(w, http.StatusOK, s.RuleResponse(acct, row))
 }
@@ -1087,6 +1102,10 @@ func (s *Service) DeleteEdgeRule(w http.ResponseWriter, r *http.Request, acct st
 		return
 	}
 	if prob := s.StoredRuleReachProblem(r.Context(), row); prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
+	if prob := s.RouteSplitProblem(r.Context(), &row, nil); prob != nil {
 		api.WriteProblem(w, prob)
 		return
 	}

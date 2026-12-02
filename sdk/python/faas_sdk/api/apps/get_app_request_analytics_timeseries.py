@@ -7,6 +7,9 @@ import httpx
 
 from ... import errors
 from ...client import AuthenticatedClient, Client
+from ...models.get_app_request_analytics_timeseries_bucket import (
+    GetAppRequestAnalyticsTimeseriesBucket,
+)
 from ...models.get_app_request_analytics_timeseries_group_by import (
     GetAppRequestAnalyticsTimeseriesGroupBy,
 )
@@ -21,6 +24,7 @@ from ...types import UNSET, Response, Unset
 def _get_kwargs(
     slug: str,
     *,
+    bucket: GetAppRequestAnalyticsTimeseriesBucket | Unset = "1h",
     since: str | Unset = "24h",
     until: datetime.datetime | Unset = UNSET,
     route: str | Unset = UNSET,
@@ -29,6 +33,12 @@ def _get_kwargs(
 ) -> dict[str, Any]:
 
     params: dict[str, Any] = {}
+
+    json_bucket: str | Unset = UNSET
+    if not isinstance(bucket, Unset):
+        json_bucket = bucket
+
+    params["bucket"] = json_bucket
 
     params["since"] = since
 
@@ -118,15 +128,16 @@ def sync_detailed(
     slug: str,
     *,
     client: AuthenticatedClient | Client,
+    bucket: GetAppRequestAnalyticsTimeseriesBucket | Unset = "1h",
     since: str | Unset = "24h",
     until: datetime.datetime | Unset = UNSET,
     route: str | Unset = UNSET,
     method: GetAppRequestAnalyticsTimeseriesMethod | Unset = UNSET,
     group_by: GetAppRequestAnalyticsTimeseriesGroupBy | Unset = UNSET,
 ) -> Response[Problem | RequestAnalyticsTimeseriesResponse]:
-    """Request analytics time series by hour.
+    """Request analytics time series.
 
-     Returns zero-filled UTC hourly buckets for customer request analytics.
+     Returns zero-filled UTC buckets for customer request analytics.
     Each bucket contains request and error counts, error rate, cold boots,
     and weighted p50/p95/p99 latency. The window is half-open [since, until)
     and is clamped to the plan's DebugTelemetryRetentionDays.
@@ -140,6 +151,7 @@ def sync_detailed(
 
     Args:
         slug (str):
+        bucket (GetAppRequestAnalyticsTimeseriesBucket | Unset):  Default: '1h'.
         since (str | Unset):  Default: '24h'.
         until (datetime.datetime | Unset):
         route (str | Unset):
@@ -156,6 +168,7 @@ def sync_detailed(
 
     kwargs = _get_kwargs(
         slug=slug,
+        bucket=bucket,
         since=since,
         until=until,
         route=route,
@@ -174,15 +187,16 @@ def sync(
     slug: str,
     *,
     client: AuthenticatedClient | Client,
+    bucket: GetAppRequestAnalyticsTimeseriesBucket | Unset = "1h",
     since: str | Unset = "24h",
     until: datetime.datetime | Unset = UNSET,
     route: str | Unset = UNSET,
     method: GetAppRequestAnalyticsTimeseriesMethod | Unset = UNSET,
     group_by: GetAppRequestAnalyticsTimeseriesGroupBy | Unset = UNSET,
 ) -> Problem | RequestAnalyticsTimeseriesResponse | None:
-    """Request analytics time series by hour.
+    """Request analytics time series.
 
-     Returns zero-filled UTC hourly buckets for customer request analytics.
+     Returns zero-filled UTC buckets for customer request analytics.
     Each bucket contains request and error counts, error rate, cold boots,
     and weighted p50/p95/p99 latency. The window is half-open [since, until)
     and is clamped to the plan's DebugTelemetryRetentionDays.
@@ -196,6 +210,7 @@ def sync(
 
     Args:
         slug (str):
+        bucket (GetAppRequestAnalyticsTimeseriesBucket | Unset):  Default: '1h'.
         since (str | Unset):  Default: '24h'.
         until (datetime.datetime | Unset):
         route (str | Unset):
@@ -213,6 +228,7 @@ def sync(
     return sync_detailed(
         slug=slug,
         client=client,
+        bucket=bucket,
         since=since,
         until=until,
         route=route,
@@ -225,15 +241,16 @@ async def asyncio_detailed(
     slug: str,
     *,
     client: AuthenticatedClient | Client,
+    bucket: GetAppRequestAnalyticsTimeseriesBucket | Unset = "1h",
     since: str | Unset = "24h",
     until: datetime.datetime | Unset = UNSET,
     route: str | Unset = UNSET,
     method: GetAppRequestAnalyticsTimeseriesMethod | Unset = UNSET,
     group_by: GetAppRequestAnalyticsTimeseriesGroupBy | Unset = UNSET,
 ) -> Response[Problem | RequestAnalyticsTimeseriesResponse]:
-    """Request analytics time series by hour.
+    """Request analytics time series.
 
-     Returns zero-filled UTC hourly buckets for customer request analytics.
+     Returns zero-filled UTC buckets for customer request analytics.
     Each bucket contains request and error counts, error rate, cold boots,
     and weighted p50/p95/p99 latency. The window is half-open [since, until)
     and is clamped to the plan's DebugTelemetryRetentionDays.
@@ -247,6 +264,7 @@ async def asyncio_detailed(
 
     Args:
         slug (str):
+        bucket (GetAppRequestAnalyticsTimeseriesBucket | Unset):  Default: '1h'.
         since (str | Unset):  Default: '24h'.
         until (datetime.datetime | Unset):
         route (str | Unset):
@@ -263,6 +281,7 @@ async def asyncio_detailed(
 
     kwargs = _get_kwargs(
         slug=slug,
+        bucket=bucket,
         since=since,
         until=until,
         route=route,
@@ -279,15 +298,16 @@ async def asyncio(
     slug: str,
     *,
     client: AuthenticatedClient | Client,
+    bucket: GetAppRequestAnalyticsTimeseriesBucket | Unset = "1h",
     since: str | Unset = "24h",
     until: datetime.datetime | Unset = UNSET,
     route: str | Unset = UNSET,
     method: GetAppRequestAnalyticsTimeseriesMethod | Unset = UNSET,
     group_by: GetAppRequestAnalyticsTimeseriesGroupBy | Unset = UNSET,
 ) -> Problem | RequestAnalyticsTimeseriesResponse | None:
-    """Request analytics time series by hour.
+    """Request analytics time series.
 
-     Returns zero-filled UTC hourly buckets for customer request analytics.
+     Returns zero-filled UTC buckets for customer request analytics.
     Each bucket contains request and error counts, error rate, cold boots,
     and weighted p50/p95/p99 latency. The window is half-open [since, until)
     and is clamped to the plan's DebugTelemetryRetentionDays.
@@ -301,6 +321,7 @@ async def asyncio(
 
     Args:
         slug (str):
+        bucket (GetAppRequestAnalyticsTimeseriesBucket | Unset):  Default: '1h'.
         since (str | Unset):  Default: '24h'.
         until (datetime.datetime | Unset):
         route (str | Unset):
@@ -319,6 +340,7 @@ async def asyncio(
         await asyncio_detailed(
             slug=slug,
             client=client,
+            bucket=bucket,
             since=since,
             until=until,
             route=route,

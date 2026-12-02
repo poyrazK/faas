@@ -179,8 +179,8 @@
 # The raw TCP/UDP public port range must not be handed out as ephemeral
 # source ports, or gatewayd-public cannot bind those listeners.
 - name: nftables — install raw ingress reserved-ports sysctl drop-in
-  ansible.builtin.copy:
-    src: 91-faas-reserved-ports.conf
+  ansible.builtin.template:
+    src: 91-faas-reserved-ports.conf.j2
     dest: /etc/sysctl.d/91-faas-reserved-ports.conf
     owner: root
     group: root
@@ -218,6 +218,15 @@
         or (item is match('^[0-9a-f:]+$') and item.count('::') <= 1 and not item.startswith('::ffff:'))
     fail_msg: "faas_public_entry_addrs entry {{ item }} must be a plain IPv4 or lowercase IPv6 address in canonical form"
   loop: "{{ faas_public_entry_addrs }}"
+
+- name: nftables — peer entry addresses are other nodes' plain IPv4 addresses
+  ansible.builtin.assert:
+    that:
+      - item is string
+      - item is match('^(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])(\\.(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])){3}$')
+      - item not in faas_public_entry_addrs
+    fail_msg: "faas_peer_entry_addrs entry {{ item }} must be a canonical IPv4 address that is not this node's own entry address"
+  loop: "{{ faas_peer_entry_addrs | default([]) }}"
 
 # ADR-20261109100000: on bare metal every host has a public card. With
 # faas_private_iface set, private services accept only on that card; with

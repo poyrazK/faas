@@ -15,7 +15,11 @@ export function allowedRedirect(target, siteURL, redirectURLs) {
   const allowed = [siteURL, ...redirectURLs].some(base => {
     try {
       const b = new URL(base)
-      return url.origin === b.origin && url.pathname.startsWith(b.pathname)
+      // A path prefix counts only at a segment boundary: /callback allows
+      // /callback and /callback/x, not /callback-other.
+      if (url.origin !== b.origin) return false
+      if (url.pathname === b.pathname) return true
+      return url.pathname.startsWith(b.pathname.endsWith('/') ? b.pathname : `${b.pathname}/`)
     } catch { return false }
   })
   return allowed ? url.toString() : siteURL
@@ -129,6 +133,7 @@ export function errorMessage(body, status) {
   const code = (body?.error_code === 'unknown' ? undefined : body?.error_code) ?? hookCode ?? body?.code ?? body?.error
   const known = {
     invalid_credentials: 'Wrong email or password.',
+    too_many_attempts: 'Too many wrong attempts. Wait a few minutes, or sign in another way.',
     email_not_confirmed: 'Confirm your email address first; check your inbox.',
     user_already_exists: 'An account with this email already exists. Sign in instead.',
     weak_password: 'Choose a longer, less common password.',

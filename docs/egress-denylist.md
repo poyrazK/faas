@@ -1,7 +1,5 @@
 # Blocked outbound destinations
 
-<!-- GENERATED — do not edit by hand; regenerate with `make denylist-md`. -->
-
 Apps can't open connections to the addresses and ports on this page. The
 rules apply to every app on every plan, and an egress allowlist entry does not
 open them. See [Networking](networking.md#outbound-connections) for what an app
@@ -18,6 +16,15 @@ can reach.
 | `169.254.0.0/16` | Link-local, including the cloud metadata address `169.254.169.254` |
 | `172.16.0.0/12` | RFC1918 — private network |
 | `192.168.0.0/16` | RFC1918 — private network |
+
+`169.254.169.254` inside your app is not the host's or the cloud's metadata
+service: Gregale's own guest init answers there, inside the VM, with the
+app's own metadata (for example `/v1/metadata/env`). Nothing on that range
+leaves the VM.
+
+`198.19.0.0/16` holds Gregale service addresses. You reach another app there
+through a [binding](service-bindings.md), never through the egress
+allowlist, so the allowlist refuses entries inside it.
 
 ### IPv6
 

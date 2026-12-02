@@ -459,8 +459,9 @@ type Instance struct {
 	// restore/cold-boot path. ExecuteExecution refuses ordinary app instances;
 	// this prevents a caller from turning a networked long-lived app VM into a
 	// one-shot guest by guessing its instance id.
-	ExecutionOnly  bool
-	DataRepairOnly bool
+	ExecutionOnly         bool
+	executionTemplateOnly bool
+	DataRepairOnly        bool
 	// AgentRunOnly marks a VM WakeAgentRun booted for one agent run. It is
 	// also ExecutionOnly; ExecuteExecution refuses it and RunAgent requires it.
 	AgentRunOnly bool
@@ -505,6 +506,11 @@ type Instance struct {
 	// (ADR-20261027090012; agent_wait_pause.go); zero means the run VM keeps
 	// running while it waits on the model.
 	AgentWaitPauseAfter time.Duration
+	// AgentRunDeadline is an agent run's seller deadline when it is below
+	// the request's timeout, the guest ceiling (ADR-20261027090016
+	// amendment 3; agent_run_deadline.go). Zero: the request's timeout.
+	// Guarded by Manager.mu.
+	AgentRunDeadline time.Duration
 	// Frozen (ADR-1151; freeze.go) marks an instance Freeze paused in place
 	// for the frozen tier, until Thaw resumes it or teardown kills it.
 	// FrozenSince is when that pause took effect. Both are guarded by
@@ -547,6 +553,11 @@ type Instance struct {
 	RestoreMs    int64
 	NetnsTapMs   int64
 	GuestReadyMs int64
+	// StartupOOM: the guest reported a workload OOM kill (ADR-121) before
+	// this wake returned, yet the instance became ready. The wake's latency
+	// includes the app's memory exhaustion, which is the app's fault, not
+	// the platform's.
+	StartupOOM bool
 	// RestoreError is populated when a requested snapshot restore falls
 	// back to a successful cold boot. It is diagnostic-only: the fallback
 	// remains a successful wake, but vmmd must retain the reason so an
@@ -655,6 +666,8 @@ type Instance struct {
 	// TCP readiness. Stamped on Instance for readers that resolve it
 	// without a second request lookup (PR-C mirror).
 	HealthcheckPath string
+	// ProbeHost is WakeRequest.ProbeHost, kept for the prime burst.
+	ProbeHost       string
 	HealthcheckGRPC bool
 	// HealthcheckGRPCService is the health.v1 service gRPC readiness checked;
 	// plan-default liveness checks the same service.
@@ -838,11 +851,24 @@ type LiveEgressInstance struct {
 	AppID     string
 	AccountID string
 	Netns     string
+	// StaticEgressIP is the static egress address the instance's flows
+	// leave from (ADR-20261128090000); zero is the node's shared egress
+	// address. It follows the same rule as the host SNAT render.
+	StaticEgressIP netip.Addr
 }
 
 // SnapshotLiveEgress returns a point-in-time instance → app/netns map. The
 // copy lets callers perform namespace I/O without holding Manager.mu.
 func (m *Manager) SnapshotLiveEgress() map[string]LiveEgressInstance {
+	// Same lock order as the host policy render: the pin map, then m.mu.
+	m.perAppStaticIPMu.RLock()
+	pins := make(map[string]netip.Addr, len(m.perAppStaticIP))
+	for appID, ip := range m.perAppStaticIP {
+		if ip != nil && !m.perAppStaticBlocked[appID] {
+			pins[appID] = *ip
+		}
+	}
+	m.perAppStaticIPMu.RUnlock()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	out := make(map[string]LiveEgressInstance, len(m.live))
@@ -850,7 +876,12 @@ func (m *Manager) SnapshotLiveEgress() map[string]LiveEgressInstance {
 		if live.QualificationOnly {
 			continue
 		}
-		out[instance] = LiveEgressInstance{AppID: live.AppID, AccountID: live.AccountID, Netns: live.Net.Netns}
+		entry := LiveEgressInstance{AppID: live.AppID, AccountID: live.AccountID, Netns: live.Net.Netns}
+		if ip, pinned := pins[live.AppID]; pinned && !live.StaticEgressExcluded && !live.Net.Quarantine &&
+			live.Lease.HostIP.IsValid() && live.Lease.HostIP.Is4() {
+			entry.StaticEgressIP = ip
+		}
+		out[instance] = entry
 	}
 	return out
 }
@@ -914,6 +945,7 @@ func ClassifyDiskPressure(used, capacity int64) DiskPressure {
 // Manager tracks live instances and serialises nothing on the hot path beyond a
 // short-held map lock. Safe for concurrent Wake/Destroy.
 type Manager struct {
+	executionTemplateCaptureActive  atomic.Int32
 	financialEgressRead             func(string) (uint64, error)
 	computeAuthority                FinancialComputeAuthority
 	computeNode, computeIncarnation string
@@ -1046,6 +1078,8 @@ type Manager struct {
 	adoption atomic.Pointer[adoptionWriter]
 	// adoptAdmittedRuntimes: see WithAdoptAdmittedRuntimes.
 	adoptAdmittedRuntimes bool
+	// adoptionDriveBase: see WithAdoptionDriveBase.
+	adoptionDriveBase bool
 	// flatTenantCgroups: see WithFlatTenantCgroups.
 	flatTenantCgroups          bool
 	resourceLinks              map[string]ownedResourceLink
@@ -1484,6 +1518,9 @@ type Manager struct {
 	agentWaitMetrics *AgentWaitMetrics
 	agentWaitMu      sync.Mutex
 	agentWaits       map[string]*agentWaitState
+	// agentDeadlineMu guards agentDeadlines, a leaf lock like agentWaitMu.
+	agentDeadlineMu sync.Mutex
+	agentDeadlines  map[string]*agentDeadline
 	// agentUsageTick is the agent run usage sample interval
 	// (agent_run_usage.go); zero is api.AgentRunUsageSampleMillis.
 	agentUsageTick time.Duration
@@ -2421,11 +2458,14 @@ type LivenessProbeConfig struct {
 	GRPC                     bool
 	GRPCService              string
 	Port                     int
-	PeriodSeconds            int
-	TimeoutSeconds           int
-	ConsecutiveFailures      int
-	CooldownSeconds          int
-	IdleResetOnDestroy       bool
+	// Host (ADR-20261119140000) is the Host header guest-init's HTTP probe
+	// sends, with X-Forwarded-Proto: https; empty keeps 127.0.0.1:<port>.
+	Host                string
+	PeriodSeconds       int
+	TimeoutSeconds      int
+	ConsecutiveFailures int
+	CooldownSeconds     int
+	IdleResetOnDestroy  bool
 	// UnpromisedPath marks an HTTP probe of the plan-default path on an app
 	// whose startup contract never proved that path: its readiness was a
 	// declared path such as /actuator/health, or its TCP listener (a direct
@@ -2816,6 +2856,7 @@ func (m *Manager) startLivenessLoop(ctx context.Context, instance string, slot i
 		if inst.Port > 0 && inst.Port <= 65535 {
 			cfg.Port = inst.Port
 		}
+		cfg.Host = inst.ProbeHost
 	}
 	m.mu.Unlock()
 	if m.livenessStarter == nil {
@@ -4101,6 +4142,13 @@ type WakeRequest struct {
 	agentRunOnly     bool
 	agentRunRelay    *AgentRunRelay
 	agentRunInputKey string
+	// sandboxVolume is a persistent sandbox session's workspace volume
+	// (ADR-20261122132055 §4), a host path WakeSandbox sets.
+	sandboxVolume string
+	// sandboxSessionCapture marks Snapshot as a persistent session's own
+	// pause capture (SandboxWakeRequest.SessionCapture); its restore tracks
+	// dirty pages for diff captures (ADR-20261122132055).
+	sandboxSessionCapture bool
 	// agentRunWaitPauseAfter is the run's model-wait pause delay, accepted
 	// only with agentRunOnly (ADR-20261027090012).
 	agentRunWaitPauseAfter time.Duration
@@ -4142,7 +4190,8 @@ type WakeRequest struct {
 	// ExecutionOnly is an internal vmmd/schedd fence for the disposable
 	// one-shot path. Ordinary app wakes leave it false and can never be used by
 	// ExecuteExecution. It is not accepted from the public app wake proto.
-	ExecutionOnly bool
+	ExecutionOnly         bool
+	executionTemplateOnly bool
 	// Runs broker metadata is host-only and is accepted only from
 	// WakeExecution. Ordinary app wake paths leave these fields empty.
 	ExecutionLeaseToken             string   `json:"-"`
@@ -4224,6 +4273,12 @@ type WakeRequest struct {
 	// the node's BuildKit seed, beside drive1 (ADR-20261030122204). Empty for
 	// a two-drive builder and for every VM that is not a builder.
 	BuildKitSeedDrive string
+	// CacheExportManifest is a deferred dependency cache export run's
+	// build.json (ADR-20261029171525 amendment 2). The run boots on the
+	// drive its build left; before boot vmmd stages this manifest and a
+	// fresh entropy seed there and removes the build's build-done.json, in
+	// the guest disk sandbox. Empty for every other VM.
+	CacheExportManifest []byte
 	// Port (issue #460 / ADR-053, PR-C) is the per-deployment runtime
 	// port the customer's app binds inside the guest. 0 = legacy 8080
 	// (netns.AppPort default). The host's published and readiness port
@@ -4238,6 +4293,9 @@ type WakeRequest struct {
 	// customer bind there. The path is stamped on Instance for readers
 	// that resolve it without a second request lookup.
 	HealthcheckPath string
+	// ProbeHost (ADR-20261119140000) is the Host header readiness and prime
+	// GETs send; empty sends the instance address (legacy).
+	ProbeHost string
 	// HealthcheckGRPC selects standard gRPC health.v1 Check readiness. An
 	// empty service checks overall server health.
 	HealthcheckGRPC        bool
@@ -4882,15 +4940,18 @@ func (m *Manager) BootJob(ctx context.Context, req JobBootRequest) (_ *Instance,
 		MemSizeMiB:     req.MemSizeMiB,
 		Tap:            "tap0",
 		TaskTimeoutSec: req.TaskTimeoutSec,
-		StartHeld:      req.StartHeld,
-		LeaseToken:     req.LeaseToken,
-		AccountID:      req.AccountID,
-		RunID:          req.RunID,
-		TaskIndex:      req.TaskIndex,
-		Interactive:    req.Interactive,
-		ImageProcess:   req.ImageProcess,
-		ProcessUser:    req.ProcessUser,
-		ProcessWorkdir: req.ProcessWorkdir,
+		// Prod hunt r87: the job's egress is DNS-gated like an app's,
+		// so it needs the node resolver the app path stages.
+		ServiceDiscoveryIP: jobServiceDiscoveryIP(nc, qualificationOnly),
+		StartHeld:          req.StartHeld,
+		LeaseToken:         req.LeaseToken,
+		AccountID:          req.AccountID,
+		RunID:              req.RunID,
+		TaskIndex:          req.TaskIndex,
+		Interactive:        req.Interactive,
+		ImageProcess:       req.ImageProcess,
+		ProcessUser:        req.ProcessUser,
+		ProcessWorkdir:     req.ProcessWorkdir,
 	}
 	if err = m.vmm.BootColdBootForJob(bootCtx, lease, spec); err != nil {
 		return nil, fmt.Errorf("manager: BootJob %s: vmm boot: %w", req.Instance, err)
@@ -5237,6 +5298,9 @@ func (m *Manager) wake(ctx context.Context, req WakeRequest, networkReady WakeNe
 		lease.restoreIdentity = newRestoreIdentityExpectation()
 	}
 	lease.IsBuilder = req.ExportDir != ""
+	if lease.IsBuilder {
+		lease.cacheExportManifest = string(req.CacheExportManifest)
+	}
 	lease.buildMirrors = m.leaseBuildMirrors(req)
 	m.stampCgroupParent(&lease)
 	if lease.IsBuilder && req.BorrowedBuilder {
@@ -5882,7 +5946,7 @@ func (m *Manager) wake(ctx context.Context, req WakeRequest, networkReady WakeNe
 		publicForwardTarget: publicTarget,
 		Lease:               lease, Net: nc, Method: method, wakeID: wakeID, resumeIdentity: resumeIdentity,
 		adoptionVCPUs: req.VcpuCount, adoptionMemSizeMiB: req.MemSizeMiB,
-		ExecutionOnly: req.ExecutionOnly, DataRepairOnly: req.dataRepairOnly, AgentRunOnly: req.agentRunOnly, SandboxID: req.sandboxID, AgentRunRelay: req.agentRunRelay, AppTaskOnly: req.AppTaskOnly, QualificationOnly: qualificationOnly, Paused: req.KeepPaused, warmSpare: req.KeepPaused,
+		ExecutionOnly: req.ExecutionOnly, executionTemplateOnly: req.executionTemplateOnly, DataRepairOnly: req.dataRepairOnly, AgentRunOnly: req.agentRunOnly, SandboxID: req.sandboxID, AgentRunRelay: req.agentRunRelay, AppTaskOnly: req.AppTaskOnly, QualificationOnly: qualificationOnly, Paused: req.KeepPaused, warmSpare: req.KeepPaused,
 		ExecutionID:                     executionID,
 		ExecutionLeaseToken:             req.ExecutionLeaseToken,
 		ExecutionOutboundIntegrationIDs: append([]string(nil), req.ExecutionOutboundIntegrationIDs...),
@@ -5893,7 +5957,7 @@ func (m *Manager) wake(ctx context.Context, req WakeRequest, networkReady WakeNe
 		StaticEgressExcluded:   req.StaticEgressExcluded,
 		PrivateNetworkExcluded: req.privateNetworkExcluded,
 		WakeID:                 wakeID, NodeID: fields.NodeID,
-		Plan: req.Plan, RequestConcurrency: req.RequestConcurrency, Port: req.Port, HealthcheckPath: req.HealthcheckPath, HealthcheckGRPC: req.HealthcheckGRPC,
+		Plan: req.Plan, RequestConcurrency: req.RequestConcurrency, Port: req.Port, HealthcheckPath: req.HealthcheckPath, ProbeHost: req.ProbeHost, HealthcheckGRPC: req.HealthcheckGRPC,
 		HealthcheckGRPCService:   req.HealthcheckGRPCService,
 		RoutedPortRawTCP:         req.RoutedPortRawTCP,
 		ImageHealthcheckRequired: req.ImageHealthcheckRequired,
@@ -5909,6 +5973,9 @@ func (m *Manager) wake(ctx context.Context, req WakeRequest, networkReady WakeNe
 		RestoreMs: timings.restoreMs, NetnsTapMs: timings.netnsTapMs, GuestReadyMs: guestReadyMs,
 		RestoreError: timings.restoreError, RestoreFallbackReason: timings.restoreFallbackReason,
 		BaseScanGrace: timings.baseScanGrace,
+	}
+	if oom, ok := m.vmm.(interface{ StartupOOMKilled(string) bool }); ok {
+		inst.StartupOOM = oom.StartupOOMKilled(req.Instance)
 	}
 	if err = m.stampNativeInstanceGeneration(inst); err != nil {
 		return nil, fmt.Errorf("wake %s: original launch identity: %w", req.Instance, err)
@@ -6231,6 +6298,7 @@ func (m *Manager) bringUp(ctx context.Context, lease Lease, nc netns.Config, req
 			// Per-deployment readiness action. The HTTP path and gRPC
 			// mode/service are forwarded together; both target :8080.
 			HealthcheckPath:          req.HealthcheckPath,
+			ProbeHost:                req.ProbeHost,
 			HealthcheckGRPC:          req.HealthcheckGRPC,
 			HealthcheckGRPCService:   req.HealthcheckGRPCService,
 			ImageHealthcheckRequired: req.ImageHealthcheckRequired,
@@ -6244,14 +6312,16 @@ func (m *Manager) bringUp(ctx context.Context, lease Lease, nc netns.Config, req
 			// path. Non-empty → Restore stages one extra drive
 			// per entry (read-only for sidecars, read-write for
 			// the main workload's drive1). Additive per ADR-016.
-			Workloads:          buildWorkloadsForRestore(req),
-			SecretsEnvJSON:     req.preparedSecretsEnvJSON,
-			APIEnvJSON:         req.preparedAPIEnvJSON,
-			ServiceDiscoveryIP: serviceDiscoveryIP,
-			Networkless:        req.networkless(),
-			KeepPaused:         req.KeepPaused,
-			AgentInput:         req.agentRunOnly,
-			InputKey:           req.agentRunInputKey,
+			Workloads:             buildWorkloadsForRestore(req),
+			SecretsEnvJSON:        req.preparedSecretsEnvJSON,
+			APIEnvJSON:            req.preparedAPIEnvJSON,
+			ServiceDiscoveryIP:    serviceDiscoveryIP,
+			Networkless:           req.networkless(),
+			KeepPaused:            req.KeepPaused,
+			AgentInput:            req.agentRunOnly,
+			InputKey:              req.agentRunInputKey,
+			SandboxVolume:         req.sandboxVolume,
+			sandboxSessionCapture: req.sandboxSessionCapture,
 		}
 		if timings != nil {
 			// ADR-192: hand the pre-restore Manager phases to the VMM so
@@ -6680,7 +6750,17 @@ func (m *Manager) Park(ctx context.Context, instance string, spec SnapshotSpec) 
 }
 
 func (m *Manager) parkWithCleanupResult(ctx context.Context, instance string, spec SnapshotSpec) (SnapshotInfo, bool, error) {
+	phases := newParkPhases(time.Now())
+	info, cleaned, err := m.parkCapture(ctx, instance, spec, phases)
+	phases.report(m.log, instance, err, time.Now())
+	return info, cleaned, err
+}
+
+// parkCapture is parkWithCleanupResult's body; it marks each phase so a slow
+// or failed capture names the step that took the time (prod hunt r72).
+func (m *Manager) parkCapture(ctx context.Context, instance string, spec SnapshotSpec, phases *parkPhases) (SnapshotInfo, bool, error) {
 	operationCtx, inst, spec, flight, err := m.beginSnapshotFlight(ctx, instance, spec, snapshotTerminal)
+	phases.mark("flight", time.Now())
 	if err != nil {
 		return SnapshotInfo{}, false, fmt.Errorf("park %s: %w", instance, err)
 	}
@@ -6699,6 +6779,7 @@ func (m *Manager) parkWithCleanupResult(ctx context.Context, instance string, sp
 		m.log.Warn("park: forwards still in flight at the drain deadline", "instance", instance,
 			"forwards", remaining, "drain_s", parkForwardDrainTimeout.Seconds())
 	}
+	phases.mark("drain", time.Now())
 	m.mu.Lock()
 	flight.parking = true
 	m.mu.Unlock()
@@ -6710,6 +6791,7 @@ func (m *Manager) parkWithCleanupResult(ctx context.Context, instance string, sp
 		destroyErr := m.Destroy(context.WithoutCancel(ctx), instance)
 		return SnapshotInfo{}, destroyErr == nil, fmt.Errorf("park %s: drain forwarding: %w", instance, err)
 	}
+	phases.mark("forwards", time.Now())
 	// Stop liveness before pausing/snapshotting. A parked VM is expected to
 	// stop answering probes; leaving the loop active through Snapshot lets it
 	// race this teardown and report a second failure for the same instance.
@@ -6723,8 +6805,10 @@ func (m *Manager) parkWithCleanupResult(ctx context.Context, instance string, sp
 	// sessions now and every restore wakes with failed sockets, not live ones.
 	m.releaseConnectionsBeforeCapture(operationCtx, inst)
 	spec.nativeRuntime = m.nativeRuntimeCapture(operationCtx, inst, spec)
+	phases.mark("prepare", time.Now())
 	info, snapshotErr := m.vmm.Snapshot(operationCtx, inst.Lease, spec)
 	info, snapshotErr = checkedNativeSnapshotResult(operationCtx, spec, info, snapshotErr)
+	phases.mark("snapshot", time.Now())
 	if snapshotErr != nil {
 		snapshotErr = fmt.Errorf("snapshot: %w", snapshotErr)
 	}
@@ -6737,6 +6821,7 @@ func (m *Manager) parkWithCleanupResult(ctx context.Context, instance string, sp
 		defer cancel()
 	}
 	cleanupErr := m.cleanup(cleanupCtx, inst.Lease, inst.Net, inst.WorkloadNames)
+	phases.mark("cleanup", time.Now())
 	if err := errors.Join(snapshotErr, cleanupErr); err != nil {
 		return SnapshotInfo{}, cleanupErr == nil, fmt.Errorf("park %s: %w", instance, err)
 	}
@@ -6750,6 +6835,7 @@ func (m *Manager) parkWithCleanupResult(ctx context.Context, instance string, sp
 		}
 		m.writeSnapshotBackingTo(context.WithoutCancel(ctx), store, instance, spec.StorageKey)
 	}
+	phases.mark("publish", time.Now())
 	m.log.Info("parked", "instance", instance, "mem_bytes", info.MemBytes)
 	return info, true, nil
 }

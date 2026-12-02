@@ -67,6 +67,9 @@ func DeployResumableTarball(c *Client, ctx context.Context, slug, path string, p
 	return deployResumableTarball(c, ctx, slug, path, progress, nil, options...)
 }
 
+// requiredUploadIDKey is set on a hosted MCP retry of one reviewed commit.
+type requiredUploadIDKey struct{}
+
 func deployResumableTarball(c *Client, ctx context.Context, slug, path string, progress resumableUploadProgress, observe func(deployUploadIdentity) error, options ...api.UploadDeployOptions) (dep api.DeploymentResponse, sourceSHA256 string, supported bool, err error) {
 	phase := "upload"
 	outcome := deploySubmissionRejected
@@ -122,6 +125,11 @@ func deployResumableTarball(c *Client, ctx context.Context, slug, path string, p
 	}()
 
 	state, stateFound, stateErr := loadResumableUploadState(statePath)
+	expectedUploadID, _ := ctx.Value(requiredUploadIDKey{}).(string)
+	if expectedUploadID != "" && (stateErr != nil || !stateFound || state.UploadID != expectedUploadID ||
+		!uploadStateMatches(state, c, slug, identity, info.Size(), archiveSHA256, optionsSHA256)) {
+		return api.DeploymentResponse{}, "", true, errors.New("the original upload checkpoint is missing or does not match this deploy")
+	}
 	if stateErr != nil {
 		// A corrupt local record cannot safely be resumed. It is only
 		// recovery metadata, so discard it and start a clean session.
@@ -201,7 +209,7 @@ func deployResumableTarball(c *Client, ctx context.Context, slug, path string, p
 					return dep, archiveSHA256, true, nil
 				case "open", "":
 					if err := validateDiscoveredUpload(state, remote, info.Size()); err != nil {
-						if state.CommitAttempted {
+						if state.CommitAttempted || expectedUploadID != "" {
 							return api.DeploymentResponse{}, "", true, err
 						}
 						cancelUploadBestEffort(ctx, c, state.UploadID)
@@ -248,6 +256,9 @@ func deployResumableTarball(c *Client, ctx context.Context, slug, path string, p
 
 		phase = "upload"
 		if session.UploadID == "" {
+			if expectedUploadID != "" {
+				return api.DeploymentResponse{}, "", true, errors.New("the original upload is no longer available")
+			}
 			if restart > 0 {
 				if _, err := f.Seek(0, io.SeekStart); err != nil {
 					return api.DeploymentResponse{}, "", true, fmt.Errorf("rewind tarball: %w", err)
@@ -319,6 +330,9 @@ func deployResumableTarball(c *Client, ctx context.Context, slug, path string, p
 			if err := observe(deployUploadIdentity{UploadID: session.UploadID, TotalSize: session.TotalSize}); err != nil {
 				return api.DeploymentResponse{}, "", true, fmt.Errorf("save upload identity: %w", err)
 			}
+		}
+		if expectedUploadID != "" && session.ReceivedBytes != session.TotalSize {
+			return api.DeploymentResponse{}, "", true, errors.New("the original upload is incomplete")
 		}
 		err = uploadSessionChunks(ctx, c, session, f, progress)
 		if err != nil {
@@ -465,6 +479,18 @@ func validateDiscoveredUpload(state resumableUploadState, remote api.UploadSessi
 }
 
 func uploadSessionChunks(ctx context.Context, c *Client, session api.ResumableUploadSession, f *os.File, progress resumableUploadProgress) error {
+	return uploadChunksWith(ctx, session, f, progress, func(ctx context.Context, offset int64, chunk []byte) (int64, error) {
+		return c.AppendUpload(ctx, session.UploadID, offset, chunk)
+	})
+}
+
+// uploadAppendFunc appends one chunk at offset and returns the server's new
+// offset: an app upload session or a session staged for a project apply.
+type uploadAppendFunc func(ctx context.Context, offset int64, chunk []byte) (int64, error)
+
+// uploadChunksWith sends f from the session's offset with appendChunk,
+// retrying each chunk with appendWithRetry.
+func uploadChunksWith(ctx context.Context, session api.ResumableUploadSession, f *os.File, progress resumableUploadProgress, appendChunk uploadAppendFunc) error {
 	if session.ReceivedBytes < 0 || session.ReceivedBytes > session.TotalSize {
 		return fmt.Errorf("upload session returned invalid received offset %d", session.ReceivedBytes)
 	}
@@ -492,7 +518,7 @@ func uploadSessionChunks(ctx context.Context, c *Client, session api.ResumableUp
 			operation := "resumable-append-" + session.UploadID + "-" + strconv.FormatInt(offset, 10)
 			appendCtx = api.ContextWithIdempotencyKey(ctx, deployOperationIdempotencyKey(baseKey, operation))
 		}
-		next, err := appendUploadWithRetry(appendCtx, c, session.UploadID, offset, chunk)
+		next, err := appendWithRetry(appendCtx, appendChunk, offset, chunk)
 		if err != nil {
 			return err
 		}
@@ -504,9 +530,9 @@ func uploadSessionChunks(ctx context.Context, c *Client, session api.ResumableUp
 	return nil
 }
 
-func appendUploadWithRetry(ctx context.Context, c *Client, uploadID string, offset int64, chunk []byte) (int64, error) {
+func appendWithRetry(ctx context.Context, appendChunk uploadAppendFunc, offset int64, chunk []byte) (int64, error) {
 	for attempt := 0; attempt < resumableUploadMaxAttempts; attempt++ {
-		next, err := c.AppendUpload(ctx, uploadID, offset, chunk)
+		next, err := appendChunk(ctx, offset, chunk)
 		if err == nil {
 			return next, nil
 		}

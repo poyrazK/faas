@@ -259,7 +259,7 @@ func TestPlanLimitsMatchSpec(t *testing.T) {
 			MaxAsyncResultRetentionSeconds:    86400,
 			// Cron (spec §4.4 paid-only): Free has no crons at all. Handler
 			// returns 402 ErrPlanCronsNotAllowed before the store is touched.
-			CronLimitPerApp: 0, CronLimitPerAccount: 0,
+			CronLimitPerApp: 1, CronLimitPerAccount: 1, CronMaxRunsPerHour: 1, AppTaskConcurrency: 2, AppTaskQueueDepth: 10, AppTaskRetentionDays: 7,
 			EventSubscriptionsPerApp: 0, EventSubscriptionsPerAccount: 0,
 			// Issue #475: Free is gated off the reserved eviction tier.
 			// Fail-closed at 0/0 mirrors the cron 0/0 posture above.
@@ -405,7 +405,7 @@ func TestPlanLimitsMatchSpec(t *testing.T) {
 			TrustedSignerCountMax: 4,
 			// Issue #395 / ADR-045: Hobby gets 32 keys / 8 KB per value.
 			EnvVarsMax: 32, EnvValueMaxBytes: 8192,
-			MaxQueueDepth: 10_000, MaxDelayedTasksPerApp: 5, MaxSourceBytesPerInvocation: 64 * 1024, AsyncInvokeAllowed: true,
+			MaxQueueDepth: 10_000, MaxDelayedTasksPerApp: 100, MaxSourceBytesPerInvocation: 64 * 1024, AsyncInvokeAllowed: true,
 			// ADR-20261022105723: 100 MiB of pending queue messages per account, kept 1 day.
 			MaxQueueBacklogBytesPerAccount: 100 << 20, QueueMessageRetentionSeconds: 86_400,
 			// Issue #394: Hobby gets 3 retries before dead-letter — a
@@ -435,7 +435,7 @@ func TestPlanLimitsMatchSpec(t *testing.T) {
 			// on Pro+ for cost reasons.
 			ScaleUpTargetRPSAllowed: false, ScaleUpTargetCPUAllowed: false,
 			// Cron: Hobby gets 5 per-app and 10 per-account.
-			CronLimitPerApp: 5, CronLimitPerAccount: 10,
+			CronLimitPerApp: 5, CronLimitPerAccount: 10, AppTaskConcurrency: 4, AppTaskQueueDepth: 25, AppTaskRetentionDays: 30,
 			EventSubscriptionsPerApp: 5, EventSubscriptionsPerAccount: 10,
 			// M-2 / ADR-137+138: Hobby's 30 s stop-grace, 30 s
 			// startup-deadline, 5-retry caps. Hobby unlocks worker
@@ -558,7 +558,7 @@ func TestPlanLimitsMatchSpec(t *testing.T) {
 			// retention (matches log-archive retention), 1000
 			// req/min ingest, 10 deployments max in the histogram
 			// (small Hobby app), 50 spans per trace.
-			DebugTelemetryEnabled: true, DebugTelemetryRetentionDays: 3, FlagEventsPerMonth: 100_000, AnalyticsRetentionDays: 30, DebugTelemetryRequestsPerMinute: 1000, APIRequestsPerMinute: 1200, DebugGuestLogExportsPerMinute: 60, DebugTelemetryDeploymentsPerApp: 10, DebugTelemetrySpansPerTrace: 50, PerAppMetricsAllowed: true, AppUsageSummaryAllowed: true, AppErrorsAllowed: true, JobsAllowed: true, WorkflowsAllowed: true, WorkflowMaxPerApp: 3, WorkflowMaxConcurrent: 10, WorkflowMaxParked: 100, WorkflowStepMaxTimeout: 10 * time.Minute, WorkflowMaxWaitDays: 30,
+			DebugTelemetryEnabled: true, DebugTelemetryRetentionDays: 3, FlagEventsPerMonth: 100_000, AnalyticsRetentionDays: 30, AnalyticsCohortMaxMembers: 1_000, DebugTelemetryRequestsPerMinute: 1000, APIRequestsPerMinute: 1200, DebugGuestLogExportsPerMinute: 60, DebugTelemetryDeploymentsPerApp: 10, DebugTelemetrySpansPerTrace: 50, PerAppMetricsAllowed: true, AppUsageSummaryAllowed: true, AppErrorsAllowed: true, JobsAllowed: true, WorkflowsAllowed: true, WorkflowMaxPerApp: 3, WorkflowMaxConcurrent: 10, WorkflowMaxParked: 100, WorkflowStepMaxTimeout: 10 * time.Minute, WorkflowMaxWaitDays: 30,
 			// ADR-124 queue controls — Hobby unlocks the gated surface.
 			QueueControlsAllowed: true, MaxQueuedDeploysPerApp: 5, MaxCancelOpsPerHour: 120, MaxReorderOpsPerHour: 60,
 			LogStreamsMax: 5},
@@ -577,7 +577,7 @@ func TestPlanLimitsMatchSpec(t *testing.T) {
 			// Issue #462 / ADR-058: Pro unlocks warm-floor + max-instances
 			// ceiling (was min-instances only at the pre-#462 contract).
 			MinInstancesAllowed: true, CustomMetricsAllowed: true, CustomMetricsPerApp: 50, CustomMetricSeriesPerApp: 500, MaxInstancesAllowed: true,
-			MaxQueueDepth: 100_000, MaxDelayedTasksPerApp: 50, MaxSourceBytesPerInvocation: 256 * 1024, AsyncInvokeAllowed: true,
+			MaxQueueDepth: 100_000, MaxDelayedTasksPerApp: 1000, MaxSourceBytesPerInvocation: 256 * 1024, AsyncInvokeAllowed: true,
 			// ADR-20261022105723: 1 GiB of pending queue messages per account, kept 4 days.
 			MaxQueueBacklogBytesPerAccount: 1 << 30, QueueMessageRetentionSeconds: 4 * 86_400,
 			// Issue #394: Pro gets 10 retries — 5× Hobby's budget.
@@ -600,7 +600,7 @@ func TestPlanLimitsMatchSpec(t *testing.T) {
 			// Issue #169 / #172: Pro unlocks both RPS and CPU targets.
 			ScaleUpTargetRPSAllowed: true, ScaleUpTargetCPUAllowed: true,
 			// Cron: Pro gets 20 per-app and 50 per-account.
-			CronLimitPerApp: 20, CronLimitPerAccount: 50,
+			CronLimitPerApp: 20, CronLimitPerAccount: 50, AppTaskConcurrency: 10, AppTaskQueueDepth: 100, AppTaskRetentionDays: 90,
 			EventSubscriptionsPerApp: 20, EventSubscriptionsPerAccount: 50,
 			// M-2 / ADR-137+138: Pro doubles Hobby (60 s grace,
 			// 10 retries); the startup deadline is the 30 s cold-boot
@@ -722,7 +722,7 @@ func TestPlanLimitsMatchSpec(t *testing.T) {
 			// ADR-127: Pro = "this month" debugger surface — 7-day
 			// retention, 10000 req/min ingest, 50 deployments in
 			// the histogram, 200 spans per trace.
-			DebugTelemetryEnabled: true, DebugTelemetryRetentionDays: 7, FlagEventsPerMonth: 1_000_000, AnalyticsRetentionDays: 90, DebugTelemetryRequestsPerMinute: 10000, APIRequestsPerMinute: 3000, DebugGuestLogExportsPerMinute: 600, DebugTelemetryDeploymentsPerApp: 50, DebugTelemetrySpansPerTrace: 200, PerAppMetricsAllowed: true, AppUsageSummaryAllowed: true, AppForkMaxActivePerApp: 1, AppForkMaxActivePerAccount: 2, AppErrorsAllowed: true, JobsAllowed: true, WorkflowsAllowed: true, WorkflowMaxPerApp: 10, WorkflowMaxConcurrent: 50, WorkflowMaxParked: 1000, WorkflowStepMaxTimeout: 30 * time.Minute, WorkflowMaxWaitDays: 90,
+			DebugTelemetryEnabled: true, DebugTelemetryRetentionDays: 7, FlagEventsPerMonth: 1_000_000, AnalyticsRetentionDays: 90, AnalyticsCohortMaxMembers: 10_000, DebugTelemetryRequestsPerMinute: 10000, APIRequestsPerMinute: 3000, DebugGuestLogExportsPerMinute: 600, DebugTelemetryDeploymentsPerApp: 50, DebugTelemetrySpansPerTrace: 200, PerAppMetricsAllowed: true, AppUsageSummaryAllowed: true, AppForkMaxActivePerApp: 1, AppForkMaxActivePerAccount: 2, AppErrorsAllowed: true, JobsAllowed: true, WorkflowsAllowed: true, WorkflowMaxPerApp: 10, WorkflowMaxConcurrent: 50, WorkflowMaxParked: 1000, WorkflowStepMaxTimeout: 30 * time.Minute, WorkflowMaxWaitDays: 90,
 			// ADR-124: Pro mirrors Hobby for queue controls.
 			QueueControlsAllowed: true, MaxQueuedDeploysPerApp: 10, MaxCancelOpsPerHour: 120, MaxReorderOpsPerHour: 60,
 			LogStreamsMax: 20},
@@ -768,7 +768,7 @@ func TestPlanLimitsMatchSpec(t *testing.T) {
 			// Issue #169 / #172: Scale unlocks both targets (same rationale as Pro).
 			ScaleUpTargetRPSAllowed: true, ScaleUpTargetCPUAllowed: true,
 			// Cron: Scale gets 100 per-app and 500 per-account.
-			CronLimitPerApp: 100, CronLimitPerAccount: 500,
+			CronLimitPerApp: 100, CronLimitPerAccount: 500, AppTaskConcurrency: 25, AppTaskQueueDepth: 250, AppTaskRetentionDays: 180,
 			EventSubscriptionsPerApp: 100, EventSubscriptionsPerAccount: 500,
 			// M-2 / ADR-137+138: Scale doubles Pro (120 s grace,
 			// 20 retries); the startup deadline is the 30 s cold-boot
@@ -895,7 +895,7 @@ func TestPlanLimitsMatchSpec(t *testing.T) {
 			// cap, a fleet with thousands of historical deployments
 			// would blow up Prometheus cardinality), 1000 spans per
 			// trace.
-			DebugTelemetryEnabled: true, DebugTelemetryRetentionDays: 14, FlagEventsPerMonth: 10_000_000, AnalyticsRetentionDays: 365, DebugTelemetryRequestsPerMinute: 50000, APIRequestsPerMinute: 6000, DebugGuestLogExportsPerMinute: 3000, DebugTelemetryDeploymentsPerApp: 200, DebugTelemetrySpansPerTrace: 1000, PerAppMetricsAllowed: true, AppUsageSummaryAllowed: true, AppForkMaxActivePerApp: 1, AppForkMaxActivePerAccount: 2, AppErrorsAllowed: true, JobsAllowed: true, WorkflowsAllowed: true, WorkflowMaxPerApp: 50, WorkflowMaxConcurrent: 200, WorkflowMaxParked: 10000, WorkflowStepMaxTimeout: 2 * time.Hour, WorkflowMaxWaitDays: 365,
+			DebugTelemetryEnabled: true, DebugTelemetryRetentionDays: 14, FlagEventsPerMonth: 10_000_000, AnalyticsRetentionDays: 365, AnalyticsCohortMaxMembers: 100_000, DebugTelemetryRequestsPerMinute: 50000, APIRequestsPerMinute: 6000, DebugGuestLogExportsPerMinute: 3000, DebugTelemetryDeploymentsPerApp: 200, DebugTelemetrySpansPerTrace: 1000, PerAppMetricsAllowed: true, AppUsageSummaryAllowed: true, AppForkMaxActivePerApp: 1, AppForkMaxActivePerAccount: 2, AppErrorsAllowed: true, JobsAllowed: true, WorkflowsAllowed: true, WorkflowMaxPerApp: 50, WorkflowMaxConcurrent: 200, WorkflowMaxParked: 10000, WorkflowStepMaxTimeout: 2 * time.Hour, WorkflowMaxWaitDays: 365,
 			// ADR-124: Scale gets the highest queue depth (25) and
 			// the same 60/h reorder budget as Hobby/Pro.
 			QueueControlsAllowed: true, MaxQueuedDeploysPerApp: 25, MaxCancelOpsPerHour: 120, MaxReorderOpsPerHour: 60,
@@ -1078,6 +1078,9 @@ func TestPlansAreMonotonic(t *testing.T) {
 			{"ServiceTCPSessionsPerAccount", lo.ServiceTCPSessionsPerAccount, hi.ServiceTCPSessionsPerAccount},
 			{"CronLimitPerApp", lo.CronLimitPerApp, hi.CronLimitPerApp},
 			{"CronLimitPerAccount", lo.CronLimitPerAccount, hi.CronLimitPerAccount},
+			{"AppTaskConcurrency", lo.AppTaskConcurrency, hi.AppTaskConcurrency},
+			{"AppTaskQueueDepth", lo.AppTaskQueueDepth, hi.AppTaskQueueDepth},
+			{"AppTaskRetentionDays", lo.AppTaskRetentionDays, hi.AppTaskRetentionDays},
 			{"EdgeRulesWAFPerApp", lo.EdgeRulesWAFPerApp, hi.EdgeRulesWAFPerApp},
 			{"EdgeRulesChallengePerApp", lo.EdgeRulesChallengePerApp, hi.EdgeRulesChallengePerApp},
 			// Issue #475: per-account reserved-tier cap must be
@@ -1624,7 +1627,7 @@ func TestPlanCronLimits(t *testing.T) {
 		plan                    Plan
 		wantPerApp, wantPerAcct int
 	}{
-		{PlanFree, 0, 0},
+		{PlanFree, 1, 1},
 		{PlanHobby, 5, 10},
 		{PlanPro, 20, 50},
 		{PlanScale, 100, 500},
@@ -3412,25 +3415,14 @@ func TestPlanOpenAPIDocConstants(t *testing.T) {
 }
 
 // TestFullRootfsAllowedPlans_PlanMembership (M-3 commit 9 / ADR-141
-// §Decision 2). PlanFree must be absent; Hobby/Pro/Scale must be
-// present. Closed-set posture mirrors PlanMeetsMinimumPlan.
+// §Decision 2; ADR-147 amendment 2026-11-28). Every plan, Free
+// included, may auto-dispatch. Closed-set posture mirrors
+// PlanMeetsMinimumPlan.
 func TestFullRootfsAllowedPlans_PlanMembership(t *testing.T) {
-	for _, p := range FullRootfsAllowedPlans {
-		if p == PlanFree {
-			t.Errorf("FullRootfsAllowedPlans must NOT include PlanFree (no auto-dispatch on Free)")
+	for _, p := range []Plan{PlanFree, PlanHobby, PlanPro, PlanScale} {
+		if !PlanMeetsFullRootfs(p) {
+			t.Errorf("PlanMeetsFullRootfs(%s) = false; want true", p)
 		}
-	}
-	if !PlanMeetsFullRootfs(PlanHobby) {
-		t.Errorf("PlanMeetsFullRootfs(PlanHobby) = false; want true")
-	}
-	if !PlanMeetsFullRootfs(PlanPro) {
-		t.Errorf("PlanMeetsFullRootfs(PlanPro) = false; want true")
-	}
-	if !PlanMeetsFullRootfs(PlanScale) {
-		t.Errorf("PlanMeetsFullRootfs(PlanScale) = false; want true")
-	}
-	if PlanMeetsFullRootfs(PlanFree) {
-		t.Errorf("PlanMeetsFullRootfs(PlanFree) = true; want false (Free has no auto-dispatch)")
 	}
 	if PlanMeetsFullRootfs(Plan("unknown")) {
 		t.Errorf("PlanMeetsFullRootfs(unknown) = true; want false (closed-set)")
@@ -3438,14 +3430,14 @@ func TestFullRootfsAllowedPlans_PlanMembership(t *testing.T) {
 }
 
 // TestUserUIDOverrideMax_PerPlan (M-3 commit 9 / ADR-142 §Decision 4).
-// Hobby 16 / Pro 64 / Scale 256. Free is 0 (Free cannot auto-dispatch).
-// Monotonic ladder: Hobby ≤ Pro ≤ Scale.
+// Free 16 / Hobby 16 / Pro 64 / Scale 256 (Free since the ADR-147
+// amendment 2026-11-28). Monotonic ladder: Free ≤ Hobby ≤ Pro ≤ Scale.
 func TestUserUIDOverrideMax_PerPlan(t *testing.T) {
 	cases := []struct {
 		plan Plan
 		want int
 	}{
-		{PlanFree, 0},
+		{PlanFree, 16},
 		{PlanHobby, 16},
 		{PlanPro, 64},
 		{PlanScale, 256},
@@ -3456,20 +3448,22 @@ func TestUserUIDOverrideMax_PerPlan(t *testing.T) {
 		}
 	}
 	// Monotonic ladder.
-	if !(UserUIDOverrideMax[PlanHobby] <= UserUIDOverrideMax[PlanPro] &&
+	if !(UserUIDOverrideMax[PlanFree] <= UserUIDOverrideMax[PlanHobby] &&
+		UserUIDOverrideMax[PlanHobby] <= UserUIDOverrideMax[PlanPro] &&
 		UserUIDOverrideMax[PlanPro] <= UserUIDOverrideMax[PlanScale]) {
 		t.Errorf("UserUIDOverrideMax is not monotonic Hobby ≤ Pro ≤ Scale")
 	}
 }
 
 // TestMaxFullRootfsLayerBytes_PerPlan (M-3 commit 9 / ADR-141
-// §Decision 5). Hobby 256 MB / Pro 1 GB / Scale 4 GB. Closed set:
-// unknown plan → zero value.
+// §Decision 5). Free 256 MB / Hobby 256 MB / Pro 1 GB / Scale 4 GB.
+// Closed set: unknown plan → zero value.
 func TestMaxFullRootfsLayerBytes_PerPlan(t *testing.T) {
 	cases := []struct {
 		plan Plan
 		want int64
 	}{
+		{PlanFree, 256 << 20},
 		{PlanHobby, 256 << 20},
 		{PlanPro, 1 << 30},
 		{PlanScale, 4 << 30},
@@ -3483,13 +3477,20 @@ func TestMaxFullRootfsLayerBytes_PerPlan(t *testing.T) {
 	_ = MaxFullRootfsLayerBytes[Plan("unknown")]
 }
 
-// TestFullRootfsAllowAutoDefault_PerPlan (M-3 commit 9 / ADR-141
-// §Decision 2). Free → false (no auto-dispatch). Paid plans → true.
-func TestFullRootfsAllowAutoDefault_PerPlan(t *testing.T) {
-	if FullRootfsAllowAutoDefault[PlanFree] {
-		t.Errorf("FullRootfsAllowAutoDefault[PlanFree] = true; want false")
+// TestFreeFullRootfsAddsNoDisk pins the ADR-147 amendment's cost
+// argument: Free's full-rootfs ceiling is its app-layer cap, so a
+// self-contained Free deployment uses no more disk than a two-drive one.
+func TestFreeFullRootfsAddsNoDisk(t *testing.T) {
+	appLayer := int64(MustLimitsFor(PlanFree).AppLayerMaxMB) << 20
+	if got := MaxFullRootfsLayerBytes[PlanFree]; got <= 0 || got > appLayer {
+		t.Fatalf("MaxFullRootfsLayerBytes[free] = %d; want 0 < cap <= app-layer cap %d", got, appLayer)
 	}
-	for _, p := range []Plan{PlanHobby, PlanPro, PlanScale} {
+}
+
+// TestFullRootfsAllowAutoDefault_PerPlan (M-3 commit 9 / ADR-141
+// §Decision 2; ADR-147 amendment 2026-11-28). Every plan → true.
+func TestFullRootfsAllowAutoDefault_PerPlan(t *testing.T) {
+	for _, p := range []Plan{PlanFree, PlanHobby, PlanPro, PlanScale} {
 		if !FullRootfsAllowAutoDefault[p] {
 			t.Errorf("FullRootfsAllowAutoDefault[%s] = false; want true", p)
 		}

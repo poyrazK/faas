@@ -61,7 +61,7 @@ func (l *Loop) parkExpiredFrozen(ctx context.Context, snapshot []InstanceInfo, n
 		if in.State != state.StateFrozen {
 			continue
 		}
-		timeout := time.Duration(EffectiveIdleTimeoutS(in.Plan, in.AppType, in.IdleTimeoutS)) * time.Second
+		timeout := time.Duration(in.idleTimeoutS()) * time.Second
 		expired := frozenExpired(now, in, timeout)
 		if !expired && !in.DeploymentSuperseded && !in.DeploymentEnded {
 			frozen++

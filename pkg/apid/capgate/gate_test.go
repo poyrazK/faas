@@ -11,6 +11,48 @@ import (
 
 const account = "11111111-1111-4111-8111-111111111111"
 
+func TestNativePostgresOperationsRequireOptIn(t *testing.T) {
+	catalog, err := productcap.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const capability = "native-postgres-operations"
+	key, _ := platformflags.CapabilityFlag(capability)
+	allow := true
+	flags := platformflags.NewSet(map[string]platformflags.Definition{
+		key: {Enabled: true, Default: false, Rules: []platformflags.Rule{{ID: "native-preview", Accounts: []string{account}, Value: &allow}}},
+	})
+	gate := New(catalog, flags.Snapshot)
+	allowed := platformflags.Subject{AccountID: account, Plan: "pro"}
+	other := platformflags.Subject{AccountID: "22222222-2222-4222-8222-222222222222", Plan: "pro"}
+	hidden := map[string]bool{capability: true}
+	for _, path := range []string{
+		"/v1/postgres/databases/{id}/query-insights",
+		"/v1/orgs/{org}/postgres/databases/{id}/masked-branches",
+		"/v1/orgs/{org}/postgres/databases/{id}/exports/{export_id}/download",
+		"/v1/postgres/bindings/{id}/timeouts",
+		"/v1/apps/{slug}/database-switches/migration",
+		"/v1/apps/{slug}/database-switches/migration/{id}",
+		"/v1/apps/{slug}/database-switches/migration/{id}/cancel",
+		"/v1/postgres/databases/{id}/restore-drills/{drill_id}",
+		"/v1/postgres/databases/{id}/upgrade-rehearsals/{rehearsal_id}",
+	} {
+		if owner, ok := gate.Capability(path); !ok || owner != capability ||
+			gate.Allowed(path, other) || !gate.Allowed(path, allowed) || !gate.SpecHidden(path, hidden) {
+			t.Errorf("native preview route %q: owner=%q, got opt-in=%v default=%v", path, owner, gate.Allowed(path, allowed), gate.Allowed(path, other))
+		}
+	}
+	for _, path := range []string{
+		"/v1/postgres/databases/{id}", "/v1/postgres/databases/{id}/restore", "/v1/apps/{slug}/database-switches",
+		"/v1/postgres/databases/{id}/restore-drill-runs",
+		"/v1/orgs/{org}/postgres/databases/{id}/restore-drill-runs/plan",
+	} {
+		if !gate.Allowed(path, other) || gate.SpecHidden(path, hidden) {
+			t.Errorf("existing PostgreSQL route %q was hidden", path)
+		}
+	}
+}
+
 func testCatalog() productcap.Catalog {
 	return productcap.Catalog{Version: 1, Capabilities: []productcap.Capability{
 		{ID: "apps", Maturity: productcap.MaturityGA, Core: true, Routes: []string{"=/v1/apps/{}", "/v1/apps/{}/rename"}},
@@ -119,19 +161,20 @@ func TestEmbeddedCatalogBuildsAGate(t *testing.T) {
 	g := New(catalog, nil)
 	subject := platformflags.Subject{AccountID: account, Plan: "pro"}
 	for pattern, want := range map[string]bool{
-		"POST /v1/apps":                              true,
-		"GET /v1/apps/{slug}":                        true,
-		"POST /v1/apps/{slug}/deployments":           true,
-		"GET /v1/apps/{slug}/logs":                   true,
-		"POST /v1/auth/login":                        true,
-		"GET /v1/account/export":                     true,
-		"PATCH /v1/deployments/{id}/traffic":         true,
-		"GET /v1/apps/{slug}/realtime/endpoints":     false,
-		"GET /v1/postgres/databases":                 true,
-		"GET /v1/apps/{slug}/route-requirements":     false,
-		"GET /v1/account/platform-tenants":           false,
-		"GET /dashboard/apps/{slug}/secrets":         true,
-		"GET /dashboard/apps/{slug}/tenant-surfaces": false,
+		"POST /v1/apps":                                         true,
+		"GET /v1/apps/{slug}":                                   true,
+		"POST /v1/apps/{slug}/deployments":                      true,
+		"GET /v1/apps/{slug}/logs":                              true,
+		"POST /v1/auth/login":                                   true,
+		"GET /v1/account/export":                                true,
+		"PATCH /v1/deployments/{id}/traffic":                    true,
+		"GET /v1/apps/{slug}/realtime/endpoints":                true, // beta, ADR-20261123074615
+		"GET /v1/apps/{slug}/realtime/endpoints/{id}/occupancy": false,
+		"GET /v1/postgres/databases":                            true,
+		"GET /v1/apps/{slug}/route-requirements":                false,
+		"GET /v1/account/platform-tenants":                      false,
+		"GET /dashboard/apps/{slug}/secrets":                    true,
+		"GET /dashboard/apps/{slug}/tenant-surfaces":            false,
 	} {
 		if got := g.Allowed(pattern, subject); got != want {
 			t.Errorf("default Allowed(%q) = %v, want %v", pattern, got, want)
@@ -199,5 +242,43 @@ func TestSourceUploadRoutesAreSourceDeploy(t *testing.T) {
 		if !g.Released(pattern) || !g.Allowed(pattern, subject) {
 			t.Errorf("%q is hidden by default; a GA deploy step must not be", pattern)
 		}
+	}
+}
+
+// TestAgentReleaseRoutesReleasedByDefault pins the routes every agent
+// release workflow needs (the hosted MCP's deploy, promotion and rollback
+// plans, the SDK's checked writes) to capabilities that are on for an
+// account no flag rule names. GET /v1/apps/{slug}/release-review sat under
+// the internal release-review capability, so a fresh account's redeploy and
+// rollback plans failed with 404 "no such API route" (ChatGPT plugin review
+// account, 2026-11-27) while internal accounts kept working.
+func TestAgentReleaseRoutesReleasedByDefault(t *testing.T) {
+	catalog, err := productcap.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	gate := New(catalog, nil)
+	for _, plan := range []string{"free", "hobby", "pro", "scale"} {
+		subject := platformflags.Subject{AccountID: "33333333-3333-4333-8333-333333333333", Plan: plan}
+		for _, pattern := range []string{
+			"GET /v1/apps/{slug}",
+			"GET /v1/apps/{slug}/health",
+			"GET /v1/apps/{slug}/release-review",
+			"POST /v1/apps/{slug}/deployments",
+			"GET /v1/deployments/{id}",
+			"PATCH /v1/deployments/{id}/traffic",
+			"POST /v1/apps/{slug}/rollback",
+			"POST /v1/uploads/{id}/commit",
+			"GET /v1/agent-approvals/{id}",
+		} {
+			if !gate.Released(pattern) || !gate.Allowed(pattern, subject) {
+				owner, _ := gate.Capability(pattern)
+				t.Errorf("%s plan: %s is hidden by default (capability %q)", plan, pattern, owner)
+			}
+		}
+	}
+	// The dashboard page keeps its own internal capability.
+	if owner, _ := gate.Capability("GET /dashboard/apps/{slug}/release-review"); owner != "release-review" {
+		t.Errorf("release review page owner = %q, want release-review", owner)
 	}
 }

@@ -33,6 +33,13 @@ func runSandboxGuest(log *slog.Logger) error {
 	} else if err := startOutboundRelay(log); err != nil {
 		log.Warn("sandbox: outbound relay unavailable", "err", err)
 	}
+	// A persistent session's workspace is its volume (ADR-20261122132055
+	// §4); a volume that will not mount fails the boot, so the session
+	// never writes its workspace to the root instead.
+	if _, err := mountSandboxVolume(log); err != nil {
+		log.Error("sandbox: workspace volume", "err", err)
+		return err
+	}
 	if err := prepareSandboxDirs(); err != nil {
 		log.Error("sandbox: prepare workspace", "err", err)
 		return err
@@ -60,6 +67,11 @@ func runSandboxGuest(log *slog.Logger) error {
 	}
 	srv := newSandboxServer(sandboxWorkspace, sandboxHome, sandboxUID, runner, log)
 	srv.templateStarted.Store(started)
+	// A recording's segments go here; without it gregale-browser records
+	// nothing and says so (ADR-20261201081510 §4).
+	if err := srv.ensureArea(srv.recordingArea); err != nil {
+		log.Warn("sandbox: browser recording area unavailable", "err", err)
+	}
 	guestStage(sandboxReadyStage)
 	ctx := context.Background()
 	for {

@@ -30,12 +30,12 @@ A rule applies to a request when every selector it sets matches.
 | Field | Matches |
 |---|---|
 | `match_host` (required) | An exact host (`api.example.com`), `*` for any host, a glob such as `*.example.com` (subdomains, not the apex), or `@app` for every host the rule's app serves, including custom domains you add later. Hosts compare case-insensitively. |
-| `match_path` | A path glob; see below. Defaults to `/`, which matches only the root path. |
+| `match_path` | A path glob; see below. The CLI defaults it to `/`, which matches only the root path, except for `waf` and `challenge` rules, which default to `/**` (every path). The API requires it. |
 | `match_methods` | HTTP methods: `GET`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE`, `OPTIONS`, `CONNECT`, `TRACE`, in any letter case. Empty matches any method; `*` is rejected, so leave the field out instead. |
 | `match_headers` | Up to 10 request headers that must be present with an exact value. Names compare case-insensitively; any value of a repeated header can match. |
 | `match` | An optional condition over more request fields, ANDed with the selectors above. |
 
-Your app is always served at its own `<slug>.gregale.dev` address, and at any
+Your app is always served at its own `<slug>.gregale.app` address, and at any
 companion hostnames, as well as at its custom domains. A rule that protects
 the app (`jwt`, `ip`, `geo`, `waf`, `challenge` and the other gates) should
 use `@app`: one that names a single host leaves the app's other hosts open,
@@ -124,7 +124,10 @@ compare it case-insensitively. `/public/../admin/x`, `//admin/x` and
 `/ADMIN/x` are all covered by a rule on `/admin/*`, because many frameworks
 serve them as `/admin/x`. They also match the path with each segment's `;`
 parameters removed, so `/admin;jsessionid=1/x` is covered too, as Java servlet
-containers and Spring serve it as `/admin/x`. For the same reason, such a rule
+containers and Spring serve it as `/admin/x`. They also match the path with a
+raw `#` and everything after it cut, and each segment's trailing NUL, spaces
+and dots dropped, so `/admin%00`, `/admin%20`, `/admin.` and `/admin#x` are
+covered by a rule on `/admin`. For the same reason, such a rule
 that lists `GET` in `match_methods` also covers `HEAD`, which servers answer
 with the `GET` handler, and one that lists `DELETE`, `PUT` or `PATCH` also
 covers a request that asks the app to run it as that method through an

@@ -8,6 +8,11 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+type App struct {
+	ID        pgtype.UUID
+	ProjectID pgtype.UUID
+}
+
 type AppLogDrain struct {
 	ID               pgtype.UUID
 	AppID            pgtype.UUID
@@ -26,6 +31,11 @@ type AppSecret struct {
 	Scope      string
 	Key        string
 	Ciphertext []byte
+}
+
+type AppVerificationContract struct {
+	AppID    pgtype.UUID
+	Contract []byte
 }
 
 type Build struct {
@@ -47,6 +57,8 @@ type Deployment struct {
 	ID                 pgtype.UUID
 	AppID              pgtype.UUID
 	BuildRegistryScope []string
+	Status             string
+	Scope              string
 }
 
 type DeploymentImagePreparation struct {
@@ -54,6 +66,13 @@ type DeploymentImagePreparation struct {
 	NodeName     string
 	Phase        string
 	UpdatedAt    pgtype.Timestamptz
+}
+
+type DeploymentVerificationLease struct {
+	DeploymentID pgtype.UUID
+	AppID        pgtype.UUID
+	NodeName     string
+	ExpiresAt    pgtype.Timestamptz
 }
 
 type EdgeRule struct {
@@ -128,6 +147,18 @@ type ManagedPostgresDatabase struct {
 	PostgresMajor      int16
 }
 
+type McpListing struct {
+	AppID       pgtype.UUID
+	Contract    []byte
+	ProbeSecret string
+}
+
+type ProjectEnvironment struct {
+	ProjectID pgtype.UUID
+	Slug      string
+	Protected bool
+}
+
 type SandboxSession struct {
 	ID           pgtype.UUID
 	AccountID    pgtype.UUID
@@ -141,6 +172,16 @@ type SandboxSession struct {
 type SandboxTemplate struct {
 	ID    pgtype.UUID
 	AppID pgtype.UUID
+}
+
+type SecretDeveloperOpenAudit struct {
+	ID        int64
+	AccountID pgtype.UUID
+	AppID     pgtype.UUID
+	Scope     string
+	UserID    pgtype.UUID
+	Entries   int32
+	OpenedAt  pgtype.Timestamptz
 }
 
 type SecretGrant struct {

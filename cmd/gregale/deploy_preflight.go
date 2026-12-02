@@ -36,6 +36,8 @@ type deployPreflightSummary struct {
 	// Image marks an OCI image deploy, whose port comes from the image
 	// unless --port set one.
 	Image bool
+	// Caches are the gregale.yaml `caches:` the deploy binds.
+	Caches []string
 }
 
 // deployPreflightSource describes the exact local source selection without
@@ -202,6 +204,9 @@ func renderDeployPreflight(w io.Writer, summary deployPreflightSummary) {
 		environment = "default"
 	}
 	_, _ = fmt.Fprintf(w, "  %-14s %s\n", "environment:", environment)
+	if len(summary.Caches) > 0 {
+		_, _ = fmt.Fprintf(w, "  %-14s %s\n", "redis:", strings.Join(summary.Caches, ", "))
+	}
 	if summary.Release != "" {
 		_, _ = fmt.Fprintf(w, "  %-14s %s\n", "release:", summary.Release)
 	}

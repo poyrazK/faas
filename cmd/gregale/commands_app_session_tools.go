@@ -117,7 +117,12 @@ func (s *appTaskStreamSession) Wait(ctx context.Context) (api.AppTaskAttachTermi
 // openAppTaskStreamSession admits a non-tty interactive task running command
 // and attaches to it.
 func openAppTaskStreamSession(ctx context.Context, client *api.Client, slug string, command []string, waitTimeout time.Duration) (*appTaskStreamSession, func(), error) {
-	request := api.CreateAppTaskRequest{Command: command, Interactive: true}
+	return openAppTaskStreamSessionRequest(ctx, client, slug, api.CreateAppTaskRequest{Command: command, Interactive: true}, waitTimeout)
+}
+
+// openAppTaskStreamSessionRequest is openAppTaskStreamSession for a full
+// interactive request, such as one with its own timeout.
+func openAppTaskStreamSessionRequest(ctx context.Context, client *api.Client, slug string, request api.CreateAppTaskRequest, waitTimeout time.Duration) (*appTaskStreamSession, func(), error) {
 	if _, problem := request.Resolve(); problem != nil {
 		return nil, nil, problem
 	}
@@ -168,6 +173,16 @@ func cmdAppCopy(slug string, args []string) int {
 	if err != nil {
 		if ctx.Err() != nil {
 			return appCopyInterrupted()
+		}
+		// Prod hunt r56: with sessions off, cp answered with the generic
+		// refusal and its database-schema advice; a plain exec still runs.
+		var apiErr *api.APIError
+		if errors.As(err, &apiErr) && apiErr.Problem.Title == api.InteractiveSessionsUnavailableTitle {
+			fallback := "gregale app exec " + quoteCLIArg(slug) + " -- cat " + quoteCLIArg(remote)
+			if local != "-" {
+				fallback += " > " + quoteCLIArg(appCopyFallbackDest(local, remote))
+			}
+			return printErr("Could not start the copy", fmt.Errorf("app cp needs an interactive session, which this installation does not offer; a text file can be read without one: %s", fallback))
 		}
 		return printErr("Could not start the copy", err)
 	}

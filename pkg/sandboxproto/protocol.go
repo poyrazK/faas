@@ -64,10 +64,26 @@ const (
 
 // Operations.
 const (
-	OpExec           = "exec"
-	OpExecList       = "exec_list"
-	OpExecOutput     = "exec_output"
-	OpExecKill       = "exec_kill"
+	OpExec       = "exec"
+	OpExecList   = "exec_list"
+	OpExecOutput = "exec_output"
+	OpExecKill   = "exec_kill"
+	// OpExecInput writes to a background command's stdin, ends its input,
+	// or resizes its terminal (ADR-20261027090013 step 12). The request
+	// carries the bytes, so a caller that cannot hold a stream open, such as
+	// an HTTP client, can drive a terminal command between output polls.
+	OpExecInput = "exec_input"
+	// OpSessionEnv replaces the session's environment (ADR-20261027090013
+	// step 13): variables every later command gets, under its own request's
+	// env. guest-init keeps them in memory only; the result names them and
+	// never carries their values.
+	OpSessionEnv = "session_env"
+	// OpCodeRun runs code in a code context's Jupyter kernel
+	// (ADR-20261027090013 step 14). Its stdout and stderr stream as frames;
+	// the result carries rich outputs, the error and the execution count.
+	OpCodeRun = "code_run"
+	// OpCodeContext creates, lists, restarts or removes code contexts.
+	OpCodeContext    = "code_context"
 	OpFileRead       = "file_read"
 	OpFileWrite      = "file_write"
 	OpFileList       = "file_list"
@@ -89,10 +105,19 @@ const (
 	// passes. Only vmmd sends it, once, right after the restore: callers'
 	// requests that name it are refused (IsHostOnly).
 	OpTemplateStart = "template_start"
+	// OpForked tells a session restored from another session's fork capture
+	// that it is a fork (ADR-20261122132055 §3): later commands get
+	// GREGALE_FORKED_FROM, and running commands started with
+	// reseed_on_fork get SIGUSR2 to reseed their own PRNG state. Only vmmd
+	// sends it, once, right after the restore.
+	OpForked = "forked"
 )
 
+// ForkedFromEnv names the fork's source session in a fork's commands.
+const ForkedFromEnv = "GREGALE_FORKED_FROM"
+
 // IsHostOnly reports whether only vmmd may send op, never a caller.
-func IsHostOnly(op string) bool { return op == OpTemplateStart }
+func IsHostOnly(op string) bool { return op == OpTemplateStart || op == OpForked }
 
 // Command users (ADR-20261027090013 §10).
 const (
@@ -103,10 +128,13 @@ const (
 // Limits of one operation. The plan's own limits (pkg/api/limits.go
 // SandboxExec*) are applied by the host and are never above these.
 const (
-	MaxArgv           = 1024
-	MaxCommandBytes   = 256 << 10
-	MaxEnvEntries     = 128
-	MaxEnvValueBytes  = 32 << 10
+	MaxArgv          = 1024
+	MaxCommandBytes  = 256 << 10
+	MaxEnvEntries    = 128
+	MaxEnvValueBytes = 32 << 10
+	// MaxEnvBytes bounds one env (names and values together), so a
+	// command's env under the session's stays well inside execve's limit.
+	MaxEnvBytes       = 256 << 10
 	MaxPathBytes      = 4096
 	MaxTimeoutMillis  = 3600 * 1000
 	MaxOutputBytes    = 16 << 20
@@ -118,6 +146,10 @@ const (
 	// MaxBackgroundCommands bounds a session's background commands, running
 	// or finished and not yet forgotten.
 	MaxBackgroundCommands = 32
+	// MaxInputBytes bounds one exec_input's stdin bytes.
+	MaxInputBytes = 1 << 20
+	// MaxCodeBytes bounds one code_run's code.
+	MaxCodeBytes = 1 << 20
 	// StopGrace is how long a timed-out command has between SIGTERM and
 	// SIGKILL.
 	StopGrace = 2 * time.Second
@@ -140,6 +172,13 @@ const (
 	// CodePortClosed: nothing listens on the guest port a port_connect
 	// names.
 	CodePortClosed = "port_closed"
+	// CodeCommandEnded: exec_input named a command that has exited, or
+	// whose input was already ended.
+	CodeCommandEnded = "command_ended"
+	// CodeInputStalled: exec_input's write timed out because the command
+	// stopped reading. Part of the input may have been written, so a
+	// client must not resend it whole.
+	CodeInputStalled = "input_stalled"
 )
 
 var (
@@ -163,12 +202,21 @@ type Request struct {
 	TimeoutMillis  int64             `json:"timeout_ms,omitempty"`
 	MaxOutputBytes int64             `json:"max_output_bytes,omitempty"`
 	RunAs          string            `json:"run_as,omitempty"`
+	// ReseedOnFork asks for SIGUSR2 when the session this command runs in
+	// is forked: the command runs on in each fork with the memory it had at
+	// the fork, PRNG state included (ADR-20261122132055 §3).
+	ReseedOnFork bool `json:"reseed_on_fork,omitempty"`
 
 	// exec_output, exec_kill
 	Handle       string `json:"handle,omitempty"`
 	StdoutOffset int64  `json:"stdout_offset,omitempty"`
 	StderrOffset int64  `json:"stderr_offset,omitempty"`
 	Signal       string `json:"signal,omitempty"`
+
+	// exec_input. Rows and Cols, when set, resize the command's terminal;
+	// then Input is written to its stdin, and CloseInput ends it.
+	Input      []byte `json:"input,omitempty"`
+	CloseInput bool   `json:"close_input,omitempty"`
 
 	// files and archives
 	Path      string `json:"path,omitempty"`
@@ -180,17 +228,41 @@ type Request struct {
 	MaxBytes  int64  `json:"max_bytes,omitempty"`
 	// MaxEntries bounds an extracted archive.
 	MaxEntries int `json:"max_entries,omitempty"`
+	// Area names where an archive operation's path is: empty is the
+	// workspace; AreaBrowserProfile is the browser profile's staging
+	// directory (ADR-20261128180713 §2), outside the workspace so a
+	// workspace persist never carries a profile. Only vmmd sets it.
+	Area string `json:"area,omitempty"`
 
 	// port_connect
 	Port int `json:"port,omitempty"`
 
+	// code_run and code_context. Context names a code context (empty: the
+	// default one); Action is a CodeAction; Language and Workdir go with
+	// create. TimeoutMillis and MaxOutputBytes bound a run.
+	Code     string `json:"code,omitempty"`
+	Context  string `json:"context,omitempty"`
+	Action   string `json:"action,omitempty"`
+	Language string `json:"language,omitempty"`
+
 	// template_start; the ready timeout is TimeoutMillis.
 	StartCmd string `json:"start_cmd,omitempty"`
 	ReadyCmd string `json:"ready_cmd,omitempty"`
+
+	// forked: the fork's source session.
+	ForkedFrom string `json:"forked_from,omitempty"`
+}
+
+// ForkedResult answers forked: how many running commands got SIGUSR2.
+type ForkedResult struct {
+	Signaled int `json:"signaled"`
 }
 
 // handleRE is a background command's handle.
 var handleRE = regexp.MustCompile(`^c[0-9a-f]{16}$`)
+
+// forkSourceRE is a session id as forked names it.
+var forkSourceRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]{0,127}$`)
 
 // envNameRE is an environment variable name.
 var envNameRE = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,127}$`)
@@ -207,6 +279,14 @@ func (r Request) Validate() error {
 			bounded("max_bytes", r.MaxBytes, MaxOutputBytes))
 	case OpExecKill:
 		err = firstError(validHandle(r.Handle), validSignal(r.Signal))
+	case OpExecInput:
+		err = firstError(validHandle(r.Handle), r.validateInput())
+	case OpSessionEnv:
+		err = validEnv(r.Env)
+	case OpCodeRun:
+		err = r.validateCodeRun()
+	case OpCodeContext:
+		err = r.validateCodeContext()
 	case OpFileRead:
 		err = firstError(validPath("path", r.Path), bounded("max_bytes", r.MaxBytes, MaxWriteBytes))
 	case OpFileWrite:
@@ -228,11 +308,120 @@ func (r Request) Validate() error {
 		err = ValidPreviewPort(r.Port)
 	case OpTemplateStart:
 		err = r.validateTemplateStart()
+	case OpForked:
+		if !forkSourceRE.MatchString(r.ForkedFrom) {
+			err = errors.New("forked_from must be a session id")
+		}
 	default:
 		err = fmt.Errorf("unknown op %q", r.Op)
 	}
+	if err == nil {
+		err = r.validateArea()
+	}
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrInvalidRequest, err)
+	}
+	return nil
+}
+
+// AreaBrowserProfile is the browser profile's staging area.
+const AreaBrowserProfile = "browser_profile"
+
+// AreaBrowserRecording is where gregale-browser writes a session
+// recording's segments for vmmd to take (ADR-20261201081510 §4).
+const AreaBrowserRecording = "browser_recording"
+
+func (r Request) validateArea() error {
+	switch {
+	case r.Area == "":
+		return nil
+	case r.Area != AreaBrowserProfile && r.Area != AreaBrowserRecording:
+		return fmt.Errorf("unknown area %q", r.Area)
+	case r.Op != OpArchiveCreate && r.Op != OpArchiveExtract:
+		return errors.New("only archive operations take an area")
+	}
+	return nil
+}
+
+// HostOnlyFields reports whether r sets a field only vmmd may set.
+func (r Request) HostOnlyFields() bool { return r.Area != "" }
+
+// Code context actions (code_context).
+const (
+	CodeActionCreate  = "create"
+	CodeActionList    = "list"
+	CodeActionRestart = "restart"
+	CodeActionRemove  = "remove"
+)
+
+// codeContextRE is a code context's ID: "default" or a driver-made hex ID.
+var codeContextRE = regexp.MustCompile(`^[a-z0-9]{1,32}$`)
+
+// codeLanguageRE is a code context's language name.
+var codeLanguageRE = regexp.MustCompile(`^[a-z0-9_+-]{1,32}$`)
+
+func validCodeContext(c string, required bool) error {
+	if c == "" && !required {
+		return nil
+	}
+	if !codeContextRE.MatchString(c) {
+		return errors.New("context is not a code context ID")
+	}
+	return nil
+}
+
+func (r Request) validateCodeRun() error {
+	if len(r.Code) > MaxCodeBytes || strings.IndexByte(r.Code, 0) >= 0 || !utf8.ValidString(r.Code) {
+		return fmt.Errorf("code must be at most %d bytes of UTF-8 without NUL", MaxCodeBytes)
+	}
+	return firstError(validCodeContext(r.Context, false), positive("timeout_ms", r.TimeoutMillis, MaxTimeoutMillis),
+		positive("max_output_bytes", r.MaxOutputBytes, MaxOutputBytes))
+}
+
+func (r Request) validateCodeContext() error {
+	switch r.Action {
+	case CodeActionCreate:
+		if r.Language != "" && !codeLanguageRE.MatchString(r.Language) {
+			return errors.New("language is not a language name")
+		}
+		if len(r.Workdir) > MaxPathBytes || strings.IndexByte(r.Workdir, 0) >= 0 {
+			return errors.New("workdir is too long or holds NUL")
+		}
+		return nil
+	case CodeActionList:
+		return nil
+	case CodeActionRestart, CodeActionRemove:
+		return validCodeContext(r.Context, true)
+	}
+	return fmt.Errorf("action must be one of %s, %s, %s or %s", CodeActionCreate, CodeActionList, CodeActionRestart, CodeActionRemove)
+}
+
+// validEnv checks a command's or the session's environment.
+func validEnv(env map[string]string) error {
+	if len(env) > MaxEnvEntries {
+		return fmt.Errorf("env takes at most %d entries", MaxEnvEntries)
+	}
+	total := 0
+	for k, v := range env {
+		if !envNameRE.MatchString(k) || len(v) > MaxEnvValueBytes || strings.IndexByte(v, 0) >= 0 {
+			return fmt.Errorf("env %q is not a valid variable", k)
+		}
+		total += len(k) + len(v) + 2
+	}
+	if total > MaxEnvBytes {
+		return fmt.Errorf("env takes at most %d bytes, got %d", MaxEnvBytes, total)
+	}
+	return nil
+}
+
+func (r Request) validateInput() error {
+	switch {
+	case len(r.Input) > MaxInputBytes:
+		return fmt.Errorf("input must be at most %d bytes, got %d", MaxInputBytes, len(r.Input))
+	case (r.Rows == 0) != (r.Cols == 0):
+		return errors.New("rows and cols go together")
+	case len(r.Input) == 0 && !r.CloseInput && r.Rows == 0:
+		return errors.New("exec_input needs input, close_input, or rows and cols")
 	}
 	return nil
 }
@@ -262,13 +451,8 @@ func (r Request) validateExec() error {
 			return fmt.Errorf("argv must be at most %d bytes of UTF-8 without NUL", MaxCommandBytes)
 		}
 	}
-	if len(r.Env) > MaxEnvEntries {
-		return fmt.Errorf("env takes at most %d entries", MaxEnvEntries)
-	}
-	for k, v := range r.Env {
-		if !envNameRE.MatchString(k) || len(v) > MaxEnvValueBytes || strings.IndexByte(v, 0) >= 0 {
-			return fmt.Errorf("env %q is not a valid variable", k)
-		}
+	if err := validEnv(r.Env); err != nil {
+		return err
 	}
 	if len(r.Workdir) > MaxPathBytes || strings.IndexByte(r.Workdir, 0) >= 0 {
 		return errors.New("workdir is too long or holds NUL")
@@ -276,11 +460,16 @@ func (r Request) validateExec() error {
 	if r.RunAs != "" && r.RunAs != RunAsUser && r.RunAs != RunAsRoot {
 		return errors.New("run_as must be user or root")
 	}
-	if r.TTY && r.Background {
-		return errors.New("a background command has no terminal")
-	}
+	// A background command may run on a terminal (step 12): exec_input
+	// drives it between output polls.
 	if !r.TTY && (r.Rows != 0 || r.Cols != 0) {
 		return errors.New("rows and cols need tty")
+	}
+	if (r.Rows == 0) != (r.Cols == 0) {
+		return errors.New("rows and cols go together")
+	}
+	if r.ReseedOnFork && !r.Background {
+		return errors.New("reseed_on_fork needs background")
 	}
 	return firstError(positive("timeout_ms", r.TimeoutMillis, MaxTimeoutMillis), positive("max_output_bytes", r.MaxOutputBytes, MaxOutputBytes))
 }
@@ -371,6 +560,48 @@ func firstError(errs ...error) error {
 	return nil
 }
 
+// CodeOutput is one rich output of a run: a display or the run's value
+// (IsMainResult), as MIME type to value.
+type CodeOutput struct {
+	Data         map[string]json.RawMessage `json:"data"`
+	IsMainResult bool                       `json:"is_main_result,omitempty"`
+}
+
+// CodeError is the exception a run raised.
+type CodeError struct {
+	Name      string `json:"name"`
+	Value     string `json:"value"`
+	Traceback string `json:"traceback"`
+}
+
+// CodeRunResult answers code_run. Its stdout and stderr came as frames.
+type CodeRunResult struct {
+	Results         []CodeOutput `json:"results"`
+	Error           *CodeError   `json:"error,omitempty"`
+	ExecutionCount  *int         `json:"execution_count,omitempty"`
+	TimedOut        bool         `json:"timed_out,omitempty"`
+	OutputTruncated bool         `json:"output_truncated,omitempty"`
+}
+
+// CodeContext is a code context: its own kernel, language and directory.
+type CodeContext struct {
+	ID       string `json:"id"`
+	Language string `json:"language"`
+	Cwd      string `json:"cwd"`
+}
+
+// CodeContextResult answers code_context: the created context, or the
+// session's contexts for list; nothing for restart and remove.
+type CodeContextResult struct {
+	Context  *CodeContext  `json:"context,omitempty"`
+	Contexts []CodeContext `json:"contexts,omitempty"`
+}
+
+// SessionEnvResult answers session_env: the names now set, sorted.
+type SessionEnvResult struct {
+	Names []string `json:"names"`
+}
+
 // ExecResult ends a command run in the foreground, or names a background
 // one by its Handle.
 type ExecResult struct {
@@ -385,12 +616,14 @@ type ExecResult struct {
 
 // Command is a background command.
 type Command struct {
-	Handle        string   `json:"handle"`
-	Argv          []string `json:"argv"`
-	Running       bool     `json:"running"`
-	ExitCode      int      `json:"exit_code,omitempty"`
-	Signal        int      `json:"signal,omitempty"`
-	StartedAtUnix int64    `json:"started_at_unix_ms"`
+	Handle  string   `json:"handle"`
+	Argv    []string `json:"argv"`
+	Running bool     `json:"running"`
+	// TTY: the command runs on a terminal, whose output is all stdout.
+	TTY           bool  `json:"tty,omitempty"`
+	ExitCode      int   `json:"exit_code,omitempty"`
+	Signal        int   `json:"signal,omitempty"`
+	StartedAtUnix int64 `json:"started_at_unix_ms"`
 }
 
 // ExecList answers exec_list.

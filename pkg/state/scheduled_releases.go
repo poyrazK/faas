@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/api"
 )
 
 // Scheduled release states (ADR-20261021152201).
@@ -52,7 +53,17 @@ type ScheduledRelease struct {
 	UpdatedAt            time.Time
 	StartedAt            *time.Time
 	// Revision is the release's deployment revision, read with the schedule.
-	Revision int
+	Revision                   int
+	CachePreparation           api.ScheduledCachePreparation
+	CacheOutcome               string
+	CacheDetail                string
+	CacheCandidateStart        string
+	CacheCandidateStartDetail  string
+	CacheUsedPrestage          bool
+	CacheCutoverDelayReason    string
+	CachePrestageAttempted     bool
+	CachePreparationInProgress bool
+	CachePrestageInProgress    bool
 }
 
 // ScheduledReleaseLadder is the canary a scheduled release starts with. A
@@ -70,6 +81,46 @@ type ScheduledReleaseStart struct {
 	DeploymentID string
 	Ladder       ScheduledReleaseLadder
 	Now          time.Time
+	Cache        *ScheduledReleaseCacheStart
+}
+
+// ScheduledReleaseCacheStart carries the current worker's decision into admission.
+type ScheduledReleaseCacheStart struct {
+	ClaimID           string
+	Prepared          *PreparedCacheFence
+	Detail            string
+	Prestaged         bool
+	PreparedAtCutover bool
+}
+
+type ScheduledCacheStage struct {
+	Fence     PreparedCacheFence
+	Progress  api.CacheStagingProgress
+	Prestaged bool
+}
+
+func (s ScheduledReleaseCacheStart) Outcome() string {
+	if s.Prepared != nil {
+		return api.ScheduledCachePrepared
+	}
+	return api.ScheduledCacheRegularRefresh
+}
+
+func (s ScheduledReleaseStart) checkCache(prep api.ScheduledCachePreparation) error {
+	if prep.PlanVersion == "" && s.Cache == nil {
+		return nil
+	}
+	if prep.PlanVersion == "" || s.Cache == nil || s.Ladder.TotalSteps != 0 {
+		return ErrPreparedCachePromotion
+	}
+	if s.Cache.Prepared != nil {
+		if s.Cache.Prepared.PlanVersion == prep.PlanVersion {
+			return nil
+		}
+	} else if prep.FailurePolicy == api.ScheduledCacheRegularRefresh && s.Cache.Detail != "" {
+		return nil
+	}
+	return ErrPreparedCachePromotion
 }
 
 // ScheduledReleaseStore persists scheduled releases.
@@ -102,6 +153,42 @@ type ScheduledReleaseStore interface {
 }
 
 var _ ScheduledReleaseStore = (*MemStore)(nil)
+
+type deploymentScheduleKey struct{}
+
+type deploymentScheduleIntent struct {
+	schedule                     ScheduledRelease
+	replacedCode, replacedDetail string
+	result                       *DeploymentScheduleResult
+}
+
+// DeploymentScheduleResult is populated once the deployment and schedule commit.
+type DeploymentScheduleResult struct {
+	Created  ScheduledRelease
+	Replaced []ScheduledRelease
+}
+
+// ContextWithDeploymentSchedule saves a schedule in the deployment creation
+// transaction, before any submission receipt can be replayed.
+func ContextWithDeploymentSchedule(ctx context.Context, schedule ScheduledRelease, replacedCode, replacedDetail string) (context.Context, *DeploymentScheduleResult) {
+	result := &DeploymentScheduleResult{}
+	intent := deploymentScheduleIntent{schedule: schedule, replacedCode: replacedCode, replacedDetail: replacedDetail, result: result}
+	return context.WithValue(ctx, deploymentScheduleKey{}, intent), result
+}
+
+func deploymentScheduleForCreate(ctx context.Context, d Deployment) (deploymentScheduleIntent, error) {
+	intent, ok := ctx.Value(deploymentScheduleKey{}).(deploymentScheduleIntent)
+	if !ok {
+		return deploymentScheduleIntent{}, nil
+	}
+	if intent.schedule.AppID != d.AppID || intent.schedule.ReleaseAt.IsZero() ||
+		(normalizedDeploymentScope(d.Scope) != api.DefaultEnvScope || d.TrafficPercent != 0 ||
+			!d.TrafficPercentExplicit || d.CanaryTotalSteps != 0) ||
+		(len(intent.schedule.Canary) != 0 && !json.Valid(intent.schedule.Canary)) {
+		return deploymentScheduleIntent{}, ErrInvalidArgument
+	}
+	return intent, nil
+}
 
 // scheduledStartKey carries a ScheduledReleaseStart into the traffic change
 // that performs it.
@@ -154,6 +241,13 @@ func (m *MemStore) checkScheduledStartLocked(start ScheduledReleaseStart, d Depl
 	if !ok || s.State != ScheduledReleasePending || !sameDeploymentID(s.DeploymentID, d.ID) {
 		return ErrNotFound
 	}
+	if err := start.checkCache(s.CachePreparation); err != nil {
+		return err
+	}
+	// The in-memory store cannot prove gateway staging or claim ownership.
+	if start.Cache != nil {
+		return ErrPreparedCachePromotion
+	}
 	if d.TrafficPercent != 0 || d.CanaryTotalSteps != 0 {
 		return ErrScheduledReleaseNotParked
 	}
@@ -175,6 +269,11 @@ func (m *MemStore) ScheduleRelease(_ context.Context, s ScheduledRelease, replac
 	if _, ok := m.deployments[s.DeploymentID]; !ok {
 		return ScheduledRelease{}, nil, ErrNotFound
 	}
+	created, replaced := m.scheduleReleaseLocked(s, replacedCode, replacedDetail, now)
+	return created, replaced, nil
+}
+
+func (m *MemStore) scheduleReleaseLocked(s ScheduledRelease, replacedCode, replacedDetail string, now time.Time) (ScheduledRelease, []ScheduledRelease) {
 	now = now.UTC()
 	if m.scheduledReleases == nil {
 		m.scheduledReleases = map[string]ScheduledRelease{}
@@ -197,7 +296,7 @@ func (m *MemStore) ScheduleRelease(_ context.Context, s ScheduledRelease, replac
 	s.NotifyChannelIDs = append([]string{}, s.NotifyChannelIDs...)
 	s.OverrideFreezeIDs = append([]string{}, s.OverrideFreezeIDs...)
 	m.scheduledReleases[s.ID] = s
-	return m.withRevisionLocked(s), replaced, nil
+	return m.withRevisionLocked(s), replaced
 }
 
 func (m *MemStore) withRevisionLocked(s ScheduledRelease) ScheduledRelease {
