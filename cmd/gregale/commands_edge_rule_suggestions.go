@@ -101,9 +101,6 @@ func edgeWAFPromotionCommand(slug string, p api.EdgeWAFPromotion) string {
 	if p.ParanoiaLevel > 1 {
 		parts = append(parts, "--waf-paranoia-level 1")
 	}
-	if p.RuleMode == api.EdgeRuleModeLog {
-		parts = append(parts, "--mode enforce")
-	}
 	return strings.Join(parts, " ")
 }
 

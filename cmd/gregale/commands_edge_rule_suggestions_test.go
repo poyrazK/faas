@@ -67,8 +67,8 @@ func TestEdgeRulesSuggestWAFAdoption(t *testing.T) {
 	main.AuthedFakeAPI(t, `{"window":"7d","since":"2026-11-24T00:00:00Z","suggestions":[
 		{"recipe":"inspect-attacks","title":"Inspect requests for attacks (WAF)","reason":"The app received 210 POST, PUT, PATCH or DELETE requests in the last 7 days, and no WAF inspects them."}
 	],"waf_promotions":[
-		{"rule_id":"r1","rule_name":"api waf","mode":"observe","rule_mode":"enforce","paranoia_level":1,"reason":"No detections in the last 7 days."},
-		{"rule_id":"r2","mode":"warn","rule_mode":"log","paranoia_level":2,"reason":"8 sampled detections in the last 7 days."}
+		{"rule_id":"r1","rule_name":"api waf","mode":"observe","paranoia_level":1,"reason":"No detections in the last 7 days."},
+		{"rule_id":"r2","mode":"warn","paranoia_level":2,"reason":"4 sampled requests detected in the last 7 days."}
 	]}`, http.StatusOK)
 	if code := main.CmdEdgeRules([]string{"suggest", "--app", "demo"}); code != 0 {
 		t.Fatalf("exit = %d", code)
@@ -80,7 +80,7 @@ func TestEdgeRulesSuggestWAFAdoption(t *testing.T) {
 		"api waf (r1) — observe mode",
 		"Switch to block: gregale edge rule update r1 --app demo --kind waf --waf-mode block\n",
 		"Review: gregale edge rule waf-review --app demo",
-		"Switch to block: gregale edge rule update r2 --app demo --kind waf --waf-mode block --waf-paranoia-level 1 --mode enforce",
+		"Switch to block: gregale edge rule update r2 --app demo --kind waf --waf-mode block --waf-paranoia-level 1",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output missing %q:\n%s", want, out)

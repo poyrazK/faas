@@ -122,16 +122,19 @@ amendment keeps that line.
    not drop it.
 
 3. **Offer block when the review is clean.** The suggestions response
-   gains `waf_promotions`: each enabled `observe` or `warn` WAF rule (or a
-   log-mode `block` rule) that is at least 14 days old
+   gains `waf_promotions`: each enabled, enforced `observe` or `warn` WAF
+   rule that is at least 14 days old
    (`EdgeWAFPromotionMinRuleAgeDays`), unchanged since the review window
    began, and whose WAF false-positive review (ADR-831 amendments 13, 21
    and 25) over the plan's event window (7 days on Pro and Scale) holds no
    group assessed `likely_false_positive` or `review` that the rule does not
-   already exclude. A truncated review offers nothing. Offers need WAF
-   blocking released to the account (`edge_waf_blocking`). Each offer
-   quotes what the review showed; switching runs at paranoia level 1, as
-   block requires, and enforces a log-mode rule.
+   already exclude. The offer reads every review group, not the review
+   endpoint's first 50, and counts detected requests rather than group
+   matches (one request can trip several CRS rules). A truncated review
+   offers nothing. A log-mode rule is never offered: it is never scored,
+   so it has no review to vouch for it. Offers need WAF blocking released
+   to the account (`edge_waf_blocking`). Each offer quotes what the review
+   showed; switching runs at paranoia level 1, as block requires.
    - The user's choice was "clean for 14 days". Detections are kept for the
      plan's event window, 7 days, so the rule must be 14 days old and clean
      across the 7 days it has been unchanged; an exclusion restarts the
@@ -141,8 +144,11 @@ amendment keeps that line.
    observe mode" and lists "WAF rules ready to block" with the review and
    update commands. The dashboard shows the recipe with an "Add in observe
    mode" button and a "WAF rules ready to block" card whose "Switch to
-   block" re-reads the rule and changes only its mode, so an exclusion made
-   meanwhile is kept.
+   block" changes only the rule's mode and paranoia level. Under the
+   edge-rule mutation lock it checks the rule is as it read it and
+   otherwise refuses with a conflict, so an exclusion made meanwhile is
+   never overwritten. The recipe's CLI output and catalog say it starts in
+   observe mode, and the catalog offers no "enforce immediately" for it.
 
 ### Consequences
 

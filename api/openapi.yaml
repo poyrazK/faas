@@ -134125,14 +134125,13 @@ components:
           items: { $ref: '#/components/schemas/EdgeWAFPromotion' }
 
     EdgeWAFPromotion:
-      description: An offer to switch one observe or warn WAF rule to block.
+      description: An offer to switch one enforced observe or warn WAF rule to block.
       type: object
-      required: [rule_id, mode, rule_mode, paranoia_level, reason]
+      required: [rule_id, mode, paranoia_level, reason]
       properties:
         rule_id: { type: string, description: The WAF rule's id. }
         rule_name: { type: string, description: The WAF rule's name. }
-        mode: { type: string, enum: [observe, warn, block], description: 'The rule''s WAF mode now (block only on a log-mode rule, which is never scored).' }
-        rule_mode: { type: string, enum: [enforce, log], description: The rule's edge-rule mode now; a log-mode rule must also be enforced. }
+        mode: { type: string, enum: [observe, warn], description: 'The rule''s WAF mode now.' }
         paranoia_level: { type: integer, description: 'The rule''s paranoia level now; block runs at level 1.' }
         reason: { type: string, description: What the review showed. }
 

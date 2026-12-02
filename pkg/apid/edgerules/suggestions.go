@@ -122,16 +122,24 @@ func (s *Service) wafPromotions(ctx context.Context, acct state.Account, app sta
 	if len(candidates) == 0 || !s.FeatureReleased(acct, api.EdgeFeatureWAFBlocking) {
 		return nil
 	}
-	events, ok := s.Host.Store().(state.EdgeRuleEventStore)
+	store, ok := s.Host.Store().(state.EdgeRuleEventStore)
 	if !ok {
 		return nil
 	}
-	review, err := ReviewWAFDetections(ctx, events, DefaultWAFReviewQuery(acct.Plan, app.ID, now), rules)
+	q := DefaultWAFReviewQuery(acct.Plan, app.ID, now)
+	events, truncated, err := wafReviewEvents(ctx, store, q)
 	if err != nil {
 		s.Host.Logger().Warn("edge-rule suggestions: waf review", "app_id", app.ID, "err", err)
 		return nil
 	}
-	return api.SuggestEdgeWAFPromotions(candidates, review, now)
+	// The offer reads every group, not the review's capped list: a small
+	// likely false positive must still hold a rule back. A request is one
+	// event however many CRS rules it tripped.
+	detections := map[string]int{}
+	for _, e := range events {
+		detections[e.RuleID]++
+	}
+	return api.SuggestEdgeWAFPromotions(candidates, wafReviewAllGroups(q.Since, events, rules, truncated), detections, now)
 }
 
 func pgUUID(id string) pgtype.UUID {

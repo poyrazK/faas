@@ -220,4 +220,20 @@ func TestDashboardEdgeWAFSwitchToBlock(t *testing.T) {
 	if w := updated.Action.WAF; w.Mode != api.EdgeWAFModeBlock || w.ParanoiaLevel != 1 || !slices.Equal(w.ExcludeRuleIDs, []int{920350}) {
 		t.Fatalf("waf action after switch = %+v, want block at level 1 with the exclusion kept", w)
 	}
+
+	// A log-mode rule was never scored, so nothing vouches for blocking it.
+	logParams := wafReviewRuleParams(acct.ID, app.ID)
+	logParams.Mode = state.EdgeRuleModeLog
+	logRule, err := store.CreateEdgeRule(ctx, logParams)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec = apidserver.DashboardPOST(t, h, cookie, "/dashboard/apps/edge-waf-block/edge-rules/"+logRule.ID+"/waf-block",
+		map[string]string{middleware.FormFieldName: token}, &http.Cookie{Name: apidserver.DashboardEdgeRulesCSRFCookie, Value: token})
+	if rec.Code < 400 || rec.Code >= 500 {
+		t.Fatalf("switch a log-mode rule to block = %d %s", rec.Code, rec.Body.String())
+	}
+	if got, err := store.GetEdgeRuleByID(ctx, logRule.ID); err != nil || got.Action.WAF.Mode != api.EdgeWAFModeObserve {
+		t.Fatalf("log-mode rule after refused switch = %+v, %v", got.Action.WAF, err)
+	}
 }

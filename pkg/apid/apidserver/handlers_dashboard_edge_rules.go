@@ -892,7 +892,7 @@ func (s *server) dashboardEdgeRuleSuggestions(ctx context.Context, log *slog.Log
 	var promotions []dashboard.EdgeWAFPromotionView
 	for _, p := range suggestions.WAFPromotions {
 		promotions = append(promotions, dashboard.EdgeWAFPromotionView{RuleID: p.RuleID, Name: cmp.Or(p.RuleName, p.RuleID), Mode: p.Mode,
-			Reason: p.Reason, LowersParanoia: p.ParanoiaLevel > 1, Enforces: p.RuleMode == api.EdgeRuleModeLog})
+			Reason: p.Reason, LowersParanoia: p.ParanoiaLevel > 1})
 	}
 	byID := map[string]dashboard.EdgeRuleRecipeView{}
 	for _, r := range recipes {

@@ -1,9 +1,8 @@
 from typing import Literal
 
-EdgeWAFPromotionMode = Literal["block", "observe", "warn"]
+EdgeWAFPromotionMode = Literal["observe", "warn"]
 
 EDGE_WAF_PROMOTION_MODE_VALUES: set[EdgeWAFPromotionMode] = {
-    "block",
     "observe",
     "warn",
 }

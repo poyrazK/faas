@@ -3,7 +3,7 @@
 /* tslint:disable */
 /* eslint-disable */
 /**
- * An offer to switch one observe or warn WAF rule to block.
+ * An offer to switch one enforced observe or warn WAF rule to block.
  */
 export type EdgeWAFPromotion = {
   /**
@@ -15,13 +15,9 @@ export type EdgeWAFPromotion = {
    */
   rule_name?: string;
   /**
-   * The rule's WAF mode now (block only on a log-mode rule, which is never scored).
+   * The rule's WAF mode now.
    */
-  mode: 'observe' | 'warn' | 'block';
-  /**
-   * The rule's edge-rule mode now; a log-mode rule must also be enforced.
-   */
-  rule_mode: 'enforce' | 'log';
+  mode: 'observe' | 'warn';
   /**
    * The rule's paranoia level now; block runs at level 1.
    */

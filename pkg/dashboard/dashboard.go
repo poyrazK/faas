@@ -4240,14 +4240,13 @@ type EdgeRuleSuggestionView struct {
 
 // EdgeWAFPromotionView offers to switch one WAF rule whose review is clean
 // to block (ADR-20261020105000 amendment 2). LowersParanoia: block runs at
-// paranoia level 1; Enforces: the rule is in log mode and is enforced too.
+// paranoia level 1.
 type EdgeWAFPromotionView struct {
 	RuleID         string
 	Name           string
 	Mode           string
 	Reason         string
 	LowersParanoia bool
-	Enforces       bool
 }
 
 // EdgeRuleSuggestionField is one pre-filled recipe parameter.

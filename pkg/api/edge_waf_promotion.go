@@ -20,13 +20,16 @@ type EdgeWAFPromotionRule struct {
 	UpdatedAt time.Time
 }
 
-// SuggestEdgeWAFPromotions offers block for each enabled observe or warn
-// rule that is EdgeWAFPromotionMinRuleAgeDays old, unchanged since the
-// review window began, and whose detections in that window hold no group
-// the review calls a likely false positive or leaves undecided (excluded
-// groups do not count). A truncated review left detections unread, so it
-// offers nothing.
-func SuggestEdgeWAFPromotions(rules []EdgeWAFPromotionRule, review EdgeWAFReviewResponse, now time.Time) []EdgeWAFPromotion {
+// SuggestEdgeWAFPromotions offers block for each enabled, enforced observe
+// or warn rule that is EdgeWAFPromotionMinRuleAgeDays old, unchanged since
+// the review window began, and whose detections in that window hold no
+// group the review calls a likely false positive or leaves undecided
+// (excluded groups do not count). review must hold every group, not the
+// review endpoint's capped list; detections counts each rule's detected
+// requests. A log-mode rule is never scored, so it has no evidence and is
+// not offered. A truncated review left detections unread, so it offers
+// nothing.
+func SuggestEdgeWAFPromotions(rules []EdgeWAFPromotionRule, review EdgeWAFReviewResponse, detections map[string]int, now time.Time) []EdgeWAFPromotion {
 	if review.Truncated {
 		return nil
 	}
@@ -37,44 +40,34 @@ func SuggestEdgeWAFPromotions(rules []EdgeWAFPromotionRule, review EdgeWAFReview
 		if mode == "" {
 			mode = EdgeWAFModeObserve
 		}
-		if !rule.Enabled || (mode == EdgeWAFModeBlock && rule.RuleMode != EdgeRuleModeLog) ||
+		if !rule.Enabled || mode == EdgeWAFModeBlock || rule.RuleMode == EdgeRuleModeLog ||
 			now.Sub(rule.CreatedAt) < EdgeWAFPromotionMinRuleAgeDays*24*time.Hour || rule.UpdatedAt.After(review.Since) {
 			continue
 		}
-		detections, clean := wafReviewOfRule(review, rule.ID)
-		if !clean {
+		if !wafReviewClean(review, rule.ID) {
 			continue
 		}
 		reason := fmt.Sprintf("No detections in the last %d days.", days)
-		if detections > 0 {
-			reason = fmt.Sprintf("%d sampled detections in the last %d days, none of them a likely false positive or left for review.", detections, days)
+		if n := detections[rule.ID]; n > 0 {
+			reason = fmt.Sprintf("%d sampled requests detected in the last %d days, none of them a likely false positive or left for review.", n, days)
 		}
 		reason += fmt.Sprintf(" The rule has run unchanged in %s mode for the whole window.", mode)
 		if rule.Action.ParanoiaLevel > 1 {
 			reason += fmt.Sprintf(" Block runs at paranoia level 1, which flags less than level %d.", rule.Action.ParanoiaLevel)
 		}
-		ruleMode := rule.RuleMode
-		if ruleMode == "" {
-			ruleMode = EdgeRuleModeEnforce
-		}
-		out = append(out, EdgeWAFPromotion{RuleID: rule.ID, RuleName: rule.Name, Mode: mode, RuleMode: ruleMode,
+		out = append(out, EdgeWAFPromotion{RuleID: rule.ID, RuleName: rule.Name, Mode: mode,
 			ParanoiaLevel: max(rule.Action.ParanoiaLevel, 1), Reason: reason})
 	}
 	return out
 }
 
-// wafReviewOfRule sums the rule's detections in review and reports whether
-// none of its groups is a likely false positive or undecided.
-func wafReviewOfRule(review EdgeWAFReviewResponse, ruleID string) (int, bool) {
-	detections := 0
+// wafReviewClean reports whether none of the rule's groups in review is a
+// likely false positive or undecided.
+func wafReviewClean(review EdgeWAFReviewResponse, ruleID string) bool {
 	for _, g := range review.Groups {
-		if g.RuleID != ruleID {
-			continue
-		}
-		detections += g.Events
-		if !g.Excluded && (g.Assessment == EdgeWAFReviewLikelyFalsePositive || g.Assessment == EdgeWAFReviewUndecided) {
-			return detections, false
+		if g.RuleID == ruleID && !g.Excluded && (g.Assessment == EdgeWAFReviewLikelyFalsePositive || g.Assessment == EdgeWAFReviewUndecided) {
+			return false
 		}
 	}
-	return detections, true
+	return true
 }

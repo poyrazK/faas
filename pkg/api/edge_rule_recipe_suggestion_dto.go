@@ -38,15 +38,13 @@ type EdgeRuleRecipeSuggestionsResponse struct {
 	WAFPromotions []EdgeWAFPromotion `json:"waf_promotions,omitempty"`
 }
 
-// EdgeWAFPromotion offers to switch one WAF rule to block. Mode is the
-// rule's WAF mode now; RuleMode its edge-rule mode (a log-mode rule is
-// never scored and must also be enforced). ParanoiaLevel is the rule's
+// EdgeWAFPromotion offers to switch one enforced WAF rule to block. Mode is
+// the rule's WAF mode now (observe or warn). ParanoiaLevel is the rule's
 // level now: block runs at level 1.
 type EdgeWAFPromotion struct {
 	RuleID        string `json:"rule_id"`
 	RuleName      string `json:"rule_name,omitempty"`
 	Mode          string `json:"mode"`
-	RuleMode      string `json:"rule_mode"`
 	ParanoiaLevel int    `json:"paranoia_level"`
 	Reason        string `json:"reason"`
 }

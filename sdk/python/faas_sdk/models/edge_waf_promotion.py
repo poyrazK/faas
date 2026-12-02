@@ -7,7 +7,6 @@ from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
 from ..models.edge_waf_promotion_mode import EdgeWAFPromotionMode, check_edge_waf_promotion_mode
-from ..models.edge_waf_promotion_rule_mode import EdgeWAFPromotionRuleMode, check_edge_waf_promotion_rule_mode
 from ..types import UNSET, Unset
 
 T = TypeVar("T", bound="EdgeWAFPromotion")
@@ -15,14 +14,12 @@ T = TypeVar("T", bound="EdgeWAFPromotion")
 
 @_attrs_define
 class EdgeWAFPromotion:
-    """An offer to switch one observe or warn WAF rule to block."""
+    """An offer to switch one enforced observe or warn WAF rule to block."""
 
     rule_id: str
     """The WAF rule's id."""
     mode: EdgeWAFPromotionMode
-    """The rule's WAF mode now (block only on a log-mode rule, which is never scored)."""
-    rule_mode: EdgeWAFPromotionRuleMode
-    """The rule's edge-rule mode now; a log-mode rule must also be enforced."""
+    """The rule's WAF mode now."""
     paranoia_level: int
     """The rule's paranoia level now; block runs at level 1."""
     reason: str
@@ -36,8 +33,6 @@ class EdgeWAFPromotion:
 
         mode: str = self.mode
 
-        rule_mode: str = self.rule_mode
-
         paranoia_level = self.paranoia_level
 
         reason = self.reason
@@ -50,7 +45,6 @@ class EdgeWAFPromotion:
             {
                 "rule_id": rule_id,
                 "mode": mode,
-                "rule_mode": rule_mode,
                 "paranoia_level": paranoia_level,
                 "reason": reason,
             }
@@ -67,8 +61,6 @@ class EdgeWAFPromotion:
 
         mode = check_edge_waf_promotion_mode(d.pop("mode"))
 
-        rule_mode = check_edge_waf_promotion_rule_mode(d.pop("rule_mode"))
-
         paranoia_level = d.pop("paranoia_level")
 
         reason = d.pop("reason")
@@ -78,7 +70,6 @@ class EdgeWAFPromotion:
         edge_waf_promotion = cls(
             rule_id=rule_id,
             mode=mode,
-            rule_mode=rule_mode,
             paranoia_level=paranoia_level,
             reason=reason,
             rule_name=rule_name,

@@ -104,7 +104,7 @@
     {{if .Data.Suggestions}}
     <section class="card" id="suggested-protections" aria-labelledby="suggested-protections-heading">
       <h2 id="suggested-protections-heading">Suggested for this app</h2>
-      <p class="muted">Based on this app's recent requests. Each adds a protection recipe in log mode, so you can see what it would do before enforcing it.</p>
+      <p class="muted">Based on this app's recent requests. Each adds a protection recipe in log mode (the WAF in observe mode), so you can see what it would do before it acts.</p>
       {{range .Data.Suggestions}}
         <div class="suggestion">
           <p><strong>{{.Title}}</strong> — {{.Reason}}</p>
@@ -147,7 +147,7 @@
           <p><strong>{{.Name}}</strong> ({{.Mode}} mode) — {{.Reason}}</p>
           <form method="POST" action="/dashboard/apps/{{$.Data.App.Slug}}/edge-rules/{{.RuleID}}/waf-block">
             <input type="hidden" name="csrf_token" value="{{$.Data.ActionCSRF}}">
-            <button type="submit">Switch to block{{if .LowersParanoia}} at paranoia level 1{{end}}{{if .Enforces}} and enforce{{end}}</button>
+            <button type="submit">Switch to block{{if .LowersParanoia}} at paranoia level 1{{end}}</button>
           </form>
         </div>
       {{end}}
@@ -156,7 +156,7 @@
 
     <section class="card" id="protection-recipes" aria-labelledby="protection-recipes-heading">
       <h2 id="protection-recipes-heading">Protection recipes</h2>
-      <p class="muted">Each recipe adds one ordinary edge rule covering every host this app serves, custom domains included. It starts in log mode: it is matched and counted but never acts. Watch its matches and sample requests below, then choose <strong>Start enforcing</strong>.</p>
+      <p class="muted">Each recipe adds one ordinary edge rule covering every host this app serves, custom domains included. It starts in log mode: it is matched and counted but never acts. Watch its matches and sample requests below, then choose <strong>Start enforcing</strong>. The WAF recipe is the exception: it starts in observe mode, which records detections and never blocks.</p>
       {{range .Data.Recipes}}
         <details class="recipe">
           <summary><strong>{{.Title}}</strong>{{if .Added}} <span class="muted">· added</span>{{end}}</summary>
@@ -174,7 +174,7 @@
                 </label>
                 <p class="muted">{{.Help}}</p>
               {{end}}
-              <label><input type="checkbox" name="enforce" value="1"> Enforce immediately (skip log mode)</label>
+              {{if ne .ID "inspect-attacks"}}<label><input type="checkbox" name="enforce" value="1"> Enforce immediately (skip log mode)</label>{{end}}
               {{if $.Data.RecipeAlerts}}
                 <fieldset>
                   <legend><label><input type="checkbox" name="alert" value="1"> Alert me when this rule spikes</label></legend>

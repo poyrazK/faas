@@ -82,24 +82,29 @@ func TestSuggestEdgeWAFPromotions(t *testing.T) {
 	changed.UpdatedAt = now.Add(-2 * 24 * time.Hour)
 	disabled := rule("disabled", EdgeWAFModeObserve)
 	disabled.Enabled = false
+	// A log-mode rule is never scored: no review can vouch for it.
+	logObserve := rule("log-observe", EdgeWAFModeObserve)
+	logObserve.RuleMode = EdgeRuleModeLog
 	logBlock := rule("log-block", EdgeWAFModeBlock)
 	logBlock.RuleMode = EdgeRuleModeLog
 	pl2 := rule("pl2", EdgeWAFModeObserve)
 	pl2.Action.ParanoiaLevel = 2
 	rules := []EdgeWAFPromotionRule{
 		rule("quiet", ""), rule("attacks", EdgeWAFModeWarn), rule("fp", EdgeWAFModeObserve), rule("undecided", EdgeWAFModeObserve),
-		rule("excluded-fp", EdgeWAFModeObserve), rule("blocking", EdgeWAFModeBlock), young, changed, disabled, logBlock, pl2,
+		rule("excluded-fp", EdgeWAFModeObserve), rule("blocking", EdgeWAFModeBlock), young, changed, disabled, logObserve, logBlock, pl2,
 	}
 	review := EdgeWAFReviewResponse{Since: since, Groups: []EdgeWAFReviewGroup{
 		group("attacks", EdgeWAFReviewLikelyAttack, false), group("attacks", EdgeWAFReviewLikelyAttack, false),
 		group("fp", EdgeWAFReviewLikelyFalsePositive, false), group("undecided", EdgeWAFReviewUndecided, false),
 		group("excluded-fp", EdgeWAFReviewLikelyFalsePositive, true),
 	}}
+	// One request that trips two CRS rules is in two groups but one event.
+	detections := map[string]int{"attacks": 4}
 	got := map[string]EdgeWAFPromotion{}
-	for _, p := range SuggestEdgeWAFPromotions(rules, review, now) {
+	for _, p := range SuggestEdgeWAFPromotions(rules, review, detections, now) {
 		got[p.RuleID] = p
 	}
-	want := []string{"quiet", "attacks", "excluded-fp", "log-block", "pl2"}
+	want := []string{"quiet", "attacks", "excluded-fp", "pl2"}
 	if len(got) != len(want) {
 		t.Fatalf("promotions = %+v, want %v", got, want)
 	}
@@ -111,17 +116,14 @@ func TestSuggestEdgeWAFPromotions(t *testing.T) {
 	if p := got["quiet"]; p.Mode != EdgeWAFModeObserve || !strings.Contains(p.Reason, "No detections in the last 7 days") {
 		t.Errorf("quiet = %+v", p)
 	}
-	if p := got["attacks"]; p.Mode != EdgeWAFModeWarn || !strings.Contains(p.Reason, "8 sampled detections") {
+	if p := got["attacks"]; p.Mode != EdgeWAFModeWarn || !strings.Contains(p.Reason, "4 sampled requests detected") {
 		t.Errorf("attacks = %+v", p)
-	}
-	if p := got["log-block"]; p.RuleMode != EdgeRuleModeLog {
-		t.Errorf("log-block = %+v, want rule mode log", p)
 	}
 	if p := got["pl2"]; p.ParanoiaLevel != 2 || !strings.Contains(p.Reason, "paranoia level 1") {
 		t.Errorf("pl2 = %+v", p)
 	}
 	review.Truncated = true
-	if p := SuggestEdgeWAFPromotions(rules, review, now); p != nil {
+	if p := SuggestEdgeWAFPromotions(rules, review, detections, now); p != nil {
 		t.Fatalf("truncated review promoted %+v", p)
 	}
 }
