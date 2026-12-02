@@ -266,6 +266,17 @@ class Recording(unittest.TestCase):
             with self.assertRaises(gd.UsageError, msg=bad):
                 gd.record_args(bad)
 
+    def test_record_on_command_line(self):
+        # vmmd runs exactly this argv (pkg/vmmdgrpc recordOnArgs).
+        argv = ["record-on", "--max-bytes", "104857600", "--fps", "2", "--segment-sec", "10", "--first-segment", "3",
+                "--offset-ms", "1000"]
+        self.assertEqual(gd.main(argv), 0)
+        cfg = gd.recording_config(self.area)
+        self.assertEqual((cfg["max_bytes"], cfg["fps"], cfg["segment_ms"]), (104857600, 2, 10_000))
+        self.assertEqual(gd.main(["record-on", "--fps", "5"]), 0)
+        self.assertEqual(gd.recording_config(self.area)["fps"], 2, "a second record-on keeps the first config")
+        self.assertEqual(gd.main(["record-on", "--fps", "99"]), 2)
+
     def test_record_on_writes_config_once(self):
         first = gd.record_on(gd.record_args(["--max-bytes", "100", "--offset-ms", "5000"]), self.area, 10_000)
         self.assertEqual(first["started_at"], 5_000)
