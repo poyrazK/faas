@@ -19,6 +19,46 @@ type PlanSubjectAppStore interface {
 // resources, else the account's personal apps (no organization, or its
 // personal organization).
 func PlanSubjectApps(ctx context.Context, store PlanSubjectAppStore, subject Account) ([]App, error) {
+	apps, err := planSubjectApps(ctx, store, subject)
+	if err != nil {
+		return nil, err
+	}
+	return markManagedCaches(ctx, store, apps)
+}
+
+// markManagedCaches sets ManagedCache on the apps that are managed Redis
+// caches, so AppsOverPlan counts them against the plan's caches instead of
+// its deployed apps (ADR-20261116192126 amendment 4). A store without
+// caches marks none.
+func markManagedCaches(ctx context.Context, store PlanSubjectAppStore, apps []App) ([]App, error) {
+	caches, ok := store.(ManagedValkeyStore)
+	if !ok {
+		return apps, nil
+	}
+	cacheApps := map[string]bool{}
+	listed := map[string]bool{}
+	for _, app := range apps {
+		if listed[app.AccountID] {
+			continue
+		}
+		listed[app.AccountID] = true
+		rows, err := caches.ListManagedValkeyCaches(ctx, app.AccountID)
+		if err != nil {
+			return nil, err
+		}
+		for _, row := range rows {
+			cacheApps[row.AppID] = true
+		}
+	}
+	for i := range apps {
+		if cacheApps[apps[i].ID] {
+			apps[i].ManagedCache = true
+		}
+	}
+	return apps, nil
+}
+
+func planSubjectApps(ctx context.Context, store PlanSubjectAppStore, subject Account) ([]App, error) {
 	if subject.ResourceOrgID != "" {
 		lister, ok := store.(OrgAppLister)
 		if !ok {
@@ -52,6 +92,9 @@ type PlanOverage struct {
 	// DeployedApps is set when the app ranks past the plan's deployed-app
 	// limit: the subject's deployed-app count.
 	DeployedApps int
+	// RedisCaches is set when a managed Redis cache ranks past the plan's
+	// cache limit: the subject's cache count.
+	RedisCaches int
 }
 
 // AppsOverPlan returns the subject's apps that are outside limits, keyed by
@@ -61,28 +104,31 @@ type PlanOverage struct {
 // (active or parked; developer and pull-request preview apps have their own
 // limits) ranks oldest first, and those past limits.DeployedApps are over the
 // plan; any app whose RAM is above limits.RAMMB is over the plan until its
-// RAM fits.
+// RAM fits. Managed Redis caches (ManagedCache) rank the same way in their
+// own pool, past api.ManagedValkeyCachesFor.
 func AppsOverPlan(apps []App, limits api.Limits) map[string]PlanOverage {
 	deployed := make([]App, 0, len(apps))
+	var caches []App
 	for _, app := range apps {
 		if app.Status != AppActive && app.Status != AppEvictedCold {
 			continue
 		}
-		if !IsDeveloperApp(app) && !IsPRPreviewApp(app) {
+		switch {
+		case app.ManagedCache:
+			caches = append(caches, app)
+		case !IsDeveloperApp(app) && !IsPRPreviewApp(app):
 			deployed = append(deployed, app)
 		}
 	}
-	sort.SliceStable(deployed, func(i, j int) bool {
-		if !deployed[i].CreatedAt.Equal(deployed[j].CreatedAt) {
-			return deployed[i].CreatedAt.Before(deployed[j].CreatedAt)
-		}
-		return deployed[i].ID < deployed[j].ID
-	})
 	out := map[string]PlanOverage{}
 	if limits.DeployedApps > 0 {
-		for _, app := range deployed[min(limits.DeployedApps, len(deployed)):] {
+		for _, app := range oldestFirst(deployed)[min(limits.DeployedApps, len(deployed)):] {
 			out[app.ID] = PlanOverage{DeployedApps: len(deployed)}
 		}
+	}
+	cacheLimit := api.ManagedValkeyCachesFor(limits.Plan)
+	for _, app := range oldestFirst(caches)[min(cacheLimit, len(caches)):] {
+		out[app.ID] = PlanOverage{RedisCaches: len(caches)}
 	}
 	for _, app := range apps {
 		if (app.Status == AppActive || app.Status == AppEvictedCold) && limits.RAMMB > 0 && app.RAMMB > limits.RAMMB {
@@ -94,12 +140,28 @@ func AppsOverPlan(apps []App, limits api.Limits) map[string]PlanOverage {
 	return out
 }
 
+func oldestFirst(apps []App) []App {
+	sort.SliceStable(apps, func(i, j int) bool {
+		if !apps[i].CreatedAt.Equal(apps[j].CreatedAt) {
+			return apps[i].CreatedAt.Before(apps[j].CreatedAt)
+		}
+		return apps[i].ID < apps[j].ID
+	})
+	return apps
+}
+
 // Problem is the wake refusal for an app outside limits: the RAM refusal
 // when its RAM is above the plan's, else the deployed-app refusal.
 func (o PlanOverage) Problem(limits api.Limits) *api.Problem {
 	if o.RAMMB > 0 {
 		p := api.ErrPlanLimitRAM(limits, o.RAMMB)
 		p.Detail += " Lower the app's RAM (gregale app <slug> --ram) or upgrade to wake it."
+		return p
+	}
+	if o.RedisCaches > 0 {
+		limit := api.ManagedValkeyCachesFor(limits.Plan)
+		p := api.ErrManagedValkeyLimit(limits.Plan, limit).WithLimit(int64(limit), int64(o.RedisCaches))
+		p.Detail += " Only the oldest caches within the plan wake."
 		return p
 	}
 	p := api.ErrPlanLimitApps(limits, o.DeployedApps)

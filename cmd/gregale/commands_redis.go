@@ -7,6 +7,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"strings"
@@ -119,6 +120,7 @@ func cmdRedisCreate(args []string) int {
 		return jsonOut(writeJSON(cache))
 	}
 	_, _ = fmt.Fprintf(osStdout, "Created Redis cache %s (%d MB, %s) at %s:%d\n", cache.Name, cache.MemoryMB, cache.EvictionPolicy, cache.Host, cache.Port)
+	printRedisCost(osStdout, cache)
 	_, _ = fmt.Fprintf(osStdout, "Connect an app: gregale redis bind %s --app APP\n", cache.Name)
 	return 0
 }
@@ -142,6 +144,8 @@ func cmdRedisGet(args []string) int {
 	}
 	_, _ = fmt.Fprintf(osStdout, "Name:      %s\nEngine:    %s\nHost:      %s:%d\nMemory:    %d MB\nEviction:  %s\nIdle park: %ds\nStatus:    %s\n",
 		cache.Name, cache.Engine, cache.Host, cache.Port, cache.MemoryMB, cache.EvictionPolicy, cache.IdleTimeoutS, cache.Status)
+	_, _ = fmt.Fprintf(osStdout, "Billed:    %d MB VM while running (about %d GB-h a month if it never parks)\n",
+		api.ManagedValkeyVMRAMMB(cache.MemoryMB), api.ManagedValkeyAlwaysOnGBHours(cache.MemoryMB))
 	if len(cache.BoundApps) > 0 {
 		_, _ = fmt.Fprintf(osStdout, "Bound to:  %s\n", strings.Join(cache.BoundApps, ", "))
 	}
@@ -377,4 +381,11 @@ func redisCacheNotFound(name string, err error) error {
 	problem := api.Problem{Status: http.StatusNotFound, Code: api.CodeNotFound, Title: "Redis cache not found",
 		Detail: fmt.Sprintf("no Redis cache named %q; gregale redis list names them", name)}
 	return &api.APIError{Problem: problem}
+}
+
+// printRedisCost says what a cache is billed as: its VM's running time, like
+// an app, and the month's GB-h if it never parks.
+func printRedisCost(w io.Writer, cache api.RedisCache) {
+	_, _ = fmt.Fprintf(w, "Billed as a %d MB VM while running: about %d GB-h a month if it never parks (it parks after %s idle).\n",
+		api.ManagedValkeyVMRAMMB(cache.MemoryMB), api.ManagedValkeyAlwaysOnGBHours(cache.MemoryMB), time.Duration(cache.IdleTimeoutS)*time.Second)
 }

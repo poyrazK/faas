@@ -115,16 +115,25 @@ and output, workspace file write/read/list with paths and symlinks outside
 an idle freeze and the thaw on the next command (logged, not yet budgeted),
 workspace persist and a second session started from it, a private preview
 port reachable with its token and 404 without it, and close revoking the data
-plane. On its own persistent session (ADR-20261122132055) it pauses, resumes
-with a file and a running process kept (not `resumed_cold`), and forks one
-ephemeral session that holds both. Persist, previews and persistent sessions
-skip when their switches are off (`sandbox_unsupported`,
+plane. It downloads a workspace file through a read file link and uploads one
+through a write link, neither carrying another credential; forwards a local
+port to a guest TCP echo server with `gregale sandbox session port-forward`;
+and reaches that server through a public TCP port (`tcp: true`), which
+survives the port being exposed again without `tcp` and closes once the port
+is removed. On its own persistent session (ADR-20261122132055) it pauses,
+resumes with a file and a running process kept (not `resumed_cold`), and
+forks one ephemeral session that holds both. On another it checks implicit
+resume: with the session paused its public TCP port refuses connections
+without resuming it, and an exec with the token from before the pause resumes
+the session, runs, and answers a fresh `X-Gregale-Sandbox-Token`; the TCP
+port reaches the session again after. Persist, previews, public TCP ports and
+persistent sessions skip when their switches are off (`sandbox_unsupported`,
 `sandbox_previews_off`) or the plan has none (`SandboxPersistentMax`,
-`SandboxForkMax`). On its own `desktop` preset session (ADR-20261124075005) it
-checks the screen size, a PNG screenshot and a pointer move through
-`gregale-desktop`, and with previews on, the noVNC page on 6080 and 6081 each
-with its own token and the view-only token refused on 6080; it skips when
-desktops are off (`sandbox_unsupported`) or the plan has none
+`SandboxForkMax`, `SandboxTCPPublicPortsMax`). On its own `desktop` preset
+session (ADR-20261124075005) it checks the screen size, a PNG screenshot and a
+pointer move through `gregale-desktop`, and with previews on, the noVNC page on
+6080 and 6081 each with its own token and the view-only token refused on 6080;
+it skips when desktops are off (`sandbox_unsupported`) or the plan has none
 (`SandboxDesktopEnabled`). The OpenAI Agents SDK client
 and the E2B shim are not driven here yet.
 
