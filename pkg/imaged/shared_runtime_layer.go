@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"strings"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -172,6 +173,10 @@ type sharedRuntimeSplit struct {
 // key names those instead of the result (ADR-20261112170911 amendment 1).
 func (h *Handler) sharedRuntimeAppLayersAt(ctx context.Context, runtime string, baseDiffIDs []string, archivePath string, config oci.Config, layers []io.ReadCloser, manifest *api.AppManifest, app state.App, release sharedRuntimeSplit) (sharedRuntimeLayers, error) {
 	releaseKeepsToolchain := release.keepsToolchain
+	log := h.log
+	if log == nil {
+		log = slog.New(slog.DiscardHandler)
+	}
 	above, err := oci.LayersAboveBase(baseDiffIDs, config.DiffIDs)
 	if err != nil {
 		return sharedRuntimeLayers{}, fmt.Errorf("runtime base %s does not match the build artifact: %w", runtime, err)
@@ -202,7 +207,7 @@ func (h *Handler) sharedRuntimeAppLayersAt(ctx context.Context, runtime string, 
 		if missing := missingNpxBin(release.npxBins, report.NodeBins); missing != "" {
 			// ADR-20261130205742 amendment 1: the release's npx would have
 			// to download the binary, which only npm can.
-			h.log.Info("imaged: release command's npx binary is not installed; keeping the toolchain", "app", app.Slug, "bin", missing)
+			log.Info("imaged: release command's npx binary is not installed; keeping the toolchain", "app", app.Slug, "bin", missing)
 			reason = sharedruntime.ReasonReleasePackageManager
 			break
 		}
@@ -222,7 +227,7 @@ func (h *Handler) sharedRuntimeAppLayersAt(ctx context.Context, runtime string, 
 				}
 				return sharedRuntimeLayers{layers: next, cleanup: nextCleanup}, nil
 			}
-			h.log.Info("imaged: Next.js standalone selection failed; keeping the layer as built", "app", app.Slug, "err", err)
+			log.Info("imaged: Next.js standalone selection failed; keeping the layer as built", "app", app.Slug, "err", err)
 			if err := rewindLayers(filtered); err != nil {
 				reason = sharedruntime.ReasonNextStandaloneReread
 				break
@@ -239,7 +244,7 @@ func (h *Handler) sharedRuntimeAppLayersAt(ctx context.Context, runtime string, 
 				setSharedRuntimeStart(manifest, sharedruntime.NitroOutputStart, sharedruntime.RunnerPath)
 				return sharedRuntimeLayers{layers: out, cleanup: outCleanup}, nil
 			}
-			h.log.Info("imaged: Nitro output selection failed; keeping the layer as built", "app", app.Slug, "err", err)
+			log.Info("imaged: Nitro output selection failed; keeping the layer as built", "app", app.Slug, "err", err)
 			if err := rewindLayers(filtered); err != nil {
 				reason = sharedruntime.ReasonNitroOutputReread
 				break
@@ -293,7 +298,7 @@ func (h *Handler) sharedRuntimeAppLayersAt(ctx context.Context, runtime string, 
 			commands := sharedruntime.NodeTraceCommands(command, release.releaseCommand)
 			trace, ok := nodeTraceFor(report.NodeTraceList, commands)
 			if !ok {
-				h.log.Info("imaged: dependency trace not applied; keeping node_modules as built", "app", app.Slug,
+				log.Info("imaged: dependency trace not applied; keeping node_modules as built", "app", app.Slug,
 					"list_bytes", len(report.NodeTraceList), "commands", commands, "traced", nodeTraceCommandsIn(report.NodeTraceList))
 			}
 			if ok {
@@ -302,7 +307,7 @@ func (h *Handler) sharedRuntimeAppLayersAt(ctx context.Context, runtime string, 
 					cleanup()
 					return withNpxShim(sharedRuntimeLayers{layers: traced, cleanup: tracedCleanup, NodeTrace: true}, release.npxBins)
 				}
-				h.log.Info("imaged: dependency trace not applied; keeping node_modules as built", "app", app.Slug, "err", err)
+				log.Info("imaged: dependency trace not applied; keeping node_modules as built", "app", app.Slug, "err", err)
 				if err := rewindLayers(filtered); err != nil {
 					cleanup()
 					return sharedRuntimeLayers{}, fmt.Errorf("rewind app layers after the dependency trace: %w", err)
