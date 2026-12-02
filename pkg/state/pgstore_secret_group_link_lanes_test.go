@@ -14,6 +14,11 @@ func TestPgSecretGroupLinkLanes(t *testing.T) {
 	testSecretGroupLinkLanes(t, store)
 }
 
+func TestPgSecretGroupRotateMustExist(t *testing.T) {
+	store, _, _ := pgWithPool(t)
+	testSecretGroupRotateMustExist(t, store)
+}
+
 // Purging an app removes its row, which cascades to its secret group links;
 // the link trigger must not stamp a change for the removed app.
 func TestPgSecretGroupLinkSurvivesAppPurge(t *testing.T) {

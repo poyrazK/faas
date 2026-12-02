@@ -11,6 +11,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -97,7 +98,11 @@ func (s Service) Create(w http.ResponseWriter, r *http.Request, acct state.Accou
 	group, err := groups.CreateSecretGroup(r.Context(), state.SecretGroup{AccountID: owner.ID, Name: req.Name, CreatedBy: owner.ActorID}, max)
 	switch {
 	case errors.Is(err, state.ErrSecretGroupLimit):
-		api.WriteProblem(w, api.ErrPlanLimitSecretGroups(owner.Limits, max))
+		observed := max
+		if list, err := groups.ListSecretGroups(r.Context(), owner.ID); err == nil {
+			observed = len(list)
+		}
+		api.WriteProblem(w, api.ErrPlanLimitSecretGroups(owner.Limits, observed))
 		return
 	case errors.Is(err, state.ErrConflict):
 		api.WriteProblem(w, api.NewProblem(http.StatusConflict, api.CodeConflict, "Secret group exists", "a secret group named "+req.Name+" already exists"))
@@ -193,13 +198,19 @@ func (s Service) write(w http.ResponseWriter, r *http.Request, owner Owner, rota
 	max := owner.Limits.SecretGroupKeyCountMax
 	stored, err := groups.SetSecretGroupValue(r.Context(), name, state.SecretGroupValue{
 		AccountID: owner.ID, Key: key, Ciphertext: sealed.Ciphertext, Kid: sealed.Kid, ValueHash: sealed.ValueHash,
+		MustExist: rotate,
 	}, max)
 	if errors.Is(err, state.ErrSecretGroupKeyLimit) {
-		api.WriteProblem(w, api.ErrPlanLimitSecretGroupKeys(owner.Limits, max))
+		api.WriteProblem(w, api.ErrPlanLimitSecretGroupKeys(owner.Limits, keyCount(r.Context(), groups, owner, name, max)))
 		return
 	}
 	if err != nil {
-		writeStoreProblem(w, err, name, "")
+		// A rotate whose key was unset after admitKey is a missing key.
+		missing := ""
+		if rotate && groupExists(r, groups, owner, name) {
+			missing = key
+		}
+		writeStoreProblem(w, err, name, missing)
 		return
 	}
 	kind := "secret_group.value_set"
@@ -254,9 +265,16 @@ func (s Service) DeleteValue(w http.ResponseWriter, r *http.Request, acct state.
 	err := groups.DeleteSecretGroupValue(r.Context(), owner.ID, name, key)
 	if err == nil {
 		s.audit(r.Context(), "secret_group.value_deleted", owner, name, map[string]any{"key": key})
-	} else if !purge || !errors.Is(err, state.ErrNotFound) || !groupExists(r, groups, owner, name) {
-		writeStoreProblem(w, err, name, key)
-		return
+	} else {
+		group := !errors.Is(err, state.ErrNotFound) || groupExists(r, groups, owner, name)
+		if !purge || !errors.Is(err, state.ErrNotFound) || !group {
+			missing := key
+			if !group {
+				missing = "" // the group itself is missing
+			}
+			writeStoreProblem(w, err, name, missing)
+			return
+		}
 	}
 	if purge && !s.purgeHistory(w, r, owner, name, key) {
 		return
@@ -279,6 +297,14 @@ func (s Service) purgeHistory(w http.ResponseWriter, r *http.Request, owner Owne
 	}
 	s.audit(r.Context(), "secret_group.history_purged", owner, name, map[string]any{"key": key, "versions": purged})
 	return true
+}
+
+// keyCount is the group's key count for a limit error, max when unreadable.
+func keyCount(ctx context.Context, groups state.SecretGroupStore, owner Owner, name string, max int) int {
+	if values, err := groups.ListSecretGroupValues(ctx, owner.ID, name); err == nil {
+		return len(values)
+	}
+	return max
 }
 
 func groupExists(r *http.Request, groups state.SecretGroupStore, owner Owner, name string) bool {
@@ -327,6 +353,11 @@ func validKey(key string) *api.Problem {
 	if api.IsPlatformIdentityEnvKey(key) {
 		return api.ErrSecretInvalidKey(key + " is reserved for platform identity")
 	}
+	// The store refuses what api.ValidateEnvKey refuses: a mixed-case
+	// spelling of a platform-provided name.
+	if upper := strings.ToUpper(key); upper != key && api.PlatformProvidedEnvKey(upper) {
+		return api.ErrSecretInvalidKey(upper + " is reserved for the platform in any letter case")
+	}
 	return nil
 }
 
@@ -357,6 +388,8 @@ func writeStoreProblem(w http.ResponseWriter, err error, name, key string) {
 	case errors.Is(err, state.ErrNotFound):
 		api.WriteProblem(w, api.NewProblem(http.StatusNotFound, api.CodeNotFound,
 			"Secret group not found", "no secret group named "+name+" exists"))
+	case errors.Is(err, state.ErrInvalidArgument):
+		api.WriteProblem(w, api.ErrValidation("the secret group value is not valid"))
 	case errors.Is(err, state.ErrConflict):
 		api.WriteProblem(w, api.NewProblem(http.StatusConflict, api.CodeConflict, "Secret could not be stored",
 			"the sealing key is being retired; retry in a few seconds"))

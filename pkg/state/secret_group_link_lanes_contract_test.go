@@ -5,6 +5,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
@@ -123,7 +124,50 @@ func testSecretGroupLinkLanes(t *testing.T, store secretGroupLinkTestStore) {
 	if links, err := store.ListSecretGroupLinks(ctx, f.account.ID, "lanes"); err != nil || len(links) != 0 {
 		t.Fatalf("links to a deleted app = %+v, %v; want none listed", links, err)
 	}
+	// App links leave with the app: a restored app starts unlinked.
+	if _, err := store.RestoreApp(ctx, f.app.ID, api.MustLimitsFor(api.PlanScale)); err != nil {
+		t.Fatal(err)
+	}
+	if links, err := store.ListSecretGroupLinks(ctx, f.account.ID, "lanes"); err != nil || len(links) != 0 {
+		t.Fatalf("links after the app was restored = %+v, %v; want none", links, err)
+	}
 	if err := store.DeleteSecretGroup(ctx, f.account.ID, "lanes"); err != nil {
 		t.Fatalf("a link to a deleted app blocked deleting the group: %v", err)
+	}
+}
+
+func TestMemSecretGroupRotateMustExist(t *testing.T) {
+	testSecretGroupRotateMustExist(t, state.NewMemStore())
+}
+
+// A rotate (MustExist) replaces an existing key only: once the key is unset
+// it is ErrNotFound and does not bring the key back.
+func testSecretGroupRotateMustExist(t *testing.T, store secretGroupLinkTestStore) {
+	f := seedRuntimeAppEnv(t, store)
+	ctx := t.Context()
+	kid := newAgeRecipient(t)
+	if _, err := store.CreateSecretGroup(ctx, state.SecretGroup{AccountID: f.account.ID, Name: "rotate"}, 10); err != nil {
+		t.Fatal(err)
+	}
+	value := func(hash string, mustExist bool) state.SecretGroupValue {
+		return state.SecretGroupValue{AccountID: f.account.ID, Key: "ROTATED", Ciphertext: []byte(hash), Kid: kid, ValueHash: hash, MustExist: mustExist}
+	}
+	if _, err := store.SetSecretGroupValue(ctx, "rotate", value("new", true), 10); !errors.Is(err, state.ErrNotFound) {
+		t.Fatalf("rotate of a missing key = %v, want not found", err)
+	}
+	if _, err := store.SetSecretGroupValue(ctx, "rotate", value("v1", false), 10); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := store.SetSecretGroupValue(ctx, "rotate", value("v2", true), 10); err != nil || got.SecretVersion != 2 {
+		t.Fatalf("rotate of an existing key = %+v, %v", got, err)
+	}
+	if err := store.DeleteSecretGroupValue(ctx, f.account.ID, "rotate", "ROTATED"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.SetSecretGroupValue(ctx, "rotate", value("v3", true), 10); !errors.Is(err, state.ErrNotFound) {
+		t.Fatalf("rotate after unset = %v, want not found", err)
+	}
+	if values, err := store.ListSecretGroupValues(ctx, f.account.ID, "rotate"); err != nil || len(values) != 0 {
+		t.Fatalf("values after a refused rotate = %+v, %v; want none", values, err)
 	}
 }

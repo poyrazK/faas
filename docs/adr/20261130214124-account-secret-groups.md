@@ -73,7 +73,8 @@ A link attaches a group to one target:
 
 An environment link needs the environment to exist and leaves with it on every
 deletion path, so a later environment of the same slug starts unlinked; app
-links leave with the app. Linking a target already linked returns the existing
+links leave with the app when it is deleted, so an app restored within its
+grace period starts unlinked too. Linking a target already linked returns the existing
 link.
 
 Two groups linked to the same target may not provide the same key: the second

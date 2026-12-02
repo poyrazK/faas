@@ -164,11 +164,14 @@ ORDER BY l.target_kind, v.key, g.name;
 -- The app scopes a group reaches and their booted instances; stale counts
 -- instances that booted before what they should hold last changed: a group
 -- value set, a key unset (its retained 'delete' version), or the link that
--- reaches the scope. They keep the older set until they boot again.
+-- reaches the scope. They keep the older set until they boot again. The
+-- group's updated_at advances on every value write, so an unset still counts
+-- after its retained version is purged.
 WITH g AS (
-    SELECT id FROM secret_groups WHERE account_id = sqlc.arg(account_id)::uuid AND name = sqlc.arg(name)::text
+    SELECT id, updated_at FROM secret_groups WHERE account_id = sqlc.arg(account_id)::uuid AND name = sqlc.arg(name)::text
 ), latest AS (
     SELECT greatest(
+        (SELECT updated_at FROM g),
         (SELECT max(v.updated_at) FROM secret_group_values v WHERE v.group_id = (SELECT id FROM g)),
         (SELECT max(h.replaced_at) FROM secret_group_value_versions h
           WHERE h.group_id = (SELECT id FROM g) AND h.replaced_by = 'delete')) AS at

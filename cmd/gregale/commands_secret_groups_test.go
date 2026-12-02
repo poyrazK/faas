@@ -50,7 +50,7 @@ func secretGroupServer(t *testing.T) *[]secretGroupCall {
 			_ = json.NewEncoder(w).Encode(api.AppRestartResponse{})
 		case strings.HasSuffix(path, "/versions"):
 			_ = json.NewEncoder(w).Encode(api.SecretGroupValueVersionsResponse{Group: "stripe-live", Key: "STRIPE_KEY",
-				Current: &api.SecretGroupValue{Key: "STRIPE_KEY", Version: 3, ValueHash: "hcur"},
+				Current:  &api.SecretGroupValue{Key: "STRIPE_KEY", Version: 3, ValueHash: "hcur"},
 				Versions: []api.SecretGroupValueVersion{{Version: 2, ValueHash: "hprev", ReplacedBy: "set"}, {Version: 1, ValueHash: "hold", ReplacedBy: "delete"}}})
 		case strings.HasSuffix(path, "/undo"):
 			_ = json.NewEncoder(w).Encode(api.SecretGroupValueUndoResponse{Group: "stripe-live",
@@ -91,7 +91,7 @@ func TestSecretGroupCLI(t *testing.T) {
 		!strings.Contains(out, "worker (scope default): no running instances") {
 		t.Fatalf("rotate --restart = %d %q", code, out)
 	}
-	if code, out = runSecretGroup(t, "unlink", "stripe-live", "--app", "api", "--org", "acme"); code != 0 || !strings.Contains(out, "Unlinked stripe-live from app api") {
+	if code, out = runSecretGroup(t, "unlink", "stripe-live", "--app", "api", "--env", "production", "--org", "acme"); code != 0 || !strings.Contains(out, "Unlinked stripe-live from app api") {
 		t.Fatalf("unlink = %d %q", code, out)
 	}
 	if code, _ = runSecretGroup(t, "link", "stripe-live", "--project", "shop"); code == 0 {

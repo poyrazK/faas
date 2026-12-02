@@ -134,6 +134,9 @@ func (s *PgStore) SetSecretGroupValue(ctx context.Context, name string, value Se
 	if err != nil {
 		return SecretGroupValue{}, mapErr(err)
 	}
+	if !count.Exists && value.MustExist {
+		return SecretGroupValue{}, ErrNotFound
+	}
 	if !count.Exists && count.Keys >= int64(max) {
 		return SecretGroupValue{}, ErrSecretGroupKeyLimit
 	}

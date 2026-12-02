@@ -187,3 +187,13 @@ func (m *MemStore) deleteProjectEnvironmentSecretsLocked(projectID, environmentS
 		}
 	}
 }
+
+// dropAppSecretGroupLinksLocked mirrors secret_group_links_follow_app: an
+// app's secret group links leave when it is deleted (ADR-20261130214124).
+func (m *MemStore) dropAppSecretGroupLinksLocked(appID string) {
+	for id, link := range m.secretGroupLinks {
+		if link.Target.Kind == SecretGroupTargetApp && link.Target.AppID == appID {
+			delete(m.secretGroupLinks, id)
+		}
+	}
+}

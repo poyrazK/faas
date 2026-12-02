@@ -9,6 +9,7 @@ import (
 	"os"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/state"
 )
 
 const secretGroupUsage = "usage: gregale secret-group list [--org ORG]\n" +
@@ -426,8 +427,10 @@ func secretGroupLinkRemove(client *api.Client, org, name string, req api.CreateS
 		return printErr("Could not list secret group links", err)
 	}
 	scope := req.Scope
-	if req.App != "" && scope == "" {
-		scope = "default"
+	if req.App != "" {
+		// The API stores an app link's production aliases ("", default,
+		// production) as default.
+		scope = state.SecretGroupAppScope(scope)
 	}
 	for _, link := range links.Links {
 		if link.Project != req.Project || link.Environment != req.Environment || link.App != req.App || link.Scope != scope {

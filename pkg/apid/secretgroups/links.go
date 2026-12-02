@@ -74,6 +74,14 @@ func (s Service) Link(w http.ResponseWriter, r *http.Request, acct state.Account
 	}
 	max := owner.Limits.SecretGroupLinkCountMax
 	link, created, err := links.LinkSecretGroup(r.Context(), name, state.SecretGroupLink{AccountID: owner.ID, Target: target, CreatedBy: owner.ActorID}, max)
+	if errors.Is(err, state.ErrSecretGroupLinkLimit) {
+		observed := max
+		if list, listErr := links.ListSecretGroupLinks(r.Context(), owner.ID, name); listErr == nil {
+			observed = len(list)
+		}
+		api.WriteProblem(w, api.ErrPlanLimitSecretGroupLinks(owner.Limits, observed))
+		return
+	}
 	if err != nil {
 		writeLinkProblem(w, err, owner, name)
 		return
@@ -151,8 +159,6 @@ func writeLinkProblem(w http.ResponseWriter, err error, owner Owner, name string
 	switch {
 	case errors.As(err, &conflict):
 		api.WriteProblem(w, api.ErrSecretGroupKeyConflict(conflict.Key, conflict.OtherGroup))
-	case errors.Is(err, state.ErrSecretGroupLinkLimit):
-		api.WriteProblem(w, api.ErrPlanLimitSecretGroupLinks(owner.Limits, owner.Limits.SecretGroupLinkCountMax))
 	case errors.Is(err, state.ErrInvalidArgument):
 		api.WriteProblem(w, api.ErrValidation("environment must be a project environment slug"))
 	case errors.Is(err, state.ErrNotFound):

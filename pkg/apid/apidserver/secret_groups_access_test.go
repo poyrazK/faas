@@ -4,6 +4,7 @@ package apidserver_test
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -90,10 +91,27 @@ func TestPersonalSecretGroups(t *testing.T) {
 		t.Fatalf("second create = %d %s", rec.Code, rec.Body)
 	}
 	rec := e.Do(t, http.MethodPost, "/v1/secret-groups", api.CreateSecretGroupRequest{Name: "third"}, nil)
-	if problem := decodeProblem(t, rec.Body.Bytes()); rec.Code != http.StatusForbidden || problem.Code != api.CodePlanLimitSecretGroups {
-		t.Fatalf("third Free group = %d %s, want 403 %s", rec.Code, rec.Body, api.CodePlanLimitSecretGroups)
+	if problem := decodeProblem(t, rec.Body.Bytes()); rec.Code != http.StatusForbidden || problem.Code != api.CodePlanLimitSecretGroups ||
+		!strings.Contains(problem.Detail, "this owner has 2") {
+		t.Fatalf("third Free group = %d %s, want 403 %s observing 2", rec.Code, rec.Body, api.CodePlanLimitSecretGroups)
 	}
 	if _, err := (*e.Store()).GetSecretGroup(t.Context(), (*e.Acct()).ID, "smtp"); err != nil {
 		t.Fatalf("group not in the caller's namespace: %v", err)
+	}
+	// A mixed-case spelling of a platform name is refused before sealing.
+	for _, key := range []string{"Port", "Gregale_Token"} {
+		rec = e.Do(t, http.MethodPut, "/v1/secret-groups/smtp/values/"+key, api.SetSecretGroupValueRequest{Value: "v"}, nil)
+		if problem := decodeProblem(t, rec.Body.Bytes()); rec.Code != http.StatusBadRequest || problem.Code != api.CodeSecretInvalidKey {
+			t.Fatalf("set %s = %d %s, want 400 %s", key, rec.Code, rec.Body, api.CodeSecretInvalidKey)
+		}
+	}
+	// Unsetting in a missing group names the group, not the key.
+	rec = e.Do(t, http.MethodDelete, "/v1/secret-groups/missing/values/SMTP_PASSWORD", nil, nil)
+	if problem := decodeProblem(t, rec.Body.Bytes()); rec.Code != http.StatusNotFound || problem.Title != "Secret group not found" {
+		t.Fatalf("unset in a missing group = %d %s, want 404 group not found", rec.Code, rec.Body)
+	}
+	rec = e.Do(t, http.MethodDelete, "/v1/secret-groups/smtp/values/SMTP_PASSWORD", nil, nil)
+	if problem := decodeProblem(t, rec.Body.Bytes()); rec.Code != http.StatusNotFound || problem.Title != "Secret group key not found" {
+		t.Fatalf("unset of a missing key = %d %s, want 404 key not found", rec.Code, rec.Body)
 	}
 }

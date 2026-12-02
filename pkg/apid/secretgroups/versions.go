@@ -2,6 +2,7 @@
 package secretgroups
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"time"
@@ -68,10 +69,19 @@ func (s Service) Undo(w http.ResponseWriter, r *http.Request, acct state.Account
 		api.WriteProblem(w, api.ErrSecretVersionNotRetained(key).WithHint("Set the value again with `gregale secret-group set`."))
 		return
 	}
+	if gate, ok := s.Host.(SealedKeyGate); ok && !found {
+		// Restoring an unset key adds it back, as a set does.
+		exists := func(ctx context.Context) (bool, error) { return keyExists(ctx, groups, owner, name, key) }
+		if problem := gate.SealedKeyProblem(r.Context(), exists, key); problem != nil {
+			api.WriteProblem(w, problem)
+			return
+		}
+	}
+	max := owner.Limits.SecretGroupKeyCountMax
 	stored, err := groups.SetSecretGroupValue(r.Context(), name, state.SecretGroupValue{AccountID: owner.ID, Key: key,
-		Ciphertext: pick.Ciphertext, Kid: pick.Kid, ValueHash: pick.ValueHash}, owner.Limits.SecretGroupKeyCountMax)
+		Ciphertext: pick.Ciphertext, Kid: pick.Kid, ValueHash: pick.ValueHash}, max)
 	if errors.Is(err, state.ErrSecretGroupKeyLimit) {
-		api.WriteProblem(w, api.ErrPlanLimitSecretGroupKeys(owner.Limits, owner.Limits.SecretGroupKeyCountMax))
+		api.WriteProblem(w, api.ErrPlanLimitSecretGroupKeys(owner.Limits, keyCount(r.Context(), groups, owner, name, max)))
 		return
 	}
 	if errors.Is(err, state.ErrConflict) {

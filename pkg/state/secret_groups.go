@@ -42,6 +42,10 @@ type SecretGroupValue struct {
 	Kid, ValueHash          string
 	SecretVersion           int64
 	CreatedAt, UpdatedAt    time.Time
+	// MustExist makes a set a rotate: it replaces the key's value only if
+	// the key exists at write time, and a missing key is ErrNotFound, so a
+	// rotate racing an unset never brings the key back.
+	MustExist bool
 }
 
 // SecretGroupStore keeps secret groups and their values. Groups are addressed
@@ -175,6 +179,9 @@ func (m *MemStore) SetSecretGroupValue(_ context.Context, name string, value Sec
 			m.recordSecretGroupVersionLocked(previous, "set")
 		}
 	} else {
+		if value.MustExist {
+			return SecretGroupValue{}, ErrNotFound
+		}
 		if len(m.secretGroupValuesLocked(group.ID)) >= max {
 			return SecretGroupValue{}, ErrSecretGroupKeyLimit
 		}
@@ -183,7 +190,7 @@ func (m *MemStore) SetSecretGroupValue(_ context.Context, name string, value Sec
 		}
 		value.SecretVersion, value.CreatedAt = 1, now
 	}
-	value.UpdatedAt = now
+	value.UpdatedAt, value.MustExist = now, false
 	value.Ciphertext = append([]byte(nil), value.Ciphertext...)
 	m.secretGroupValues[id] = value
 	m.secretGroupValuesChangedLocked(group.ID)

@@ -128,6 +128,11 @@ func (m *MemStore) SecretGroupReach(_ context.Context, accountID, name string) (
 		return nil, ErrNotFound
 	}
 	latest := m.secretGroupLatestChangeLocked(group.ID)
+	if group.UpdatedAt.After(latest) {
+		// Every value write advances it, so an unset still counts after
+		// its retained version is purged.
+		latest = group.UpdatedAt
+	}
 	type appScope struct{ app, scope string }
 	// reached maps each app scope to when what it should hold last changed:
 	// the group's latest change or the newest link that reaches it.
