@@ -66,7 +66,11 @@ func TestDeployManifestPostgresChanges(t *testing.T) {
 	if err := session.applyActivatedPostgresChanges(ctx, client, deployment); err != nil || len(client.put) != 0 {
 		t.Fatalf("building deployment changed capture: %v %+v", err, client.put)
 	}
-	deployment.Status = statusLive
+	deployment.Status, deployment.RolloutState = statusLive, "rolling_out"
+	if err := session.applyActivatedPostgresChanges(ctx, client, deployment); err != nil || len(client.put) != 0 {
+		t.Fatalf("in-progress rollout changed capture: %v %+v", err, client.put)
+	}
+	deployment.RolloutState = rolloutStateComplete
 	client.putErr = errors.New("configuration temporarily unavailable")
 	if err := session.applyActivatedPostgresChanges(ctx, client, deployment); err == nil || step.Done {
 		t.Fatalf("failed capture was marked complete: %v", err)

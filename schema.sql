@@ -7502,22 +7502,23 @@ CREATE FUNCTION public.commit_adjust_receipt_capacity() RETURNS trigger
     SET search_path TO 'pg_catalog', 'pg_temp'
     AS $$
 BEGIN
+ PERFORM set_config('search_path',format('pg_catalog, %I, pg_temp',TG_TABLE_SCHEMA),true);
  IF TG_OP = 'INSERT' THEN
-  INSERT INTO public.commit_receipt_account_usage AS usage(account_id,receipt_count)
+  INSERT INTO commit_receipt_account_usage AS usage(account_id,receipt_count)
    SELECT account_id,count(*) FROM inserted WHERE counts_toward_commit_limit GROUP BY account_id ORDER BY account_id
    ON CONFLICT(account_id) DO UPDATE SET receipt_count=usage.receipt_count+excluded.receipt_count;
-  INSERT INTO public.commit_changes_receipt_usage AS usage(account_id,receipt_count,payload_bytes)
+  INSERT INTO commit_changes_receipt_usage AS usage(account_id,receipt_count,payload_bytes)
    SELECT account_id,count(*),sum(octet_length(convert_to(payload::text,'UTF8')))
     FROM inserted WHERE NOT counts_toward_commit_limit GROUP BY account_id ORDER BY account_id
    ON CONFLICT(account_id) DO UPDATE SET receipt_count=usage.receipt_count+excluded.receipt_count,
      payload_bytes=usage.payload_bytes+excluded.payload_bytes;
  ELSIF TG_OP='UPDATE' THEN
-  INSERT INTO public.commit_receipt_account_usage AS usage(account_id,receipt_count)
+  INSERT INTO commit_receipt_account_usage AS usage(account_id,receipt_count)
    SELECT n.account_id,count(*) FROM inserted n WHERE n.counts_toward_commit_limit
      AND EXISTS (SELECT 1 FROM removed o WHERE o.id=n.id AND o.counts_toward_commit_limit IS NULL)
    GROUP BY n.account_id ORDER BY n.account_id
    ON CONFLICT(account_id) DO UPDATE SET receipt_count=usage.receipt_count+excluded.receipt_count;
-  INSERT INTO public.commit_changes_receipt_usage AS usage(account_id,receipt_count,payload_bytes)
+  INSERT INTO commit_changes_receipt_usage AS usage(account_id,receipt_count,payload_bytes)
    SELECT n.account_id,count(*),sum(octet_length(convert_to(n.payload::text,'UTF8')))
     FROM inserted n WHERE NOT n.counts_toward_commit_limit
      AND EXISTS (SELECT 1 FROM removed o WHERE o.id=n.id AND o.counts_toward_commit_limit IS NULL)
@@ -7525,10 +7526,10 @@ BEGIN
    ON CONFLICT(account_id) DO UPDATE SET receipt_count=usage.receipt_count+excluded.receipt_count,
      payload_bytes=usage.payload_bytes+excluded.payload_bytes;
  ELSE
-  UPDATE public.commit_receipt_account_usage usage SET receipt_count=usage.receipt_count-deleted.n
+  UPDATE commit_receipt_account_usage usage SET receipt_count=usage.receipt_count-deleted.n
    FROM (SELECT account_id,count(*) AS n FROM removed WHERE counts_toward_commit_limit GROUP BY account_id) deleted
    WHERE usage.account_id=deleted.account_id;
-  UPDATE public.commit_changes_receipt_usage usage SET receipt_count=usage.receipt_count-deleted.n,payload_bytes=usage.payload_bytes-deleted.bytes
+  UPDATE commit_changes_receipt_usage usage SET receipt_count=usage.receipt_count-deleted.n,payload_bytes=usage.payload_bytes-deleted.bytes
    FROM (SELECT account_id,count(*) AS n,sum(octet_length(convert_to(payload::text,'UTF8'))) AS bytes
      FROM removed WHERE NOT counts_toward_commit_limit GROUP BY account_id) deleted
    WHERE usage.account_id=deleted.account_id;
@@ -7547,6 +7548,7 @@ CREATE FUNCTION public.commit_classify_receipt_capacity() RETURNS trigger
     SET search_path TO 'pg_catalog', 'pg_temp'
     AS $$
 BEGIN
+ PERFORM set_config('search_path',format('pg_catalog, %I, pg_temp',TG_TABLE_SCHEMA),true);
  IF TG_OP = 'UPDATE' THEN
   IF (NEW.account_id,NEW.source_id) IS DISTINCT FROM (OLD.account_id,OLD.source_id)
     OR (OLD.counts_toward_commit_limit IS NOT NULL
@@ -7557,7 +7559,7 @@ BEGIN
    RETURN NEW;
   END IF;
  END IF;
- NEW.counts_toward_commit_limit := COALESCE((SELECT queue_name IS NULL FROM public.commit_sources
+ NEW.counts_toward_commit_limit := COALESCE((SELECT queue_name IS NULL FROM commit_sources
    WHERE account_id=NEW.account_id AND id=NEW.source_id), true);
  RETURN NEW;
 END;

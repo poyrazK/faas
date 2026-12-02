@@ -42,7 +42,7 @@ func readDeployPostgresChanges(dir string) (*deployPostgresChangesStep, error) {
 func (s *savedDeploySession) applyActivatedPostgresChanges(ctx context.Context, client postgresChangesClient, deployment api.DeploymentResponse) error {
 	step := s.record.PostgresChanges
 	if step == nil || step.Done || deployment.Status != statusLive ||
-		deployment.RolloutState == rolloutStateAborted || deployment.TrafficPercent != 100 {
+		!deploymentRolloutComplete(deployment) || deployment.TrafficPercent != 100 {
 		return nil
 	}
 	if deployment.ID != s.record.DeploymentID || deployment.AppID != s.record.AppID {
