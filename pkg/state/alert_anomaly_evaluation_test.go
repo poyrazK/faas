@@ -22,6 +22,160 @@ func TestPgStore_AlertRuleAnomalyEvaluation(t *testing.T) {
 	checkAlertAnomalyEvaluation(t, s, ctx, pgSampleAlertRule(acct, app))
 }
 
+func TestMemStoreAnomalyRuleWritesAreFenced(t *testing.T) {
+	s, ctx, acct, app := alertFixture(t)
+	checkAnomalyRuleWrites(t, s, ctx, memSampleRule(acct.ID, app.ID))
+}
+
+func TestPgStore_AnomalyRuleWritesAreFenced(t *testing.T) {
+	s, ctx := pgStore(t)
+	acct, app, _ := seedLiveDeploy(t, s, ctx)
+	checkAnomalyRuleWrites(t, s, ctx, pgSampleAlertRule(acct, app))
+}
+
+type alertAnomalyWriteStore interface {
+	alertAnomalyTestStore
+	state.AlertRuleChannelStore
+	CreateNotificationChannel(context.Context, state.NotificationChannel, int) (state.NotificationChannel, error)
+}
+
+func checkAnomalyRuleWrites(t *testing.T, s alertAnomalyWriteStore, ctx context.Context, input state.AlertRule) {
+	t.Helper()
+	input.Comparison, input.Threshold = state.AlertAboveBaseline, 3
+	for _, change := range []struct {
+		name  string
+		patch state.UpdateAlertRuleParams
+	}{
+		{"pause", state.UpdateAlertRuleParams{Enabled: new(false)}},
+		{"threshold edit", state.UpdateAlertRuleParams{Threshold: new(6.0)}},
+	} {
+		input.Name = change.name
+		rule, err := s.CreateAlertRule(ctx, input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		at := rule.UpdatedAt.Add(time.Minute)
+		if ok, err := s.RecordAlertAnomalyEvaluation(ctx, rule, at, api.AlertAnomalyEvaluation{}); err != nil || !ok {
+			t.Fatalf("record: accepted=%v err=%v", ok, err)
+		}
+		edited, err := s.UpdateAlertRule(ctx, rule.ID, change.patch)
+		if err != nil || !edited.UpdatedAt.After(rule.UpdatedAt) {
+			t.Fatalf("%s did not advance the evaluation version: edited=%v err=%v", change.name, edited.UpdatedAt, err)
+		}
+		if _, won, _, err := s.ClaimAlertFire(state.WithAlertFireEvaluation(ctx, rule, true, time.Time{}), rule.ID, rule.ID+":stale", nil, 10, at); won || !errors.Is(err, state.ErrConflict) {
+			t.Fatalf("%s let a stale evaluation fire: won=%v err=%v", change.name, won, err)
+		}
+	}
+	for _, change := range []struct {
+		name  string
+		patch state.UpdateAlertRuleParams
+	}{
+		{"pause", state.UpdateAlertRuleParams{Enabled: new(false)}},
+		{"threshold edit", state.UpdateAlertRuleParams{Threshold: new(6.0)}},
+	} {
+		input.Name = "stale recovery after " + change.name
+		rule, err := s.CreateAlertRule(ctx, input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = s.SetAlertRuleState(ctx, rule.ID, state.AlertStateFiring, rule.UpdatedAt.Add(time.Second))
+		if err != nil {
+			t.Fatal(err)
+		}
+		firing, err := s.AlertRuleByID(ctx, rule.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		at := firing.UpdatedAt.Add(time.Minute)
+		evidence := api.AlertAnomalyEvaluation{Reason: api.AlertAnomalyThresholdNotReached}
+		if ok, err := s.RecordAlertAnomalyEvaluation(ctx, firing, at, evidence); err != nil || !ok {
+			t.Fatalf("record healthy tick: accepted=%v err=%v", ok, err)
+		}
+		edited, err := s.UpdateAlertRule(ctx, rule.ID, change.patch)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if changed, _, err := s.ResolveEvaluatedAlertAnomaly(ctx, firing, at, false, nil); changed || err != nil {
+			t.Fatalf("%s let a stale evaluation resolve: changed=%v err=%v", change.name, changed, err)
+		}
+		if open, err := s.AlertRuleEpisodeOpen(ctx, rule.ID); !open || err != nil {
+			t.Fatalf("stale recovery closed the incident: open=%v err=%v", open, err)
+		}
+		current, err := s.AlertRuleByID(ctx, rule.ID)
+		if err != nil || !current.UpdatedAt.Equal(edited.UpdatedAt) {
+			t.Fatalf("stale recovery changed the rule version: updated=%v err=%v", current.UpdatedAt, err)
+		}
+	}
+	input.Name, input.WebhookURL, input.WebhookSecretSealed = "channel-only anomaly", "", []byte{}
+	rule, err := s.CreateAlertRule(ctx, input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	channel, err := s.CreateNotificationChannel(ctx, state.NotificationChannel{AccountID: rule.AccountID,
+		Name: "existing-destination", Kind: "slack", TargetSealed: []byte("test ciphertext")}, api.MaxNotificationChannelsPerAccount)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetAlertRuleChannels(ctx, rule.ID, []string{channel.ID}); err != nil {
+		t.Fatal(err)
+	}
+	missing := []string{"00000000-0000-4000-8000-000000000001"}
+	if _, err := s.UpdateAlertRule(ctx, rule.ID, state.UpdateAlertRuleParams{Threshold: new(6.0), ChannelIDs: &missing}); !errors.Is(err, state.ErrInvalidArgument) {
+		t.Fatalf("replacing a channel with a removed destination: %v", err)
+	}
+	got, err := s.AlertRuleByID(ctx, rule.ID)
+	bound, bindErr := s.ListAlertRuleChannels(ctx, rule.ID)
+	if err != nil || got.Threshold != rule.Threshold || bindErr != nil || len(bound) != 1 || bound[0].ID != channel.ID {
+		t.Fatalf("failed write changed the existing rule: rule=%+v bindings=%+v err=%v bindErr=%v", got, bound, err, bindErr)
+	}
+}
+
+func TestAnomalyEnvironmentDeletionRemovesScopedRules(t *testing.T) {
+	s, ctx, acct, _ := alertFixture(t)
+	project, err := s.CreateProject(ctx, state.Project{AccountID: acct.ID, Slug: "anomaly"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	app, err := s.CreateApp(ctx, state.App{AccountID: acct.ID, ProjectID: project.ID, Slug: "scoped", Type: state.AppTypeApp})
+	if err != nil {
+		t.Fatal(err)
+	}
+	env, err := s.CreateProjectEnvironment(ctx, state.ProjectEnvironment{AccountID: acct.ID, ProjectID: project.ID, Slug: "staging"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := memSampleRule(acct.ID, app.ID)
+	input.Name, input.EnvironmentScope, input.Comparison, input.Threshold = "named anomaly", env.Slug, state.AlertAboveBaseline, 3
+	rule, err := s.CreateAlertRule(ctx, input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	input.Name, input.EnvironmentScope = "app-wide anomaly", ""
+	other, err := s.CreateAlertRule(ctx, input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RollbackProjectEnvironmentClone(ctx, acct.ID, project.ID, env.Slug); !errors.Is(err, state.ErrConflict) {
+		t.Fatalf("clone rollback accepted a scoped alert borrower: %v", err)
+	}
+	if err := s.DeleteProjectEnvironment(ctx, acct.ID, project.ID, env.Slug); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.AlertRuleByID(ctx, rule.ID); !errors.Is(err, state.ErrNotFound) {
+		t.Fatalf("scoped rule survived deletion: %v", err)
+	}
+	if _, err := s.AlertRuleByID(ctx, other.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CreateProjectEnvironment(ctx, state.ProjectEnvironment{AccountID: acct.ID, ProjectID: project.ID, Slug: env.Slug}); err != nil {
+		t.Fatal(err)
+	}
+	_, err = s.UpdateAlertRule(state.WithAlertEnvironmentBinding(ctx, env), other.ID, state.UpdateAlertRuleParams{ObserveOnly: new(true), EnvironmentScope: &env.Slug})
+	if !errors.Is(err, state.ErrInvalidArgument) {
+		t.Fatalf("old environment binding reattached to the new environment: %v", err)
+	}
+}
+
 type alertAnomalyTestStore interface {
 	state.AlertAnomalyRecoveryStore
 	state.AlertObservationStore
@@ -96,6 +250,9 @@ func checkAlertObservationCoverage(t *testing.T, s alertAnomalyTestStore, ctx co
 	check(stale, second.Add(time.Minute), api.AlertAnomalyTelemetryMissing, false)
 	read(quiet, second.Add(time.Minute), 2, 2, second)
 	coverage := read(skipped, second.Add(time.Minute), 2, 0, second)
+	if coverage.Expected != 3 || coverage.Missed != 1 {
+		t.Fatalf("missed scheduled check was not counted: %+v", coverage)
+	}
 	want := []api.AlertObservationSkipCount{
 		{Reason: api.AlertAnomalyInsufficientTraffic, Count: 1},
 		{Reason: api.AlertAnomalyTelemetryMissing, Count: 1},
@@ -120,6 +277,97 @@ func checkAlertObservationCoverage(t *testing.T, s alertAnomalyTestStore, ctx co
 	}
 	read(quiet, second, 0, 0, time.Time{})
 	read(skipped, second, 0, 0, time.Time{})
+
+	input.Name = "custom observation cadence"
+	custom, err := s.CreateAlertRule(ctx, input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scheduled := custom.UpdatedAt.Add(2 * time.Minute).Truncate(time.Microsecond)
+	cadenceCtx := state.WithAlertObservationInterval(ctx, 2*time.Minute)
+	if ok, err := s.RecordAlertObservation(cadenceCtx, custom, scheduled, api.AlertAnomalyEvaluation{Reason: api.AlertAnomalyThresholdNotReached}); err != nil || !ok {
+		t.Fatalf("record custom cadence: accepted=%v err=%v", ok, err)
+	}
+	custom, err = s.AlertRuleByID(ctx, custom.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repeat := scheduled.Add(10 * time.Second)
+	if ok, err := s.RecordAlertObservation(cadenceCtx, custom, repeat, api.AlertAnomalyEvaluation{Reason: api.AlertAnomalyThresholdNotReached}); err != nil || !ok {
+		t.Fatalf("repeat in same slot: accepted=%v err=%v", ok, err)
+	}
+	custom, err = s.AlertRuleByID(ctx, custom.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	coverage = read(custom, scheduled.Add(4*time.Minute), 2, 2, repeat)
+	if coverage.Expected != 3 || coverage.Missed != 2 {
+		t.Fatalf("custom cadence was ignored: %+v", coverage)
+	}
+	paused, err := s.UpdateAlertRule(ctx, custom.ID, state.UpdateAlertRuleParams{Enabled: new(false)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resumed, err := s.UpdateAlertRule(ctx, paused.ID, state.UpdateAlertRuleParams{Enabled: new(true)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	coverage = read(resumed, resumed.UpdatedAt.Add(4*time.Minute), 0, 0, time.Time{})
+	if coverage.Expected != 2 || coverage.Missed != 2 {
+		t.Fatalf("resuming did not start a fresh session: %+v", coverage)
+	}
+
+	input.Name = "observation scheduler phase"
+	phased, err := s.CreateAlertRule(ctx, input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := phased.UpdatedAt.Truncate(time.Microsecond)
+	for _, offset := range []time.Duration{10 * time.Second, 130 * time.Second} {
+		schedule := state.WithAlertObservationSchedule(state.WithAlertObservationInterval(ctx, time.Minute), start.Add(offset))
+		attemptedAt := start.Add(offset + 5*time.Second)
+		ok, err := s.RecordAlertObservation(schedule, phased, attemptedAt, api.AlertAnomalyEvaluation{Reason: api.AlertAnomalyThresholdNotReached})
+		if err != nil || !ok {
+			t.Fatalf("record scheduled check at %v: accepted=%v err=%v", offset, ok, err)
+		}
+		phased, err = s.AlertRuleByID(ctx, phased.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	coverage = read(phased, start.Add(140*time.Second), 2, 2, start.Add(135*time.Second))
+	if coverage.Expected != 3 || coverage.Missed != 1 {
+		t.Fatalf("the missed scheduled tick was hidden by the partial interval: %+v", coverage)
+	}
+
+	input.Name = "observation cadence changes"
+	changed, err := s.CreateAlertRule(ctx, input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	start = changed.UpdatedAt.Truncate(time.Microsecond)
+	for _, tick := range []struct{ offset, cadence time.Duration }{
+		{2 * time.Minute, 2 * time.Minute}, {4 * time.Minute, 2 * time.Minute},
+		{5 * time.Minute, time.Minute}, {7 * time.Minute, time.Minute},
+		{9 * time.Minute, 2 * time.Minute},
+	} {
+		scheduledAt := start.Add(tick.offset)
+		schedule := state.WithAlertObservationSchedule(state.WithAlertObservationInterval(ctx, tick.cadence), scheduledAt)
+		if ok, err := s.RecordAlertObservation(schedule, changed, scheduledAt, api.AlertAnomalyEvaluation{Reason: api.AlertAnomalyThresholdNotReached}); err != nil || !ok {
+			t.Fatalf("record cadence change at %v: accepted=%v err=%v", tick.offset, ok, err)
+		}
+		changed, err = s.AlertRuleByID(ctx, changed.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ok, err := s.RecordAlertObservation(schedule, changed, scheduledAt.Add(time.Second), api.AlertAnomalyEvaluation{Reason: api.AlertAnomalyThresholdNotReached}); err != nil || ok {
+			t.Fatalf("duplicate scheduled check at %v: accepted=%v err=%v", tick.offset, ok, err)
+		}
+	}
+	coverage = read(changed, start.Add(9*time.Minute+time.Second), 5, 5, start.Add(9*time.Minute))
+	if coverage.Expected != 6 || coverage.Missed != 1 {
+		t.Fatalf("cadence changes must preserve the one missed check at minute six: %+v", coverage)
+	}
 }
 
 func checkObservedIncidentOpeningEvidence(t *testing.T, s alertAnomalyTestStore, ctx context.Context, input state.AlertRule) {
@@ -187,6 +435,7 @@ func checkAlertRecoveryConfirmation(t *testing.T, s alertAnomalyTestStore, ctx c
 	input.Comparison = state.AlertAboveBaseline
 	input.Threshold = 3
 	input.RecoveryConfirmationChecks = 2
+	input.NotifyResolved = true
 	rule, err := s.CreateAlertRule(ctx, input)
 	if err != nil || rule.RecoveryConfirmationChecks != 2 {
 		t.Fatalf("create rule with two-check recovery: %+v err=%v", rule, err)
@@ -212,9 +461,19 @@ func checkAlertRecoveryConfirmation(t *testing.T, s alertAnomalyTestStore, ctx c
 	}
 	resolve := func(when time.Time, want bool) {
 		t.Helper()
-		changed, err := s.ResolveConfirmedAlertAnomaly(ctx, rule.ID, when)
+		changed, notice, err := s.ResolveEvaluatedAlertAnomaly(ctx, read(), when, true,
+			&state.AlertAnomalyRecoveryDelivery{Observed: 1.25})
 		if err != nil || changed != want {
 			t.Fatalf("resolve at %s: changed=%v err=%v, want %v", when, changed, err, want)
+		}
+
+		if want {
+			if notice == nil || notice.ID == "" || notice.Observed == nil || *notice.Observed != 1.25 ||
+				notice.Rule.WebhookURL != input.WebhookURL || !notice.QueuedAt.Equal(when) {
+				t.Fatalf("closed episode did not queue the original webhook recovery: %+v", notice)
+			}
+		} else if notice != nil {
+			t.Fatalf("rejected recovery queued a webhook: %+v", notice)
 		}
 	}
 	healthy := api.AlertAnomalyEvaluation{Reason: api.AlertAnomalyThresholdNotReached}
@@ -336,7 +595,7 @@ func checkAlertObservation(t *testing.T, s alertAnomalyTestStore, ctx context.Co
 	}
 	write(current, at.Add(2*time.Second), api.AlertAnomalyObservedBreach, false)
 	_, err = s.UpdateAlertRule(ctx, rule.ID, state.UpdateAlertRuleParams{
-		ObserveOnly: new(false), Enabled: new(true), WebhookURL: new(""), PromotionChannelIDs: &[]string{},
+		ObserveOnly: new(false), Enabled: new(true), WebhookURL: new(""), ChannelIDs: &[]string{},
 	})
 	if !errors.Is(err, state.ErrInvalidArgument) {
 		t.Fatalf("promote without a destination: %v", err)

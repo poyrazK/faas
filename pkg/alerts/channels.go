@@ -55,7 +55,7 @@ func (e *Evaluator) SetChannels(sender ChannelSender, outcome func(kind, outcome
 // concurrently and best effort: one failing channel never blocks another,
 // the webhook, or the rule's action. Each outcome is recorded on its
 // channel. It returns how many channels were attempted and delivered.
-func (e *Evaluator) notifyChannels(ctx context.Context, rule state.AlertRule, event string, observed float64, now time.Time, held map[string]bool, chans []state.NotificationChannel) (attempted, delivered int) {
+func (e *Evaluator) notifyChannels(ctx context.Context, rule state.AlertRule, event string, observed float64, now time.Time, held map[string]bool, chans []state.NotificationChannel, skipPagerDuty bool) (attempted, delivered int) {
 	if e.channels == nil || channelsOff(ctx) {
 		return 0, 0
 	}
@@ -77,7 +77,7 @@ func (e *Evaluator) notifyChannels(ctx context.Context, rule state.AlertRule, ev
 	if event == alertchannels.EventFire {
 		// A new incident supersedes a recovery notice a channel never took;
 		// sent now, it would resolve the incident this fire opens.
-		e.clearChannelResolves(ctx, rule.ID)
+		e.clearChannelResolves(ctx, rule.ID, now)
 	}
 	// Any new notice supersedes a fire still waiting for a retry: a newer
 	// fire repeats it, and a late fire after a recovery would reopen the
@@ -86,7 +86,8 @@ func (e *Evaluator) notifyChannels(ctx context.Context, rule state.AlertRule, ev
 	fire := event == alertchannels.EventFire
 	ready := chans[:0]
 	for _, ch := range chans {
-		if held[ch.ID] || e.channelStandDownPending(ctx, rule.ID, ch.ID, fire) {
+		if held[ch.ID] || skipPagerDuty && ch.Kind == alertchannels.KindPagerDuty ||
+			e.channelStandDownPending(ctx, rule.ID, ch.ID, fire) {
 			continue
 		}
 		ready = append(ready, ch)

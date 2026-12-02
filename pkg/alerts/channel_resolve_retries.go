@@ -35,12 +35,12 @@ func (e *Evaluator) trackChannelResolve(ctx context.Context, rule state.AlertRul
 	}
 }
 
-func (e *Evaluator) clearChannelResolves(ctx context.Context, ruleID string) {
+func (e *Evaluator) clearChannelResolves(ctx context.Context, ruleID string, now time.Time) {
 	retries, ok := e.store.(state.AlertChannelResolveRetryStore)
 	if !ok {
 		return
 	}
-	if err := retries.ClearAlertChannelResolveRetries(ctx, ruleID); err != nil {
+	if err := retries.ClearAlertChannelResolveRetries(ctx, ruleID, now); err != nil {
 		e.log.Warn("alerts: clear channel resolve retries", "rule", ruleID, "err", err)
 	}
 }
@@ -56,8 +56,8 @@ func (e *Evaluator) auditChannelFailure(ctx context.Context, rule state.AlertRul
 	})
 }
 
-// retryChannelResolves re-sends the due recovery notices of rules still
-// recovered, and gives up on those older than AlertChannelResolveRetryWindow.
+// retryChannelResolves sends due recovery notices and gives up on notices
+// older than AlertChannelResolveRetryWindow.
 func (e *Evaluator) retryChannelResolves(ctx context.Context, now time.Time) (retried, abandoned int) {
 	retries, ok := e.store.(state.AlertChannelResolveRetryStore)
 	bindings, bound := e.store.(state.AlertRuleChannelStore)
@@ -82,51 +82,83 @@ func (e *Evaluator) retryChannelResolves(ctx context.Context, now time.Time) (re
 		if rule.ObserveOnly {
 			continue
 		}
-		if now.Sub(r.ResolvedAt) > api.AlertChannelResolveRetryWindow {
+		sentAt := e.now()
+		expired := sentAt.Sub(r.ResolvedAt) > api.AlertChannelResolveRetryWindow
+		// PagerDuty still needs to close an incident that was opened before
+		// the channels rollout or the rule's comparison changed.
+		if !expired && !r.PagerDuty && !e.channelsReleased(ctx, rule) {
+			next := sentAt.Add(api.AlertEvaluationDefaultInterval)
+			if err := retries.DeferAlertChannelResolveRetry(ctx, r, sentAt, next); err != nil {
+				e.log.Warn("alerts: defer gated channel recovery", "rule", r.RuleID, "channel", r.ChannelID, "err", err)
+			}
+			continue
+		}
+		r.LeaseUntil = sentAt.Add(alertNotificationLease)
+		attemptCtx, cancelAttempt := context.WithTimeout(ctx, channelSendBudget)
+		leased, err := retries.LeaseAlertChannelResolveRetry(attemptCtx, r, sentAt, r.LeaseUntil)
+		if err != nil {
+			e.log.Warn("alerts: lease channel resolve retry", "rule", rule.ID, "err", err)
+		}
+		if !leased {
+			cancelAttempt()
+			continue
+		}
+		if expired {
+			cancelAttempt()
 			e.abandonChannelResolve(ctx, retries, rule, r)
 			abandoned++
 			continue
 		}
-		if !e.channelsReleased(ctx, rule) {
+		ch, found, err := boundChannel(attemptCtx, bindings, rule.ID, r.ChannelID)
+		if err != nil {
+			cancelAttempt()
+			e.finishChannelResolveRetry(ctx, retries, r, sentAt, "could not read the notification destination")
 			continue
 		}
-		ch, found := boundChannel(ctx, bindings, rule.ID, r.ChannelID)
 		if !found {
-			_ = retries.DeleteAlertChannelResolveRetry(ctx, r.RuleID, r.ChannelID)
+			cancelAttempt()
+			e.finishChannelResolveRetry(ctx, retries, r, sentAt, "")
 			continue
 		}
 		errMsg := ""
 		if target, ok := openTarget(ids, ch); !ok {
 			errMsg = "could not open the channel destination; recreate the channel"
 		} else {
-			sctx, cancel := context.WithTimeout(ctx, channelSendBudget)
-			if err := e.channels.Send(sctx, target, e.channelMessage(ctx, rule, alertchannels.EventResolve, r.Observed, r.ResolvedAt)); err != nil {
+			message := e.channelMessage(attemptCtx, rule, alertchannels.EventResolve, r.Observed, r.ResolvedAt)
+			if attemptCtx.Err() != nil {
+				errMsg = attemptCtx.Err().Error()
+			} else if err := e.channels.Send(attemptCtx, target, message); err != nil {
 				errMsg = err.Error()
 			}
-			cancel()
 		}
+		cancelAttempt()
 		outcome := ChannelOutcomeDelivered
 		if errMsg != "" {
 			outcome = ChannelOutcomeFailed
 		}
 		e.recordChannel(ctx, ch, now, errMsg, outcome)
+		e.finishChannelResolveRetry(ctx, retries, r, sentAt, errMsg)
 		if errMsg == "" {
-			_ = retries.DeleteAlertChannelResolveRetry(ctx, r.RuleID, r.ChannelID)
 			retried++
-			continue
-		}
-		if err := retries.RecordAlertChannelResolveRetry(ctx, state.AlertChannelResolveRetry{
-			RuleID: r.RuleID, ChannelID: r.ChannelID, Observed: r.Observed, ResolvedAt: r.ResolvedAt,
-			NextAttemptAt: now.Add(resolveRetryBackoff(r.Attempts + 1)), LastError: errMsg,
-		}); err != nil {
-			e.log.Warn("alerts: record channel resolve retry", "rule", r.RuleID, "channel", r.ChannelID, "err", err)
 		}
 	}
 	return retried, abandoned
 }
 
+func (e *Evaluator) finishChannelResolveRetry(ctx context.Context, retries state.AlertChannelResolveRetryStore, r state.AlertChannelResolveRetry, now time.Time, failure string) {
+	var next time.Time
+	if failure != "" {
+		next = now.Add(resolveRetryBackoff(r.Attempts + 1))
+	}
+	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), alertDeliveryWriteBudget)
+	defer cancel()
+	if err := retries.FinishAlertChannelResolveRetry(writeCtx, r, next, failure); err != nil {
+		e.log.Warn("alerts: finish channel resolve retry", "rule", r.RuleID, "channel", r.ChannelID, "err", err)
+	}
+}
+
 func (e *Evaluator) abandonChannelResolve(ctx context.Context, retries state.AlertChannelResolveRetryStore, rule state.AlertRule, r state.AlertChannelResolveRetry) {
-	if err := retries.DeleteAlertChannelResolveRetry(ctx, r.RuleID, r.ChannelID); err != nil {
+	if err := retries.FinishAlertChannelResolveRetry(ctx, r, time.Time{}, ""); err != nil {
 		e.log.Warn("alerts: drop channel resolve retry", "rule", r.RuleID, "channel", r.ChannelID, "err", err)
 		return
 	}
@@ -152,17 +184,17 @@ func (e *Evaluator) channelsReleased(ctx context.Context, rule state.AlertRule) 
 	return evaluate && channels
 }
 
-func boundChannel(ctx context.Context, bindings state.AlertRuleChannelStore, ruleID, channelID string) (state.NotificationChannel, bool) {
+func boundChannel(ctx context.Context, bindings state.AlertRuleChannelStore, ruleID, channelID string) (state.NotificationChannel, bool, error) {
 	chans, err := bindings.ListAlertRuleChannels(ctx, ruleID)
 	if err != nil {
-		return state.NotificationChannel{}, false
+		return state.NotificationChannel{}, false, err
 	}
 	for _, ch := range chans {
 		if ch.ID == channelID {
-			return ch, true
+			return ch, true, nil
 		}
 	}
-	return state.NotificationChannel{}, false
+	return state.NotificationChannel{}, false, nil
 }
 
 // resolveRetryBackoff is the wait before attempt n+1: a minute, doubling, at

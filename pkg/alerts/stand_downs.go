@@ -3,7 +3,10 @@ package alerts
 import (
 	"context"
 	"errors"
+	"sync"
 	"time"
+
+	"filippo.io/age"
 
 	"github.com/onebox-faas/faas/pkg/alertchannels"
 	"github.com/onebox-faas/faas/pkg/api"
@@ -24,10 +27,11 @@ import (
 // standDownNotes explain, per reason, why a notice arrives without the
 // metric recovering.
 var standDownNotes = map[string]string{
-	state.StandDownDisabled:    "Live notifications for this rule were disabled.",
-	state.StandDownNotReleased: "The account's plan or features no longer cover this rule, so Gregale stopped evaluating it.",
-	state.StandDownAppDeleted:  "The app was deleted, so Gregale stopped evaluating this rule.",
-	state.StandDownDeleted:     "The rule was deleted.",
+	state.StandDownDisabled:     "Live notifications for this rule were disabled.",
+	state.StandDownNotReleased:  "The account's plan or features no longer cover this rule, so Gregale stopped evaluating it.",
+	state.StandDownAppDeleted:   "The app was deleted, so Gregale stopped evaluating this rule.",
+	state.StandDownDeleted:      "The rule was deleted.",
+	state.StandDownRouteChanged: "This destination was removed from the rule.",
 }
 
 // standDown ends a not-ok rule the evaluator no longer evaluates. The
@@ -36,6 +40,29 @@ var standDownNotes = map[string]string{
 func (e *Evaluator) standDown(ctx context.Context, rule state.AlertRule, reason string, now time.Time, stats *Stats) {
 	// MCP readiness rules run their own incident lifecycle and notices.
 	if rule.ObserveOnly || rule.State == state.AlertStateOk || string(rule.Metric) == api.MetricMCPReadinessUnhealthy {
+		return
+	}
+	if api.IsAnomalyAlertComparison(string(rule.Comparison)) {
+		store, ok := e.store.(state.AlertAnomalyRecoveryStore)
+		if !ok {
+			e.log.Warn("alerts: anomaly stand-down store unavailable", "rule", rule.ID)
+			return
+		}
+		ended, notice, err := store.StandDownAlertAnomaly(ctx, rule, reason, now)
+		if err != nil {
+			e.log.Warn("alerts: stand down anomaly rule", "rule", rule.ID, "err", err)
+			return
+		}
+		if ended {
+			e.recordStandDown(ctx, rule, reason, stats)
+		}
+		if notice != nil {
+			if webhooks, ok := e.store.(state.AlertWebhookStandDownStore); ok {
+				e.send(ctx, stats, func(stats *Stats) {
+					e.sendWebhookStandDown(ctx, ctx, webhooks, *notice, stats)
+				})
+			}
+		}
 		return
 	}
 	wasFiring := e.episodeWasFiring(ctx, rule)
@@ -54,16 +81,20 @@ func (e *Evaluator) standDown(ctx context.Context, rule state.AlertRule, reason 
 	if !changed || !wasFiring {
 		return
 	}
+	e.recordStandDown(ctx, rule, reason, stats)
+	if rule.NotifyResolved && rule.WebhookURL != "" {
+		if held, ok := e.deferredFireRecipients(ctx, rule.ID, rule.LastFiredAt); ok && held.WebhookURL != rule.WebhookURL {
+			e.deliverResolve(ctx, rule, nil, reason, now, stats)
+		}
+	}
+}
+
+func (e *Evaluator) recordStandDown(ctx context.Context, rule state.AlertRule, reason string, stats *Stats) {
 	stats.StoodDown++
 	if e.audit != nil {
 		e.audit.Emit(ctx, "alert.resolved", &rule.AccountID, map[string]any{
 			"rule_id": rule.ID, "rule": rule.Name, "reason": reason,
 		})
-	}
-	if rule.NotifyResolved && rule.WebhookURL != "" {
-		if held, ok := e.deferredFireRecipients(ctx, rule.ID, rule.LastFiredAt); ok && held.WebhookURL != rule.WebhookURL {
-			e.deliverResolve(ctx, rule, nil, reason, now, stats)
-		}
 	}
 }
 
@@ -113,10 +144,20 @@ func (e *Evaluator) standDownStranded(ctx context.Context, now time.Time, stats 
 	}
 }
 
-// deliverChannelStandDowns sends the due recovery notices of ended
-// episodes, retrying a failure with backoff and giving up after
-// AlertChannelResolveRetryWindow. They go out whatever the account's plan:
-// they close what an earlier fire opened.
+// RunChannelRecoveries drains terminal notices independently of the meter's
+// evaluation schedule. Each queue gets its own bounded time to make progress.
+func (e *Evaluator) RunChannelRecoveries(ctx context.Context) (stats Stats) {
+	retryCtx, cancel := context.WithTimeout(ctx, channelSendBudget)
+	stats.ChannelResolvesRetried, stats.ChannelResolvesAbandoned = e.retryChannelResolves(retryCtx, e.now())
+	cancel()
+	standDownCtx, cancel := context.WithTimeout(ctx, channelSendBudget)
+	defer cancel()
+	stats.ChannelStandDownsDelivered, stats.ChannelStandDownsAbandoned = e.deliverChannelStandDowns(standDownCtx, e.now())
+	return stats
+}
+
+const channelStandDownWorkers = 8
+
 func (e *Evaluator) deliverChannelStandDowns(ctx context.Context, now time.Time) (delivered, abandoned int) {
 	store, ok := e.store.(state.AlertChannelStandDownStore)
 	chans, ok2 := e.store.(state.NotificationChannelStore)
@@ -129,55 +170,84 @@ func (e *Evaluator) deliverChannelStandDowns(ctx context.Context, now time.Time)
 		return 0, 0
 	}
 	ids := e.unsealIdentities()
-	for _, s := range due {
-		if ctx.Err() != nil {
-			return delivered, abandoned
+	type outcome struct{ delivered, abandoned bool }
+	outcomes := make([]outcome, len(due))
+	workers := make(chan struct{}, channelStandDownWorkers)
+	var wg sync.WaitGroup
+feed:
+	for i, notice := range due {
+		select {
+		case <-ctx.Done():
+			break feed
+		case workers <- struct{}{}:
 		}
-		if now.Sub(s.QueuedAt) > api.AlertChannelResolveRetryWindow {
-			e.abandonStandDown(ctx, store, s)
-			abandoned++
-			continue
-		}
-		ch, err := chans.GetNotificationChannel(ctx, s.AccountID, s.ChannelID)
-		if errors.Is(err, state.ErrNotFound) {
-			_ = store.DeleteAlertChannelStandDown(ctx, s.RuleID, s.ChannelID)
-			continue
-		}
-		if err != nil {
-			e.log.Warn("alerts: read channel for a stand-down", "channel", s.ChannelID, "err", err)
-			continue
-		}
-		destination := ch
-		if s.PagerDutyTargetSealed != nil {
-			destination.TargetSealed = s.PagerDutyTargetSealed
-			destination.PagerDutyRegion = s.PagerDutyRegion
-		}
-		errMsg := ""
-		if target, ok := openTarget(ids, destination); !ok {
-			errMsg = "could not open the channel destination; recreate the channel"
-		} else {
-			sctx, cancel := context.WithTimeout(ctx, channelSendBudget)
-			if err := e.channels.Send(sctx, target, e.standDownMessage(ctx, s, now)); err != nil {
-				errMsg = err.Error()
-			}
-			cancel()
-		}
-		outcome := ChannelOutcomeDelivered
-		if errMsg != "" {
-			outcome = ChannelOutcomeFailed
-		}
-		e.recordChannel(ctx, ch, now, errMsg, outcome)
-		if errMsg == "" {
-			_ = store.DeleteAlertChannelStandDown(ctx, s.RuleID, s.ChannelID)
+		wg.Go(func() {
+			defer func() { <-workers }()
+			outcomes[i].delivered, outcomes[i].abandoned = e.sendChannelStandDown(ctx, store, chans, ids, notice)
+		})
+	}
+	wg.Wait()
+	for _, result := range outcomes {
+		if result.delivered {
 			delivered++
-			continue
 		}
-		e.auditChannelFailure(ctx, state.AlertRule{ID: s.RuleID, AccountID: s.AccountID}, ch, alertchannels.EventResolve, errMsg)
-		if err := store.RecordAlertChannelStandDownAttempt(ctx, s.RuleID, s.ChannelID, now.Add(resolveRetryBackoff(s.Attempts+1)), errMsg); err != nil {
-			e.log.Warn("alerts: record channel stand-down attempt", "rule", s.RuleID, "channel", s.ChannelID, "err", err)
+		if result.abandoned {
+			abandoned++
 		}
 	}
 	return delivered, abandoned
+}
+
+func (e *Evaluator) sendChannelStandDown(ctx context.Context, store state.AlertChannelStandDownStore, chans state.NotificationChannelStore, ids []*age.X25519Identity, s state.AlertChannelStandDown) (delivered, abandoned bool) {
+	if ctx.Err() != nil {
+		return false, false
+	}
+	sentAt := e.now()
+	lease := sentAt.Add(alertNotificationLease)
+	leased, err := store.LeaseAlertChannelStandDown(ctx, s, sentAt, lease)
+	if err != nil {
+		e.log.Warn("alerts: lease channel stand-down", "rule", s.RuleID, "channel", s.ChannelID, "err", err)
+	}
+	if !leased {
+		return false, false
+	}
+	if sentAt.Sub(s.QueuedAt) > api.AlertChannelResolveRetryWindow {
+		e.abandonStandDown(ctx, store, s, lease)
+		return false, true
+	}
+	ch, err := chans.GetNotificationChannel(ctx, s.AccountID, s.ChannelID)
+	if errors.Is(err, state.ErrNotFound) {
+		e.finishStandDown(ctx, store, s, lease, time.Time{}, "")
+		return false, false
+	}
+	next := sentAt.Add(resolveRetryBackoff(s.Attempts + 1))
+	if err != nil {
+		e.log.Warn("alerts: read channel for a stand-down", "channel", s.ChannelID, "err", err)
+		e.finishStandDown(ctx, store, s, lease, next, err.Error())
+		return false, false
+	}
+	destination := ch
+	if s.PagerDutyTargetSealed != nil {
+		destination.TargetSealed = s.PagerDutyTargetSealed
+		destination.PagerDutyRegion = s.PagerDutyRegion
+	}
+	errMsg := ""
+	if target, ok := openTarget(ids, destination); !ok {
+		errMsg = "could not open the channel destination; recreate the channel"
+	} else if err := e.channels.Send(ctx, target, e.standDownMessage(ctx, s, sentAt)); err != nil {
+		errMsg = err.Error()
+	}
+	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), alertDeliveryWriteBudget)
+	defer cancel()
+	if errMsg == "" {
+		e.recordChannel(writeCtx, ch, sentAt, "", ChannelOutcomeDelivered)
+		e.finishStandDown(ctx, store, s, lease, time.Time{}, "")
+		return true, false
+	}
+	e.recordChannel(writeCtx, ch, sentAt, errMsg, ChannelOutcomeFailed)
+	e.auditChannelFailure(writeCtx, state.AlertRule{ID: s.RuleID, AccountID: s.AccountID}, ch, alertchannels.EventResolve, errMsg)
+	e.finishStandDown(ctx, store, s, lease, next, errMsg)
+	return false, false
 }
 
 func (e *Evaluator) standDownMessage(ctx context.Context, s state.AlertChannelStandDown, now time.Time) alertchannels.Message {
@@ -194,11 +264,16 @@ func (e *Evaluator) standDownMessage(ctx context.Context, s state.AlertChannelSt
 	return msg
 }
 
-func (e *Evaluator) abandonStandDown(ctx context.Context, store state.AlertChannelStandDownStore, s state.AlertChannelStandDown) {
-	if err := store.DeleteAlertChannelStandDown(ctx, s.RuleID, s.ChannelID); err != nil {
-		e.log.Warn("alerts: drop channel stand-down", "rule", s.RuleID, "channel", s.ChannelID, "err", err)
-		return
+func (e *Evaluator) finishStandDown(ctx context.Context, store state.AlertChannelStandDownStore, s state.AlertChannelStandDown, lease, next time.Time, outcome string) {
+	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), alertDeliveryWriteBudget)
+	defer cancel()
+	if err := store.FinishAlertChannelStandDown(writeCtx, s, lease, next, outcome); err != nil {
+		e.log.Warn("alerts: finish channel stand-down", "rule", s.RuleID, "channel", s.ChannelID, "err", err)
 	}
+}
+
+func (e *Evaluator) abandonStandDown(ctx context.Context, store state.AlertChannelStandDownStore, s state.AlertChannelStandDown, lease time.Time) {
+	e.finishStandDown(ctx, store, s, lease, time.Time{}, "")
 	e.log.Warn("alerts: gave up on a channel recovery notice", "rule", s.RuleID, "channel", s.ChannelID, "attempts", s.Attempts, "reason", s.Reason)
 	if e.audit != nil {
 		e.audit.Emit(ctx, "notification_channel.resolve_abandoned", &s.AccountID, map[string]any{

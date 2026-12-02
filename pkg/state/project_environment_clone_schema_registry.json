@@ -848,6 +848,7 @@
       "attempts",
       "channel_id",
       "last_error",
+      "leased_until",
       "next_attempt_at",
       "observed",
       "resolved_at",
@@ -863,6 +864,7 @@
       "attempts",
       "channel_id",
       "last_error",
+      "leased_until",
       "next_attempt_at",
       "observation_transition",
       "pagerduty_region",
@@ -882,8 +884,11 @@
       "channel_only",
       "delivery_id",
       "id",
+      "leased_until",
       "next_attempt_at",
+      "ordinary_due_at",
       "started",
+      "superseded",
       "webhook_url"
     ],
     "kind": "operational"
@@ -907,7 +912,8 @@
       "readiness_event_id",
       "readiness_failover_reason",
       "rule_id",
-      "status"
+      "status",
+      "webhook_url"
     ],
     "kind": "operational"
   },
@@ -916,6 +922,8 @@
     "columns": [
       "account_id",
       "app_id",
+      "delivered_pagerduty_channel_ids",
+      "delivered_webhook_urls",
       "id",
       "opened_at",
       "resolved_at",
@@ -937,7 +945,10 @@
     "table": "alert_observation_checks",
     "columns": [
       "evaluated_at",
+      "interval_seconds",
       "rule_id",
+      "schedule_anchor",
+      "scheduled_at",
       "skip_reason"
     ],
     "kind": "operational"
@@ -1000,6 +1011,8 @@
     "columns": [
       "account_id",
       "action",
+      "anomaly_checked_at",
+      "anomaly_episode_channels",
       "app_id",
       "comparison",
       "cooldown_minutes",
@@ -1027,6 +1040,10 @@
       "name",
       "notify_resolved",
       "observation_enabled",
+      "observation_ended_at",
+      "observation_interval_seconds",
+      "observation_schedule_at",
+      "observation_started_at",
       "observe_only",
       "observed_incidents",
       "org_id",
@@ -1053,14 +1070,22 @@
   {
     "table": "alert_webhook_stand_downs",
     "columns": [
+      "account_id",
       "app_id",
       "attempts",
       "comparison",
+      "environment_id",
       "environment_scope",
+      "episode_opened_at",
       "id",
+      "leased_until",
       "metric",
       "next_attempt_at",
+      "observed",
       "queued_at",
+      "reason",
+      "recipient_accepted",
+      "recovery_due_at",
       "rule_id",
       "rule_name",
       "threshold",

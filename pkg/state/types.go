@@ -4234,7 +4234,7 @@ func IsValidAlertAction(v string) bool {
 // ignore a FailureSource change, which is a footgun — the field
 // exists nowhere on this struct on purpose.
 type UpdateAlertRuleParams struct {
-	PromotionChannelIDs             *[]string // bound atomically when switching an observation to notifications
+	ChannelIDs                      *[]string // nil leaves the bindings unchanged
 	MCPMinCalls, MCPForMinutes      *int
 	PostDeployRollbackWindowSeconds *int
 	Name                            *string
@@ -4320,9 +4320,15 @@ type AlertRule struct {
 	State                      AlertState
 	LastFiredAt                time.Time // zero until first fire
 	LastEvaluatedAt            time.Time
+	anomalyCheckedAt           time.Time
+	anomalyEpisodeChannels     *bool
 	AnomalyEvaluation          api.AlertAnomalyEvaluation
 	ObservedIncidents          []api.AlertObservedIncident
 	observationChecks          []alertObservationCheck
+	observationStartedAt       time.Time
+	observationScheduleAt      time.Time
+	observationEndedAt         time.Time
+	observationIntervalSeconds int32
 	CreatedAt                  time.Time
 	UpdatedAt                  time.Time
 }
@@ -4354,6 +4360,7 @@ type AlertDelivery struct {
 	ObservedValue           float64
 	FiredAt                 time.Time
 	DeliveredAt             time.Time // zero until status=delivered
+	webhookURL              *string   // nil for deliveries recorded before the destination was journaled
 	IsTest                  bool      // true iff row written by Dispatcher.DispatchTest
 }
 

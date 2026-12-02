@@ -3,8 +3,8 @@ package state
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"math"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -54,10 +54,17 @@ func alertOptionalInt(p *int) pgtype.Int4 {
 func customerAlertRule(row sqlc.AlertRule) AlertRule {
 	r := AlertRule{MCPReadinessScope: row.McpReadinessScope, MCPMinCalls: int(row.McpMinCalls), MCPForMinutes: int(row.McpForMinutes), ID: uuid.UUID(row.ID.Bytes).String(), AccountID: uuid.UUID(row.AccountID.Bytes).String(), Name: row.Name, Enabled: row.Enabled, Metric: AlertMetric(row.Metric), Comparison: AlertComparison(row.Comparison), Threshold: row.Threshold, WindowSpec: AlertWindowSpec(row.WindowSpec), Action: AlertAction(row.Action), WebhookURL: row.WebhookUrl, WebhookSecretSealed: row.WebhookSecretSealed, CooldownMinutes: int(row.CooldownMinutes), PostDeployRollbackWindowSeconds: int(row.PostDeployRollbackWindowSeconds), State: AlertState(row.State), CreatedAt: row.CreatedAt.Time, UpdatedAt: row.UpdatedAt.Time, LastFiredAt: row.LastFiredAt.Time, LastEvaluatedAt: row.LastEvaluatedAt.Time, FailureSource: AlertFailureSource(row.FailureSource.String), CustomMetricName: row.CustomMetricName.String, LogQuery: row.LogQuery.String, NotifyResolved: row.NotifyResolved}
 	r.CustomMetricLabels = customMetricLabelsFromJSON(row.CustomMetricLabels)
+	r.anomalyCheckedAt = row.AnomalyCheckedAt.Time
+	if row.AnomalyEpisodeChannels.Valid {
+		r.anomalyEpisodeChannels = new(row.AnomalyEpisodeChannels.Bool)
+	}
 	r.ObserveOnly = row.ObserveOnly
 	r.EnvironmentScope = row.EnvironmentScope
 	r.RecoveryConfirmationChecks = int(row.RecoveryConfirmationChecks)
 	r.Enabled = row.Enabled || row.ObservationEnabled
+	r.observationStartedAt, r.observationEndedAt = row.ObservationStartedAt.Time, row.ObservationEndedAt.Time
+	r.observationIntervalSeconds = row.ObservationIntervalSeconds
+	r.observationScheduleAt = row.ObservationScheduleAt.Time
 	if len(row.ObservedIncidents) > 0 {
 		_ = json.Unmarshal(row.ObservedIncidents, &r.ObservedIncidents)
 	}
@@ -110,6 +117,21 @@ func customerAlertRules(rows []sqlc.AlertRule, err error) ([]AlertRule, error) {
 	}
 	return out, nil
 }
+
+func lockAlertEnvironmentBinding(ctx context.Context, db sqlc.DBTX) error {
+	env, bound := ctx.Value(alertEnvironmentBindingKey{}).(ProjectEnvironment)
+	if !bound {
+		return nil
+	}
+	_, err := sqlc.New().LockAnomalyAlertEnvironment(ctx, db, sqlc.LockAnomalyAlertEnvironmentParams{
+		ID: mustPgUUID(env.ID), ProjectID: mustPgUUID(env.ProjectID), Scope: env.Slug,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrInvalidArgument
+	}
+	return err
+}
+
 func insertCustomerAlertRule(ctx context.Context, db sqlc.DBTX, in AlertRule) (AlertRule, error) {
 	in = defaultMCPProtocolAlert(in)
 	if in.RecoveryConfirmationChecks == 0 {
@@ -172,6 +194,9 @@ func insertCustomerAlertRule(ctx context.Context, db sqlc.DBTX, in AlertRule) (A
 	if err != nil {
 		return AlertRule{}, err
 	}
+	if err := lockAlertEnvironmentBinding(ctx, db); err != nil {
+		return AlertRule{}, err
+	}
 	return customerAlertRuleResult(sqlc.New().InsertCustomerAlertRule(ctx, db, sqlc.InsertCustomerAlertRuleParams{CustomMetricLabels: customMetricLabelsJSON(in.CustomMetricLabels), CreatedByAccountID: createdBy, McpReadinessScope: in.MCPReadinessScope, McpMinCalls: int32(in.MCPMinCalls), McpForMinutes: int32(in.MCPForMinutes), EventSubscriptionID: sub, EdgeRuleID: edgeRule, AccountID: acct, AppID: app, Name: in.Name, Enabled: in.Enabled && !in.ObserveOnly, ObserveOnly: in.ObserveOnly, ObservationEnabled: in.Enabled && in.ObserveOnly, EnvironmentScope: in.EnvironmentScope, RecoveryConfirmationChecks: int32(in.RecoveryConfirmationChecks), Metric: string(in.Metric), Comparison: string(in.Comparison), Threshold: in.Threshold, WindowSpec: string(in.WindowSpec), FailureSource: source, Action: string(in.Action), WebhookUrl: in.WebhookURL, WebhookSecretSealed: in.WebhookSecretSealed, CooldownMinutes: alertOptionalInt(&in.CooldownMinutes).Int32, State: string(in.State), PostDeployRollbackWindowSeconds: alertOptionalInt(&in.PostDeployRollbackWindowSeconds).Int32, CustomMetricName: customMetric, SloID: sloID, SyntheticCheckID: checkID, LogQuery: logQuery, NotifyResolved: in.NotifyResolved, EnvironmentID: environment, JobName: pgtype.Text{String: in.JobName, Valid: in.JobName != ""}, CronID: cronID}))
 }
 func (s *PgStore) UpdateAlertRule(ctx context.Context, id string, p UpdateAlertRuleParams) (AlertRule, error) {
@@ -205,6 +230,9 @@ func (s *PgStore) UpdateAlertRule(ctx context.Context, id string, p UpdateAlertR
 		return AlertRule{}, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	if err := lockAlertEnvironmentBinding(ctx, tx); err != nil {
+		return AlertRule{}, err
+	}
 	queries := sqlc.New()
 	old, err := customerAlertRuleResult(queries.LockCustomerAlertRule(ctx, tx, rule))
 	if err != nil {
@@ -220,7 +248,7 @@ func (s *PgStore) UpdateAlertRule(ctx context.Context, id string, p UpdateAlertR
 	if !alertScopeEditAllowed(old, p, observeOnly) {
 		return AlertRule{}, ErrInvalidArgument
 	}
-	at := time.Now().UTC().Truncate(time.Microsecond)
+	at := nextAlertRuleEditAt(old.UpdatedAt)
 	history := old.ObservedIncidents
 	if observationEndsOnEdit(old, p, observeOnly, enabled) {
 		history = endObservedIncident(history, at, api.AlertObservationEnded)
@@ -236,12 +264,43 @@ func (s *PgStore) UpdateAlertRule(ctx context.Context, id string, p UpdateAlertR
 		}); err != nil {
 			return AlertRule{}, err
 		}
-		if err := queries.QueueAlertWebhookStandDown(ctx, tx, sqlc.QueueAlertWebhookStandDownParams{RuleID: rule, At: updatedAt}); err != nil {
+		if _, err := queueAlertWebhookNotice(ctx, tx, old, at, nil, StandDownDisabled); err != nil {
+			return AlertRule{}, err
+		}
+	} else if api.IsAnomalyAlertComparison(string(old.Comparison)) {
+		if p.ChannelIDs != nil {
+			retained := make([]pgtype.UUID, 0, len(*p.ChannelIDs))
+			for _, id := range *p.ChannelIDs {
+				channelID, err := alertPgUUID(id)
+				if err != nil || !channelID.Valid {
+					return AlertRule{}, ErrInvalidArgument
+				}
+				retained = append(retained, channelID)
+			}
+			if _, err := queries.QueueAlertChannelStandDowns(ctx, tx, sqlc.QueueAlertChannelStandDownsParams{
+				RuleID: rule, Reason: StandDownRouteChanged, At: updatedAt, ObservationTransition: true,
+				RetainedChannelIds: retained,
+			}); err != nil {
+				return AlertRule{}, err
+			}
+		}
+		if p.WebhookURL != nil && *p.WebhookURL != old.WebhookURL {
+			if _, err := queueAlertWebhookNotice(ctx, tx, old, at, nil, StandDownRouteChanged); err != nil {
+				return AlertRule{}, err
+			}
+		}
+	}
+	if api.IsAnomalyAlertComparison(string(old.Comparison)) && observationConditionChanged(old, p) {
+		if err := queries.SupersedeDeferredAlertFires(ctx, tx, rule); err != nil {
 			return AlertRule{}, err
 		}
 	}
+	started, ended, resetCoverage := alertObservationCoverageEdit(old, p, observeOnly, enabled, at)
 	updated, err := queries.UpdateCustomerAlertRule(ctx, tx, sqlc.UpdateCustomerAlertRuleParams{
 		ID: rule, Enabled: enabled && !observeOnly, ObserveOnly: observeOnly, ObservationEnabled: enabled && observeOnly,
+		ObservationStartedAt:       pgtype.Timestamptz{Time: started, Valid: !started.IsZero()},
+		ObservationEndedAt:         pgtype.Timestamptz{Time: ended, Valid: !ended.IsZero()},
+		ResetObservationSchedule:   resetCoverage,
 		EnvironmentScope:           alertOptionalText(p.EnvironmentScope),
 		RecoveryConfirmationChecks: alertOptionalInt(p.RecoveryConfirmationChecks),
 		ObservedIncidents:          incidents, UpdatedAt: updatedAt,
@@ -255,22 +314,30 @@ func (s *PgStore) UpdateAlertRule(ctx context.Context, id string, p UpdateAlertR
 	if err != nil {
 		return AlertRule{}, mapErr(err)
 	}
-	if old.ObserveOnly && (!observeOnly || observationConditionChanged(old, p)) {
+	if p.WebhookSecretSealed != nil && updated.WebhookUrl != "" && updated.WebhookUrl == old.WebhookURL {
+		if err := queries.RotateAlertWebhookStandDownSecrets(ctx, tx, sqlc.RotateAlertWebhookStandDownSecretsParams{
+			RuleID: rule, WebhookUrl: updated.WebhookUrl, WebhookSecretSealed: secret,
+		}); err != nil {
+			return AlertRule{}, err
+		}
+	}
+	if resetCoverage {
 		if err := queries.DeleteCustomerAlertObservationChecks(ctx, tx, rule); err != nil {
 			return AlertRule{}, err
 		}
 	}
-	if old.ObserveOnly && !observeOnly && updated.WebhookUrl == "" {
-		if p.PromotionChannelIDs != nil {
-			if err := setAlertRuleChannelsTx(ctx, tx, rule, *p.PromotionChannelIDs); err != nil {
-				return AlertRule{}, err
-			}
+	if p.ChannelIDs != nil {
+		if err := setAlertRuleChannelsTx(ctx, tx, rule, *p.ChannelIDs); err != nil {
+			return AlertRule{}, err
 		}
+	}
+	if p.ChannelIDs != nil || old.ObserveOnly && !observeOnly && updated.WebhookUrl == "" {
 		channels, err := queries.ListAlertRuleChannels(ctx, tx, rule)
 		if err != nil {
 			return AlertRule{}, err
 		}
-		if len(channels) == 0 || p.PromotionChannelIDs != nil && len(channels) != len(*p.PromotionChannelIDs) {
+		if p.ChannelIDs != nil && len(channels) != len(*p.ChannelIDs) ||
+			!observeOnly && updated.WebhookUrl == "" && len(channels) == 0 {
 			return AlertRule{}, ErrInvalidArgument
 		}
 	}

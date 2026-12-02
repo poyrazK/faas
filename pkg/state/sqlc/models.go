@@ -631,6 +631,7 @@ type AlertChannelResolveRetry struct {
 	Attempts      int32
 	NextAttemptAt pgtype.Timestamptz
 	LastError     string
+	LeasedUntil   pgtype.Timestamptz
 }
 
 type AlertChannelStandDown struct {
@@ -648,6 +649,7 @@ type AlertChannelStandDown struct {
 	ObservationTransition bool
 	PagerdutyTargetSealed []byte
 	PagerdutyRegion       pgtype.Text
+	LeasedUntil           pgtype.Timestamptz
 }
 
 type AlertDeferredFire struct {
@@ -658,6 +660,9 @@ type AlertDeferredFire struct {
 	ChannelOnly   bool
 	Started       bool
 	NextAttemptAt pgtype.Timestamptz
+	OrdinaryDueAt pgtype.Timestamptz
+	LeasedUntil   pgtype.Timestamptz
+	Superseded    bool
 }
 
 type AlertDelivery struct {
@@ -678,17 +683,20 @@ type AlertDelivery struct {
 	ReadinessEventID        string
 	ReadinessDestination    string
 	ReadinessFailoverReason string
+	WebhookUrl              pgtype.Text
 }
 
 type AlertEpisode struct {
-	ID         pgtype.UUID
-	RuleID     pgtype.UUID
-	AccountID  pgtype.UUID
-	OpenedAt   pgtype.Timestamptz
-	ResolvedAt pgtype.Timestamptz
-	RuleName   pgtype.Text
-	RuleMetric pgtype.Text
-	AppID      pgtype.UUID
+	ID                           pgtype.UUID
+	RuleID                       pgtype.UUID
+	AccountID                    pgtype.UUID
+	OpenedAt                     pgtype.Timestamptz
+	ResolvedAt                   pgtype.Timestamptz
+	RuleName                     pgtype.Text
+	RuleMetric                   pgtype.Text
+	AppID                        pgtype.UUID
+	DeliveredWebhookUrls         []string
+	DeliveredPagerdutyChannelIds []pgtype.UUID
 }
 
 type AlertHistoricalRollbackClaim struct {
@@ -697,9 +705,12 @@ type AlertHistoricalRollbackClaim struct {
 }
 
 type AlertObservationCheck struct {
-	RuleID      pgtype.UUID
-	EvaluatedAt pgtype.Timestamptz
-	SkipReason  string
+	RuleID          pgtype.UUID
+	EvaluatedAt     pgtype.Timestamptz
+	SkipReason      string
+	ScheduledAt     pgtype.Timestamptz
+	ScheduleAnchor  pgtype.Timestamptz
+	IntervalSeconds pgtype.Int4
 }
 
 type AlertPreset struct {
@@ -770,6 +781,12 @@ type AlertRule struct {
 	EnvironmentID                   pgtype.UUID
 	JobName                         pgtype.Text
 	CronID                          pgtype.UUID
+	ObservationStartedAt            pgtype.Timestamptz
+	ObservationEndedAt              pgtype.Timestamptz
+	ObservationIntervalSeconds      int32
+	ObservationScheduleAt           pgtype.Timestamptz
+	AnomalyCheckedAt                pgtype.Timestamptz
+	AnomalyEpisodeChannels          pgtype.Bool
 }
 
 type AlertRuleChannel struct {
@@ -807,6 +824,14 @@ type AlertWebhookStandDown struct {
 	QueuedAt            pgtype.Timestamptz
 	NextAttemptAt       pgtype.Timestamptz
 	Attempts            int32
+	LeasedUntil         pgtype.Timestamptz
+	RecoveryDueAt       pgtype.Timestamptz
+	Observed            pgtype.Float8
+	EnvironmentID       pgtype.UUID
+	Reason              string
+	EpisodeOpenedAt     pgtype.Timestamptz
+	AccountID           pgtype.UUID
+	RecipientAccepted   bool
 }
 
 type AnalyticsCohort struct {

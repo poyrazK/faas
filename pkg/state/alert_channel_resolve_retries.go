@@ -3,11 +3,13 @@ package state
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
 )
 
@@ -20,7 +22,9 @@ type AlertChannelResolveRetry struct {
 	ResolvedAt        time.Time
 	Attempts          int
 	NextAttemptAt     time.Time
+	LeaseUntil        time.Time
 	LastError         string
+	PagerDuty         bool
 }
 
 // AlertChannelResolveRetryStore keeps undelivered recovery notices. Optional
@@ -34,10 +38,13 @@ type AlertChannelResolveRetryStore interface {
 	DeleteAlertChannelResolveRetry(ctx context.Context, ruleID, channelID string) error
 	// ClearAlertChannelResolveRetries forgets a rule's retries; a new fire
 	// supersedes the recovery it had not delivered.
-	ClearAlertChannelResolveRetries(ctx context.Context, ruleID string) error
-	// DueAlertChannelResolveRetries lists up to maxRows retries due at now
-	// whose rule is still enabled and ok, the longest-waiting first.
+	ClearAlertChannelResolveRetries(ctx context.Context, ruleID string, now time.Time) error
+	// DueAlertChannelResolveRetries lists up to maxRows eligible retries,
+	// the longest-waiting first.
 	DueAlertChannelResolveRetries(ctx context.Context, now time.Time, maxRows int) ([]AlertChannelResolveRetry, error)
+	LeaseAlertChannelResolveRetry(ctx context.Context, r AlertChannelResolveRetry, now, until time.Time) (bool, error)
+	DeferAlertChannelResolveRetry(ctx context.Context, r AlertChannelResolveRetry, now, next time.Time) error
+	FinishAlertChannelResolveRetry(ctx context.Context, r AlertChannelResolveRetry, next time.Time, failure string) error
 }
 
 func (s *PgStore) RecordAlertChannelResolveRetry(ctx context.Context, r AlertChannelResolveRetry) error {
@@ -68,12 +75,14 @@ func (s *PgStore) DeleteAlertChannelResolveRetry(ctx context.Context, ruleID, ch
 	return nil
 }
 
-func (s *PgStore) ClearAlertChannelResolveRetries(ctx context.Context, ruleID string) error {
+func (s *PgStore) ClearAlertChannelResolveRetries(ctx context.Context, ruleID string, now time.Time) error {
 	rule, err := alertPgUUID(ruleID)
 	if err != nil || !rule.Valid {
 		return ErrInvalidArgument
 	}
-	if err := sqlc.New().ClearAlertChannelResolveRetries(ctx, s.pool, rule); err != nil {
+	if err := sqlc.New().ClearAlertChannelResolveRetries(ctx, s.pool, sqlc.ClearAlertChannelResolveRetriesParams{
+		RuleID: rule, Now: pgtype.Timestamptz{Time: now, Valid: true},
+	}); err != nil {
 		return fmt.Errorf("state: clear channel resolve retries: %w", err)
 	}
 	return nil
@@ -90,10 +99,45 @@ func (s *PgStore) DueAlertChannelResolveRetries(ctx context.Context, now time.Ti
 	for _, row := range rows {
 		out = append(out, AlertChannelResolveRetry{
 			RuleID: row.RuleID, ChannelID: row.ChannelID, Observed: row.Observed,
-			ResolvedAt: row.ResolvedAt.Time.UTC(), Attempts: int(row.Attempts),
+			ResolvedAt: row.ResolvedAt.Time.UTC(), Attempts: int(row.Attempts), PagerDuty: row.PagerDuty,
 		})
 	}
 	return out, nil
+}
+
+func (s *PgStore) LeaseAlertChannelResolveRetry(ctx context.Context, r AlertChannelResolveRetry, now, until time.Time) (bool, error) {
+	rule, channel, err := alertChannelRetryKeys(r.RuleID, r.ChannelID)
+	if err != nil {
+		return false, err
+	}
+	rows, err := sqlc.New().LeaseAlertChannelResolveRetry(ctx, s.pool, sqlc.LeaseAlertChannelResolveRetryParams{
+		RuleID: rule, ChannelID: channel, ResolvedAt: pgtype.Timestamptz{Time: r.ResolvedAt, Valid: true},
+		Now: pgtype.Timestamptz{Time: now, Valid: true}, LeaseUntil: pgtype.Timestamptz{Time: until, Valid: true},
+	})
+	return rows == 1, err
+}
+
+func (s *PgStore) DeferAlertChannelResolveRetry(ctx context.Context, r AlertChannelResolveRetry, now, next time.Time) error {
+	rule, channel, err := alertChannelRetryKeys(r.RuleID, r.ChannelID)
+	if err != nil {
+		return err
+	}
+	return sqlc.New().DeferAlertChannelResolveRetry(ctx, s.pool, sqlc.DeferAlertChannelResolveRetryParams{
+		RuleID: rule, ChannelID: channel, ResolvedAt: pgtype.Timestamptz{Time: r.ResolvedAt, Valid: true},
+		Now: pgtype.Timestamptz{Time: now, Valid: true}, NextAttemptAt: pgtype.Timestamptz{Time: next, Valid: true},
+	})
+}
+
+func (s *PgStore) FinishAlertChannelResolveRetry(ctx context.Context, r AlertChannelResolveRetry, next time.Time, failure string) error {
+	rule, channel, err := alertChannelRetryKeys(r.RuleID, r.ChannelID)
+	if err != nil {
+		return err
+	}
+	return sqlc.New().FinishAlertChannelResolveRetry(ctx, s.pool, sqlc.FinishAlertChannelResolveRetryParams{
+		RuleID: rule, ChannelID: channel, ResolvedAt: pgtype.Timestamptz{Time: r.ResolvedAt, Valid: true},
+		LeaseUntil:    pgtype.Timestamptz{Time: r.LeaseUntil, Valid: true},
+		NextAttemptAt: pgtype.Timestamptz{Time: next, Valid: !next.IsZero()}, LastError: truncateUTF8Bytes(failure, alertChannelRetryErrorMax),
+	})
 }
 
 // alertChannelRetryErrorMax mirrors the last_error CHECK.
@@ -155,10 +199,12 @@ func (m *MemStore) DeleteAlertChannelResolveRetry(_ context.Context, ruleID, cha
 	return nil
 }
 
-func (m *MemStore) ClearAlertChannelResolveRetries(_ context.Context, ruleID string) error {
+func (m *MemStore) ClearAlertChannelResolveRetries(_ context.Context, ruleID string, now time.Time) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.clearAlertChannelResolveRetriesLocked(func(k alertChannelRetryKey) bool { return k.rule == ruleID })
+	m.clearAlertChannelResolveRetriesLocked(func(k alertChannelRetryKey) bool {
+		return k.rule == ruleID && !m.alertChannelResolveRetries[k].LeaseUntil.After(now)
+	})
 	return nil
 }
 
@@ -178,7 +224,11 @@ func (m *MemStore) DueAlertChannelResolveRetries(_ context.Context, now time.Tim
 	var out []AlertChannelResolveRetry
 	for _, r := range m.alertChannelResolveRetries {
 		rule, ok := m.alertRules[r.RuleID]
-		if ok && rule.Enabled && rule.State == AlertStateOk && !r.NextAttemptAt.After(now) {
+		if !ok || r.NextAttemptAt.After(now) || r.LeaseUntil.After(now) {
+			continue
+		}
+		r.PagerDuty = m.isPagerDutyResolveChannelLocked(rule, r.ChannelID)
+		if channelResolveRetryEligible(rule, r.PagerDuty) {
 			out = append(out, r)
 		}
 	}
@@ -192,6 +242,83 @@ func (m *MemStore) DueAlertChannelResolveRetries(_ context.Context, now time.Tim
 		return out[i].ChannelID < out[j].ChannelID
 	})
 	return out[:min(len(out), maxRows)], nil
+}
+
+// A rule uses one PagerDuty dedup key even when multiple channel rows point
+// to the same integration. Treat same-region leases as potential aliases.
+func (m *MemStore) alertChannelResolveLeasedLocked(ruleID, channelID string, now time.Time) bool {
+	if m.alertChannelResolveRetries[alertChannelRetryKey{ruleID, channelID}].LeaseUntil.After(now) {
+		return true
+	}
+	rule := m.alertRules[ruleID]
+	channels := m.notificationChannels[rule.AccountID]
+	i := slices.IndexFunc(channels, func(ch NotificationChannel) bool { return ch.ID == channelID })
+	if i < 0 || channels[i].Kind != "pagerduty" {
+		return false
+	}
+	region := channels[i].PagerDutyRegion
+	return slices.ContainsFunc(channels, func(ch NotificationChannel) bool {
+		return ch.Kind == "pagerduty" && ch.PagerDutyRegion == region &&
+			m.alertChannelResolveRetries[alertChannelRetryKey{ruleID, ch.ID}].LeaseUntil.After(now)
+	})
+}
+
+func (m *MemStore) LeaseAlertChannelResolveRetry(_ context.Context, r AlertChannelResolveRetry, now, until time.Time) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	rule, exists := m.alertRules[r.RuleID]
+	key := alertChannelRetryKey{r.RuleID, r.ChannelID}
+	current, pending := m.alertChannelResolveRetries[key]
+	if !exists || !pending || !channelResolveRetryEligible(rule, m.isPagerDutyResolveChannelLocked(rule, r.ChannelID)) ||
+		!current.ResolvedAt.Equal(r.ResolvedAt) || current.NextAttemptAt.After(now) || current.LeaseUntil.After(now) {
+		return false, nil
+	}
+	current.LeaseUntil = until
+	m.alertChannelResolveRetries[key] = current
+	return true, nil
+}
+
+func (m *MemStore) isPagerDutyResolveChannelLocked(rule AlertRule, channelID string) bool {
+	return slices.ContainsFunc(m.notificationChannels[rule.AccountID], func(channel NotificationChannel) bool {
+		return channel.ID == channelID && channel.Kind == "pagerduty"
+	})
+}
+
+func channelResolveRetryEligible(rule AlertRule, pagerDuty bool) bool {
+	return rule.Enabled && !rule.ObserveOnly && (rule.State == AlertStateOk ||
+		pagerDuty && api.IsAnomalyAlertComparison(string(rule.Comparison)) &&
+			rule.anomalyEpisodeChannels != nil && !*rule.anomalyEpisodeChannels)
+}
+
+func (m *MemStore) DeferAlertChannelResolveRetry(_ context.Context, r AlertChannelResolveRetry, now, next time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	key := alertChannelRetryKey{r.RuleID, r.ChannelID}
+	current, pending := m.alertChannelResolveRetries[key]
+	if pending && current.ResolvedAt.Equal(r.ResolvedAt) &&
+		!current.NextAttemptAt.After(now) && !current.LeaseUntil.After(now) {
+		current.NextAttemptAt = next
+		m.alertChannelResolveRetries[key] = current
+	}
+	return nil
+}
+
+func (m *MemStore) FinishAlertChannelResolveRetry(_ context.Context, r AlertChannelResolveRetry, next time.Time, failure string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	key := alertChannelRetryKey{r.RuleID, r.ChannelID}
+	current, pending := m.alertChannelResolveRetries[key]
+	if !pending || !current.ResolvedAt.Equal(r.ResolvedAt) || !current.LeaseUntil.Equal(r.LeaseUntil) {
+		return nil
+	}
+	if next.IsZero() {
+		delete(m.alertChannelResolveRetries, key)
+		return nil
+	}
+	current.LeaseUntil, current.NextAttemptAt, current.LastError = time.Time{}, next, truncateUTF8Bytes(failure, alertChannelRetryErrorMax)
+	current.Attempts++
+	m.alertChannelResolveRetries[key] = current
+	return nil
 }
 
 var (

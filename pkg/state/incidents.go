@@ -10,15 +10,17 @@ import (
 // the rule turns ok. AppID, RuleName, Metric and RuleState are the rule's,
 // read with the episode.
 type AlertEpisode struct {
-	ID         string
-	RuleID     string
-	AccountID  string
-	AppID      string // empty for an account-wide rule
-	RuleName   string
-	Metric     AlertMetric
-	RuleState  AlertState
-	OpenedAt   time.Time
-	ResolvedAt *time.Time
+	ID                           string
+	RuleID                       string
+	AccountID                    string
+	AppID                        string // empty for an account-wide rule
+	RuleName                     string
+	Metric                       AlertMetric
+	RuleState                    AlertState
+	OpenedAt                     time.Time
+	ResolvedAt                   *time.Time
+	deliveredWebhookURLs         []string
+	deliveredPagerDutyChannelIDs []string
 }
 
 // RouteMonitorIncidentSummary is a route monitor incident without its saved

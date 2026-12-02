@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"time"
 
@@ -11,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
 )
 
@@ -96,6 +98,16 @@ type UpdateNotificationChannelParams struct {
 	PagerDutyRegion *string
 }
 
+// PagerDutyOpenIncidentsError lists incidents whose terminal event still uses
+// the current integration.
+type PagerDutyOpenIncidentsError struct {
+	Rules []string
+}
+
+func (*PagerDutyOpenIncidentsError) Error() string {
+	return "state: PagerDuty channel has open or resolving incidents"
+}
+
 // NotificationChannelUpdateStore renames a channel or replaces its sealed
 // destination (ADR-20261104142830). Optional on Store; callers type-assert.
 // ErrNotFound when the account has no such channel, ErrConflict when the
@@ -115,14 +127,59 @@ func (s *PgStore) UpdateNotificationChannel(ctx context.Context, accountID, id s
 		}
 		return pgtype.Text{String: *v, Valid: true}
 	}
-	row, err := sqlc.New().UpdateNotificationChannel(ctx, s.pool, sqlc.UpdateNotificationChannelParams{
+	params := sqlc.UpdateNotificationChannelParams{
 		Name: text(p.Name), TargetSealed: p.TargetSealed, TargetHint: text(p.TargetHint),
 		PagerdutyRegion: text(p.PagerDutyRegion), AccountID: acct, ID: key,
+	}
+	q := sqlc.New()
+	if p.TargetSealed == nil && p.PagerDutyRegion == nil {
+		row, err := q.UpdateNotificationChannel(ctx, s.pool, params)
+		return channelFromRow(row), mapErr(err)
+	}
+	var updated NotificationChannel
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		kind, err := q.LockNotificationChannel(ctx, tx, sqlc.LockNotificationChannelParams{AccountID: acct, ID: key})
+		if err != nil {
+			return mapErr(err)
+		}
+		if kind == "pagerduty" {
+			rules, err := pagerDutyChannelIncidents(ctx, tx, acct, key, false)
+			if err != nil {
+				return err
+			}
+			if len(rules) != 0 {
+				return &PagerDutyOpenIncidentsError{Rules: formatChannelRules(rules)}
+			}
+		}
+		row, err := q.UpdateNotificationChannel(ctx, tx, params)
+		if err == nil {
+			updated = channelFromRow(row)
+		}
+		return mapErr(err)
+	})
+	return updated, err
+}
+
+func pagerDutyChannelIncidents(ctx context.Context, tx pgx.Tx, accountID, channelID pgtype.UUID, deleting bool) ([]ChannelRule, error) {
+	rows, err := sqlc.New().ListPagerDutyChannelIncidents(ctx, tx, sqlc.ListPagerDutyChannelIncidentsParams{
+		AccountID: accountID, ChannelID: channelID, Deleting: deleting, MaxRows: channelInUseMaxRules,
 	})
 	if err != nil {
-		return NotificationChannel{}, mapErr(err)
+		return nil, err
 	}
-	return channelFromRow(row), nil
+	rules := make([]ChannelRule, 0, len(rows))
+	for _, row := range rows {
+		rules = append(rules, ChannelRule{ID: row.ID, Name: row.Name})
+	}
+	return rules, nil
+}
+
+func formatChannelRules(rules []ChannelRule) []string {
+	names := make([]string, 0, len(rules))
+	for _, rule := range rules {
+		names = append(names, rule.Name+" ("+rule.ID+")")
+	}
+	return names
 }
 
 func (m *MemStore) UpdateNotificationChannel(_ context.Context, accountID, id string, p UpdateNotificationChannelParams) (NotificationChannel, error) {
@@ -132,6 +189,11 @@ func (m *MemStore) UpdateNotificationChannel(_ context.Context, accountID, id st
 	for i, c := range chans {
 		if c.ID != id {
 			continue
+		}
+		if c.Kind == "pagerduty" && (p.TargetSealed != nil || p.PagerDutyRegion != nil) {
+			if rules := m.pagerDutyChannelIncidentsLocked(accountID, id, false); len(rules) != 0 {
+				return NotificationChannel{}, &PagerDutyOpenIncidentsError{Rules: formatChannelRules(rules)}
+			}
 		}
 		if p.Name != nil {
 			for _, other := range chans {
@@ -247,11 +309,21 @@ func (s *PgStore) DeleteNotificationChannel(ctx context.Context, accountID, id s
 	}
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := sqlc.New()
-		if _, err := q.LockNotificationChannel(ctx, tx, sqlc.LockNotificationChannelParams{AccountID: acct, ID: key}); err != nil {
+		kind, err := q.LockNotificationChannel(ctx, tx, sqlc.LockNotificationChannelParams{AccountID: acct, ID: key})
+		if err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return ErrNotFound
 			}
 			return fmt.Errorf("state: lock notification channel %s: %w", id, err)
+		}
+		if kind == "pagerduty" {
+			rules, err := pagerDutyChannelIncidents(ctx, tx, acct, key, true)
+			if err != nil {
+				return err
+			}
+			if len(rules) != 0 {
+				return &PagerDutyOpenIncidentsError{Rules: formatChannelRules(rules)}
+			}
 		}
 		rows, err := q.ListRulesOnlyNotifyingChannel(ctx, tx, sqlc.ListRulesOnlyNotifyingChannelParams{ChannelID: key, AccountID: acct, MaxRows: channelInUseMaxRules})
 		if err != nil {
@@ -350,6 +422,11 @@ func (m *MemStore) DeleteNotificationChannel(_ context.Context, accountID, id st
 		if c.ID != id {
 			continue
 		}
+		if c.Kind == "pagerduty" {
+			if rules := m.pagerDutyChannelIncidentsLocked(accountID, id, true); len(rules) != 0 {
+				return &PagerDutyOpenIncidentsError{Rules: formatChannelRules(rules)}
+			}
+		}
 		if inUse := m.rulesOnlyNotifying(accountID, id); inUse != nil {
 			return inUse
 		}
@@ -359,6 +436,37 @@ func (m *MemStore) DeleteNotificationChannel(_ context.Context, accountID, id st
 		return nil
 	}
 	return ErrNotFound
+}
+
+func (m *MemStore) pagerDutyChannelIncidentsLocked(accountID, channelID string, deleting bool) []ChannelRule {
+	byID := make(map[string]string)
+	for id, rule := range m.alertRules {
+		if rule.AccountID != accountID {
+			continue
+		}
+		_, retry := m.alertChannelResolveRetries[alertChannelRetryKey{id, channelID}]
+		if retry || api.IsAnomalyAlertComparison(string(rule.Comparison)) && slices.Contains(m.alertRuleChannels[id], channelID) &&
+			(rule.Enabled && rule.State == AlertStateFiring || m.alertRuleEpisodeOpenLocked(id)) {
+			byID[id] = rule.Name
+		}
+	}
+	for key, standDown := range m.alertChannelStandDowns {
+		if key.channel == channelID && standDown.AccountID == accountID && standDown.observationTransition &&
+			(deleting || standDown.PagerDutyTargetSealed == nil) {
+			byID[key.rule] = standDown.RuleName
+		}
+	}
+	rules := make([]ChannelRule, 0, len(byID))
+	for id, name := range byID {
+		rules = append(rules, ChannelRule{ID: id, Name: name})
+	}
+	sort.Slice(rules, func(i, j int) bool {
+		if rules[i].Name != rules[j].Name {
+			return rules[i].Name < rules[j].Name
+		}
+		return rules[i].ID < rules[j].ID
+	})
+	return rules[:min(len(rules), channelInUseMaxRules)]
 }
 
 // rulesOnlyNotifying mirrors ListRulesOnlyNotifyingChannel; m.mu is held.

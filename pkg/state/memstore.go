@@ -4696,6 +4696,10 @@ func (m *MemStore) DeleteProjectEnvironmentWithCleanup(
 			m.storedWorkflowRevisions[key] = kept
 		}
 	}
+	m.deleteAlertRulesLocked(func(rule AlertRule) bool {
+		app, ok := m.apps[rule.AppID]
+		return ok && app.AccountID == accountID && app.ProjectID == projectID && rule.EnvironmentScope == slug
+	})
 	m.deleteProjectEnvironmentBranchLocked(environmentID)
 	delete(m.projectEnvironments, environmentID)
 	for sourceID, memory := range m.environmentGitOps {
@@ -25809,6 +25813,11 @@ func (m *MemStore) DeleteAccount(ctx context.Context, id string) error {
 		}
 		m.heldLinks[other] = kept
 	}
+	for key, notice := range m.alertWebhookStandDowns {
+		if notice.Rule.AccountID == id {
+			delete(m.alertWebhookStandDowns, key)
+		}
+	}
 	delete(m.accounts, id)
 	for promotionID := range m.environmentPromotionReceipts {
 		if m.projectEnvironmentPromotions[promotionID].AccountID == id {
@@ -26028,6 +26037,9 @@ func (m *MemStore) CreateAlertRule(_ context.Context, in AlertRule) (AlertRule, 
 		in.CreatedAt = time.Now()
 	}
 	in.UpdatedAt = in.CreatedAt
+	if in.ObserveOnly && in.Enabled {
+		in.observationStartedAt = in.CreatedAt.Truncate(time.Microsecond)
+	}
 	m.alertRules[in.ID] = in
 	return in, nil
 }
@@ -26037,7 +26049,7 @@ func (m *MemStore) CreateAlertRule(_ context.Context, in AlertRule) (AlertRule, 
 // MemStore is single-process so a single critical section (m.mu)
 // gates the count + insert. Account-wide rules (AppID == "") skip
 // the per-app branch but still hit the per-account branch.
-func (m *MemStore) CreateAlertRuleIfUnderQuota(_ context.Context, in AlertRule, limits api.Limits) (AlertRule, error) {
+func (m *MemStore) CreateAlertRuleIfUnderQuota(ctx context.Context, in AlertRule, limits api.Limits) (AlertRule, error) {
 	in = defaultMCPProtocolAlert(in)
 	if in.RecoveryConfirmationChecks == 0 {
 		in.RecoveryConfirmationChecks = 1
@@ -26048,6 +26060,9 @@ func (m *MemStore) CreateAlertRuleIfUnderQuota(_ context.Context, in AlertRule, 
 	in.CustomMetricLabels = cloneCustomMetricLabels(in.CustomMetricLabels)
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if !m.alertEnvironmentBindingCurrentLocked(ctx) {
+		return AlertRule{}, ErrInvalidArgument
+	}
 	for _, existing := range m.alertRules {
 		// Names are unique per app and environment, and per account among
 		// account-wide rules (ADR-20261029203000, ADR-20261104120000).
@@ -26110,6 +26125,9 @@ func (m *MemStore) CreateAlertRuleIfUnderQuota(_ context.Context, in AlertRule, 
 		in.Action = AlertActionWebhook
 	}
 	in.UpdatedAt = in.CreatedAt
+	if in.ObserveOnly && in.Enabled {
+		in.observationStartedAt = in.CreatedAt.Truncate(time.Microsecond)
+	}
 	m.alertRules[in.ID] = in
 	return in, nil
 }
@@ -26161,9 +26179,12 @@ func (m *MemStore) AlertRuleByAccountAppAndPresetName(_ context.Context, account
 // UpdateAlertRule mirrors the PgStore's nil-skip semantics. The
 // MemStore holds a deep-copy of the row so the caller's mutation
 // after return doesn't bleed into the next read.
-func (m *MemStore) UpdateAlertRule(_ context.Context, id string, p UpdateAlertRuleParams) (AlertRule, error) {
+func (m *MemStore) UpdateAlertRule(ctx context.Context, id string, p UpdateAlertRuleParams) (AlertRule, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if !m.alertEnvironmentBindingCurrentLocked(ctx) {
+		return AlertRule{}, ErrInvalidArgument
+	}
 	r, ok := m.alertRules[id]
 	if !ok {
 		return AlertRule{}, ErrNotFound
@@ -26237,34 +26258,60 @@ func (m *MemStore) UpdateAlertRule(_ context.Context, id string, p UpdateAlertRu
 		!alertScopeEditAllowed(before, p, r.ObserveOnly) {
 		return AlertRule{}, ErrInvalidArgument
 	}
-	if before.ObserveOnly && !r.ObserveOnly && r.WebhookURL == "" {
-		channels := m.alertRuleChannels[id]
-		if p.PromotionChannelIDs != nil {
-			channels = m.ownedAlertRuleChannelsLocked(r.AccountID, *p.PromotionChannelIDs)
-			if len(channels) != len(*p.PromotionChannelIDs) {
-				return AlertRule{}, ErrInvalidArgument
-			}
-		}
-		if len(channels) == 0 {
+	channels := m.alertRuleChannels[id]
+	if p.ChannelIDs != nil {
+		channels = m.ownedAlertRuleChannelsLocked(r.AccountID, *p.ChannelIDs)
+		if len(channels) != len(*p.ChannelIDs) {
 			return AlertRule{}, ErrInvalidArgument
 		}
-		m.storeAlertRuleChannelsLocked(id, channels)
+	}
+	if (p.ChannelIDs != nil || before.ObserveOnly) && !r.ObserveOnly && r.WebhookURL == "" && len(channels) == 0 {
+		return AlertRule{}, ErrInvalidArgument
 	}
 	r.AnomalyEvaluation = api.AlertAnomalyEvaluation{}
-	r.UpdatedAt = time.Now().UTC().Truncate(time.Microsecond)
+	r.UpdatedAt = nextAlertRuleEditAt(before.UpdatedAt)
 	if observationEndsOnEdit(before, p, r.ObserveOnly, r.Enabled) {
 		r.ObservedIncidents = endObservedIncident(r.ObservedIncidents, r.UpdatedAt, api.AlertObservationEnded)
 	}
-	if before.ObserveOnly && (!r.ObserveOnly || observationConditionChanged(before, p)) {
+	started, ended, resetCoverage := alertObservationCoverageEdit(before, p, r.ObserveOnly, r.Enabled, r.UpdatedAt)
+	r.observationStartedAt, r.observationEndedAt = started, ended
+	if resetCoverage {
+		r.observationScheduleAt = time.Time{}
 		r.observationChecks = nil
 	}
 	if r.ObserveOnly != before.ObserveOnly {
 		if r.ObserveOnly {
-			m.queueAlertChannelStandDownsLocked(before, StandDownDisabled, r.UpdatedAt, true)
-			m.queueAlertWebhookStandDownLocked(before, r.UpdatedAt)
+			m.queueAlertChannelStandDownsLocked(before, StandDownDisabled, r.UpdatedAt, true, nil)
+			m.queueAlertWebhookNoticeLocked(before, r.UpdatedAt, nil, StandDownDisabled)
 		}
 		r.State = AlertStateOk
 		m.recordAlertEpisodeLocked(r, r.UpdatedAt)
+	} else if api.IsAnomalyAlertComparison(string(before.Comparison)) {
+		if p.ChannelIDs != nil {
+			m.queueAlertChannelStandDownsLocked(before, StandDownRouteChanged, r.UpdatedAt, true, append([]string{}, channels...))
+		}
+		if before.WebhookURL != r.WebhookURL {
+			m.queueAlertWebhookNoticeLocked(before, r.UpdatedAt, nil, StandDownRouteChanged)
+		}
+	}
+	if api.IsAnomalyAlertComparison(string(before.Comparison)) && observationConditionChanged(before, p) {
+		for id, fire := range m.alertDeferredFires {
+			if fire.RuleID == r.ID {
+				fire.Superseded = true
+				m.alertDeferredFires[id] = fire
+			}
+		}
+	}
+	if p.WebhookSecretSealed != nil && r.WebhookURL != "" && r.WebhookURL == before.WebhookURL {
+		for id, notice := range m.alertWebhookStandDowns {
+			if notice.Rule.ID == r.ID && notice.Rule.WebhookURL == r.WebhookURL {
+				notice.Rule.WebhookSecretSealed = bytes.Clone(r.WebhookSecretSealed)
+				m.alertWebhookStandDowns[id] = notice
+			}
+		}
+	}
+	if p.ChannelIDs != nil {
+		m.storeAlertRuleChannelsLocked(id, channels)
 	}
 	m.alertRules[id] = r
 	return r, nil
@@ -26290,28 +26337,38 @@ func (m *MemStore) deleteAlertRulesLocked(match func(AlertRule) bool) {
 	}
 }
 
-// deleteAlertRuleLocked mirrors the alert_rules delete: its episodes stay
-// (ADR-20261030214500) and everything else of the rule cascades.
+// deleteAlertRuleLocked preserves episode history and confirmed recoveries.
 func (m *MemStore) deleteAlertRuleLocked(id string) {
 	// The alert_rules_channel_stand_downs trigger: a deleted rule still owes
 	// its channels the recovery notice of an open episode
 	// (ADR-20261104142830), unless its account is being deleted too.
 	if rule, ok := m.alertRules[id]; ok {
 		if _, live := m.accounts[rule.AccountID]; live {
-			m.queueAlertChannelStandDownsLocked(rule, StandDownDeleted, time.Now().UTC(), false)
+			m.queueDeletedAlertChannelStandDownsLocked(rule, time.Now().UTC())
 		}
 	}
 	m.keepDeletedRuleEpisodesLocked(m.alertRules[id], time.Now().UTC())
 	m.clearAlertChannelResolveRetriesLocked(func(k alertChannelRetryKey) bool { return k.rule == id })
 	delete(m.alertRules, id)
+	for key, notice := range m.alertWebhookStandDowns {
+		if notice.Rule.ID != id {
+			continue
+		}
+		if !m.alertWebhookRecipientAcceptedLocked(notice) {
+			delete(m.alertWebhookStandDowns, key)
+			continue
+		}
+		notice.recipientAccepted = true
+		for _, fire := range m.alertDeferredFires {
+			if fire.RuleID == id && fire.WebhookURL == notice.Rule.WebhookURL && fire.LeaseUntil.After(notice.next) {
+				notice.next = fire.LeaseUntil
+			}
+		}
+		m.alertWebhookStandDowns[key] = notice
+	}
 	for key, fire := range m.alertDeferredFires {
 		if fire.RuleID == id {
 			delete(m.alertDeferredFires, key)
-		}
-	}
-	for key, notice := range m.alertWebhookStandDowns {
-		if notice.Rule.ID == id {
-			delete(m.alertWebhookStandDowns, key)
 		}
 	}
 	delete(m.readinessIncidentCursors, id)
@@ -27387,7 +27444,7 @@ func matchHostPattern(pattern, host string) bool {
 //
 // On won=true the returned deliveryID is the new row's UUID; on
 // won=false it is "".
-func (m *MemStore) ClaimAlertFire(_ context.Context, ruleID, idempotencyKey string, payload []byte, observed float64, at time.Time) (string, bool, AlertFireRecipients, error) {
+func (m *MemStore) ClaimAlertFire(ctx context.Context, ruleID, idempotencyKey string, payload []byte, observed float64, at time.Time) (string, bool, AlertFireRecipients, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	r, ok := m.alertRules[ruleID]
@@ -27397,7 +27454,10 @@ func (m *MemStore) ClaimAlertFire(_ context.Context, ruleID, idempotencyKey stri
 	if r.ObserveOnly {
 		return "", false, AlertFireRecipients{}, nil
 	}
-	if !alertFireMatchesScope(payload, r.EnvironmentScope) {
+	if _, guarded := fireEvaluationFromContext(ctx); guarded && m.apps[r.AppID].Status == AppDeleted {
+		return "", false, AlertFireRecipients{}, ErrConflict
+	}
+	if !alertFireMatchesScope(payload, r.EnvironmentScope) || !alertFireEvaluationCurrent(ctx, r, at) {
 		return "", false, AlertFireRecipients{}, ErrConflict
 	}
 	// Fire and recovery/retry writers share the journal's unique key.
@@ -27412,6 +27472,13 @@ func (m *MemStore) ClaimAlertFire(_ context.Context, ruleID, idempotencyKey stri
 		return "", false, AlertFireRecipients{}, ErrInvalidArgument
 	}
 	if r.LastFiredAt.Before(at) || r.LastFiredAt.IsZero() {
+		if evaluation, durable := fireEvaluationFromContext(ctx); durable {
+			if !m.alertRuleEpisodeOpenLocked(r.ID) {
+				r.anomalyEpisodeChannels = new(evaluation.includeChannels)
+			} else if r.anomalyEpisodeChannels != nil && evaluation.includeChannels {
+				r.anomalyEpisodeChannels = new(true)
+			}
+		}
 		r.LastFiredAt = at.UTC()
 		m.alertRules[ruleID] = r
 		m.alertClaimKeys[cacheKey] = at.UTC()
@@ -27437,13 +27504,14 @@ func (m *MemStore) ClaimAlertFire(_ context.Context, ruleID, idempotencyKey stri
 			Status:         AlertDeliveryPending,
 			ObservedValue:  observed,
 			FiredAt:        at.UTC(),
+			webhookURL:     new(r.WebhookURL),
 		}
 		if r.State != AlertStateFiring {
 			r.State, r.UpdatedAt = AlertStateFiring, at.UTC()
 			m.alertRules[ruleID] = r
 			m.recordAlertEpisodeLocked(r, at.UTC())
 		}
-		recipients := m.queueDeferredAlertFiresLocked(r, m.alertDeliveries[idempotencyKey])
+		recipients := m.queueDeferredAlertFiresLocked(ctx, r, m.alertDeliveries[idempotencyKey])
 		m.captureAlertRollbackLocked(id, r, observed, at)
 		return id, true, recipients, nil
 	}
@@ -27451,12 +27519,12 @@ func (m *MemStore) ClaimAlertFire(_ context.Context, ruleID, idempotencyKey stri
 }
 
 func (m *MemStore) SetAlertRuleState(_ context.Context, ruleID string, to AlertState, at time.Time) (bool, error) {
-	return m.setAlertRuleState(ruleID, to, at, nil)
-}
-
-func (m *MemStore) setAlertRuleState(ruleID string, to AlertState, at time.Time, confirmedAt *time.Time) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.setAlertRuleStateLocked(ruleID, to, at, nil, false)
+}
+
+func (m *MemStore) setAlertRuleStateLocked(ruleID string, to AlertState, at time.Time, expectedUpdatedAt *time.Time, requireConfirmation bool) (bool, error) {
 	r, ok := m.alertRules[ruleID]
 	if !ok {
 		return false, ErrNotFound
@@ -27464,12 +27532,28 @@ func (m *MemStore) setAlertRuleState(ruleID string, to AlertState, at time.Time,
 	if r.State == to || r.ObserveOnly {
 		return false, nil
 	}
-	if confirmedAt != nil && (!r.Enabled || !r.LastEvaluatedAt.Equal(*confirmedAt) ||
-		r.AnomalyEvaluation.Reason != api.AlertAnomalyRecoveryConfirmed) {
+	if expectedUpdatedAt != nil {
+		if !r.Enabled || !r.UpdatedAt.Equal(*expectedUpdatedAt) || !r.LastEvaluatedAt.Equal(at) {
+			return false, nil
+		}
+		for _, fire := range m.alertDeferredFires {
+			if fire.RuleID != ruleID || !fire.FiredAt.Equal(r.LastFiredAt) {
+				continue
+			}
+			waitingForFirstAttempt := !fire.Superseded && fire.Ordinary && fire.next.Equal(fire.FiredAt) &&
+				at.Sub(fire.FiredAt) <= api.AlertChannelResolveRetryWindow
+			if fire.LeaseUntil.After(at) || waitingForFirstAttempt {
+				return false, nil
+			}
+		}
+	}
+	if requireConfirmation && r.AnomalyEvaluation.Reason != api.AlertAnomalyRecoveryConfirmed {
 		return false, nil
 	}
 	r.State = to
-	r.UpdatedAt = at.UTC()
+	if at.After(r.UpdatedAt) {
+		r.UpdatedAt = at.UTC()
+	}
 	m.alertRules[ruleID] = r
 	m.recordAlertEpisodeLocked(r, at.UTC())
 	return true, nil
@@ -27522,6 +27606,9 @@ func (m *MemStore) UpdateAlertDeliveryStatus(_ context.Context, id string, statu
 			d.DeliveredAt = deliveredAt.UTC()
 		}
 		m.alertDeliveries[k] = d
+		if status == AlertDeliveryDelivered && !d.IsTest && d.webhookURL != nil && *d.webhookURL != "" {
+			m.recordAlertWebhookReceiptLocked(d.RuleID, d.FiredAt, *d.webhookURL)
+		}
 		return nil
 	}
 	return ErrNotFound

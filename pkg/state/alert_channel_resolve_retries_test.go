@@ -58,6 +58,15 @@ func checkChannelResolveRetries(t *testing.T, ctx context.Context, s channelRetr
 	if len(got) != 1 || got[0].ChannelID != ch.ID || got[0].Observed != 2.5 || !got[0].ResolvedAt.Equal(at) || got[0].Attempts != 1 {
 		t.Fatalf("due = %+v; want the first attempt's notice", got)
 	}
+	if err := s.DeferAlertChannelResolveRetry(ctx, got[0], at.Add(time.Minute), at.Add(2*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if got := due(at.Add(time.Minute)); len(got) != 0 {
+		t.Fatalf("gated recovery still occupies a due slot: %+v", got)
+	}
+	if got := due(at.Add(2 * time.Minute)); len(got) != 1 || got[0].Attempts != 1 {
+		t.Fatalf("deferral charged a delivery attempt: %+v", got)
+	}
 	// A second failure keeps what the first reported and moves the next try.
 	if err := s.RecordAlertChannelResolveRetry(ctx, state.AlertChannelResolveRetry{RuleID: rule.ID, ChannelID: ch.ID,
 		Observed: 9, ResolvedAt: at.Add(time.Hour), NextAttemptAt: at.Add(3 * time.Minute), LastError: "again"}); err != nil {
@@ -69,6 +78,30 @@ func checkChannelResolveRetries(t *testing.T, ctx context.Context, s channelRetr
 	if got := due(at.Add(3 * time.Minute)); len(got) != 1 || got[0].Attempts != 2 || got[0].Observed != 2.5 || !got[0].ResolvedAt.Equal(at) {
 		t.Fatalf("due after a second failure = %+v", got)
 	}
+	pending := due(at.Add(3 * time.Minute))[0]
+	sentAt, until := at.Add(3*time.Minute), at.Add(4*time.Minute)
+	if won, err := s.LeaseAlertChannelResolveRetry(ctx, pending, sentAt, until); err != nil || !won {
+		t.Fatalf("lease resolve: won=%v err=%v", won, err)
+	}
+	if won, err := s.LeaseAlertChannelResolveRetry(ctx, pending, sentAt, until); err != nil || won {
+		t.Fatalf("second worker could lease the same resolve: won=%v err=%v", won, err)
+	}
+	if err := s.DeferAlertChannelResolveRetry(ctx, pending, sentAt, until.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ClearAlertChannelResolveRetries(ctx, rule.ID, sentAt); err != nil {
+		t.Fatal(err)
+	}
+	if got := due(until); len(got) != 1 {
+		t.Fatalf("clearing or deferring a leased row altered the in-flight recovery: %+v", got)
+	}
+	pending.LeaseUntil = until
+	if err := s.FinishAlertChannelResolveRetry(ctx, pending, until, "again"); err != nil {
+		t.Fatal(err)
+	}
+	if got := due(until); len(got) != 1 || got[0].Attempts != 3 {
+		t.Fatalf("leased failure was not rescheduled: %+v", got)
+	}
 	// Only a recovered rule's notices are due.
 	if _, err := s.SetAlertRuleState(ctx, rule.ID, state.AlertStateFiring, at); err != nil {
 		t.Fatal(err)
@@ -79,7 +112,7 @@ func checkChannelResolveRetries(t *testing.T, ctx context.Context, s channelRetr
 	if _, err := s.SetAlertRuleState(ctx, rule.ID, state.AlertStateOk, at.Add(time.Minute)); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.ClearAlertChannelResolveRetries(ctx, rule.ID); err != nil {
+	if err := s.ClearAlertChannelResolveRetries(ctx, rule.ID, at); err != nil {
 		t.Fatal(err)
 	}
 	if got := due(at.Add(time.Hour)); len(got) != 0 {

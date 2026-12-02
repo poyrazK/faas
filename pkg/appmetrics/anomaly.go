@@ -5,12 +5,31 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
+	"regexp"
 	"strconv"
+	"strings"
 	"time"
+
+	"github.com/prometheus/common/model"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/promql"
 )
+
+var anomalyHistogramBounds = func() string {
+	bounds := []string{`\+Inf`}
+	for _, bucket := range api.RequestDurationBuckets() {
+		label := strconv.FormatFloat(bucket, 'f', -1, 64)
+		bound := regexp.QuoteMeta(label)
+		if !strings.Contains(label, ".") {
+			// Accept both classic and canonical Prometheus label values.
+			bound += `(\.0)?`
+		}
+		bounds = append(bounds, bound)
+	}
+	return strings.Join(bounds, "|")
+}()
 
 // Allow four scrape intervals for a fresh gateway sample.
 const anomalyScrapeMaxAgeSeconds = 60
@@ -72,12 +91,26 @@ func FetchAnomalyAlertMetric(ctx context.Context, fetcher PromQL, log *slog.Logg
 	if err != nil {
 		return 0, alertMetricQueryFailure(log, appID, metric, err), evidence
 	}
+	if !anomalyMetricAvailable(metric, value) {
+		evidence.Reason = api.AlertAnomalyTelemetryMissing
+		return 0, SourceDegradedPrefix + "latency histogram missing or incomplete", evidence
+	}
 	return normalize(value), SourcePrometheus, evidence
+}
+
+// AnomalyScopeReadyAt is the first check whose whole window belongs to the
+// current environment incarnation. App-wide and default-scope history has no cutoff.
+func AnomalyScopeReadyAt(createdAt time.Time, window string) time.Time {
+	if createdAt.IsZero() {
+		return time.Time{}
+	}
+	duration, _ := model.ParseDuration(window) // caller validates the window
+	return createdAt.Add(time.Duration(duration))
 }
 
 // FetchAnomalyAlertHistory reads the seven aligned historical windows in a
 // range query per expression. Missing coverage and sparse windows are skipped.
-func FetchAnomalyAlertHistory(ctx context.Context, fetcher PromQL, log *slog.Logger, appID, scope, rng, metric string, at time.Time) ([]float64, int, string) {
+func FetchAnomalyAlertHistory(ctx context.Context, fetcher PromQL, log *slog.Logger, appID, scope, rng, metric string, at, readyAt time.Time) ([]float64, int, string) {
 	if problem := validateAlertMetricInput(fetcher, appID, rng); problem != "" {
 		return nil, 0, problem
 	}
@@ -104,7 +137,7 @@ func FetchAnomalyAlertHistory(ctx context.Context, fetcher PromQL, log *slog.Log
 	var eligible []int
 	var values []float64
 	for i, sample := range samples {
-		if sample.Value == anomalyCoverageMissing {
+		if sample.Value == anomalyCoverageMissing || time.Unix(sample.Timestamp, 0).Before(readyAt) {
 			continue
 		}
 		if !validHealthCount(sample.Value) {
@@ -130,7 +163,9 @@ func FetchAnomalyAlertHistory(ctx context.Context, fetcher PromQL, log *slog.Log
 		return nil, 0, alertMetricQueryFailure(log, appID, metric, err)
 	}
 	for _, i := range eligible {
-		values = append(values, normalize(history[i].Value))
+		if anomalyMetricAvailable(metric, history[i].Value) {
+			values = append(values, normalize(history[i].Value))
+		}
 	}
 	return values, len(values), SourcePrometheus
 }
@@ -148,14 +183,36 @@ func supportedAnomalyMetric(metric, scope string) bool {
 	return ok && (scope == "" || api.SupportsEnvironmentAnomalyMetric(metric))
 }
 
+func anomalyMetricAvailable(metric string, value float64) bool {
+	_, latency := latencyQuantiles[metric]
+	return !latency || value >= 0 && !math.IsInf(value, 0)
+}
+
 func anomalyValueQuery(series requestSeries, appID, scope, window, metric string) (string, func(float64) float64) {
+	if quantile, latency := latencyQuantiles[metric]; latency {
+		// A request counter can survive an incomplete scrape or relabeling
+		// that drops the histogram. Require a populated histogram for each
+		// successful request series before using the aggregate percentile.
+		bucketSeries := fmt.Sprintf(`%s_bucket{%s%s,le=~%q}`, series.duration, series.labels, successfulRequestClass, anomalyHistogramBounds)
+		counterSeries := series.counter(successfulRequestClass)
+		buckets := fmt.Sprintf(`rate(%s_bucket{%s%s}[%s])`, series.duration, series.labels, successfulRequestClass, window)
+		// A bucket with missing scrapes can still have a rate. Require every
+		// boundary to have the same sample count as its request counter.
+		complete := fmt.Sprintf(`(count without (le) (count_over_time(%s[%s]) == ignoring (le) group_left count_over_time(%s[%s])) == %d)`,
+			bucketSeries, window, counterSeries, window, len(api.RequestDurationBuckets())+1)
+		counts := fmt.Sprintf(`(rate(%s[%s]) > 0)`, counterSeries, window)
+		percentile := fmt.Sprintf(`(histogram_quantile(%g, sum by (le) (%s)) * 1000)`, quantile, buckets)
+		missing := fmt.Sprintf(`count(%s unless %s)`, counts, complete)
+		query := fmt.Sprintf(`(((%s < +Inf) >= 0) unless %s) or vector(%d)`, percentile, missing, anomalyCoverageMissing)
+		return query, SafeFloat
+	}
 	if scope == "" {
 		return appWideAnomalyQuery(appID, window, metric)
 	}
 	if metric == "error_rate_pct" {
 		return series.errorRate(window), SafePercent
 	}
-	return series.latency(window, .95), SafeFloat
+	return appWideAnomalyQuery(appID, window, metric)
 }
 
 // FetchAnomalySamples uses the live metric and coverage expressions at
@@ -196,6 +253,10 @@ func FetchAnomalySamples(ctx context.Context, fetcher PromQL, appID, scope, wind
 			return nil, err
 		}
 		for i, value := range values {
+			if !anomalyMetricAvailable(metric, value.Value) {
+				result[i].Covered = false
+				continue
+			}
 			result[i].Value = normalize(value.Value)
 		}
 	}
@@ -259,11 +320,39 @@ func anomalySamplesQuery(series requestSeries, window, metric string) string {
 		sampleCount = fmt.Sprintf(`sum(increase(%s[%s]))`, series.counter(successfulRequestClass), window)
 	}
 
-	// Each series seen in the window must have at least two scrapes and a
-	// fresh sample at the window's end. An empty set cannot certify zero.
+	// Check every fresh series and every series from a target still being
+	// scraped (including up=0). Keep retired targets' contributions to the
+	// window, but stop requiring fresh samples from them. At least one
+	// fresh series is still necessary to certify coverage or zero traffic.
 	scrapes := fmt.Sprintf(`count_over_time(%s[%s])`, appCounter, window)
 	latest := fmt.Sprintf(`timestamp(%s) >= time() - %d`, appCounter, anomalyScrapeMaxAgeSeconds)
-	covered := fmt.Sprintf(`count((%s >= %d) and (%s)) == count(%s)`, scrapes, api.AppHealthCounterMinSamples, latest, scrapes)
+	expected := fmt.Sprintf(`(%s) or (%s and on (job, instance) up)`, latest, scrapes)
+	coveredSeries := fmt.Sprintf(`(%s >= %d) and (%s)`, scrapes, api.AppHealthCounterMinSamples, latest)
+	var fleetCoverage string
+	if duration, _ := model.ParseDuration(window); int(time.Duration(duration).Seconds()) > anomalyScrapeMaxAgeSeconds {
+		const step = 30
+		span := int(time.Duration(duration).Seconds()) - anomalyScrapeMaxAgeSeconds
+		leading := fmt.Sprintf(`max by (job, instance) (present_over_time(%s[%ds] offset %ds))`, appCounter, anomalyScrapeMaxAgeSeconds, span)
+		presence := fmt.Sprintf(`max by (job, instance) (present_over_time(%s[%ds]))`, appCounter, anomalyScrapeMaxAgeSeconds)
+		checkCount := fmt.Sprintf(`count_over_time((%s)[%ds:%ds])`, presence, span, step)
+		continuity := fmt.Sprintf(`%s >= %d`, checkCount, span/step)
+
+		// Reject gaps on targets that contributed at the start and still
+		// appear in the window's expected set. A replacement can join later.
+		coveredSeries = fmt.Sprintf(`(%s) unless on (job, instance) ((%s) unless (%s))`, coveredSeries, leading, continuity)
+		// Each check after a gateway's first appearance must see that
+		// gateway. A continuously scraped peer cannot cover an internal gap.
+		firstCheck := fmt.Sprintf(`min_over_time((time() + 0 * (%s))[%ds:%ds])`, presence, span, step)
+		missing := fmt.Sprintf(`(%s) < ((time() - time() %% %[2]d - (%[3]s)) / %[2]d + 1)`, checkCount, step, firstCheck)
+		coveredSeries = fmt.Sprintf(`(%s) unless on (job, instance) (%s)`, coveredSeries, missing)
+		// At least one gateway must have been observed throughout the
+		// window. Either side of a handoff can provide those samples.
+		fleetCoverage = fmt.Sprintf(`max(%s) and (count_over_time((max(%s))[%ds:%ds]) >= %d)`, leading, presence, span, step, span/step)
+	}
+	covered := fmt.Sprintf(`count(%s) == count(%s)`, coveredSeries, expected)
+	if fleetCoverage != "" {
+		covered = fmt.Sprintf(`(%s) and (%s)`, covered, fleetCoverage)
+	}
 
 	// Eligible traffic can be zero when the app counters are healthy, such
 	// as when only 4xx responses were observed. -1 encodes missing coverage.

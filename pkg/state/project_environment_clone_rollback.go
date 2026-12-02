@@ -3,8 +3,8 @@ package state
 import "context"
 
 // RollbackProjectEnvironmentClone removes an environment created by a failed
-// clone saga. It refuses to remove live deployments or resource-managed
-// secrets so compensation cannot orphan an external binding.
+// clone saga. It refuses to remove an environment with deployments,
+// resource-managed secrets, or scoped anomaly rules.
 func (m *MemStore) RollbackProjectEnvironmentClone(_ context.Context, accountID, projectID, slug string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -41,6 +41,12 @@ func (m *MemStore) RollbackProjectEnvironmentClone(_ context.Context, accountID,
 				(secret.ManagedPostgresBindingID != "" || secret.ManagedObjectStorageCredentialID != "") {
 				return ErrConflict
 			}
+		}
+	}
+
+	for _, rule := range m.alertRules {
+		if rule.EnvironmentScope == slug && m.apps[rule.AppID].ProjectID == projectID {
+			return ErrConflict
 		}
 	}
 
