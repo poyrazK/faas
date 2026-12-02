@@ -14,6 +14,11 @@ func TestPgSecretGroupLinkLanes(t *testing.T) {
 	testSecretGroupLinkLanes(t, store)
 }
 
+func TestPgSecretGroupReachStaleInstances(t *testing.T) {
+	store, _, _ := pgWithPool(t)
+	testSecretGroupReachStaleInstances(t, store)
+}
+
 func TestPgSecretGroupCloneLinks(t *testing.T) {
 	store, _, _ := pgWithPool(t)
 	testSecretGroupCloneLinks(t, store)

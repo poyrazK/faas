@@ -55,9 +55,14 @@ func (m *MemStore) environmentSecretGroupIDsLocked(accountID, projectID, environ
 // linkCloneSecretGroupsLocked links the target environment to the captured
 // groups that still exist; it mirrors InsertProjectEnvironmentCloneSecretGroupLink.
 func (m *MemStore) linkCloneSecretGroupsLocked(clone ProjectEnvironmentClone, groupIDs []string, now time.Time) {
-	for _, groupID := range groupIDs {
-		group, ok := m.secretGroups[groupID]
-		if !ok || group.AccountID != clone.AccountID {
+	// Captured IDs are canonical (hyphenated); MemStore keys may be compact.
+	byCanonical := make(map[string]string, len(m.secretGroups))
+	for id := range m.secretGroups {
+		byCanonical[canonicalMemUUID(id)] = id
+	}
+	for _, captured := range groupIDs {
+		groupID, ok := byCanonical[canonicalMemUUID(captured)]
+		if !ok || m.secretGroups[groupID].AccountID != clone.AccountID {
 			continue
 		}
 		target := SecretGroupLinkTarget{Kind: SecretGroupTargetEnvironment, ProjectID: clone.ProjectID, EnvironmentSlug: clone.TargetSlug}
