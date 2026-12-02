@@ -325,7 +325,7 @@ const nodeVerifier = `// Verifies Gregale Auth access tokens (written by gregale
 import { AuthError, bearerToken, createVerifier«, type VerifiedClaims» } from '@gregale/auth/server'
 
 const authURL = process.env.GREGALE_AUTH_URL
-if (!authURL) throw new Error('GREGALE_AUTH_URL is not set: load the env file gregale auth init wrote (node --env-file on Node 20.6+, or import 'dotenv/config' first in your entry file) or set it in the environment')
+if (!authURL) throw new Error('GREGALE_AUTH_URL is not set: load the env file gregale auth init wrote (node --env-file on Node 20.6+, or import "dotenv/config" first in your entry file) or set it in the environment')
 
 export const verifier = createVerifier({ url: authURL })
 

@@ -507,7 +507,8 @@ func authAdminDo(method, origin, key, path string, body any) (int, []byte, error
 		if err := encoder.Encode(body); err != nil {
 			return 0, nil, err
 		}
-		reader = bytes.NewReader(payload.Bytes())
+		// Encode ends the body with a newline the batch count did not include.
+		reader = bytes.NewReader(bytes.TrimSuffix(payload.Bytes(), []byte("\n")))
 	}
 	request, err := http.NewRequest(method, origin+path, reader)
 	if err != nil {
