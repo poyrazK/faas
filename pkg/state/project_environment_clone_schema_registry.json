@@ -20139,6 +20139,32 @@
     "kind": "operational"
   },
   {
+    "table": "route_release_review_snapshots",
+    "columns": [
+      "account_id",
+      "app_id",
+      "candidate_deployment_id",
+      "environment_id",
+      "evidence",
+      "evidence_sha256",
+      "saved_at",
+      "scope"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "route_release_verdict_snapshots",
+    "columns": [
+      "account_id",
+      "app_id",
+      "candidate_deployment_id",
+      "evidence",
+      "evidence_sha256",
+      "saved_at"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "route_policy_receipts",
     "columns": [
       "account_id",
