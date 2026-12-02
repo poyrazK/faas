@@ -1,5 +1,5 @@
 name: "Gregale route release review"
-description: "Save a settled route review and gate an app release on regressions and incomplete evidence"
+description: "Save a settled route review and apply the selected release gate"
 author: "Gregale"
 
 inputs:
@@ -32,6 +32,10 @@ inputs:
     description: "Path to a trusted installed Gregale CLI with --save-review support"
     required: false
     default: "gregale"
+  mode:
+    description: "Release gate mode: report-only, regression-only, or strict"
+    required: false
+    default: "strict"
 
 outputs:
   status:
@@ -61,6 +65,7 @@ runs:
         REVIEW_CANDIDATE: ${{ inputs.candidate }}
         REVIEW_FROM: ${{ inputs.from }}
         REVIEW_UNTIL: ${{ inputs.until }}
+        REVIEW_MODE: ${{ inputs.mode }}
       run: python3 "$ACTION_PATH/src/review.py"
     - name: Upload saved route review
       if: ${{ !cancelled() && steps.review.outputs.evidence-path != '' }}

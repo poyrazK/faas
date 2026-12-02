@@ -118,7 +118,10 @@ func TestE2E_Routes_ReleaseReviewAndSavedVerdict(t *testing.T) {
 		}
 	}
 
-	snapshot := runRouteReleaseReviewAction(t, f, cli, canary, since, end)
+	snapshot := runRouteReleaseReviewAction(t, f.h.APIDURL, f.key, cli, canary, routeReviewActionCase{
+		environment: "default", mode: "strict", from: since, until: end, wantExit: 1,
+		wantRows: []string{"GET /checkout | Regressed |", "GET /health | Within policy |", "GET /sparse | Unknown | insufficient requests"},
+	})
 	if snapshot.EvidenceSHA256 == "" || snapshot.EvidenceSHA256 != review.EvidenceSHA256 ||
 		snapshot.SavedAt.IsZero() || !reflect.DeepEqual(snapshot.Evidence, review.Evidence()) {
 		t.Fatalf("saved review did not retain all verdicts and evidence: %+v", snapshot)
@@ -164,7 +167,13 @@ func TestE2E_Routes_ReleaseReviewAndSavedVerdict(t *testing.T) {
 	}
 }
 
-func runRouteReleaseReviewAction(t *testing.T, f *routesFixture, cli string, canary routeHealthCanary, from, until string) api.RouteReleaseReviewSnapshot {
+type routeReviewActionCase struct {
+	environment, mode, from, until string
+	wantExit                       int
+	wantRows                       []string
+}
+
+func runRouteReleaseReviewAction(t *testing.T, apiURL, key, cli string, canary routeHealthCanary, check routeReviewActionCase) api.RouteReleaseReviewSnapshot {
 	t.Helper()
 	dir := t.TempDir()
 	outputPath, summaryPath := filepath.Join(dir, "outputs"), filepath.Join(dir, "summary.md")
@@ -173,17 +182,17 @@ func runRouteReleaseReviewAction(t *testing.T, f *routesFixture, cli string, can
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "python3", "-B", script)
 	cmd.Env = append(os.Environ(),
-		"GREGALE_API_URL="+f.h.APIDURL, "GREGALE_TOKEN="+f.key,
+		"GREGALE_API_URL="+apiURL, "GREGALE_TOKEN="+key,
 		"HOME="+dir, "XDG_CONFIG_HOME="+dir, "RUNNER_TEMP="+dir,
 		"GITHUB_OUTPUT="+outputPath, "GITHUB_STEP_SUMMARY="+summaryPath,
-		"REVIEW_CLI="+cli, "REVIEW_APP="+canary.slug, "REVIEW_ENVIRONMENT=default",
+		"REVIEW_CLI="+cli, "REVIEW_APP="+canary.slug, "REVIEW_ENVIRONMENT="+check.environment,
 		"REVIEW_BASELINE="+canary.stable.ID, "REVIEW_CANDIDATE="+canary.candidate.ID,
-		"REVIEW_FROM="+from, "REVIEW_UNTIL="+until,
+		"REVIEW_FROM="+check.from, "REVIEW_UNTIL="+check.until, "REVIEW_MODE="+check.mode,
 	)
 	output, err := cmd.CombinedOutput()
-	var exitErr *exec.ExitError
-	if !errors.As(err, &exitErr) || exitErr.ExitCode() != 1 {
-		t.Fatalf("route review Action should block with exit 1: %v\n%s", err, output)
+	if cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != check.wantExit {
+		summary, _ := os.ReadFile(summaryPath)
+		t.Fatalf("route review Action %s should exit %d: %v\n%s\n%s", check.mode, check.wantExit, err, output, summary)
 	}
 	readFile := func(name string) []byte {
 		t.Helper()
@@ -200,8 +209,19 @@ func runRouteReleaseReviewAction(t *testing.T, f *routesFixture, cli string, can
 			outputs[key] = value
 		}
 	}
-	if outputs["status"] != "blocked" || outputs["evidence-path"] == "" || !strings.HasSuffix(outputs["release-url"], "/releases/"+canary.candidate.ID) {
-		t.Fatalf("Action outputs did not preserve the blocked review: %v\n%s", outputs, summary)
+	wantStatus, wantLabel := "passed", "**Passed**"
+	switch {
+	case check.wantExit == 1:
+		wantStatus, wantLabel = "blocked", "**Blocked**"
+	case check.mode == "report-only":
+		wantLabel = "**Reported**"
+	}
+	wantURL := "https://gregale.dev/dashboard/apps/" + canary.slug + "/releases/" + canary.candidate.ID
+	if check.environment != "default" {
+		wantURL += "?env=" + check.environment
+	}
+	if outputs["status"] != wantStatus || outputs["evidence-path"] == "" || outputs["release-url"] != wantURL {
+		t.Fatalf("Action did not preserve the %s review: %v\n%s", wantStatus, outputs, summary)
 	}
 	var snapshot api.RouteReleaseReviewSnapshot
 	if err := json.Unmarshal(readFile(outputs["evidence-path"]), &snapshot); err != nil {
@@ -210,8 +230,7 @@ func runRouteReleaseReviewAction(t *testing.T, f *routesFixture, cli string, can
 	if outputs["evidence-sha256"] != snapshot.EvidenceSHA256 {
 		t.Fatalf("Action digest output %q differs from its JSON artifact %q", outputs["evidence-sha256"], snapshot.EvidenceSHA256)
 	}
-	for _, want := range []string{"**Blocked**", outputs["release-url"], snapshot.EvidenceSHA256,
-		"GET /checkout | Regressed |", "GET /health | Within policy |", "GET /sparse | Unknown | insufficient requests"} {
+	for _, want := range append([]string{wantLabel, wantURL, snapshot.EvidenceSHA256, "Mode `" + check.mode + "`"}, check.wantRows...) {
 		if !strings.Contains(summary, want) {
 			t.Errorf("Action summary missing %q\n%s", want, summary)
 		}

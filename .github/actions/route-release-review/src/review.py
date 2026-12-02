@@ -26,6 +26,11 @@ VERDICT_LABELS = {
     "within_policy": "Within policy",
     "unknown": "Unknown",
 }
+GATE_FLAGS = {
+    "report-only": (),
+    "regression-only": ("--fail-on-regression",),
+    "strict": ("--fail-on-regression", "--fail-on-incomplete"),
+}
 
 
 class ReviewError(Exception):
@@ -140,13 +145,16 @@ def table_cell(value):
     return re.sub(r"[|\[\]`*_!~]", lambda match: f"&#{ord(match[0])};", escaped)
 
 
-def summarize(snapshot, release_url, blocked):
+def summarize(snapshot, release_url, mode, blocked):
     evidence = snapshot["evidence"]
     status = "Blocked" if blocked else "Passed"
+    if mode == "report-only":
+        status = "Reported"
     lines = [
         "## Routes release review",
         "",
         f"**{status}** · [Candidate release]({release_url})",
+        f"Mode `{mode}`",
         "",
         f"Baseline `{evidence['baseline_deployment_id']}` · Evidence `{snapshot['evidence_sha256']}`",
         f"Window `{evidence['from']}` to `{evidence['until']}`",
@@ -176,6 +184,10 @@ def summarize(snapshot, release_url, blocked):
 
 
 def run():
+    mode = os.environ.get("REVIEW_MODE", "strict")
+    if mode not in GATE_FLAGS:
+        raise ReviewError("Select report-only, regression-only, or strict mode.")
+    gate_flags = GATE_FLAGS[mode]
     app, environment = required("REVIEW_APP"), required("REVIEW_ENVIRONMENT")
     baseline, candidate = required("REVIEW_BASELINE"), required("REVIEW_CANDIDATE")
     if not SLUG.fullmatch(app) or not SLUG.fullmatch(environment):
@@ -254,11 +266,11 @@ def run():
         )
 
     snapshot, exit_code = cli_json(
-        [*command, "--save-review", "--fail-on-regression", "--fail-on-incomplete"],
+        [*command, "--save-review", *gate_flags],
         CLI_TIMEOUT,
         "save the review",
         token,
-        allow_gate_failure=True,
+        allow_gate_failure=bool(gate_flags),
     )
     evidence = snapshot.get("evidence")
     digest = snapshot.get("evidence_sha256")
@@ -278,7 +290,7 @@ def run():
         )
     timestamp(snapshot.get("saved_at"))
     try:
-        summary = summarize(snapshot, release_url, blocked=exit_code != 0)
+        summary = summarize(snapshot, release_url, mode, blocked=exit_code != 0)
     except (AttributeError, KeyError, TypeError):
         raise ReviewError(
             "The saved review did not contain valid route verdicts."

@@ -146,6 +146,59 @@ class RouteReleaseReviewActionTest(unittest.TestCase):
         self.assertNotIn("--environment", self.cli.call_args.args[0])
         self.assertIn("status=passed", self.outputs.read_text())
 
+    def test_selects_gate_flags_and_keeps_the_saved_findings(self):
+        for mode, flags, code, status, summary_status in (
+            ("report-only", [], 0, "passed", "Reported"),
+            ("regression-only", ["--fail-on-regression"], 1, "blocked", "Blocked"),
+            (
+                "strict",
+                ["--fail-on-regression", "--fail-on-incomplete"],
+                1,
+                "blocked",
+                "Blocked",
+            ),
+        ):
+            with self.subTest(mode=mode):
+                self.cli.reset_mock()
+                self.outputs.write_text("")
+                self.summary.write_text("")
+                self.cli.side_effect = [
+                    self.reply(self.ready),
+                    self.reply(self.snapshot, code),
+                ]
+                with patch.dict(review.os.environ, {"REVIEW_MODE": mode}):
+                    self.assertEqual(review.main(), code)
+                read, save = [call.args[0] for call in self.cli.call_args_list]
+                self.assertEqual(save, read + ["--save-review", *flags])
+                outputs = dict(
+                    line.split("=", 1) for line in self.outputs.read_text().splitlines()
+                )
+                self.assertEqual(outputs["status"], status)
+                self.assertEqual(outputs["evidence-sha256"], DIGEST)
+                artifact = Path(outputs["evidence-path"])
+                self.assertEqual(json.loads(artifact.read_text()), self.snapshot)
+                summary = self.summary.read_text()
+                self.assertIn(f"**{summary_status}**", summary)
+                self.assertIn(f"Mode `{mode}`", summary)
+                self.assertIn("Regressed", summary)
+                self.assertIn("insufficient shared minutes", summary)
+
+    def test_report_only_fails_when_save_fails(self):
+        self.cli.side_effect = [self.reply(self.ready), self.reply(self.snapshot, 1)]
+        with patch.dict(review.os.environ, {"REVIEW_MODE": "report-only"}):
+            self.assertEqual(review.main(), 1)
+        self.assertIn("status=failed", self.outputs.read_text())
+        self.assertNotIn("evidence-path=", self.outputs.read_text())
+        self.assertIn("could not save the review", self.summary.read_text())
+
+    def test_rejects_invalid_modes_before_running_cli(self):
+        for mode in ("", "warn"):
+            with self.subTest(mode=mode):
+                with patch.dict(review.os.environ, {"REVIEW_MODE": mode}):
+                    self.assertEqual(review.main(), 1)
+                self.cli.assert_not_called()
+                self.assertIn("status=failed", self.outputs.read_text())
+
     def test_rejects_out_of_scope_review_and_unconfigured_budgets(self):
         for report, error in (
             (dict(self.ready, scope="production"), "different release pair"),

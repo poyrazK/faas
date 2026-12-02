@@ -17,6 +17,7 @@ the canary. The runner needs Python 3 and a trusted Gregale CLI that supports
     from: ${{ steps.canary.outputs.window-from }}
     until: ${{ steps.canary.outputs.window-until }}
     api-key: ${{ secrets.GREGALE_ROUTE_REVIEW_TOKEN }}
+    mode: report-only
 ```
 
 Use the outputs of your canary step or supply the same values explicitly. Use
@@ -26,12 +27,20 @@ to read and save reviews for the app and environment. Use the optional
 executable outside the runner's PATH.
 
 The check polls for up to five minutes for the exact requested window to
-settle. It saves the review on the candidate release and applies both CLI
-gates for regression and incomplete evidence. The job summary links to the
-release and shows the verdict and reasons for each route.
+settle. It saves the review on the candidate release before applying the
+selected gate. The job summary shows the mode, release link, and each route's
+verdict and reasons.
+
+| Mode | Release behavior |
+| --- | --- |
+| `report-only` | Records findings and allows the release to continue |
+| `regression-only` | Blocks on confirmed regressions |
+| `strict` (default) | Blocks on confirmed regressions or incomplete evidence |
 
 The `status` output is `passed`, `blocked`, or `failed`. Both `blocked`
-and `failed` fail the step. When Gregale saved a review, its
+and `failed` fail the step. A successful `report-only` run returns `passed`
+and displays **Reported** in the job summary. Every mode fails if the Action
+cannot obtain and save the requested review. When Gregale saved a review, its
 `evidence-sha256` output and JSON artifact are available even if the gates
 blocked the release. The action uploads the JSON for 14 days.
 
