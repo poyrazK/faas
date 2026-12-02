@@ -99567,6 +99567,10 @@ components:
         invoices: { type: array, items: { $ref: '#/components/schemas/Invoice' } }
         invoice_reconciliation: { type: string, enum: [not_reconciled] }
         missing_bill_components: { type: array, items: { type: string } }
+        redis_cache_app_ids:
+          type: array
+          items: { type: string }
+          description: The account's managed Redis cache apps among the report's applications, so a listing can show caches on their own lines. Their cost is already in the meters. Omitted when the account has none.
     FinancialForecastResponse:
       type: object
       description: Meter projections; a complete bill forecast requires all bill components.
@@ -134158,6 +134162,21 @@ components:
           type: array
           description: Ranked suggestions, at most five.
           items: { $ref: '#/components/schemas/EdgeRuleRecipeSuggestion' }
+        waf_promotions:
+          type: array
+          description: WAF rules whose false-positive review is clean, offered a switch to block. Absent when there is none or WAF blocking is not available to the account.
+          items: { $ref: '#/components/schemas/EdgeWAFPromotion' }
+
+    EdgeWAFPromotion:
+      description: An offer to switch one enforced observe or warn WAF rule to block.
+      type: object
+      required: [rule_id, mode, paranoia_level, reason]
+      properties:
+        rule_id: { type: string, description: The WAF rule's id. }
+        rule_name: { type: string, description: The WAF rule's name. }
+        mode: { type: string, enum: [observe, warn], description: 'The rule''s WAF mode now.' }
+        paranoia_level: { type: integer, description: 'The rule''s paranoia level now; block runs at level 1.' }
+        reason: { type: string, description: What the review showed. }
 
     EdgeRuleRecipeSuggestion:
       description: One suggested protection recipe and why.

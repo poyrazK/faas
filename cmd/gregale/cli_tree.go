@@ -53,7 +53,7 @@ var cliTreeNouns = []cliTreeNoun{
 	{"api", "Manage your API: routes, OpenAPI spec, consumers and tenants", "Configure"},
 	{"flag", "Roll out feature flags to selected customers", "Configure"},
 	{"postgres", "Create, attach and restore managed PostgreSQL databases", "Data"},
-	{"redis", "Create and bind managed Redis-compatible (Valkey) caches", "Data"},
+	{"redis", "Create and bind Redis-compatible caches (Valkey)", "Data"},
 	{"bucket", "Manage object storage buckets", "Data"},
 	{"export", "Verify and compare saved JSON Lines exports offline", "Data"},
 	{"pipeline", "Sync PostgreSQL sources into read-only mirrors", "Data"},

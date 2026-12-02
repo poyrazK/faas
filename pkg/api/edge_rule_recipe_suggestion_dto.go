@@ -32,4 +32,19 @@ type EdgeRuleRecipeSuggestionsResponse struct {
 	Window      string                     `json:"window"`
 	Since       time.Time                  `json:"since"`
 	Suggestions []EdgeRuleRecipeSuggestion `json:"suggestions"`
+	// WAFPromotions offers to switch WAF rules whose review is clean to
+	// block (ADR-20261020105000 amendment 2). Absent when there is none or
+	// WAF blocking is not released to the account.
+	WAFPromotions []EdgeWAFPromotion `json:"waf_promotions,omitempty"`
+}
+
+// EdgeWAFPromotion offers to switch one enforced WAF rule to block. Mode is
+// the rule's WAF mode now (observe or warn). ParanoiaLevel is the rule's
+// level now: block runs at level 1.
+type EdgeWAFPromotion struct {
+	RuleID        string `json:"rule_id"`
+	RuleName      string `json:"rule_name,omitempty"`
+	Mode          string `json:"mode"`
+	ParanoiaLevel int    `json:"paranoia_level"`
+	Reason        string `json:"reason"`
 }
