@@ -10662,6 +10662,12 @@ const (
 	// groups it returns (ADR-831 amendment 13).
 	EdgeWAFReviewMaxEvents = 5000
 	EdgeWAFReviewMaxGroups = 50
+	// EdgeWAFPromotionMinRuleAgeDays is how old an observe or warn WAF rule
+	// must be before suggestions offer to switch it to block
+	// (ADR-20261020105000 amendment 2). The review behind the offer reads
+	// the plan's event window (7 days on Pro and Scale), and the rule must
+	// be unchanged across all of it.
+	EdgeWAFPromotionMinRuleAgeDays = 14
 	// EdgeWAFReviewMinClients is how many distinct clients one CRS rule
 	// must flag on one path, none of them sending most of the detections,
 	// before the review says the group is spread like a false positive. It
