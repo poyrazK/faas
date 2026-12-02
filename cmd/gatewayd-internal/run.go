@@ -4919,7 +4919,11 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 					if strings.TrimSpace(cfg.ServiceTCPListen) == "" || deps.pgStore == nil {
 						return errors.New("gatewayd: service_tcp_dns requires service_tcp_listen and the state store")
 					}
-					dnsHandler.WithServiceAddressLookup(newServiceAddressLookup(deps.pgStore, cfg.NodeName, log))
+					var booting bootingServiceAddressCallerLookup
+					if deps.nodeCache != nil && cfg.NodeName != "" {
+						booting = newBootingServiceAddressCallerLookup(deps.pgStore, deps.nodeCache.cache, newLocalNodeID(deps.pgStore, cfg.NodeName))
+					}
+					dnsHandler.WithServiceAddressLookup(newServiceAddressLookup(deps.pgStore, cfg.NodeName, booting, log))
 					log.Info("gatewayd: service DNS answers private service addresses", "service_address_cidr", api.ServiceAddressCIDR().String())
 				}
 				// ADR-1027: app guests reach managed databases through the

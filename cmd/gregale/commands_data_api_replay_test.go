@@ -171,11 +171,10 @@ func TestDataAPIHostedReplayMetadata(t *testing.T) {
 		if !ok {
 			t.Fatalf("missing %s command", name)
 		}
-		found := false
+		// Replay lives under `data-api advanced` (ADR-20261129120500).
+		found := dataAPIAdvancedHasSub(command, "replay")
 		for _, sub := range command.Subcommands {
-			if sub.Name == "replay" {
-				found = true
-			}
+			found = found || sub.Name == "replay"
 		}
 		if found != (name == "data-api") {
 			t.Fatalf("unexpected replay registration in %s", name)

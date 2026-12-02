@@ -202,10 +202,12 @@ func renderSuccessfulDeploymentWithOptions(ctx context.Context, c *Client, dep a
 		// ADR-198: name the revision that just went live. During a canary the
 		// customer is watching two revisions at once, so "candidate" without
 		// saying WHICH one is the least useful moment to omit it.
+		// Prod hunt r88: "live" at 1% read as fully released; say how much
+		// traffic it takes.
 		if label := renderRevision(final.Revision); label != "" {
-			PrintOK(osStdout, "Candidate %s live. %s", label, appURL)
+			PrintOK(osStdout, "Candidate %s serving %d%% of traffic. %s", label, final.TrafficPercent, appURL)
 		} else {
-			PrintOK(osStdout, "Candidate live. %s", appURL)
+			PrintOK(osStdout, "Candidate serving %d%% of traffic. %s", final.TrafficPercent, appURL)
 		}
 		PrintProgress(osStdout, "Rollout: %d%% traffic · step %d/%d · in progress", final.TrafficPercent, step, final.CanaryTotalSteps)
 		PrintProgress(osStdout, "follow: gregale release wait %s --rollout", final.ID)

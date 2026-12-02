@@ -53,8 +53,10 @@ func AppTaskObservationKind(i int) AppTaskKind {
 		return AppTaskKindRelease
 	case 1:
 		return AppTaskKindManual
-	default:
+	case 2:
 		return AppTaskKindCron
+	default:
+		return AppTaskKindSchema
 	}
 }
 
@@ -67,7 +69,7 @@ type AppTaskObservationCohort struct {
 // queue. Replicas overlap: never sum them. Boundaries are not continuous class
 // residence. In particular renewal overwrites updated_at, so restoring age is
 // unknown; neither lease duration nor task creation can recover its start time.
-type AppTaskObservationSnapshot [3][9]AppTaskObservationCohort
+type AppTaskObservationSnapshot [4][9]AppTaskObservationCohort
 
 type AppTaskObservationStore interface {
 	AppTaskObservationSnapshot(context.Context, time.Time) (AppTaskObservationSnapshot, error)

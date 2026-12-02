@@ -71,6 +71,7 @@ class FakeGregale:
         self.inputs: List[Dict[str, Any]] = []
         self.session_env: Optional[Dict[str, str]] = None
         self.code: List[Dict[str, Any]] = []
+        self.browser_running = False
 
     def view(self) -> Dict[str, Any]:
         v: Dict[str, Any] = {
@@ -156,12 +157,16 @@ class FakeGregale:
             req = json.loads(text)
             self.execs.append(req)
             script = req["cmd"][-1]
+            if script == "gregale-browser" and req.get("background"):
+                self.browser_running = True
             if req.get("background"):
                 handle = f"c{len(self.background) + 1}"
                 out = "$ " if req.get("tty") else "serving\n"
                 self.background[handle] = {"out": out, "polls": 0, "finish_after": 2 if req.get("tty") else 100 if "server" in script else 1, "exit": 0}
                 return js(202, {"handle": handle, "exit_code": 0, "wall_time_ms": 0})
             code = 1 if "false" in script else 0
+            if script.startswith("gregale-browser --wait") and not self.browser_running:
+                code = 1
             if "base64 < " in script:
                 return js(200, {"stdout": base64.b64encode(b"outside").decode() + "\n", "stderr": "", "exit_code": 0, "wall_time_s": 0})
             if headers.get("Accept") == "text/event-stream":
@@ -272,6 +277,21 @@ class ShimTest(unittest.TestCase):
         custom = Sandbox("my-template", **self.opts)
         self.assertEqual(custom.sandbox_id, ID)
         self.assertEqual(self.fake.created, {"template": "my-template"})
+
+    def test_browser_starts_chromium_and_answers_its_cdp_endpoint(self) -> None:
+        # adr: 20261201180101 §1 — browser() starts Chromium once and hands
+        # back a private CDP URL with its preview token.
+        sbx = Sandbox.create("base", network="web", ram_mb=1024, browser=True, browser_profile="shop", record=True, **self.opts)
+        self.assertEqual(self.fake.created, {"preset": "codex", "ram_mb": 1024, "network": {"mode": "web"}, "browser": True,
+                                             "browser_profile": {"name": "shop"}, "record": True})
+        b = sbx.browser(timeout=500)
+        scripts = [(e["cmd"][-1], bool(e.get("background"))) for e in self.fake.execs]
+        self.assertEqual(scripts, [("gregale-browser --wait 1", False), ("gregale-browser", True), ("gregale-browser --wait 120", False)])
+        self.assertEqual(b.cdp_url, f"https://9222-{ID}.preview.test")
+        self.assertEqual(b.headers, {"Authorization": "Bearer sbxp1.tok"})
+        self.assertEqual(self.fake.ports[-1], {"port": 9222, "visibility": "private"})
+        sbx.browser()
+        self.assertEqual(len(self.fake.execs), 4, "a running browser is not started again")
 
     def test_foreground_commands_answer_stream_and_raise(self) -> None:
         sbx = Sandbox.create(**self.opts)

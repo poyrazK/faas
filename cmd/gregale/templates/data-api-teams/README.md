@@ -15,7 +15,7 @@ gregale data-api serve --port 0 --check
 ```
 
 Alternatively, initialize with `gregale init --template data-api-teams --path
-team-orders`, then run `gregale data-api install --bundle MANIFEST
+team-orders`, then run `gregale data-api advanced install --bundle MANIFEST
 --client-directory client` inside it. `data-api dev --port 0 --once --check-types
 --check` verifies the committed types, client and required SQL request scenarios.
 

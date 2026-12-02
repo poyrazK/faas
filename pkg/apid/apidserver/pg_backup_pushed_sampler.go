@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/onebox-faas/faas/pkg/apid/pgbackup"
 	"github.com/onebox-faas/faas/pkg/wire"
 )
 
@@ -57,6 +58,9 @@ func (s *pgBackupPushedSampler) tick() {
 	setTimestampGauge(s.ops.PgBackupLastPushed(), backupStamp, backupOK)
 	pruneStamp, pruneOK := readRFC3339Marker(pgBackupStateRoot + "/wal-prune-success")
 	setTimestampGauge(s.ops.PgWalPruneLastSuccessful(), pruneStamp, pruneOK)
+	if gauge := s.ops.PgBackupOffHostEncrypted(); gauge != nil {
+		gauge.Set(pgbackup.ReadEncryptionMarker(pgBackupStateRoot + "/basebackup-push-encryption"))
+	}
 
 	bytes, oldest, newest, ok := readWalArchiveStats(pgBackupStateRoot + "/wal-archive-stats")
 	if !ok {

@@ -1,7 +1,7 @@
 {
   "output": "client/src/database.types.ts",
   "migrate": {
-    "command": ["gregale", "deploy", "--name", "notes-migrations", "--dockerfile", "--source", "worktree", "--wait", "--timeout", "15m"],
+    "command": ["gregale", "data-api", "deploy", "notes-data", "--migrations", "migrations", "--timeout", "15m"],
     "directory": "."
   },
   "check": {

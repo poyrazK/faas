@@ -7156,7 +7156,14 @@ type CustomerEventFilter struct {
 	KindPrefix       string
 	AppID            string
 	Since            time.Time
-	Limit            int
+	// Until, when set, is the exclusive upper bound on event time, so a
+	// past window is not crowded out by newer events.
+	Until time.Time
+	Limit int
+	// AppScopedOnly keeps events that carry data.app_id and are not
+	// sign-in (auth.*) events, inside the query so the limit counts only
+	// them (prod hunt r90: a caller without admin reads app events only).
+	AppScopedOnly bool
 }
 
 const (

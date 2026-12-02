@@ -6155,6 +6155,11 @@ func (s *PgStore) deleteProjectEnvironmentOnce(
 	if hasBranches {
 		return ProjectEnvironmentCleanupJob{}, ErrProjectEnvironmentBranchChildren
 	}
+	if !retireBranch && environmentDeleteRetiresDeployments(ctx) {
+		if err := retireProjectEnvironmentDeploymentsTx(ctx, tx, accountID, projectID, slug, "system:environment-delete"); err != nil {
+			return ProjectEnvironmentCleanupJob{}, err
+		}
+	}
 
 	hasActiveDeployment, err := sqlc.New().ProjectEnvironmentHasActiveDeployments(ctx, tx, sqlc.ProjectEnvironmentHasActiveDeploymentsParams{
 		ProjectID: mustPgUUID(projectID), Scope: slug,
@@ -22582,6 +22587,8 @@ const listCustomerEventsTail = `
 		                  WHERE b.id::text = e.data->>'build_id' AND d.app_id::text = $5::text)
 		       OR EXISTS (SELECT 1 FROM instances i WHERE i.id::text IN (e.data->>'instance_id', e.data->>'instance') AND i.app_id::text = $5::text)
 		   ))
+		   AND (NOT $7::bool OR (COALESCE(e.data->>'app_id', '') <> '' AND left(e.kind, 5) <> 'auth.'))
+		   AND ($8::timestamptz IS NULL OR e.at < $8::timestamptz)
 		 ORDER BY e.at DESC, e.id DESC
 		 LIMIT $6`
 
@@ -22618,11 +22625,15 @@ func (s *PgStore) ListCustomerEvents(ctx context.Context, filter CustomerEventFi
 	if !filter.Since.IsZero() {
 		since = filter.Since
 	}
+	var until any
+	if !filter.Until.IsZero() {
+		until = filter.Until
+	}
 	query := listCustomerEventsSQL
 	if filter.KindPrefix != "" {
 		query = listCustomerEventsByKindPrefixSQL
 	}
-	rows, err := s.pool.Query(ctx, query, filter.AccountID, filter.IncludeAnonymous, filter.KindPrefix, since, filter.AppID, filter.Limit)
+	rows, err := s.pool.Query(ctx, query, filter.AccountID, filter.IncludeAnonymous, filter.KindPrefix, since, filter.AppID, filter.Limit, filter.AppScopedOnly, until)
 	if err != nil {
 		return nil, err
 	}
@@ -22664,9 +22675,12 @@ func (s *PgStore) listCustomerEventsByApp(ctx context.Context, filter CustomerEv
 		// match a PostgreSQL app and should be an empty page, not a cast error.
 		return []Event{}, nil
 	}
-	var since any
+	var since, until any
 	if !filter.Since.IsZero() {
 		since = filter.Since
+	}
+	if !filter.Until.IsZero() {
+		until = filter.Until
 	}
 	rows, err := s.pool.Query(ctx, `
 		WITH owned_app AS MATERIALIZED (
@@ -22714,8 +22728,9 @@ func (s *PgStore) listCustomerEventsByApp(ctx context.Context, filter CustomerEv
 		 WHERE (subject = $2::uuid OR ($3::bool AND subject IS NULL))
 		   AND ($4::text = '' OR left(kind, length($4::text)) = $4::text)
 		   AND ($5::timestamptz IS NULL OR at >= $5::timestamptz)
+		   AND ($7::timestamptz IS NULL OR at < $7::timestamptz)
 		 ORDER BY at DESC, id DESC
-		 LIMIT $6`, appID, filter.AccountID, filter.IncludeAnonymous, filter.KindPrefix, since, filter.Limit)
+		 LIMIT $6`, appID, filter.AccountID, filter.IncludeAnonymous, filter.KindPrefix, since, filter.Limit, until)
 	if err != nil {
 		return nil, err
 	}

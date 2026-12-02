@@ -15,6 +15,19 @@ with Sandbox.create(timeout=300, ports=[3000]) as sbx:  # GREGALE_API_KEY
     server.kill()
 ```
 
+Gregale extension: the sandbox browser (ADR-20261201180101). E2B has no browser call; `browser()` starts headless Chromium and hands back its DevTools endpoint, privately, for playwright-python or browser-use:
+
+```python
+from playwright.sync_api import sync_playwright
+
+with Sandbox.create(network="web", ram_mb=1024, browser=True) as sbx:
+    b = sbx.browser()
+    with sync_playwright() as p:
+        page = p.chromium.connect_over_cdp(b.cdp_url, headers=b.headers).contexts[0].new_page()
+        page.goto("https://example.com")
+    print(sbx.files.list("downloads"))  # files the browser downloaded
+```
+
 `docs/sandbox-migration.md` lists every call and difference. In short:
 
 - Synchronous only: `Sandbox`, not `AsyncSandbox`. Times are in seconds, as in E2B's Python SDK.
