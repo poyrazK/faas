@@ -139,3 +139,26 @@ func TestStartupCrashCauseHintNamesMigrationCredential(t *testing.T) {
 		}
 	}
 }
+
+// ADR-20261130205742: a Node app that cannot load a module gets the module's
+// name and the dependency trace's opt-out.
+func TestStartupCrashCauseHintNamesMissingModule(t *testing.T) {
+	for _, tc := range []struct {
+		name, code, detail, module string
+	}{
+		{name: "esm file", code: api.CodeAppStartupCrash, module: "/app/node_modules/@react-router/express/dist/index.mjs",
+			detail: "workload stopped during startup: Error: Cannot find module '/app/node_modules/@react-router/express/dist/index.mjs' imported from /app/build/server/index.js"},
+		{name: "esm package", code: api.CodeAppStartupCrash, module: "sharp",
+			detail: "Error [ERR_MODULE_NOT_FOUND]: Cannot find package 'sharp' imported from /app/server.js"},
+		{name: "require", code: api.CodeAppStartupCrash, module: "./lib/plugin",
+			detail: "Error: Cannot find module './lib/plugin'\nRequire stack:\n- /app/node_modules/x/index.js"},
+		{name: "other crash", code: api.CodeAppStartupCrash, detail: "Error: PORT is not set"},
+		{name: "not a startup crash", code: api.CodeAppStartupTimeout, detail: "Cannot find package 'sharp'"},
+	} {
+		hint := main.StartupCrashCauseHint(tc.code, tc.detail)
+		want := tc.module != ""
+		if got := strings.Contains(hint, "trace_dependencies: false") && strings.Contains(hint, `"`+tc.module+`"`); got != want {
+			t.Errorf("%s: hint = %q, want hint=%v", tc.name, hint, want)
+		}
+	}
+}

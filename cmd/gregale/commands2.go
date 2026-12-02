@@ -2290,7 +2290,7 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 	image := fs.String("image", "", "digest-pinned image reference")
 	localImageName := fs.String("local-image", "", "deploy a linux/amd64 image from this machine's Docker without a registry")
 	localImages := fs.Bool("local-images", false, "deploy a Compose project from local Docker: build its build: services locally and upload them, with image: tags that exist only on this machine")
-	bootLocalImage := fs.Bool("boot", false, "with --local-image, first run the image with local Docker and stop the deploy if it crashes, listens on the wrong address, runs out of memory or fails its HTTP or gRPC health check")
+	bootLocalImage := fs.Bool("boot", false, "with --local-image (or --local-images: the whole Compose project), first run it with local Docker and stop the deploy if it crashes, listens on the wrong address, runs out of memory or fails its HTTP or gRPC health check")
 	bootEnvFile := fs.String("boot-env-file", "", "with --boot, KEY=VALUE lines for the local boot only, docker env-file format; nothing in it is uploaded")
 	dockerConfigPath := fs.String("docker-config", "", "with --image, save the credential `docker login` stored for the image's registry to the app")
 	imageArchivePath := fs.String("image-archive", "", "deploy a linux/amd64 image from a `docker save` archive without a registry")
@@ -2583,7 +2583,7 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 	if localImageCode != 0 {
 		return localImageCode
 	}
-	if err := deployBootFlagProblem(*localImageName, *bootLocalImage, *createOnly, explicit); err != nil {
+	if err := deployBootFlagProblem(*localImageName, *localImages, *bootLocalImage, *createOnly, explicit); err != nil {
 		return printErr("Invalid flags", err)
 	}
 	if *localImages {
@@ -4392,6 +4392,11 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 			composeImages, err = prepareComposeLocalImages(ctx, sourceDir, onlyList, excludeList)
 			if err != nil {
 				return printErr("Could not prepare local images", err)
+			}
+			if *bootLocalImage {
+				if code := runComposeDeployBootCheck(ctx, composeBootFlags{dir: sourceDir, only: onlyList, exclude: excludeList, envFile: *bootEnvFile, ramMB: deployBootRAMMB(*profile), deploy: true}); code != 0 {
+					return code
+				}
 			}
 			ctx = localImagesScanContext(ctx, composeImages)
 		}
@@ -9105,14 +9110,31 @@ func startupCrashExcerpt(detail string) []string {
 // "permission denied for schema public"; the deploy showed only the generic
 // crash fix, so the agent spent turns finding MIGRATION_DATABASE_URL (agent
 // eval 2026-11-23).
+//
+// A Node app that cannot load a module may have lost it to the dependency
+// trace, which ships only the node_modules files the start and release
+// commands load (ADR-20261130205742): name the module and the opt-out.
 func startupCrashCauseHint(code, detail string) string {
-	if code != api.CodeAppStartupCrash || !postgresSchemaDenied.MatchString(detail) {
+	if code != api.CodeAppStartupCrash {
 		return ""
 	}
-	return "PostgreSQL refused a schema change: the serving DATABASE_URL cannot create or alter tables. " +
-		"Attach the database with `gregale postgres attach <db> <app> --env MIGRATION_DATABASE_URL --access migration` " +
-		"and run the change in release.command (gregale.yaml), which receives that credential."
+	if postgresSchemaDenied.MatchString(detail) {
+		return "PostgreSQL refused a schema change: the serving DATABASE_URL cannot create or alter tables. " +
+			"Attach the database with `gregale postgres attach <db> <app> --env MIGRATION_DATABASE_URL --access migration` " +
+			"and run the change in release.command (gregale.yaml), which receives that credential."
+	}
+	if m := nodeModuleMissing.FindStringSubmatch(detail); m != nil {
+		return fmt.Sprintf("Node could not load %q. If it is one of your dependencies, the app layer may have left it out: "+
+			"Gregale ships only the node_modules files your start and release commands load, and a module loaded by a name built at runtime can be missed. "+
+			"Set `trace_dependencies: false` in gregale.yaml and redeploy to ship all of node_modules. If it is not a dependency, add it to package.json.", m[1])
+	}
+	return ""
 }
+
+// nodeModuleMissing matches Node's error for a module it cannot find, from
+// require (`Cannot find module 'x'`) or import (`Cannot find package 'x'`,
+// `Cannot find module '/app/node_modules/x/y.mjs'`).
+var nodeModuleMissing = regexp.MustCompile(`Cannot find (?:module|package) '([^'\n]{1,200})'`)
 
 // postgresSchemaDenied matches PostgreSQL's wording for a refused schema
 // change: creating in a schema, or altering an object the role does not own.
