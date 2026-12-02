@@ -170,14 +170,15 @@ func anomalyStandDownCurrent(expected, live AlertRule) bool {
 
 func (m *MemStore) queueAnomalyPagerDutyResolvesLocked(rule AlertRule, observed float64, at time.Time) {
 	var accepted []string
+	var unsettled map[string]time.Time
 	for _, episode := range m.alertEpisodes {
 		if episode.RuleID == rule.ID && episode.ResolvedAt != nil && episode.ResolvedAt.Equal(at) {
-			accepted = episode.deliveredPagerDutyChannelIDs
+			accepted, unsettled = episode.deliveredPagerDutyChannelIDs, episode.unsettledPagerDutyFires
 			break
 		}
 	}
 	for _, channel := range m.listAlertRuleChannelsLocked(rule) {
-		if channel.Kind != "pagerduty" || !slices.Contains(accepted, channel.ID) {
+		if channel.Kind != "pagerduty" || (!slices.Contains(accepted, channel.ID) && unsettled[channel.ID].IsZero()) {
 			continue
 		}
 		key := alertChannelRetryKey{rule.ID, channel.ID}

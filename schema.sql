@@ -843,6 +843,32 @@ $$;
 
 
 --
+-- Name: alert_keep_leased_channel_recovery(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.alert_keep_leased_channel_recovery() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF TG_OP <> 'DELETE' THEN
+        IF NEW.recovery_due_at IS NOT NULL THEN
+            NEW.next_attempt_at = 'infinity'::timestamptz;
+        END IF;
+        RETURN NEW;
+    END IF;
+    -- Rule and channel foreign-key cascades still transfer or remove work.
+    IF OLD.recovery_due_at IS NULL OR current_setting('faas.alert_recovery_writer', true) = 'on'
+       OR NOT EXISTS (SELECT 1 FROM notification_channels c WHERE c.id = OLD.channel_id)
+       OR (TG_TABLE_NAME = 'alert_channel_resolve_retries'
+           AND NOT EXISTS (SELECT 1 FROM alert_rules r WHERE r.id = OLD.rule_id)) THEN
+        RETURN OLD;
+    END IF;
+    RETURN NULL;
+END;
+$$;
+
+
+--
 -- Name: alert_pagerduty_fire_accepted_or_active(uuid, uuid, timestamp with time zone); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -852,6 +878,7 @@ CREATE FUNCTION public.alert_pagerduty_fire_accepted_or_active(rule_id uuid, cha
     SELECT EXISTS (
         SELECT 1 FROM alert_episodes e WHERE e.rule_id = $1 AND e.resolved_at IS NULL
           AND ($2 = ANY(e.delivered_pagerduty_channel_ids) OR $2 = ANY(e.legacy_pagerduty_channel_ids)
+               OR e.unsettled_pagerduty_fires ? $2::text
                OR (e.legacy_pagerduty_channel_ids IS NULL AND EXISTS (SELECT 1 FROM alert_rules r
                     WHERE r.id = $1 AND r.anomaly_episode_channels IS NULL)))
     ) OR EXISTS (
@@ -955,11 +982,13 @@ BEGIN
 
     INSERT INTO alert_channel_stand_downs
         (rule_id, channel_id, account_id, app_id, rule_name, rule_metric, reason, queued_at, next_attempt_at,
-         pagerduty_target_sealed, pagerduty_region)
+         pagerduty_target_sealed, pagerduty_region, recovery_due_at)
     SELECT OLD.id, owed.channel_id, OLD.account_id, OLD.app_id, OLD.name, OLD.metric, 'deleted', now(),
            greatest(now(), fire.leased_until, retry.leased_until),
            CASE WHEN c.kind = 'pagerduty' THEN c.target_sealed END,
-           CASE WHEN c.kind = 'pagerduty' THEN c.pagerduty_region END
+           CASE WHEN c.kind = 'pagerduty' THEN c.pagerduty_region END,
+           CASE WHEN c.kind = 'pagerduty' AND (OLD.comparison IN ('above_baseline', 'below_baseline') OR retry.recovery_due_at IS NOT NULL)
+                THEN greatest(now(), fire.leased_until, retry.leased_until) END
       FROM (
             SELECT b.channel_id FROM alert_rule_channels b JOIN notification_channels bound ON bound.id = b.channel_id
              WHERE b.rule_id = OLD.id
@@ -983,6 +1012,7 @@ BEGIN
       ) fire ON true
     ON CONFLICT (rule_id, channel_id) DO UPDATE SET
         next_attempt_at = greatest(alert_channel_stand_downs.next_attempt_at, EXCLUDED.next_attempt_at),
+        recovery_due_at = greatest(alert_channel_stand_downs.recovery_due_at, EXCLUDED.recovery_due_at),
         pagerduty_target_sealed = coalesce(alert_channel_stand_downs.pagerduty_target_sealed, EXCLUDED.pagerduty_target_sealed),
         pagerduty_region = coalesce(alert_channel_stand_downs.pagerduty_region, EXCLUDED.pagerduty_region);
     RETURN OLD;
@@ -23933,9 +23963,11 @@ BEGIN
     NEW.pagerduty_route_generation = OLD.pagerduty_route_generation + 1;
     UPDATE alert_episodes
        SET delivered_pagerduty_channel_ids = array_remove(delivered_pagerduty_channel_ids, OLD.id),
-           legacy_pagerduty_channel_ids = array_remove(legacy_pagerduty_channel_ids, OLD.id)
+           legacy_pagerduty_channel_ids = array_remove(legacy_pagerduty_channel_ids, OLD.id),
+           unsettled_pagerduty_fires = unsettled_pagerduty_fires - OLD.id::text
      WHERE account_id = OLD.account_id AND resolved_at IS NULL
-       AND (OLD.id = ANY(delivered_pagerduty_channel_ids) OR OLD.id = ANY(legacy_pagerduty_channel_ids));
+       AND (OLD.id = ANY(delivered_pagerduty_channel_ids) OR OLD.id = ANY(legacy_pagerduty_channel_ids)
+            OR unsettled_pagerduty_fires ? OLD.id::text);
     RETURN NEW;
 END;
 $$;
@@ -33694,6 +33726,7 @@ CREATE TABLE public.alert_channel_resolve_retries (
     next_attempt_at timestamp with time zone NOT NULL,
     last_error text DEFAULT ''::text NOT NULL,
     leased_until timestamp with time zone,
+    recovery_due_at timestamp with time zone,
     CONSTRAINT alert_channel_resolve_retries_attempts_check CHECK ((attempts > 0)),
     CONSTRAINT alert_channel_resolve_retries_last_error_check CHECK ((char_length(last_error) <= 512))
 );
@@ -33719,6 +33752,7 @@ CREATE TABLE public.alert_channel_stand_downs (
     pagerduty_target_sealed bytea,
     pagerduty_region text,
     leased_until timestamp with time zone,
+    recovery_due_at timestamp with time zone,
     CONSTRAINT alert_channel_stand_downs_attempts_check CHECK ((attempts >= 0)),
     CONSTRAINT alert_channel_stand_downs_last_error_check CHECK ((char_length(last_error) <= 512)),
     CONSTRAINT alert_channel_stand_downs_reason_v2_check CHECK ((reason = ANY (ARRAY['disabled'::text, 'not_released'::text, 'app_deleted'::text, 'deleted'::text, 'route_changed'::text])))
@@ -33790,6 +33824,7 @@ CREATE TABLE public.alert_episodes (
     app_id uuid,
     webhook_fire_receipts jsonb DEFAULT '{}'::jsonb NOT NULL,
     delivered_pagerduty_channel_ids uuid[] DEFAULT '{}'::uuid[] NOT NULL,
+    unsettled_pagerduty_fires jsonb DEFAULT '{}'::jsonb NOT NULL,
     legacy_pagerduty_channel_ids uuid[],
     CONSTRAINT alert_episodes_resolved_after_open CHECK (((resolved_at IS NULL) OR (resolved_at >= opened_at)))
 );
@@ -84786,6 +84821,13 @@ CREATE UNIQUE INDEX agents_account_name_active_idx ON public.agents USING btree 
 
 
 --
+-- Name: alert_channel_resolve_recovery_due_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX alert_channel_resolve_recovery_due_idx ON public.alert_channel_resolve_retries USING btree (COALESCE(recovery_due_at, next_attempt_at));
+
+
+--
 -- Name: alert_channel_resolve_retries_channel_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -84797,6 +84839,13 @@ CREATE INDEX alert_channel_resolve_retries_channel_idx ON public.alert_channel_r
 --
 
 CREATE INDEX alert_channel_resolve_retries_due_idx ON public.alert_channel_resolve_retries USING btree (next_attempt_at);
+
+
+--
+-- Name: alert_channel_stand_down_recovery_due_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX alert_channel_stand_down_recovery_due_idx ON public.alert_channel_stand_downs USING btree (COALESCE(recovery_due_at, next_attempt_at));
 
 
 --
@@ -97818,6 +97867,20 @@ CREATE TRIGGER accounts_subscription_mail_revision_guard BEFORE UPDATE OF plan, 
 --
 
 CREATE TRIGGER accounts_traffic_security_epoch AFTER INSERT OR DELETE OR UPDATE OF status, abuse_hold_at ON public.accounts FOR EACH ROW EXECUTE FUNCTION public.account_traffic_security_epoch_trigger();
+
+
+--
+-- Name: alert_channel_resolve_retries alert_channel_resolve_keep_recovery; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER alert_channel_resolve_keep_recovery BEFORE INSERT OR DELETE OR UPDATE ON public.alert_channel_resolve_retries FOR EACH ROW EXECUTE FUNCTION public.alert_keep_leased_channel_recovery();
+
+
+--
+-- Name: alert_channel_stand_downs alert_channel_stand_down_keep_recovery; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER alert_channel_stand_down_keep_recovery BEFORE INSERT OR DELETE OR UPDATE ON public.alert_channel_stand_downs FOR EACH ROW EXECUTE FUNCTION public.alert_keep_leased_channel_recovery();
 
 
 --

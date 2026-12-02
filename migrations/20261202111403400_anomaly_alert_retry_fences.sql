@@ -10,9 +10,84 @@ ALTER TABLE alert_deliveries ADD COLUMN IF NOT EXISTS webhook_url text;
 ALTER TABLE alert_deliveries ADD COLUMN IF NOT EXISTS webhook_recovered boolean NOT NULL DEFAULT false;
 ALTER TABLE alert_episodes ADD COLUMN IF NOT EXISTS webhook_fire_receipts jsonb NOT NULL DEFAULT '{}';
 ALTER TABLE alert_episodes ADD COLUMN IF NOT EXISTS delivered_pagerduty_channel_ids uuid[] NOT NULL DEFAULT '{}';
+ALTER TABLE alert_episodes ADD COLUMN IF NOT EXISTS unsettled_pagerduty_fires jsonb NOT NULL DEFAULT '{}';
 ALTER TABLE alert_episodes ADD COLUMN IF NOT EXISTS legacy_pagerduty_channel_ids uuid[];
 ALTER TABLE notification_channels ADD COLUMN IF NOT EXISTS pagerduty_route_generation bigint NOT NULL DEFAULT 0;
 ALTER TABLE alert_rules ADD COLUMN IF NOT EXISTS environment_scope_id uuid;
+
+-- A previous meterd reads next_attempt_at and deletes retries by rule ID.
+-- Reserve a separate schedule for PagerDuty work that requires a lease.
+ALTER TABLE alert_channel_resolve_retries ADD COLUMN IF NOT EXISTS recovery_due_at timestamptz;
+ALTER TABLE alert_channel_stand_downs ADD COLUMN IF NOT EXISTS recovery_due_at timestamptz;
+
+-- +goose StatementBegin
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_index WHERE indexrelid = to_regclass('alert_channel_resolve_recovery_due_idx') AND NOT indisvalid) THEN
+        EXECUTE 'DROP INDEX alert_channel_resolve_recovery_due_idx';
+    END IF;
+    IF EXISTS (SELECT 1 FROM pg_index WHERE indexrelid = to_regclass('alert_channel_stand_down_recovery_due_idx') AND NOT indisvalid) THEN
+        EXECUTE 'DROP INDEX alert_channel_stand_down_recovery_due_idx';
+    END IF;
+END
+$$;
+-- +goose StatementEnd
+CREATE INDEX CONCURRENTLY IF NOT EXISTS alert_channel_resolve_recovery_due_idx
+    ON alert_channel_resolve_retries (coalesce(recovery_due_at, next_attempt_at));
+CREATE INDEX CONCURRENTLY IF NOT EXISTS alert_channel_stand_down_recovery_due_idx
+    ON alert_channel_stand_downs (coalesce(recovery_due_at, next_attempt_at));
+
+-- +goose StatementBegin
+CREATE OR REPLACE FUNCTION alert_keep_leased_channel_recovery() RETURNS trigger
+    LANGUAGE plpgsql AS $$
+BEGIN
+    IF TG_OP <> 'DELETE' THEN
+        IF NEW.recovery_due_at IS NOT NULL THEN
+            NEW.next_attempt_at = 'infinity'::timestamptz;
+        END IF;
+        RETURN NEW;
+    END IF;
+    -- Rule and channel foreign-key cascades still transfer or remove work.
+    IF OLD.recovery_due_at IS NULL OR current_setting('faas.alert_recovery_writer', true) = 'on'
+       OR NOT EXISTS (SELECT 1 FROM notification_channels c WHERE c.id = OLD.channel_id)
+       OR (TG_TABLE_NAME = 'alert_channel_resolve_retries'
+           AND NOT EXISTS (SELECT 1 FROM alert_rules r WHERE r.id = OLD.rule_id)) THEN
+        RETURN OLD;
+    END IF;
+    RETURN NULL;
+END;
+$$;
+-- +goose StatementEnd
+CREATE OR REPLACE TRIGGER alert_channel_resolve_keep_recovery
+    BEFORE INSERT OR UPDATE OR DELETE ON alert_channel_resolve_retries
+    FOR EACH ROW EXECUTE FUNCTION alert_keep_leased_channel_recovery();
+CREATE OR REPLACE TRIGGER alert_channel_stand_down_keep_recovery
+    BEFORE INSERT OR UPDATE OR DELETE ON alert_channel_stand_downs
+    FOR EACH ROW EXECUTE FUNCTION alert_keep_leased_channel_recovery();
+
+-- Existing anomaly recoveries carry the same responsibility after migration.
+-- +goose StatementBegin
+DO $$
+DECLARE affected integer;
+BEGIN
+    LOOP
+        PERFORM set_config('lock_timeout', '5s', true);
+        UPDATE alert_channel_resolve_retries x SET recovery_due_at = x.next_attempt_at
+          WHERE (x.rule_id, x.channel_id) IN (
+             SELECT retry.rule_id, retry.channel_id
+               FROM alert_channel_resolve_retries retry JOIN alert_rules r ON r.id = retry.rule_id
+               JOIN notification_channels c ON c.id = retry.channel_id
+              WHERE retry.recovery_due_at IS NULL AND c.kind = 'pagerduty'
+                AND r.comparison IN ('above_baseline', 'below_baseline')
+              ORDER BY retry.rule_id, retry.channel_id LIMIT 1000 FOR UPDATE OF retry
+          );
+        GET DIAGNOSTICS affected = ROW_COUNT;
+        COMMIT;
+        EXIT WHEN affected = 0;
+    END LOOP;
+END
+$$;
+-- +goose StatementEnd
 
 -- Customer route changes invalidate the old integration's fire receipts.
 -- The host seal rewrap does not write updated_at and keeps the same route.
@@ -23,9 +98,11 @@ BEGIN
     NEW.pagerduty_route_generation = OLD.pagerduty_route_generation + 1;
     UPDATE alert_episodes
        SET delivered_pagerduty_channel_ids = array_remove(delivered_pagerduty_channel_ids, OLD.id),
-           legacy_pagerduty_channel_ids = array_remove(legacy_pagerduty_channel_ids, OLD.id)
+           legacy_pagerduty_channel_ids = array_remove(legacy_pagerduty_channel_ids, OLD.id),
+           unsettled_pagerduty_fires = unsettled_pagerduty_fires - OLD.id::text
      WHERE account_id = OLD.account_id AND resolved_at IS NULL
-       AND (OLD.id = ANY(delivered_pagerduty_channel_ids) OR OLD.id = ANY(legacy_pagerduty_channel_ids));
+       AND (OLD.id = ANY(delivered_pagerduty_channel_ids) OR OLD.id = ANY(legacy_pagerduty_channel_ids)
+            OR unsettled_pagerduty_fires ? OLD.id::text);
     RETURN NEW;
 END;
 $$;
@@ -277,6 +354,7 @@ RETURNS boolean LANGUAGE sql STABLE AS $$
     SELECT EXISTS (
         SELECT 1 FROM alert_episodes e WHERE e.rule_id = $1 AND e.resolved_at IS NULL
           AND ($2 = ANY(e.delivered_pagerduty_channel_ids) OR $2 = ANY(e.legacy_pagerduty_channel_ids)
+               OR e.unsettled_pagerduty_fires ? $2::text
                OR (e.legacy_pagerduty_channel_ids IS NULL AND EXISTS (SELECT 1 FROM alert_rules r
                     WHERE r.id = $1 AND r.anomaly_episode_channels IS NULL)))
     ) OR EXISTS (
@@ -318,11 +396,13 @@ BEGIN
 
     INSERT INTO alert_channel_stand_downs
         (rule_id, channel_id, account_id, app_id, rule_name, rule_metric, reason, queued_at, next_attempt_at,
-         pagerduty_target_sealed, pagerduty_region)
+         pagerduty_target_sealed, pagerduty_region, recovery_due_at)
     SELECT OLD.id, owed.channel_id, OLD.account_id, OLD.app_id, OLD.name, OLD.metric, 'deleted', now(),
            greatest(now(), fire.leased_until, retry.leased_until),
            CASE WHEN c.kind = 'pagerduty' THEN c.target_sealed END,
-           CASE WHEN c.kind = 'pagerduty' THEN c.pagerduty_region END
+           CASE WHEN c.kind = 'pagerduty' THEN c.pagerduty_region END,
+           CASE WHEN c.kind = 'pagerduty' AND (OLD.comparison IN ('above_baseline', 'below_baseline') OR retry.recovery_due_at IS NOT NULL)
+                THEN greatest(now(), fire.leased_until, retry.leased_until) END
       FROM (
             SELECT b.channel_id FROM alert_rule_channels b JOIN notification_channels bound ON bound.id = b.channel_id
              WHERE b.rule_id = OLD.id
@@ -346,6 +426,7 @@ BEGIN
       ) fire ON true
     ON CONFLICT (rule_id, channel_id) DO UPDATE SET
         next_attempt_at = greatest(alert_channel_stand_downs.next_attempt_at, EXCLUDED.next_attempt_at),
+        recovery_due_at = greatest(alert_channel_stand_downs.recovery_due_at, EXCLUDED.recovery_due_at),
         pagerduty_target_sealed = coalesce(alert_channel_stand_downs.pagerduty_target_sealed, EXCLUDED.pagerduty_target_sealed),
         pagerduty_region = coalesce(alert_channel_stand_downs.pagerduty_region, EXCLUDED.pagerduty_region);
     RETURN OLD;
@@ -491,6 +572,16 @@ END;
 $$;
 -- +goose StatementEnd
 
+DROP TRIGGER alert_channel_resolve_keep_recovery ON alert_channel_resolve_retries;
+DROP TRIGGER alert_channel_stand_down_keep_recovery ON alert_channel_stand_downs;
+DROP FUNCTION alert_keep_leased_channel_recovery();
+UPDATE alert_channel_resolve_retries SET next_attempt_at = recovery_due_at WHERE recovery_due_at IS NOT NULL;
+UPDATE alert_channel_stand_downs SET next_attempt_at = recovery_due_at WHERE recovery_due_at IS NOT NULL;
+DROP INDEX CONCURRENTLY alert_channel_resolve_recovery_due_idx;
+DROP INDEX CONCURRENTLY alert_channel_stand_down_recovery_due_idx;
+ALTER TABLE alert_channel_resolve_retries DROP COLUMN recovery_due_at;
+ALTER TABLE alert_channel_stand_downs DROP COLUMN recovery_due_at;
+
 DELETE FROM alert_webhook_stand_downs s WHERE NOT EXISTS (SELECT 1 FROM alert_rules r WHERE r.id = s.rule_id);
 ALTER TABLE alert_webhook_stand_downs ADD CONSTRAINT alert_webhook_stand_downs_rule_id_fkey
     FOREIGN KEY (rule_id) REFERENCES alert_rules(id) ON DELETE CASCADE;
@@ -504,7 +595,7 @@ ALTER TABLE alert_rules DROP COLUMN environment_scope_id;
 DROP TRIGGER alert_webhook_stand_downs_capture_legacy_episode ON alert_webhook_stand_downs;
 DROP FUNCTION alert_webhook_stand_downs_capture_legacy_episode();
 ALTER TABLE alert_webhook_stand_downs DROP COLUMN pending_fire_delivery_ids, DROP COLUMN recipient_accepted, DROP COLUMN account_id, DROP COLUMN episode_opened_at;
-ALTER TABLE alert_episodes DROP COLUMN legacy_pagerduty_channel_ids, DROP COLUMN delivered_pagerduty_channel_ids, DROP COLUMN webhook_fire_receipts;
+ALTER TABLE alert_episodes DROP COLUMN legacy_pagerduty_channel_ids, DROP COLUMN delivered_pagerduty_channel_ids, DROP COLUMN unsettled_pagerduty_fires, DROP COLUMN webhook_fire_receipts;
 ALTER TABLE alert_deliveries DROP COLUMN webhook_recovered, DROP COLUMN webhook_url;
 ALTER TABLE alert_deferred_fires DROP COLUMN superseded;
 

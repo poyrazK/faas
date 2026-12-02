@@ -366,6 +366,9 @@ type Querier interface {
 	// under the caller's lease; the caller checked its node's room under the
 	// node's lock.
 	BeginDatabaseVMUpgrade(ctx context.Context, db DBTX, arg BeginDatabaseVMUpgradeParams) (int64, error)
+	// Record that this attempt can reach PagerDuty before calling transport.
+	// A replay keeps the first unsettled attempt until acceptance or recovery.
+	BeginDeferredPagerDutyFire(ctx context.Context, db DBTX, arg BeginDeferredPagerDutyFireParams) (bool, error)
 	BeginEnvironmentWorkloadRecovery(ctx context.Context, db DBTX, arg BeginEnvironmentWorkloadRecoveryParams) (EnvironmentWorkloadRetirement, error)
 	BeginImagePreparation(ctx context.Context, db DBTX, arg BeginImagePreparationParams) (DeploymentImagePreparation, error)
 	// ADR-581: persist an irreversible accounting obligation before provider I/O.
@@ -2535,8 +2538,8 @@ type Querier interface {
 	// the one it leaves (SET sees the old row). backup_at is its first base
 	// backup on the new major; NULL when none was taken.
 	FinishDatabaseVMUpgrade(ctx context.Context, db DBTX, arg FinishDatabaseVMUpgradeParams) (int64, error)
-	// Commit the abandoned recipient and the terminal ledger status together.
-	FinishDeferredAlertFire(ctx context.Context, db DBTX, arg FinishDeferredAlertFireParams) (bool, error)
+	// Commit the recipient, route receipt, and terminal ledger status together.
+	FinishDeferredAlertFire(ctx context.Context, db DBTX, arg FinishDeferredAlertFireParams) (string, error)
 	FinishDevBridgeWebhookReplay(ctx context.Context, db DBTX, arg FinishDevBridgeWebhookReplayParams) (int64, error)
 	FinishEnvironmentGitOpsRun(ctx context.Context, db DBTX, arg FinishEnvironmentGitOpsRunParams) (int64, error)
 	FinishEnvironmentGitSourcePoll(ctx context.Context, db DBTX, arg FinishEnvironmentGitSourcePollParams) (int64, error)
@@ -8639,6 +8642,8 @@ type Querier interface {
 	RetryAlertWebhookStandDown(ctx context.Context, db DBTX, arg RetryAlertWebhookStandDownParams) error
 	RetryCustomDomainVerificationClaim(ctx context.Context, db DBTX, arg RetryCustomDomainVerificationClaimParams) (int64, error)
 	RetryCustomerOperationBlobCleanup(ctx context.Context, db DBTX, arg RetryCustomerOperationBlobCleanupParams) (int64, error)
+	// Clear only the attempt with a recorded failure. An older unsettled lease
+	// still owes PagerDuty a recovery, even when the replay itself failed.
 	RetryDeferredAlertFire(ctx context.Context, db DBTX, arg RetryDeferredAlertFireParams) error
 	RetryDeploymentDependencyGate(ctx context.Context, db DBTX, arg RetryDeploymentDependencyGateParams) error
 	RetryExternalTriggerRecordByOperator(ctx context.Context, db DBTX, arg RetryExternalTriggerRecordByOperatorParams) (int64, error)

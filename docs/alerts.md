@@ -179,8 +179,10 @@ still firing (30 seconds, doubling, at most five minutes apart) until its
 cool-down ends, when the next fire takes over, and a resolve is retried with backoff (a
 minute, doubling, at most an hour apart) for up to a day, so a PagerDuty
 incident is not left open by a short outage. For an anomaly rule, PagerDuty
-must accept the new fire before it replaces a pending resolve. Other channels
-replace pending resolves when the rule fires again. Every failed channel notice is recorded in the audit log
+must accept the new fire before it replaces a pending resolve. If meterd
+stops before saving the outcome of a PagerDuty trigger, the recovery can
+still close the incident it may have opened. Other channels replace pending
+resolves when the rule fires again. Every failed channel notice is recorded in the audit log
 as `notification_channel.delivery_failed`, and a resolve given up after a
 day as `notification_channel.resolve_abandoned`.
 

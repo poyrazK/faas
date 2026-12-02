@@ -223,8 +223,9 @@ func (m *MemStore) UpdateNotificationChannel(_ context.Context, accountID, id st
 					i := slices.Index(episode.deliveredPagerDutyChannelIDs, id)
 					if i >= 0 {
 						episode.deliveredPagerDutyChannelIDs = slices.Delete(episode.deliveredPagerDutyChannelIDs, i, i+1)
-						m.alertEpisodes[episodeID] = episode
 					}
+					delete(episode.unsettledPagerDutyFires, id)
+					m.alertEpisodes[episodeID] = episode
 				}
 			}
 		}

@@ -60,7 +60,7 @@ func (e *Evaluator) dispatchClaimedAlertFire(ctx context.Context, rule state.Ale
 		for _, channel := range recipients.Channels {
 			if fire.ChannelID == channel.ID {
 				sends.Go(func() {
-					delivered := e.sendAlertChannelTransport(ctx, rule, channel, fire, now)
+					delivered := e.sendAlertChannelTransport(ctx, store, rule, channel, fire, now)
 					outcomes <- channelOutcome{fire, channel, delivered}
 				})
 				break
@@ -69,14 +69,8 @@ func (e *Evaluator) dispatchClaimedAlertFire(ctx context.Context, rule state.Ale
 	}
 	sends.Wait()
 	close(outcomes)
-	var channelDelivered bool
 	for outcome := range outcomes {
-		if channelDelivered {
-			outcome.fire.Status = state.AlertDeliveryDelivered
-		}
-		if e.settleLeasedAlertChannel(ctx, store, rule, outcome.fire, outcome.channel, outcome.delivered, now, stats) {
-			channelDelivered = true
-		}
+		e.settleLeasedAlertChannel(ctx, store, rule, outcome.fire, outcome.channel, outcome.delivered, now, stats)
 	}
 }
 
@@ -104,7 +98,6 @@ func (e *Evaluator) deliverDeferredAlertFires(ctx context.Context, now time.Time
 	defer cancel()
 	pool := newWebhookPool()
 	sendCtx := withWebhookPool(batchCtx, pool)
-	settledChannels := make(map[string]bool)
 	for _, fire := range due {
 		if batchCtx.Err() != nil {
 			break
@@ -117,11 +110,8 @@ func (e *Evaluator) deliverDeferredAlertFires(ctx context.Context, now time.Time
 			}
 			continue
 		}
-		if settledChannels[fire.DeliveryID] {
-			fire.Status = state.AlertDeliveryDelivered
-		}
 		if !deferredFireCurrent(rule, fire, now) {
-			e.finishDeferredFire(ctx, store, rule, fire, now, "the deferred fire was superseded or expired", nil, stats)
+			e.finishDeferredFire(ctx, store, rule, fire, "the deferred fire was superseded or expired", nil, stats)
 			continue
 		}
 		// Insufficient or unavailable telemetry leaves the live episode open.
@@ -146,9 +136,7 @@ func (e *Evaluator) deliverDeferredAlertFires(ctx context.Context, now time.Time
 			})
 			continue
 		}
-		if e.deliverDeferredChannelFire(ctx, batchCtx, store, rule, fire, now, stats) && fire.ChannelOnly {
-			settledChannels[fire.DeliveryID] = true
-		}
+		e.deliverDeferredChannelFire(ctx, batchCtx, store, rule, fire, now, stats)
 	}
 	stats.add(pool.wait())
 }
@@ -174,7 +162,7 @@ func (e *Evaluator) deliverDeferredChannelFire(ctx, batchCtx context.Context, st
 		return false
 	}
 	if !found {
-		e.finishDeferredFire(ctx, store, rule, fire, now, "the notification channel is no longer available for this rule", nil, stats)
+		e.finishDeferredFire(ctx, store, rule, fire, "the notification channel is no longer available for this rule", nil, stats)
 		return false
 	}
 	if !e.channelsReleased(batchCtx, rule) || e.channelStandDownPending(batchCtx, rule.ID, fire.ChannelID, true) ||
@@ -189,7 +177,7 @@ func (e *Evaluator) deliverDeferredChannelFire(ctx, batchCtx context.Context, st
 	if fire.Ordinary {
 		e.clearChannelResolves(batchCtx, rule.ID, now, true)
 	}
-	sent := e.sendAlertChannelTransport(batchCtx, rule, channel, fire, now)
+	sent := e.sendAlertChannelTransport(batchCtx, store, rule, channel, fire, now)
 	delivered := e.settleLeasedAlertChannel(ctx, store, rule, fire, channel, sent, now, stats)
 	if delivered {
 		stats.ChannelFiresRetried++
@@ -197,11 +185,20 @@ func (e *Evaluator) deliverDeferredChannelFire(ctx, batchCtx context.Context, st
 	return delivered
 }
 
-func (e *Evaluator) sendAlertChannelTransport(ctx context.Context, rule state.AlertRule, channel state.NotificationChannel, fire state.AlertDeferredFire, now time.Time) bool {
+func (e *Evaluator) sendAlertChannelTransport(ctx context.Context, store state.AlertDeferredFireStore, rule state.AlertRule, channel state.NotificationChannel, fire state.AlertDeferredFire, now time.Time) bool {
 	ctx, cancel := e.leasedFireTransportContext(ctx, fire)
 	defer cancel()
 	if ctx.Err() != nil {
 		return false
+	}
+	if channel.Kind == alertchannels.KindPagerDuty {
+		marked, err := store.BeginDeferredPagerDutyFire(ctx, fire.ID, fire.LeaseUntil, channel)
+		if err != nil {
+			e.log.Warn("alerts: record PagerDuty attempt", "rule", rule.ID, "channel", channel.ID, "err", err)
+		}
+		if !marked {
+			return false
+		}
 	}
 	message := e.channelMessage(ctx, rule, alertchannels.EventFire, fire.Observed, fire.FiredAt)
 	// Preserve the delivery identity when a restart follows a send.
@@ -219,23 +216,14 @@ func (e *Evaluator) settleLeasedAlertChannel(ctx context.Context, store state.Al
 		e.retryDeferredFire(ctx, store, fire, now)
 		return false
 	}
-	if fire.ChannelOnly && fire.Status == state.AlertDeliveryPending {
-		writeCtx, cancel := context.WithTimeout(ctx, alertDeliveryWriteBudget)
-		err := e.recordResult(writeCtx, rule, fire.DeliveryID, fire.Observed,
-			webhookout.Result{Attempts: 1, StatusCode: http.StatusOK}, now, stats)
-		cancel()
-		if err != nil {
-			return false
-		}
-	}
-	e.finishDeferredFire(ctx, store, rule, fire, now, "", &channel, stats)
+	e.finishDeferredFire(ctx, store, rule, fire, "", &channel, stats)
 	return true
 }
 
 func (e *Evaluator) deliverDeferredWebhookFire(ctx, batchCtx context.Context, store state.AlertDeferredFireStore, rule state.AlertRule, fire state.AlertDeferredFire, now time.Time, stats *Stats) {
 	var payload map[string]any
 	if err := json.Unmarshal(fire.Payload, &payload); err != nil {
-		e.finishDeferredFire(ctx, store, rule, fire, now, "the deferred webhook payload is invalid", nil, stats)
+		e.finishDeferredFire(ctx, store, rule, fire, "the deferred webhook payload is invalid", nil, stats)
 		return
 	}
 	fire, started := e.leaseDeferredFire(ctx, batchCtx, store, fire)
@@ -249,7 +237,7 @@ func (e *Evaluator) sendLeasedAlertWebhook(ctx, batchCtx context.Context, store 
 	sendCtx, cancel := e.leasedFireTransportContext(batchCtx, fire)
 	defer cancel()
 	if sendCtx.Err() == nil && e.sendAlertWebhook(ctx, sendCtx, rule, fire.DeliveryID, fire.Observed, payload, now, stats) {
-		e.finishDeferredFire(ctx, store, rule, fire, now, "", nil, stats)
+		e.finishDeferredFire(ctx, store, rule, fire, "", nil, stats)
 		return
 	}
 	e.retryDeferredFire(ctx, store, fire, now)
@@ -285,19 +273,26 @@ func (e *Evaluator) retryDeferredFire(ctx context.Context, store state.AlertDefe
 	}
 }
 
-func (e *Evaluator) finishDeferredFire(ctx context.Context, store state.AlertDeferredFireStore, rule state.AlertRule, fire state.AlertDeferredFire, now time.Time, failure string, deliveredTo *state.NotificationChannel, stats *Stats) {
+func (e *Evaluator) finishDeferredFire(ctx context.Context, store state.AlertDeferredFireStore, rule state.AlertRule, fire state.AlertDeferredFire, failure string, deliveredTo *state.NotificationChannel, stats *Stats) {
 	writeCtx, cancel := context.WithTimeout(ctx, alertDeliveryWriteBudget)
 	defer cancel()
-	failed, err := store.FinishDeferredAlertFire(writeCtx, fire.ID, now, fire.LeaseUntil, failure, deliveredTo)
+	status, err := store.FinishDeferredAlertFire(writeCtx, fire.ID, e.now(), fire.LeaseUntil, failure, deliveredTo)
 	if err != nil {
 		e.log.Warn("alerts: finish deferred fire", "rule", fire.RuleID, "err", err)
 		return
 	}
-	if failed {
+	switch status {
+	case state.AlertDeliveryDelivered:
+		stats.Delivered++
+		if e.ops != nil {
+			e.ops.AlertDeliveryAttemptsTotal(AlertOutcomeDelivered)()
+		}
+		e.auditDeliveryResult(writeCtx, rule, fire.DeliveryID, fire.Observed, webhookout.Result{Attempts: 1, StatusCode: http.StatusOK}, status)
+	case state.AlertDeliveryFailed:
 		stats.Failed++
 		if e.ops != nil {
 			e.ops.AlertDeliveryAttemptsTotal(AlertOutcomeFailed)()
 		}
-		e.auditDeliveryResult(writeCtx, rule, fire.DeliveryID, fire.Observed, webhookout.Result{}, state.AlertDeliveryFailed)
+		e.auditDeliveryResult(writeCtx, rule, fire.DeliveryID, fire.Observed, webhookout.Result{}, status)
 	}
 }

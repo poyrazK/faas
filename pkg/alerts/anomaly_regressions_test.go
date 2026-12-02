@@ -903,3 +903,78 @@ func TestAnomalyPagerDutyRecoverySurvivesRejectedRefire(t *testing.T) {
 		t.Errorf("PagerDuty incident remained open after provider recovered: attempts=%v accepted=%v rule=%s outstanding retries=%+v", attempts, accepted, live.State, retries(24))
 	}
 }
+
+func TestAnomalyObservationRejectsTickScheduledBeforeSession(t *testing.T) {
+	store := state.NewMemStore()
+	rule, identity, _ := seedRule(t, store, state.AlertMetricRequestCount, state.AlertAboveBaseline, 3)
+	rule = updateHandoffRule(t, store, rule.ID, state.UpdateAlertRuleParams{ObserveOnly: new(true)})
+	options := alerts.EvaluatorOptions{
+		Store: store, Identity: func() *age.X25519Identity { return identity },
+		Dispatcher: &recordingDispatcher{result: webhookout.Result{StatusCode: 200}},
+	}
+	at := rule.UpdatedAt.Add(10 * time.Second)
+	scheduled := rule.UpdatedAt.Add(-time.Minute)
+	runAnomalyRegressionTick(t, options, at, scheduled, 400)
+	saved, err := store.AlertRuleByID(t.Context(), rule.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	coverage, err := store.AlertObservationCoverage(t.Context(), saved, at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(saved.ObservedIncidents) != 0 || coverage.Completed != 0 {
+		t.Fatalf("pre-activation scheduled window changed the new session: incidents=%d expected=%d attempted=%d completed=%d", len(saved.ObservedIncidents), coverage.Expected, coverage.Attempted, coverage.Completed)
+	}
+}
+
+type interruptedPagerDutyReceiptStore struct {
+	*state.MemStore
+	interrupt bool
+}
+
+func (s *interruptedPagerDutyReceiptStore) FinishDeferredAlertFire(ctx context.Context, id string, now, until time.Time, failure string, delivered *state.NotificationChannel) (state.AlertDeliveryStatus, error) {
+	if s.interrupt && delivered != nil && delivered.Kind == alertchannels.KindPagerDuty {
+		s.interrupt = false
+		return "", errors.New("fixture interrupted PagerDuty receipt settlement")
+	}
+	return s.MemStore.FinishDeferredAlertFire(ctx, id, now, until, failure, delivered)
+}
+
+func TestAnomalyHealthyCheckAfterInterruptedPagerDutyReceipt(t *testing.T) {
+	store := state.NewMemStore()
+	rule, identity, _ := seedRule(t, store, state.AlertMetricRequestCount, state.AlertAboveBaseline, 3)
+	bindAnomalyRegressionPagerDuty(t, store, rule, identity)
+	rule = updateHandoffRule(t, store, rule.ID, state.UpdateAlertRuleParams{WebhookURL: new("")})
+	var attempts, accepted []string
+	send := handoffChannelFunc(func(_ context.Context, _ alertchannels.Target, msg alertchannels.Message) error {
+		attempts = append(attempts, msg.Event)
+		if msg.Event == alertchannels.EventFire && len(attempts) > 1 {
+			return errors.New("fixture PagerDuty is now unavailable for triggers")
+		}
+		accepted = append(accepted, msg.Event)
+		return nil
+	})
+	options := alerts.EvaluatorOptions{
+		Store:      &interruptedPagerDutyReceiptStore{MemStore: store, interrupt: true},
+		Identity:   func() *age.X25519Identity { return identity },
+		Dispatcher: &recordingDispatcher{result: webhookout.Result{StatusCode: 200}},
+		Channels:   send,
+	}
+	first := rule.UpdatedAt.Add(time.Minute)
+	runAnomalyRegressionTick(t, options, first, first, 400)
+	rows, err := store.ListAlertDeliveriesForRule(t.Context(), rule.ID, 10, false)
+	if err != nil || len(rows) != 1 || rows[0].Status != state.AlertDeliveryPending || !slices.Equal(accepted, []string{alertchannels.EventFire}) {
+		t.Fatalf("an interrupted receipt must leave the delivery pending: rows=%+v accepted=%v err=%v", rows, accepted, err)
+	}
+	options.Store = store
+	for _, minutes := range []int{3, 8, 20} {
+		at := first.Add(time.Duration(minutes) * time.Minute)
+		runAnomalyRegressionTick(t, options, at, at, 100)
+	}
+	live, err := store.AlertRuleByID(t.Context(), rule.ID)
+	retries, retryErr := store.DueAlertChannelResolveRetries(t.Context(), first.Add(time.Hour), 10)
+	if !slices.Equal(accepted, []string{alertchannels.EventFire, alertchannels.EventResolve}) {
+		t.Errorf("PagerDuty trigger was accepted before the interruption but never resolved: attempts=%v accepted=%v rule=%s retries=%+v err=%v retryErr=%v", attempts, accepted, live.State, retries, err, retryErr)
+	}
+}

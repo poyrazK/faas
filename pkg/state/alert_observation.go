@@ -216,7 +216,8 @@ func (m *MemStore) RecordAlertObservation(ctx context.Context, rule AlertRule, a
 		!rule.LastEvaluatedAt.Equal(current.LastEvaluatedAt) || !at.After(current.LastEvaluatedAt) {
 		return false, nil
 	}
-	if !acceptAnomalyCheck(ctx, &current) {
+	scheduled := alertObservationScheduledAt(ctx, at)
+	if !scheduled.After(current.observationStartedAt) || !acceptAnomalyCheck(ctx, &current) {
 		return false, nil
 	}
 	evidence = observeAlertRecovery(current, evidence)
@@ -224,14 +225,13 @@ func (m *MemStore) RecordAlertObservation(ctx context.Context, rule AlertRule, a
 	current.LastEvaluatedAt = at
 	current.AnomalyEvaluation = evidence
 	current.ObservedIncidents = applyAlertRuleObservation(current, at, evidence)
-	scheduled := alertObservationScheduledAt(ctx, at)
 	if interval := observationIntervalFromContext(ctx); interval.Valid {
 		if time.Duration(interval.Int32)*time.Second != observationCadence(current) {
 			current.observationScheduleAt = time.Time{}
 		}
 		current.observationIntervalSeconds = interval.Int32
 	}
-	if current.observationScheduleAt.IsZero() && scheduled.After(current.observationStartedAt) {
+	if current.observationScheduleAt.IsZero() {
 		current.observationScheduleAt = scheduled
 	}
 	current.observationChecks = appendAlertObservationCheck(current.observationChecks, alertObservationCheck{

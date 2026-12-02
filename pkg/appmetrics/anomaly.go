@@ -329,8 +329,14 @@ func anomalySamplesQuery(series requestSeries, window, metric string) string {
 	shortSeries := fmt.Sprintf(`count((%s) < %d)`, scrapes, api.AppHealthCounterMinSamples)
 	latest := fmt.Sprintf(`timestamp(%s) >= time() - %d`, appCounter, anomalyScrapeMaxAgeSeconds)
 	expected := fmt.Sprintf(`(%s) or (%s and on (job, instance) up)`, latest, scrapes)
+	duration, _ := model.ParseDuration(window)
+	// A discovered target with no samples at all during an outage is absent
+	// from scrapes. Check whether it was contributing before this window.
+	lookback := int(max(time.Duration(duration), 15*time.Minute).Seconds())
+	recentContributors := fmt.Sprintf(`max by (job, instance) (present_over_time(%s[%ds] offset %s))`, appCounter, lookback, window)
+	downContributors := fmt.Sprintf(`count(%s and on (job, instance) (up == 0))`, recentContributors)
 	var fleetCoverage, gaps string
-	if duration, _ := model.ParseDuration(window); int(time.Duration(duration).Seconds()) > anomalyScrapeMaxAgeSeconds {
+	if int(time.Duration(duration).Seconds()) > anomalyScrapeMaxAgeSeconds {
 		const step = 30
 		span := int(time.Duration(duration).Seconds()) - anomalyScrapeMaxAgeSeconds
 		leading := fmt.Sprintf(`max by (job, instance) (present_over_time(%s[%ds] offset %ds))`, appCounter, anomalyScrapeMaxAgeSeconds, span)
@@ -346,7 +352,7 @@ func anomalySamplesQuery(series requestSeries, window, metric string) string {
 		// window. Either side of a handoff can provide those samples.
 		fleetCoverage = fmt.Sprintf(`max(%s) and (count_over_time((max(%s))[%ds:%ds]) >= %d)`, leading, presence, span, step, span/step)
 	}
-	covered := fmt.Sprintf(`(count(%s) == count(%s)) unless (%s)`, latest, expected, shortSeries)
+	covered := fmt.Sprintf(`((count(%s) == count(%s)) unless (%s)) unless (%s)`, latest, expected, shortSeries, downContributors)
 	if fleetCoverage != "" {
 		covered = fmt.Sprintf(`((%s) and (%s)) unless (%s)`, covered, fleetCoverage, gaps)
 	}

@@ -288,7 +288,7 @@ func (m *MemStore) queueAlertChannelStandDownsLocked(rule AlertRule, reason stri
 			}
 			queued++
 		}
-		if observationTransition && !notice.observationTransition {
+		if (observationTransition || ch.Kind == "pagerduty" && api.IsAnomalyAlertComparison(string(rule.Comparison))) && !notice.observationTransition {
 			notice.observationTransition = true
 			if ch.Kind == "pagerduty" {
 				notice.PagerDutyTargetSealed = bytes.Clone(ch.TargetSealed)
@@ -302,7 +302,8 @@ func (m *MemStore) queueAlertChannelStandDownsLocked(rule AlertRule, reason stri
 
 func (m *MemStore) alertPagerDutyFireAcceptedOrActiveLocked(ruleID, channelID string, at time.Time) bool {
 	for _, episode := range m.alertEpisodes {
-		if episode.RuleID == ruleID && episode.ResolvedAt == nil && slices.Contains(episode.deliveredPagerDutyChannelIDs, channelID) {
+		if episode.RuleID == ruleID && episode.ResolvedAt == nil &&
+			(slices.Contains(episode.deliveredPagerDutyChannelIDs, channelID) || !episode.unsettledPagerDutyFires[channelID].IsZero()) {
 			return true
 		}
 	}
@@ -404,6 +405,9 @@ func (m *MemStore) FinishAlertChannelStandDown(_ context.Context, notice AlertCh
 			episode := m.alertEpisodeForFireLocked(s.RuleID, s.QueuedAt)
 			if i := slices.Index(episode.deliveredPagerDutyChannelIDs, s.ChannelID); i >= 0 {
 				episode.deliveredPagerDutyChannelIDs = slices.Delete(episode.deliveredPagerDutyChannelIDs, i, i+1)
+			}
+			if episode.ID != "" {
+				delete(episode.unsettledPagerDutyFires, s.ChannelID)
 				m.alertEpisodes[episode.ID] = episode
 			}
 		}

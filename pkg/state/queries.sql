@@ -23178,12 +23178,12 @@ WITH recorded AS (
  observed_incidents=sqlc.narg(incidents)::jsonb,
  anomaly_checked_at=coalesce(sqlc.narg(checked_at)::timestamptz, anomaly_checked_at),
  observation_schedule_at=CASE
-   WHEN sqlc.arg(scheduled_at)::timestamptz <= observation_started_at THEN observation_schedule_at
    WHEN observation_schedule_at IS NULL
      OR observation_interval_seconds <> sqlc.narg(observation_interval_seconds)::integer THEN sqlc.arg(scheduled_at)::timestamptz
    ELSE observation_schedule_at END,
  observation_interval_seconds=coalesce(sqlc.narg(observation_interval_seconds)::integer, observation_interval_seconds)
  WHERE id=sqlc.arg(id) AND observe_only AND observation_enabled
+ AND (observation_started_at IS NULL OR sqlc.arg(scheduled_at)::timestamptz > observation_started_at)
  AND environment_scope=sqlc.arg(expected_environment_scope)
  AND updated_at=sqlc.arg(expected_updated_at)::timestamptz
  AND last_evaluated_at IS NOT DISTINCT FROM sqlc.narg(expected_last_evaluated_at)::timestamptz
@@ -23261,21 +23261,22 @@ DELETE FROM alert_episodes e WHERE e.id IN (
 -- Only integrations that accepted a fire for the closing episode are owed
 -- a resolve. The retry prevents replacing their routing key before delivery.
 INSERT INTO alert_channel_resolve_retries
-    (rule_id, channel_id, observed, resolved_at, attempts, next_attempt_at)
+    (rule_id, channel_id, observed, resolved_at, attempts, next_attempt_at, recovery_due_at)
 SELECT r.id, c.id, sqlc.arg(observed)::double precision, sqlc.arg(resolved_at)::timestamptz,
-       1, sqlc.arg(resolved_at)::timestamptz
+       1, 'infinity'::timestamptz, sqlc.arg(resolved_at)::timestamptz
   FROM alert_rules r
   JOIN alert_episodes e ON e.rule_id = r.id AND e.resolved_at = sqlc.arg(resolved_at)::timestamptz
   JOIN alert_rule_channels b ON b.rule_id = r.id
   JOIN notification_channels c ON c.id = b.channel_id
  WHERE r.id = sqlc.arg(rule_id)::uuid AND c.kind = 'pagerduty'
-   AND (c.id = ANY(e.delivered_pagerduty_channel_ids) OR c.id = ANY(e.legacy_pagerduty_channel_ids))
+   AND (c.id = ANY(e.delivered_pagerduty_channel_ids) OR c.id = ANY(e.legacy_pagerduty_channel_ids)
+        OR e.unsettled_pagerduty_fires ? c.id::text)
    AND NOT EXISTS (
        SELECT 1 FROM alert_channel_stand_downs s WHERE s.rule_id = r.id AND s.channel_id = c.id
    )
 ON CONFLICT (rule_id, channel_id) DO UPDATE
     SET observed = EXCLUDED.observed, resolved_at = EXCLUDED.resolved_at,
-        attempts = 1, next_attempt_at = EXCLUDED.next_attempt_at, last_error = '';
+        attempts = 1, next_attempt_at = EXCLUDED.next_attempt_at, recovery_due_at = EXCLUDED.recovery_due_at, last_error = '';
 
 -- name: RecordAlertChannelResolveRetry :exec
 -- A failed recovery notice for one channel (ADR-20261031144636). The first
@@ -23290,7 +23291,8 @@ ON CONFLICT (rule_id, channel_id) DO UPDATE
        last_error = EXCLUDED.last_error;
 
 -- name: DeleteAlertChannelResolveRetry :exec
-DELETE FROM alert_channel_resolve_retries
+WITH aware AS MATERIALIZED (SELECT set_config('faas.alert_recovery_writer', 'on', true))
+DELETE FROM alert_channel_resolve_retries USING aware
  WHERE rule_id = sqlc.arg(rule_id)::uuid AND channel_id = sqlc.arg(channel_id)::uuid;
 
 -- name: ClearAlertChannelResolveRetries :exec
@@ -23300,6 +23302,7 @@ DELETE FROM alert_channel_resolve_retries retry
 USING notification_channels channel
 WHERE retry.rule_id = sqlc.arg(rule_id)::uuid AND channel.id = retry.channel_id
  AND (retry.leased_until IS NULL OR retry.leased_until <= sqlc.arg(now)::timestamptz)
+ AND retry.recovery_due_at IS NULL
  AND (NOT sqlc.arg(preserve_pagerduty)::boolean OR channel.kind <> 'pagerduty');
 
 -- name: LeaseAlertChannelResolveRetry :execrows
@@ -23316,29 +23319,31 @@ UPDATE alert_channel_resolve_retries x SET leased_until = sqlc.arg(lease_until):
   FROM eligible r
  WHERE x.rule_id = r.id AND x.channel_id = sqlc.arg(channel_id)::uuid
    AND x.resolved_at = sqlc.arg(resolved_at)::timestamptz
-   AND x.next_attempt_at <= sqlc.arg(now)::timestamptz
+   AND coalesce(x.recovery_due_at, x.next_attempt_at) <= sqlc.arg(now)::timestamptz
    AND (x.leased_until IS NULL OR x.leased_until <= sqlc.arg(now)::timestamptz);
 
 -- name: DeferAlertChannelResolveRetry :exec
 -- Eligibility can change without a transport attempt. Yield the queue slot
 -- without modifying attempt counts or a lease acquired by another worker.
 UPDATE alert_channel_resolve_retries
-   SET next_attempt_at = sqlc.arg(next_attempt_at)::timestamptz
+   SET next_attempt_at = CASE WHEN recovery_due_at IS NULL THEN sqlc.arg(next_attempt_at)::timestamptz ELSE next_attempt_at END,
+       recovery_due_at = CASE WHEN recovery_due_at IS NOT NULL THEN sqlc.arg(next_attempt_at)::timestamptz END
  WHERE rule_id = sqlc.arg(rule_id)::uuid AND channel_id = sqlc.arg(channel_id)::uuid
    AND resolved_at = sqlc.arg(resolved_at)::timestamptz
-   AND next_attempt_at <= sqlc.arg(now)::timestamptz
+   AND coalesce(recovery_due_at, next_attempt_at) <= sqlc.arg(now)::timestamptz
    AND (leased_until IS NULL OR leased_until <= sqlc.arg(now)::timestamptz);
 
 -- name: FinishAlertChannelResolveRetry :exec
-WITH removed AS (
-    DELETE FROM alert_channel_resolve_retries
+WITH aware AS MATERIALIZED (SELECT set_config('faas.alert_recovery_writer', 'on', true)), removed AS (
+    DELETE FROM alert_channel_resolve_retries USING aware
      WHERE rule_id = sqlc.arg(rule_id)::uuid AND channel_id = sqlc.arg(channel_id)::uuid
        AND resolved_at = sqlc.arg(resolved_at)::timestamptz AND leased_until = sqlc.arg(lease_until)::timestamptz
        AND sqlc.narg(next_attempt_at)::timestamptz IS NULL
 )
 UPDATE alert_channel_resolve_retries
    SET leased_until = NULL, attempts = attempts + 1,
-       next_attempt_at = sqlc.narg(next_attempt_at)::timestamptz,
+       next_attempt_at = CASE WHEN recovery_due_at IS NULL THEN sqlc.narg(next_attempt_at)::timestamptz ELSE next_attempt_at END,
+       recovery_due_at = CASE WHEN recovery_due_at IS NOT NULL THEN sqlc.narg(next_attempt_at)::timestamptz END,
        last_error = sqlc.arg(last_error)::text
  WHERE rule_id = sqlc.arg(rule_id)::uuid AND channel_id = sqlc.arg(channel_id)::uuid
    AND resolved_at = sqlc.arg(resolved_at)::timestamptz AND leased_until = sqlc.arg(lease_until)::timestamptz
@@ -23352,19 +23357,19 @@ SELECT x.rule_id::text AS rule_id, x.channel_id::text AS channel_id, x.observed,
   FROM alert_channel_resolve_retries x
   JOIN alert_rules r ON r.id = x.rule_id
   JOIN notification_channels c ON c.id = x.channel_id
- WHERE x.next_attempt_at <= sqlc.arg(now)::timestamptz AND r.enabled AND NOT r.observe_only
+ WHERE coalesce(x.recovery_due_at, x.next_attempt_at) <= sqlc.arg(now)::timestamptz AND r.enabled AND NOT r.observe_only
    AND (r.state = 'ok' OR (c.kind = 'pagerduty'
         AND r.comparison IN ('above_baseline', 'below_baseline')
         AND r.anomaly_episode_channels IS FALSE))
    AND (x.leased_until IS NULL OR x.leased_until <= sqlc.arg(now)::timestamptz)
- ORDER BY x.next_attempt_at, x.rule_id, x.channel_id
+ ORDER BY coalesce(x.recovery_due_at, x.next_attempt_at), x.rule_id, x.channel_id
  LIMIT sqlc.arg(max_rows)::integer;
 
 -- name: QueueAlertChannelStandDowns :execrows
 -- A rule whose episode ends without it recovering owes each bound channel a
 -- recovery notice (ADR-20261104142830): the channels of its open episode,
 -- and those whose recovery notice is still being retried, which move here.
-WITH rule AS (
+WITH aware AS MATERIALIZED (SELECT set_config('faas.alert_recovery_writer', 'on', true)), rule AS (
     SELECT r.id, r.account_id, r.app_id, r.name, r.metric, r.comparison, r.anomaly_episode_channels
       FROM alert_rules r WHERE r.id = sqlc.arg(rule_id)::uuid
 ), owed AS (
@@ -23378,34 +23383,41 @@ WITH rule AS (
     UNION
     SELECT x.channel_id FROM alert_channel_resolve_retries x WHERE x.rule_id = sqlc.arg(rule_id)::uuid
 ), selected AS (
-    SELECT c.id, c.kind, c.target_sealed, c.pagerduty_region FROM owed JOIN notification_channels c ON c.id = owed.channel_id
+    SELECT c.id, c.kind, c.target_sealed, c.pagerduty_region,
+           c.kind = 'pagerduty' AND (r.comparison IN ('above_baseline', 'below_baseline') OR EXISTS (
+               SELECT 1 FROM alert_channel_resolve_retries x WHERE x.rule_id = r.id AND x.channel_id = c.id
+                 AND x.recovery_due_at IS NOT NULL)) AS protected
+      FROM owed JOIN notification_channels c ON c.id = owed.channel_id CROSS JOIN rule r
      WHERE sqlc.narg(retained_channel_ids)::uuid[] IS NULL
         OR (c.kind = 'pagerduty' AND NOT (c.id = ANY(sqlc.narg(retained_channel_ids)::uuid[])))
 ), moved AS (
-    DELETE FROM alert_channel_resolve_retries x
+    DELETE FROM alert_channel_resolve_retries x USING aware
      WHERE x.rule_id = sqlc.arg(rule_id)::uuid AND x.channel_id IN (SELECT id FROM selected)
        AND (x.leased_until IS NULL OR x.leased_until <= sqlc.arg(at)::timestamptz)
 )
 INSERT INTO alert_channel_stand_downs
     (rule_id, channel_id, account_id, app_id, rule_name, rule_metric, reason, queued_at, next_attempt_at,
-     observation_transition, pagerduty_target_sealed, pagerduty_region)
+     observation_transition, pagerduty_target_sealed, pagerduty_region, recovery_due_at)
 SELECT rule.id, c.id, rule.account_id, rule.app_id, rule.name, rule.metric,
        sqlc.arg(reason)::text, sqlc.arg(at)::timestamptz, sqlc.arg(at)::timestamptz, sqlc.arg(observation_transition)::boolean,
-       CASE WHEN sqlc.arg(observation_transition)::boolean AND c.kind = 'pagerduty' THEN c.target_sealed END,
-       CASE WHEN sqlc.arg(observation_transition)::boolean AND c.kind = 'pagerduty' THEN c.pagerduty_region END
+       CASE WHEN c.protected OR (sqlc.arg(observation_transition)::boolean AND c.kind = 'pagerduty') THEN c.target_sealed END,
+       CASE WHEN c.protected OR (sqlc.arg(observation_transition)::boolean AND c.kind = 'pagerduty') THEN c.pagerduty_region END,
+       CASE WHEN c.protected THEN sqlc.arg(at)::timestamptz END
   FROM rule CROSS JOIN selected c
 ON CONFLICT (rule_id, channel_id) DO UPDATE SET
-    observation_transition = true,
-    pagerduty_target_sealed = EXCLUDED.pagerduty_target_sealed,
-    pagerduty_region = EXCLUDED.pagerduty_region
- WHERE EXCLUDED.observation_transition AND NOT alert_channel_stand_downs.observation_transition;
+    observation_transition = alert_channel_stand_downs.observation_transition OR EXCLUDED.observation_transition,
+    pagerduty_target_sealed = coalesce(alert_channel_stand_downs.pagerduty_target_sealed, EXCLUDED.pagerduty_target_sealed),
+    pagerduty_region = coalesce(alert_channel_stand_downs.pagerduty_region, EXCLUDED.pagerduty_region),
+    recovery_due_at = coalesce(alert_channel_stand_downs.recovery_due_at, EXCLUDED.recovery_due_at)
+ WHERE (EXCLUDED.observation_transition AND NOT alert_channel_stand_downs.observation_transition)
+    OR (EXCLUDED.recovery_due_at IS NOT NULL AND alert_channel_stand_downs.recovery_due_at IS NULL);
 
 -- name: DueAlertChannelStandDowns :many
 SELECT s.rule_id::text AS rule_id, s.channel_id::text AS channel_id, s.account_id::text AS account_id,
        coalesce(s.app_id::text, '')::text AS app_id, s.rule_name, s.rule_metric, s.reason, s.queued_at, s.attempts,
        s.pagerduty_target_sealed, coalesce(s.pagerduty_region, '')::text AS pagerduty_region
   FROM alert_channel_stand_downs s
- WHERE s.next_attempt_at <= sqlc.arg(now)::timestamptz
+ WHERE coalesce(s.recovery_due_at, s.next_attempt_at) <= sqlc.arg(now)::timestamptz
    AND (s.leased_until IS NULL OR s.leased_until <= sqlc.arg(now)::timestamptz)
    AND NOT EXISTS (
        SELECT 1 FROM alert_channel_resolve_retries x
@@ -23415,13 +23427,13 @@ SELECT s.rule_id::text AS rule_id, s.channel_id::text AS channel_id, s.account_i
        SELECT 1 FROM alert_deferred_fires f JOIN alert_deliveries d ON d.id = f.delivery_id
         WHERE d.rule_id = s.rule_id AND f.channel_id = s.channel_id AND f.leased_until > sqlc.arg(now)::timestamptz
    )
- ORDER BY s.next_attempt_at, s.rule_id, s.channel_id
+ ORDER BY coalesce(s.recovery_due_at, s.next_attempt_at), s.rule_id, s.channel_id
  LIMIT sqlc.arg(max_rows)::integer;
 
 -- name: LeaseAlertChannelStandDown :execrows
 UPDATE alert_channel_stand_downs s SET leased_until = sqlc.arg(lease_until)::timestamptz
  WHERE s.rule_id = sqlc.arg(rule_id)::uuid AND s.channel_id = sqlc.arg(channel_id)::uuid
-   AND s.queued_at = sqlc.arg(queued_at)::timestamptz AND s.next_attempt_at <= sqlc.arg(now)::timestamptz
+   AND s.queued_at = sqlc.arg(queued_at)::timestamptz AND coalesce(s.recovery_due_at, s.next_attempt_at) <= sqlc.arg(now)::timestamptz
    AND (s.leased_until IS NULL OR s.leased_until <= sqlc.arg(now)::timestamptz)
    AND NOT EXISTS (
        SELECT 1 FROM alert_channel_resolve_retries x
@@ -23433,40 +23445,47 @@ UPDATE alert_channel_stand_downs s SET leased_until = sqlc.arg(lease_until)::tim
    );
 
 -- name: FinishAlertChannelStandDown :exec
-WITH removed AS (
-    DELETE FROM alert_channel_stand_downs
+WITH aware AS MATERIALIZED (SELECT set_config('faas.alert_recovery_writer', 'on', true)), removed AS (
+    DELETE FROM alert_channel_stand_downs USING aware
      WHERE rule_id = sqlc.arg(rule_id)::uuid AND channel_id = sqlc.arg(channel_id)::uuid
        AND leased_until = sqlc.arg(lease_until)::timestamptz AND sqlc.narg(next_attempt_at)::timestamptz IS NULL
     RETURNING rule_id, channel_id, queued_at
 ), recovered AS (
     UPDATE alert_episodes e
        SET delivered_pagerduty_channel_ids = array_remove(e.delivered_pagerduty_channel_ids, r.channel_id),
-           legacy_pagerduty_channel_ids = array_remove(e.legacy_pagerduty_channel_ids, r.channel_id)
+           legacy_pagerduty_channel_ids = array_remove(e.legacy_pagerduty_channel_ids, r.channel_id),
+           unsettled_pagerduty_fires = e.unsettled_pagerduty_fires - r.channel_id::text
       FROM removed r
      WHERE sqlc.arg(sent_to_pagerduty)::boolean
-       AND (r.channel_id = ANY(e.delivered_pagerduty_channel_ids) OR r.channel_id = ANY(e.legacy_pagerduty_channel_ids))
+       AND (r.channel_id = ANY(e.delivered_pagerduty_channel_ids) OR r.channel_id = ANY(e.legacy_pagerduty_channel_ids)
+            OR e.unsettled_pagerduty_fires ? r.channel_id::text)
        AND e.id = (SELECT x.id FROM alert_episodes x
                     WHERE x.rule_id = r.rule_id AND x.opened_at <= r.queued_at
                       AND (x.resolved_at IS NULL OR x.resolved_at >= r.queued_at)
                     ORDER BY x.opened_at DESC LIMIT 1)
 )
 UPDATE alert_channel_stand_downs
-   SET attempts = attempts + 1, leased_until = NULL, next_attempt_at = sqlc.narg(next_attempt_at)::timestamptz,
+   SET attempts = attempts + 1, leased_until = NULL, next_attempt_at = CASE WHEN recovery_due_at IS NULL THEN sqlc.narg(next_attempt_at)::timestamptz ELSE next_attempt_at END,
+       recovery_due_at = CASE WHEN recovery_due_at IS NOT NULL THEN sqlc.narg(next_attempt_at)::timestamptz END,
        last_error = sqlc.arg(last_error)::text
  WHERE rule_id = sqlc.arg(rule_id)::uuid AND channel_id = sqlc.arg(channel_id)::uuid
    AND leased_until = sqlc.arg(lease_until)::timestamptz AND sqlc.narg(next_attempt_at)::timestamptz IS NOT NULL;
 
 -- name: RecordAlertChannelStandDownAttempt :exec
 UPDATE alert_channel_stand_downs
-   SET attempts = attempts + 1, next_attempt_at = sqlc.arg(next_attempt_at)::timestamptz, last_error = sqlc.arg(last_error)::text
+   SET attempts = attempts + 1,
+       next_attempt_at = CASE WHEN recovery_due_at IS NULL THEN sqlc.arg(next_attempt_at)::timestamptz ELSE next_attempt_at END,
+       recovery_due_at = CASE WHEN recovery_due_at IS NOT NULL THEN sqlc.arg(next_attempt_at)::timestamptz END,
+       last_error = sqlc.arg(last_error)::text
  WHERE rule_id = sqlc.arg(rule_id)::uuid AND channel_id = sqlc.arg(channel_id)::uuid;
 
 -- name: DeleteAlertChannelStandDown :exec
-DELETE FROM alert_channel_stand_downs WHERE rule_id = sqlc.arg(rule_id)::uuid AND channel_id = sqlc.arg(channel_id)::uuid;
+WITH aware AS MATERIALIZED (SELECT set_config('faas.alert_recovery_writer', 'on', true))
+DELETE FROM alert_channel_stand_downs USING aware WHERE rule_id = sqlc.arg(rule_id)::uuid AND channel_id = sqlc.arg(channel_id)::uuid;
 
 -- name: ClearAlertChannelStandDowns :exec
 -- A new fire of the rule supersedes the recovery notices it still owed.
-DELETE FROM alert_channel_stand_downs WHERE rule_id = sqlc.arg(rule_id)::uuid AND NOT observation_transition AND leased_until IS NULL;
+DELETE FROM alert_channel_stand_downs WHERE rule_id = sqlc.arg(rule_id)::uuid AND NOT observation_transition AND leased_until IS NULL AND recovery_due_at IS NULL;
 
 -- name: AlertChannelStandDownPending :one
 -- A new fire can supersede ordinary stand-downs. On entering Observe only,
@@ -23474,12 +23493,12 @@ DELETE FROM alert_channel_stand_downs WHERE rule_id = sqlc.arg(rule_id)::uuid AN
 WITH superseded AS (
     DELETE FROM alert_channel_stand_downs
      WHERE rule_id = sqlc.arg(rule_id)::uuid AND channel_id = sqlc.arg(channel_id)::uuid
-       AND NOT observation_transition AND leased_until IS NULL AND sqlc.arg(supersede)::boolean
+       AND NOT observation_transition AND leased_until IS NULL AND recovery_due_at IS NULL AND sqlc.arg(supersede)::boolean
 )
 SELECT EXISTS (
     SELECT 1 FROM alert_channel_stand_downs
      WHERE rule_id = sqlc.arg(rule_id)::uuid AND channel_id = sqlc.arg(channel_id)::uuid
-       AND (observation_transition OR leased_until IS NOT NULL)
+       AND (observation_transition OR leased_until IS NOT NULL OR recovery_due_at IS NOT NULL)
 )::boolean AS pending;
 
 -- name: ListPagerDutyObservationStandDownChannels :many
@@ -23487,7 +23506,7 @@ SELECT sqlc.embed(c), coalesce(s.pagerduty_target_sealed, c.target_sealed)::byte
        coalesce(s.pagerduty_region, c.pagerduty_region, '')::text AS stand_down_region
   FROM alert_channel_stand_downs s
   JOIN notification_channels c ON c.id = s.channel_id
- WHERE s.rule_id = sqlc.arg(rule_id)::uuid AND s.observation_transition AND c.kind = 'pagerduty';
+ WHERE s.rule_id = sqlc.arg(rule_id)::uuid AND (s.observation_transition OR s.recovery_due_at IS NOT NULL) AND c.kind = 'pagerduty';
 
 -- name: QueueDeferredAlertFires :many
 -- Legacy rules queue only recipients held by a stand-down. Anomaly rules
@@ -23505,7 +23524,7 @@ WITH live AS (
     SELECT live.id, target.channel_id, ''::text AS webhook_url, live.webhook_url = '' AS channel_only, live.fired_at,
            EXISTS (
              SELECT 1 FROM alert_channel_stand_downs s JOIN notification_channels old ON old.id = s.channel_id
-              WHERE s.rule_id = live.rule_id AND s.observation_transition
+              WHERE s.rule_id = live.rule_id AND (s.observation_transition OR s.recovery_due_at IS NOT NULL)
                 AND (s.channel_id = target.channel_id OR
                      (old.kind = 'pagerduty' AND target.pagerduty_region = coalesce(s.pagerduty_region, old.pagerduty_region)))
            ) OR EXISTS (
@@ -23554,7 +23573,7 @@ SELECT f.id::text AS id, d.id::text AS delivery_id, d.rule_id::text AS rule_id, 
            SELECT 1 FROM alert_webhook_stand_downs s WHERE s.rule_id = d.rule_id AND s.webhook_url = f.webhook_url
        ) ELSE EXISTS (
            SELECT 1 FROM alert_channel_stand_downs s
-            WHERE s.rule_id = d.rule_id AND s.channel_id = f.channel_id AND s.observation_transition
+            WHERE s.rule_id = d.rule_id AND s.channel_id = f.channel_id AND (s.observation_transition OR s.recovery_due_at IS NOT NULL)
        ) OR EXISTS (
            SELECT 1 FROM alert_channel_resolve_retries x
              JOIN notification_channels old ON old.id = x.channel_id
@@ -23594,7 +23613,7 @@ WITH live_app AS MATERIALIZED (
          AND NOT EXISTS (SELECT 1 FROM alert_webhook_stand_downs s WHERE s.rule_id = r.id AND s.webhook_url = f.webhook_url)
        ELSE EXISTS (SELECT 1 FROM alert_rule_channels b WHERE b.rule_id = r.id AND b.channel_id = f.channel_id)
          AND NOT EXISTS (SELECT 1 FROM alert_channel_stand_downs s
-             WHERE s.rule_id = r.id AND s.channel_id = f.channel_id AND s.observation_transition)
+             WHERE s.rule_id = r.id AND s.channel_id = f.channel_id AND (s.observation_transition OR s.recovery_due_at IS NOT NULL))
          AND NOT EXISTS (SELECT 1 FROM alert_channel_resolve_retries x
              JOIN notification_channels old ON old.id = x.channel_id
              JOIN notification_channels target ON target.id = f.channel_id
@@ -23611,8 +23630,34 @@ UPDATE alert_deferred_fires f
     AND NOT f.superseded
     AND (f.leased_until IS NULL OR f.leased_until <= sqlc.arg(now)::timestamptz);
 
+-- name: BeginDeferredPagerDutyFire :one
+-- Record that this attempt can reach PagerDuty before calling transport.
+-- A replay keeps the first unsettled attempt until acceptance or recovery.
+WITH active AS MATERIALIZED (
+    SELECT f.channel_id, d.rule_id, d.fired_at, f.leased_until
+      FROM alert_deferred_fires f JOIN alert_deliveries d ON d.id = f.delivery_id
+      JOIN notification_channels c ON c.id = f.channel_id
+     WHERE f.id = sqlc.arg(id)::uuid AND f.channel_id = sqlc.arg(channel_id)::uuid
+       AND f.leased_until = sqlc.arg(lease_until)::timestamptz
+       AND c.kind = 'pagerduty' AND c.pagerduty_route_generation = sqlc.arg(route_generation)::bigint
+     FOR SHARE OF f, c
+), episode AS (
+    SELECT e.id, a.channel_id, a.leased_until FROM active a
+    JOIN LATERAL (
+        SELECT x.id FROM alert_episodes x
+         WHERE x.rule_id = a.rule_id AND x.opened_at <= a.fired_at
+           AND (x.resolved_at IS NULL OR x.resolved_at >= a.fired_at)
+         ORDER BY x.opened_at DESC LIMIT 1
+    ) e ON true
+), marked AS (
+    UPDATE alert_episodes e
+       SET unsettled_pagerduty_fires = jsonb_build_object(a.channel_id::text, a.leased_until) || e.unsettled_pagerduty_fires
+      FROM episode a WHERE e.id = a.id
+)
+SELECT EXISTS (SELECT 1 FROM episode)::boolean;
+
 -- name: FinishDeferredAlertFire :one
--- Commit the abandoned recipient and the terminal ledger status together.
+-- Commit the recipient, route receipt, and terminal ledger status together.
 WITH removed AS (
     DELETE FROM alert_deferred_fires WHERE id = sqlc.arg(id)::uuid
        AND (leased_until IS NULL OR leased_until <= sqlc.arg(now)::timestamptz OR leased_until = sqlc.narg(lease_until)::timestamptz)
@@ -23624,31 +23669,51 @@ WITH removed AS (
        AND r.leased_until = sqlc.narg(lease_until)::timestamptz
 ), recorded AS (
     UPDATE alert_episodes e
-       SET delivered_pagerduty_channel_ids = array_append(e.delivered_pagerduty_channel_ids, a.channel_id)
+       SET delivered_pagerduty_channel_ids = CASE WHEN a.channel_id = ANY(e.delivered_pagerduty_channel_ids)
+                                                  THEN e.delivered_pagerduty_channel_ids
+                                                  ELSE array_append(e.delivered_pagerduty_channel_ids, a.channel_id) END,
+           unsettled_pagerduty_fires = e.unsettled_pagerduty_fires - a.channel_id::text
       FROM accepted_pagerduty a
-     WHERE a.channel_id <> ALL(e.delivered_pagerduty_channel_ids)
-       AND e.id = (SELECT x.id FROM alert_episodes x
+     WHERE e.id = (SELECT x.id FROM alert_episodes x
                     WHERE x.rule_id = a.rule_id AND x.opened_at <= a.fired_at
                       AND (x.resolved_at IS NULL OR x.resolved_at >= a.fired_at)
                     ORDER BY x.opened_at DESC LIMIT 1)
-), replaced_recovery AS (
-    DELETE FROM alert_channel_resolve_retries x USING accepted_pagerduty a
+), recovery_writer AS MATERIALIZED (SELECT set_config('faas.alert_recovery_writer', 'on', true)), replaced_recovery AS (
+    DELETE FROM alert_channel_resolve_retries x USING accepted_pagerduty a, recovery_writer
      WHERE x.rule_id = a.rule_id AND x.channel_id = a.channel_id AND x.resolved_at < a.fired_at
        AND (x.leased_until IS NULL OR x.leased_until <= sqlc.arg(now)::timestamptz)
-), failed AS (
+), settled AS (
     UPDATE alert_deliveries d
-       SET status = 'failed', attempt_count = 0, last_status_code = 0,
-           last_error = sqlc.arg(failure)::text
+       SET status = CASE WHEN sqlc.arg(failure)::text = '' THEN 'delivered' ELSE 'failed' END,
+           attempt_count = CASE WHEN sqlc.arg(failure)::text = '' THEN 1 ELSE 0 END,
+           last_status_code = CASE WHEN sqlc.arg(failure)::text = '' THEN 200 ELSE 0 END,
+           last_error = nullif(sqlc.arg(failure)::text, ''),
+           delivered_at = CASE WHEN sqlc.arg(failure)::text = '' THEN sqlc.arg(now)::timestamptz ELSE d.delivered_at END
       FROM removed r
-     WHERE d.id = r.delivery_id AND d.status = 'pending' AND sqlc.arg(failure)::text <> ''
-       AND (r.webhook_url <> '' OR (r.channel_only AND NOT EXISTS (
+     WHERE d.id = r.delivery_id AND d.status = 'pending'
+       AND CASE WHEN sqlc.arg(failure)::text = '' THEN
+           r.channel_only AND r.channel_id = sqlc.narg(delivered_channel_id)::uuid
+           AND r.leased_until = sqlc.narg(lease_until)::timestamptz
+       ELSE r.webhook_url <> '' OR (r.channel_only AND NOT EXISTS (
            SELECT 1 FROM alert_deferred_fires f WHERE f.delivery_id = r.delivery_id AND f.id <> r.id
-       )))
-    RETURNING d.id
+       )) END
+    RETURNING d.status
 )
-SELECT EXISTS (SELECT 1 FROM failed)::boolean AS failed_delivery;
+SELECT coalesce((SELECT status FROM settled), '')::text AS delivery_status;
 
 -- name: RetryDeferredAlertFire :exec
+-- Clear only the attempt with a recorded failure. An older unsettled lease
+-- still owes PagerDuty a recovery, even when the replay itself failed.
+WITH rejected AS (
+    UPDATE alert_episodes e SET unsettled_pagerduty_fires = e.unsettled_pagerduty_fires - f.channel_id::text
+      FROM alert_deferred_fires f JOIN alert_deliveries d ON d.id = f.delivery_id
+     WHERE f.id = sqlc.arg(id)::uuid AND f.leased_until = sqlc.narg(lease_until)::timestamptz
+       AND (e.unsettled_pagerduty_fires->>f.channel_id::text)::timestamptz = f.leased_until
+       AND e.id = (SELECT x.id FROM alert_episodes x
+                    WHERE x.rule_id = d.rule_id AND x.opened_at <= d.fired_at
+                      AND (x.resolved_at IS NULL OR x.resolved_at >= d.fired_at)
+                    ORDER BY x.opened_at DESC LIMIT 1)
+)
 UPDATE alert_deferred_fires SET
    next_attempt_at = CASE WHEN ordinary_due_at IS NULL THEN sqlc.arg(next_attempt_at)::timestamptz ELSE next_attempt_at END,
    ordinary_due_at = CASE WHEN ordinary_due_at IS NOT NULL THEN sqlc.arg(next_attempt_at)::timestamptz END,

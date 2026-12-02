@@ -21,6 +21,7 @@ type AlertEpisode struct {
 	ResolvedAt                   *time.Time
 	webhookFireReceipts          map[string]time.Time
 	deliveredPagerDutyChannelIDs []string
+	unsettledPagerDutyFires      map[string]time.Time
 }
 
 // RouteMonitorIncidentSummary is a route monitor incident without its saved

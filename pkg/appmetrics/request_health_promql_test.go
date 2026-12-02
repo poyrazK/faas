@@ -117,21 +117,28 @@ func TestAnomalySamples_PromQL(t *testing.T) {
 		up   string
 		data string
 		want float64
+		long bool
 	}{
+		{name: "known gateway down for the whole window", up: "1 1 1 0x21", data: "0 10 20 stale _x20", want: -1, long: true},
+		{name: "unrelated advertised gateway down", up: "0x24", data: "_x24", want: 200, long: true},
 		{name: "one scrape before retirement", up: "_ _ _ _ _ _ _ _ _ _ 1 stale", data: "_ _ _ _ _ _ _ _ _ _ 175 stale", want: -1},
 		{name: "one scrape before evaluation", up: strings.Repeat("_ ", 20) + "1", data: strings.Repeat("_ ", 20) + "175", want: -1},
 		{name: "two scrapes before retirement", up: "_ _ _ _ _ _ _ _ _ 1 1 stale", data: "_ _ _ _ _ _ _ _ _ 0 0 stale", want: 200},
 	}
 	var tests []map[string]any
 	for _, tt := range cases {
+		at, stableUp, stableData := "5m", "1x20", "0+10x20"
+		if tt.long {
+			at, stableUp, stableData = "6m", "1x24", "0+10x24"
+		}
 		tests = append(tests, map[string]any{
 			"name": tt.name, "interval": "15s",
 			"input_series": []map[string]string{
-				input(target, "stable", "1x20"), input(counter, "stable", "0+10x20"),
+				input(target, "stable", stableUp), input(counter, "stable", stableData),
 				input(target, "short", tt.up), input(counter, "short", tt.data),
 			},
 			"promql_expr_test": []map[string]any{{
-				"expr": query, "eval_time": "5m",
+				"expr": query, "eval_time": at,
 				"exp_samples": []map[string]any{{"labels": "{}", "value": tt.want}},
 			}},
 		})

@@ -167,6 +167,7 @@ func TestPgStore_AnomalyAcceptedRefireReplacesPagerDutyRecovery(t *testing.T) {
 	accountID, appID, _ := seedLiveDeploy(t, s, ctx)
 	input := pgSampleAlertRule(accountID, appID)
 	input.Metric, input.Comparison, input.Threshold = state.AlertMetricRequestCount, state.AlertAboveBaseline, 3
+	input.WebhookURL = ""
 	rule, err := s.CreateAlertRule(ctx, input)
 	if err != nil {
 		t.Fatal(err)
@@ -180,23 +181,51 @@ func TestPgStore_AnomalyAcceptedRefireReplacesPagerDutyRecovery(t *testing.T) {
 	if err := s.SetAlertRuleChannels(ctx, rule.ID, []string{channel.ID}); err != nil {
 		t.Fatal(err)
 	}
-	recovered := rule.UpdatedAt.Add(time.Second)
-	if err := s.RecordAlertChannelResolveRetry(ctx, state.AlertChannelResolveRetry{
-		RuleID: rule.ID, ChannelID: channel.ID, ResolvedAt: recovered, NextAttemptAt: recovered,
-	}); err != nil {
+	read := func() state.AlertRule {
+		t.Helper()
+		r, err := s.AlertRuleByID(ctx, rule.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	claim := func(at, lease time.Time, key string) state.AlertDeferredFire {
+		t.Helper()
+		current := read()
+		if ok, err := s.RecordAlertAnomalyEvaluation(ctx, current, at, api.AlertAnomalyEvaluation{}); err != nil || !ok {
+			t.Fatalf("record breach: accepted=%v err=%v", ok, err)
+		}
+		_, won, recipients, err := s.ClaimAlertFire(state.WithAlertFireEvaluation(ctx, current, true, lease), rule.ID, key, nil, 400, at)
+		if err != nil || !won || len(recipients.Ready) != 1 || recipients.Ready[0].ChannelID != channel.ID {
+			t.Fatalf("claim breach: won=%v recipients=%+v err=%v", won, recipients, err)
+		}
+		fire := recipients.Ready[0]
+		if ok, err := s.BeginDeferredPagerDutyFire(ctx, fire.ID, lease, channel); err != nil || !ok {
+			t.Fatalf("record PagerDuty attempt: ok=%v err=%v", ok, err)
+		}
+		return fire
+	}
+	first := rule.UpdatedAt.Add(time.Minute).Truncate(time.Microsecond)
+	fire := claim(first, first.Add(time.Minute), "unsettled-fire")
+	replay := first.Add(2 * time.Minute)
+	replayLease := replay.Add(time.Minute)
+	if ok, err := s.StartDeferredAlertFire(ctx, fire.ID, replay, replayLease); err != nil || !ok {
+		t.Fatalf("start replay: ok=%v err=%v", ok, err)
+	}
+	if ok, err := s.BeginDeferredPagerDutyFire(ctx, fire.ID, replayLease, channel); err != nil || !ok {
+		t.Fatalf("register replay: ok=%v err=%v", ok, err)
+	}
+	if err := s.RetryDeferredAlertFire(ctx, fire.ID, replay, replayLease, replayLease); err != nil {
 		t.Fatal(err)
 	}
-	fired := recovered.Add(time.Minute).Truncate(time.Microsecond)
-	if accepted, err := s.RecordAlertAnomalyEvaluation(ctx, rule, fired, api.AlertAnomalyEvaluation{}); err != nil || !accepted {
-		t.Fatalf("record refire: accepted=%v err=%v", accepted, err)
+	healthy := replay.Add(time.Second)
+	live := read()
+	if ok, err := s.RecordAlertAnomalyEvaluation(ctx, live, healthy, api.AlertAnomalyEvaluation{Reason: api.AlertAnomalyThresholdNotReached}); err != nil || !ok {
+		t.Fatalf("record healthy check: accepted=%v err=%v", ok, err)
 	}
-	lease := fired.Add(time.Minute)
-	_, won, recipients, err := s.ClaimAlertFire(state.WithAlertFireEvaluation(ctx, rule, true, lease), rule.ID, "accepted-refire", nil, 400, fired)
-	if err != nil || !won {
-		t.Fatalf("claim refire: won=%v err=%v", won, err)
-	}
-	if err := s.ClearAlertChannelResolveRetries(ctx, rule.ID, fired, true); err != nil {
-		t.Fatal(err)
+	recovery := &state.AlertAnomalyRecoveryDelivery{Observed: 100, PagerDuty: true}
+	if ok, _, err := s.ResolveEvaluatedAlertAnomaly(ctx, live, healthy, false, recovery); err != nil || !ok {
+		t.Fatalf("resolve unsettled episode: changed=%v err=%v", ok, err)
 	}
 	check := func(want int) {
 		t.Helper()
@@ -207,14 +236,24 @@ func TestPgStore_AnomalyAcceptedRefireReplacesPagerDutyRecovery(t *testing.T) {
 		}
 	}
 	check(1)
-	for _, fire := range recipients.Ready {
-		if fire.ChannelID == channel.ID {
-			if _, err := s.FinishDeferredAlertFire(ctx, fire.ID, fired, lease, "", &channel); err != nil {
-				t.Fatal(err)
-			}
-			check(0)
-			return
-		}
+	// These are the previous meterd's polling and cleanup predicates.
+	var previousDue int
+	if err := pool.QueryRow(ctx, "SELECT count(*) FROM alert_channel_resolve_retries WHERE rule_id = $1 AND next_attempt_at <= $2", rule.ID, healthy).Scan(&previousDue); err != nil || previousDue != 0 {
+		t.Fatalf("previous meterd could poll a protected recovery: due=%d err=%v", previousDue, err)
 	}
-	t.Fatal("PagerDuty refire was missing from the claim")
+	if _, err := pool.Exec(ctx, "DELETE FROM alert_channel_resolve_retries WHERE rule_id = $1", rule.ID); err != nil {
+		t.Fatal(err)
+	}
+	check(1)
+	fired := healthy.Add(time.Minute)
+	lease := fired.Add(time.Minute)
+	fire = claim(fired, lease, "accepted-refire")
+	if err := s.ClearAlertChannelResolveRetries(ctx, rule.ID, fired, true); err != nil {
+		t.Fatal(err)
+	}
+	check(1)
+	if status, err := s.FinishDeferredAlertFire(ctx, fire.ID, fired, lease, "", &channel); err != nil || status != state.AlertDeliveryDelivered {
+		t.Fatalf("settle refire: ledger status=%q err=%v", status, err)
+	}
+	check(0)
 }

@@ -851,6 +851,7 @@
       "leased_until",
       "next_attempt_at",
       "observed",
+      "recovery_due_at",
       "resolved_at",
       "rule_id"
     ],
@@ -871,6 +872,7 @@
       "pagerduty_target_sealed",
       "queued_at",
       "reason",
+      "recovery_due_at",
       "rule_id",
       "rule_metric",
       "rule_name"
@@ -931,6 +933,7 @@
       "rule_id",
       "rule_metric",
       "rule_name",
+      "unsettled_pagerduty_fires",
       "webhook_fire_receipts"
     ],
     "kind": "operational"

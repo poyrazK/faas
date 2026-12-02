@@ -632,6 +632,7 @@ type AlertChannelResolveRetry struct {
 	NextAttemptAt pgtype.Timestamptz
 	LastError     string
 	LeasedUntil   pgtype.Timestamptz
+	RecoveryDueAt pgtype.Timestamptz
 }
 
 type AlertChannelStandDown struct {
@@ -650,6 +651,7 @@ type AlertChannelStandDown struct {
 	PagerdutyTargetSealed []byte
 	PagerdutyRegion       pgtype.Text
 	LeasedUntil           pgtype.Timestamptz
+	RecoveryDueAt         pgtype.Timestamptz
 }
 
 type AlertDeferredFire struct {
@@ -698,6 +700,7 @@ type AlertEpisode struct {
 	AppID                        pgtype.UUID
 	WebhookFireReceipts          []byte
 	DeliveredPagerdutyChannelIds []pgtype.UUID
+	UnsettledPagerdutyFires      []byte
 	LegacyPagerdutyChannelIds    []pgtype.UUID
 }
 

@@ -1377,12 +1377,12 @@ const alertChannelStandDownPending = `-- name: AlertChannelStandDownPending :one
 WITH superseded AS (
     DELETE FROM alert_channel_stand_downs
      WHERE rule_id = $1::uuid AND channel_id = $2::uuid
-       AND NOT observation_transition AND leased_until IS NULL AND $3::boolean
+       AND NOT observation_transition AND leased_until IS NULL AND recovery_due_at IS NULL AND $3::boolean
 )
 SELECT EXISTS (
     SELECT 1 FROM alert_channel_stand_downs
      WHERE rule_id = $1::uuid AND channel_id = $2::uuid
-       AND (observation_transition OR leased_until IS NOT NULL)
+       AND (observation_transition OR leased_until IS NOT NULL OR recovery_due_at IS NOT NULL)
 )::boolean AS pending
 `
 
@@ -3090,6 +3090,52 @@ func (q *Queries) BeginDatabaseVMUpgrade(ctx context.Context, db DBTX, arg Begin
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const beginDeferredPagerDutyFire = `-- name: BeginDeferredPagerDutyFire :one
+WITH active AS MATERIALIZED (
+    SELECT f.channel_id, d.rule_id, d.fired_at, f.leased_until
+      FROM alert_deferred_fires f JOIN alert_deliveries d ON d.id = f.delivery_id
+      JOIN notification_channels c ON c.id = f.channel_id
+     WHERE f.id = $1::uuid AND f.channel_id = $2::uuid
+       AND f.leased_until = $3::timestamptz
+       AND c.kind = 'pagerduty' AND c.pagerduty_route_generation = $4::bigint
+     FOR SHARE OF f, c
+), episode AS (
+    SELECT e.id, a.channel_id, a.leased_until FROM active a
+    JOIN LATERAL (
+        SELECT x.id FROM alert_episodes x
+         WHERE x.rule_id = a.rule_id AND x.opened_at <= a.fired_at
+           AND (x.resolved_at IS NULL OR x.resolved_at >= a.fired_at)
+         ORDER BY x.opened_at DESC LIMIT 1
+    ) e ON true
+), marked AS (
+    UPDATE alert_episodes e
+       SET unsettled_pagerduty_fires = jsonb_build_object(a.channel_id::text, a.leased_until) || e.unsettled_pagerduty_fires
+      FROM episode a WHERE e.id = a.id
+)
+SELECT EXISTS (SELECT 1 FROM episode)::boolean
+`
+
+type BeginDeferredPagerDutyFireParams struct {
+	ID              pgtype.UUID
+	ChannelID       pgtype.UUID
+	LeaseUntil      pgtype.Timestamptz
+	RouteGeneration int64
+}
+
+// Record that this attempt can reach PagerDuty before calling transport.
+// A replay keeps the first unsettled attempt until acceptance or recovery.
+func (q *Queries) BeginDeferredPagerDutyFire(ctx context.Context, db DBTX, arg BeginDeferredPagerDutyFireParams) (bool, error) {
+	row := db.QueryRow(ctx, beginDeferredPagerDutyFire,
+		arg.ID,
+		arg.ChannelID,
+		arg.LeaseUntil,
+		arg.RouteGeneration,
+	)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
 }
 
 const beginImagePreparation = `-- name: BeginImagePreparation :one
@@ -8566,6 +8612,7 @@ DELETE FROM alert_channel_resolve_retries retry
 USING notification_channels channel
 WHERE retry.rule_id = $1::uuid AND channel.id = retry.channel_id
  AND (retry.leased_until IS NULL OR retry.leased_until <= $2::timestamptz)
+ AND retry.recovery_due_at IS NULL
  AND (NOT $3::boolean OR channel.kind <> 'pagerduty')
 `
 
@@ -8583,7 +8630,7 @@ func (q *Queries) ClearAlertChannelResolveRetries(ctx context.Context, db DBTX, 
 }
 
 const clearAlertChannelStandDowns = `-- name: ClearAlertChannelStandDowns :exec
-DELETE FROM alert_channel_stand_downs WHERE rule_id = $1::uuid AND NOT observation_transition AND leased_until IS NULL
+DELETE FROM alert_channel_stand_downs WHERE rule_id = $1::uuid AND NOT observation_transition AND leased_until IS NULL AND recovery_due_at IS NULL
 `
 
 // A new fire of the rule supersedes the recovery notices it still owed.
@@ -15535,10 +15582,11 @@ func (q *Queries) DecrementInstanceTailCount(ctx context.Context, db DBTX, arg D
 
 const deferAlertChannelResolveRetry = `-- name: DeferAlertChannelResolveRetry :exec
 UPDATE alert_channel_resolve_retries
-   SET next_attempt_at = $1::timestamptz
+   SET next_attempt_at = CASE WHEN recovery_due_at IS NULL THEN $1::timestamptz ELSE next_attempt_at END,
+       recovery_due_at = CASE WHEN recovery_due_at IS NOT NULL THEN $1::timestamptz END
  WHERE rule_id = $2::uuid AND channel_id = $3::uuid
    AND resolved_at = $4::timestamptz
-   AND next_attempt_at <= $5::timestamptz
+   AND coalesce(recovery_due_at, next_attempt_at) <= $5::timestamptz
    AND (leased_until IS NULL OR leased_until <= $5::timestamptz)
 `
 
@@ -15724,7 +15772,8 @@ func (q *Queries) DeleteAccountEnvironmentGitSources(ctx context.Context, db DBT
 }
 
 const deleteAlertChannelResolveRetry = `-- name: DeleteAlertChannelResolveRetry :exec
-DELETE FROM alert_channel_resolve_retries
+WITH aware AS MATERIALIZED (SELECT set_config('faas.alert_recovery_writer', 'on', true))
+DELETE FROM alert_channel_resolve_retries USING aware
  WHERE rule_id = $1::uuid AND channel_id = $2::uuid
 `
 
@@ -15739,7 +15788,8 @@ func (q *Queries) DeleteAlertChannelResolveRetry(ctx context.Context, db DBTX, a
 }
 
 const deleteAlertChannelStandDown = `-- name: DeleteAlertChannelStandDown :exec
-DELETE FROM alert_channel_stand_downs WHERE rule_id = $1::uuid AND channel_id = $2::uuid
+WITH aware AS MATERIALIZED (SELECT set_config('faas.alert_recovery_writer', 'on', true))
+DELETE FROM alert_channel_stand_downs USING aware WHERE rule_id = $1::uuid AND channel_id = $2::uuid
 `
 
 type DeleteAlertChannelStandDownParams struct {
@@ -17568,12 +17618,12 @@ SELECT x.rule_id::text AS rule_id, x.channel_id::text AS channel_id, x.observed,
   FROM alert_channel_resolve_retries x
   JOIN alert_rules r ON r.id = x.rule_id
   JOIN notification_channels c ON c.id = x.channel_id
- WHERE x.next_attempt_at <= $1::timestamptz AND r.enabled AND NOT r.observe_only
+ WHERE coalesce(x.recovery_due_at, x.next_attempt_at) <= $1::timestamptz AND r.enabled AND NOT r.observe_only
    AND (r.state = 'ok' OR (c.kind = 'pagerduty'
         AND r.comparison IN ('above_baseline', 'below_baseline')
         AND r.anomaly_episode_channels IS FALSE))
    AND (x.leased_until IS NULL OR x.leased_until <= $1::timestamptz)
- ORDER BY x.next_attempt_at, x.rule_id, x.channel_id
+ ORDER BY coalesce(x.recovery_due_at, x.next_attempt_at), x.rule_id, x.channel_id
  LIMIT $2::integer
 `
 
@@ -17625,7 +17675,7 @@ SELECT s.rule_id::text AS rule_id, s.channel_id::text AS channel_id, s.account_i
        coalesce(s.app_id::text, '')::text AS app_id, s.rule_name, s.rule_metric, s.reason, s.queued_at, s.attempts,
        s.pagerduty_target_sealed, coalesce(s.pagerduty_region, '')::text AS pagerduty_region
   FROM alert_channel_stand_downs s
- WHERE s.next_attempt_at <= $1::timestamptz
+ WHERE coalesce(s.recovery_due_at, s.next_attempt_at) <= $1::timestamptz
    AND (s.leased_until IS NULL OR s.leased_until <= $1::timestamptz)
    AND NOT EXISTS (
        SELECT 1 FROM alert_channel_resolve_retries x
@@ -17635,7 +17685,7 @@ SELECT s.rule_id::text AS rule_id, s.channel_id::text AS channel_id, s.account_i
        SELECT 1 FROM alert_deferred_fires f JOIN alert_deliveries d ON d.id = f.delivery_id
         WHERE d.rule_id = s.rule_id AND f.channel_id = s.channel_id AND f.leased_until > $1::timestamptz
    )
- ORDER BY s.next_attempt_at, s.rule_id, s.channel_id
+ ORDER BY coalesce(s.recovery_due_at, s.next_attempt_at), s.rule_id, s.channel_id
  LIMIT $2::integer
 `
 
@@ -17778,7 +17828,7 @@ SELECT f.id::text AS id, d.id::text AS delivery_id, d.rule_id::text AS rule_id, 
            SELECT 1 FROM alert_webhook_stand_downs s WHERE s.rule_id = d.rule_id AND s.webhook_url = f.webhook_url
        ) ELSE EXISTS (
            SELECT 1 FROM alert_channel_stand_downs s
-            WHERE s.rule_id = d.rule_id AND s.channel_id = f.channel_id AND s.observation_transition
+            WHERE s.rule_id = d.rule_id AND s.channel_id = f.channel_id AND (s.observation_transition OR s.recovery_due_at IS NOT NULL)
        ) OR EXISTS (
            SELECT 1 FROM alert_channel_resolve_retries x
              JOIN notification_channels old ON old.id = x.channel_id
@@ -24700,15 +24750,16 @@ func (q *Queries) FindTenantHostnameWildcardOverlap(ctx context.Context, db DBTX
 }
 
 const finishAlertChannelResolveRetry = `-- name: FinishAlertChannelResolveRetry :exec
-WITH removed AS (
-    DELETE FROM alert_channel_resolve_retries
+WITH aware AS MATERIALIZED (SELECT set_config('faas.alert_recovery_writer', 'on', true)), removed AS (
+    DELETE FROM alert_channel_resolve_retries USING aware
      WHERE rule_id = $3::uuid AND channel_id = $4::uuid
        AND resolved_at = $5::timestamptz AND leased_until = $6::timestamptz
        AND $1::timestamptz IS NULL
 )
 UPDATE alert_channel_resolve_retries
    SET leased_until = NULL, attempts = attempts + 1,
-       next_attempt_at = $1::timestamptz,
+       next_attempt_at = CASE WHEN recovery_due_at IS NULL THEN $1::timestamptz ELSE next_attempt_at END,
+       recovery_due_at = CASE WHEN recovery_due_at IS NOT NULL THEN $1::timestamptz END,
        last_error = $2::text
  WHERE rule_id = $3::uuid AND channel_id = $4::uuid
    AND resolved_at = $5::timestamptz AND leased_until = $6::timestamptz
@@ -24737,25 +24788,28 @@ func (q *Queries) FinishAlertChannelResolveRetry(ctx context.Context, db DBTX, a
 }
 
 const finishAlertChannelStandDown = `-- name: FinishAlertChannelStandDown :exec
-WITH removed AS (
-    DELETE FROM alert_channel_stand_downs
+WITH aware AS MATERIALIZED (SELECT set_config('faas.alert_recovery_writer', 'on', true)), removed AS (
+    DELETE FROM alert_channel_stand_downs USING aware
      WHERE rule_id = $3::uuid AND channel_id = $4::uuid
        AND leased_until = $5::timestamptz AND $1::timestamptz IS NULL
     RETURNING rule_id, channel_id, queued_at
 ), recovered AS (
     UPDATE alert_episodes e
        SET delivered_pagerduty_channel_ids = array_remove(e.delivered_pagerduty_channel_ids, r.channel_id),
-           legacy_pagerduty_channel_ids = array_remove(e.legacy_pagerduty_channel_ids, r.channel_id)
+           legacy_pagerduty_channel_ids = array_remove(e.legacy_pagerduty_channel_ids, r.channel_id),
+           unsettled_pagerduty_fires = e.unsettled_pagerduty_fires - r.channel_id::text
       FROM removed r
      WHERE $6::boolean
-       AND (r.channel_id = ANY(e.delivered_pagerduty_channel_ids) OR r.channel_id = ANY(e.legacy_pagerduty_channel_ids))
+       AND (r.channel_id = ANY(e.delivered_pagerduty_channel_ids) OR r.channel_id = ANY(e.legacy_pagerduty_channel_ids)
+            OR e.unsettled_pagerduty_fires ? r.channel_id::text)
        AND e.id = (SELECT x.id FROM alert_episodes x
                     WHERE x.rule_id = r.rule_id AND x.opened_at <= r.queued_at
                       AND (x.resolved_at IS NULL OR x.resolved_at >= r.queued_at)
                     ORDER BY x.opened_at DESC LIMIT 1)
 )
 UPDATE alert_channel_stand_downs
-   SET attempts = attempts + 1, leased_until = NULL, next_attempt_at = $1::timestamptz,
+   SET attempts = attempts + 1, leased_until = NULL, next_attempt_at = CASE WHEN recovery_due_at IS NULL THEN $1::timestamptz ELSE next_attempt_at END,
+       recovery_due_at = CASE WHEN recovery_due_at IS NOT NULL THEN $1::timestamptz END,
        last_error = $2::text
  WHERE rule_id = $3::uuid AND channel_id = $4::uuid
    AND leased_until = $5::timestamptz AND $1::timestamptz IS NOT NULL
@@ -25854,29 +25908,37 @@ WITH removed AS (
        AND r.leased_until = $3::timestamptz
 ), recorded AS (
     UPDATE alert_episodes e
-       SET delivered_pagerduty_channel_ids = array_append(e.delivered_pagerduty_channel_ids, a.channel_id)
+       SET delivered_pagerduty_channel_ids = CASE WHEN a.channel_id = ANY(e.delivered_pagerduty_channel_ids)
+                                                  THEN e.delivered_pagerduty_channel_ids
+                                                  ELSE array_append(e.delivered_pagerduty_channel_ids, a.channel_id) END,
+           unsettled_pagerduty_fires = e.unsettled_pagerduty_fires - a.channel_id::text
       FROM accepted_pagerduty a
-     WHERE a.channel_id <> ALL(e.delivered_pagerduty_channel_ids)
-       AND e.id = (SELECT x.id FROM alert_episodes x
+     WHERE e.id = (SELECT x.id FROM alert_episodes x
                     WHERE x.rule_id = a.rule_id AND x.opened_at <= a.fired_at
                       AND (x.resolved_at IS NULL OR x.resolved_at >= a.fired_at)
                     ORDER BY x.opened_at DESC LIMIT 1)
-), replaced_recovery AS (
-    DELETE FROM alert_channel_resolve_retries x USING accepted_pagerduty a
+), recovery_writer AS MATERIALIZED (SELECT set_config('faas.alert_recovery_writer', 'on', true)), replaced_recovery AS (
+    DELETE FROM alert_channel_resolve_retries x USING accepted_pagerduty a, recovery_writer
      WHERE x.rule_id = a.rule_id AND x.channel_id = a.channel_id AND x.resolved_at < a.fired_at
        AND (x.leased_until IS NULL OR x.leased_until <= $2::timestamptz)
-), failed AS (
+), settled AS (
     UPDATE alert_deliveries d
-       SET status = 'failed', attempt_count = 0, last_status_code = 0,
-           last_error = $5::text
+       SET status = CASE WHEN $5::text = '' THEN 'delivered' ELSE 'failed' END,
+           attempt_count = CASE WHEN $5::text = '' THEN 1 ELSE 0 END,
+           last_status_code = CASE WHEN $5::text = '' THEN 200 ELSE 0 END,
+           last_error = nullif($5::text, ''),
+           delivered_at = CASE WHEN $5::text = '' THEN $2::timestamptz ELSE d.delivered_at END
       FROM removed r
-     WHERE d.id = r.delivery_id AND d.status = 'pending' AND $5::text <> ''
-       AND (r.webhook_url <> '' OR (r.channel_only AND NOT EXISTS (
+     WHERE d.id = r.delivery_id AND d.status = 'pending'
+       AND CASE WHEN $5::text = '' THEN
+           r.channel_only AND r.channel_id = $6::uuid
+           AND r.leased_until = $3::timestamptz
+       ELSE r.webhook_url <> '' OR (r.channel_only AND NOT EXISTS (
            SELECT 1 FROM alert_deferred_fires f WHERE f.delivery_id = r.delivery_id AND f.id <> r.id
-       )))
-    RETURNING d.id
+       )) END
+    RETURNING d.status
 )
-SELECT EXISTS (SELECT 1 FROM failed)::boolean AS failed_delivery
+SELECT coalesce((SELECT status FROM settled), '')::text AS delivery_status
 `
 
 type FinishDeferredAlertFireParams struct {
@@ -25885,20 +25947,22 @@ type FinishDeferredAlertFireParams struct {
 	LeaseUntil            pgtype.Timestamptz
 	PagerdutyRouteCurrent bool
 	Failure               string
+	DeliveredChannelID    pgtype.UUID
 }
 
-// Commit the abandoned recipient and the terminal ledger status together.
-func (q *Queries) FinishDeferredAlertFire(ctx context.Context, db DBTX, arg FinishDeferredAlertFireParams) (bool, error) {
+// Commit the recipient, route receipt, and terminal ledger status together.
+func (q *Queries) FinishDeferredAlertFire(ctx context.Context, db DBTX, arg FinishDeferredAlertFireParams) (string, error) {
 	row := db.QueryRow(ctx, finishDeferredAlertFire,
 		arg.ID,
 		arg.Now,
 		arg.LeaseUntil,
 		arg.PagerdutyRouteCurrent,
 		arg.Failure,
+		arg.DeliveredChannelID,
 	)
-	var failed_delivery bool
-	err := row.Scan(&failed_delivery)
-	return failed_delivery, err
+	var delivery_status string
+	err := row.Scan(&delivery_status)
+	return delivery_status, err
 }
 
 const finishDevBridgeWebhookReplay = `-- name: FinishDevBridgeWebhookReplay :execrows
@@ -45797,7 +45861,7 @@ UPDATE alert_channel_resolve_retries x SET leased_until = $1::timestamptz
   FROM eligible r
  WHERE x.rule_id = r.id AND x.channel_id = $2::uuid
    AND x.resolved_at = $3::timestamptz
-   AND x.next_attempt_at <= $4::timestamptz
+   AND coalesce(x.recovery_due_at, x.next_attempt_at) <= $4::timestamptz
    AND (x.leased_until IS NULL OR x.leased_until <= $4::timestamptz)
 `
 
@@ -45826,7 +45890,7 @@ func (q *Queries) LeaseAlertChannelResolveRetry(ctx context.Context, db DBTX, ar
 const leaseAlertChannelStandDown = `-- name: LeaseAlertChannelStandDown :execrows
 UPDATE alert_channel_stand_downs s SET leased_until = $1::timestamptz
  WHERE s.rule_id = $2::uuid AND s.channel_id = $3::uuid
-   AND s.queued_at = $4::timestamptz AND s.next_attempt_at <= $5::timestamptz
+   AND s.queued_at = $4::timestamptz AND coalesce(s.recovery_due_at, s.next_attempt_at) <= $5::timestamptz
    AND (s.leased_until IS NULL OR s.leased_until <= $5::timestamptz)
    AND NOT EXISTS (
        SELECT 1 FROM alert_channel_resolve_retries x
@@ -57174,7 +57238,7 @@ SELECT c.id, c.account_id, c.name, c.kind, c.target_sealed, c.target_hint, c.pag
        coalesce(s.pagerduty_region, c.pagerduty_region, '')::text AS stand_down_region
   FROM alert_channel_stand_downs s
   JOIN notification_channels c ON c.id = s.channel_id
- WHERE s.rule_id = $1::uuid AND s.observation_transition AND c.kind = 'pagerduty'
+ WHERE s.rule_id = $1::uuid AND (s.observation_transition OR s.recovery_due_at IS NOT NULL) AND c.kind = 'pagerduty'
 `
 
 type ListPagerDutyObservationStandDownChannelsRow struct {
@@ -85937,7 +86001,7 @@ func (q *Queries) PutTCPListenerTLSObservation(ctx context.Context, db DBTX, arg
 }
 
 const queueAlertChannelStandDowns = `-- name: QueueAlertChannelStandDowns :execrows
-WITH rule AS (
+WITH aware AS MATERIALIZED (SELECT set_config('faas.alert_recovery_writer', 'on', true)), rule AS (
     SELECT r.id, r.account_id, r.app_id, r.name, r.metric, r.comparison, r.anomaly_episode_channels
       FROM alert_rules r WHERE r.id = $4::uuid
 ), owed AS (
@@ -85951,27 +86015,34 @@ WITH rule AS (
     UNION
     SELECT x.channel_id FROM alert_channel_resolve_retries x WHERE x.rule_id = $4::uuid
 ), selected AS (
-    SELECT c.id, c.kind, c.target_sealed, c.pagerduty_region FROM owed JOIN notification_channels c ON c.id = owed.channel_id
+    SELECT c.id, c.kind, c.target_sealed, c.pagerduty_region,
+           c.kind = 'pagerduty' AND (r.comparison IN ('above_baseline', 'below_baseline') OR EXISTS (
+               SELECT 1 FROM alert_channel_resolve_retries x WHERE x.rule_id = r.id AND x.channel_id = c.id
+                 AND x.recovery_due_at IS NOT NULL)) AS protected
+      FROM owed JOIN notification_channels c ON c.id = owed.channel_id CROSS JOIN rule r
      WHERE $5::uuid[] IS NULL
         OR (c.kind = 'pagerduty' AND NOT (c.id = ANY($5::uuid[])))
 ), moved AS (
-    DELETE FROM alert_channel_resolve_retries x
+    DELETE FROM alert_channel_resolve_retries x USING aware
      WHERE x.rule_id = $4::uuid AND x.channel_id IN (SELECT id FROM selected)
        AND (x.leased_until IS NULL OR x.leased_until <= $2::timestamptz)
 )
 INSERT INTO alert_channel_stand_downs
     (rule_id, channel_id, account_id, app_id, rule_name, rule_metric, reason, queued_at, next_attempt_at,
-     observation_transition, pagerduty_target_sealed, pagerduty_region)
+     observation_transition, pagerduty_target_sealed, pagerduty_region, recovery_due_at)
 SELECT rule.id, c.id, rule.account_id, rule.app_id, rule.name, rule.metric,
        $1::text, $2::timestamptz, $2::timestamptz, $3::boolean,
-       CASE WHEN $3::boolean AND c.kind = 'pagerduty' THEN c.target_sealed END,
-       CASE WHEN $3::boolean AND c.kind = 'pagerduty' THEN c.pagerduty_region END
+       CASE WHEN c.protected OR ($3::boolean AND c.kind = 'pagerduty') THEN c.target_sealed END,
+       CASE WHEN c.protected OR ($3::boolean AND c.kind = 'pagerduty') THEN c.pagerduty_region END,
+       CASE WHEN c.protected THEN $2::timestamptz END
   FROM rule CROSS JOIN selected c
 ON CONFLICT (rule_id, channel_id) DO UPDATE SET
-    observation_transition = true,
-    pagerduty_target_sealed = EXCLUDED.pagerduty_target_sealed,
-    pagerduty_region = EXCLUDED.pagerduty_region
- WHERE EXCLUDED.observation_transition AND NOT alert_channel_stand_downs.observation_transition
+    observation_transition = alert_channel_stand_downs.observation_transition OR EXCLUDED.observation_transition,
+    pagerduty_target_sealed = coalesce(alert_channel_stand_downs.pagerduty_target_sealed, EXCLUDED.pagerduty_target_sealed),
+    pagerduty_region = coalesce(alert_channel_stand_downs.pagerduty_region, EXCLUDED.pagerduty_region),
+    recovery_due_at = coalesce(alert_channel_stand_downs.recovery_due_at, EXCLUDED.recovery_due_at)
+ WHERE (EXCLUDED.observation_transition AND NOT alert_channel_stand_downs.observation_transition)
+    OR (EXCLUDED.recovery_due_at IS NOT NULL AND alert_channel_stand_downs.recovery_due_at IS NULL)
 `
 
 type QueueAlertChannelStandDownsParams struct {
@@ -86041,21 +86112,22 @@ func (q *Queries) QueueAlertWebhookStandDown(ctx context.Context, db DBTX, arg Q
 
 const queueAnomalyPagerDutyResolves = `-- name: QueueAnomalyPagerDutyResolves :exec
 INSERT INTO alert_channel_resolve_retries
-    (rule_id, channel_id, observed, resolved_at, attempts, next_attempt_at)
+    (rule_id, channel_id, observed, resolved_at, attempts, next_attempt_at, recovery_due_at)
 SELECT r.id, c.id, $1::double precision, $2::timestamptz,
-       1, $2::timestamptz
+       1, 'infinity'::timestamptz, $2::timestamptz
   FROM alert_rules r
   JOIN alert_episodes e ON e.rule_id = r.id AND e.resolved_at = $2::timestamptz
   JOIN alert_rule_channels b ON b.rule_id = r.id
   JOIN notification_channels c ON c.id = b.channel_id
  WHERE r.id = $3::uuid AND c.kind = 'pagerduty'
-   AND (c.id = ANY(e.delivered_pagerduty_channel_ids) OR c.id = ANY(e.legacy_pagerduty_channel_ids))
+   AND (c.id = ANY(e.delivered_pagerduty_channel_ids) OR c.id = ANY(e.legacy_pagerduty_channel_ids)
+        OR e.unsettled_pagerduty_fires ? c.id::text)
    AND NOT EXISTS (
        SELECT 1 FROM alert_channel_stand_downs s WHERE s.rule_id = r.id AND s.channel_id = c.id
    )
 ON CONFLICT (rule_id, channel_id) DO UPDATE
     SET observed = EXCLUDED.observed, resolved_at = EXCLUDED.resolved_at,
-        attempts = 1, next_attempt_at = EXCLUDED.next_attempt_at, last_error = ''
+        attempts = 1, next_attempt_at = EXCLUDED.next_attempt_at, recovery_due_at = EXCLUDED.recovery_due_at, last_error = ''
 `
 
 type QueueAnomalyPagerDutyResolvesParams struct {
@@ -87070,7 +87142,7 @@ WITH live AS (
     SELECT live.id, target.channel_id, ''::text AS webhook_url, live.webhook_url = '' AS channel_only, live.fired_at,
            EXISTS (
              SELECT 1 FROM alert_channel_stand_downs s JOIN notification_channels old ON old.id = s.channel_id
-              WHERE s.rule_id = live.rule_id AND s.observation_transition
+              WHERE s.rule_id = live.rule_id AND (s.observation_transition OR s.recovery_due_at IS NOT NULL)
                 AND (s.channel_id = target.channel_id OR
                      (old.kind = 'pagerduty' AND target.pagerduty_region = coalesce(s.pagerduty_region, old.pagerduty_region)))
            ) OR EXISTS (
@@ -101834,7 +101906,10 @@ func (q *Queries) RecordAlertChannelResolveRetry(ctx context.Context, db DBTX, a
 
 const recordAlertChannelStandDownAttempt = `-- name: RecordAlertChannelStandDownAttempt :exec
 UPDATE alert_channel_stand_downs
-   SET attempts = attempts + 1, next_attempt_at = $1::timestamptz, last_error = $2::text
+   SET attempts = attempts + 1,
+       next_attempt_at = CASE WHEN recovery_due_at IS NULL THEN $1::timestamptz ELSE next_attempt_at END,
+       recovery_due_at = CASE WHEN recovery_due_at IS NOT NULL THEN $1::timestamptz END,
+       last_error = $2::text
  WHERE rule_id = $3::uuid AND channel_id = $4::uuid
 `
 
@@ -102713,12 +102788,12 @@ WITH recorded AS (
  observed_incidents=$5::jsonb,
  anomaly_checked_at=coalesce($6::timestamptz, anomaly_checked_at),
  observation_schedule_at=CASE
-   WHEN $3::timestamptz <= observation_started_at THEN observation_schedule_at
    WHEN observation_schedule_at IS NULL
      OR observation_interval_seconds <> $7::integer THEN $3::timestamptz
    ELSE observation_schedule_at END,
  observation_interval_seconds=coalesce($7::integer, observation_interval_seconds)
  WHERE id=$8 AND observe_only AND observation_enabled
+ AND (observation_started_at IS NULL OR $3::timestamptz > observation_started_at)
  AND environment_scope=$9
  AND updated_at=$10::timestamptz
  AND last_evaluated_at IS NOT DISTINCT FROM $11::timestamptz
@@ -111315,6 +111390,16 @@ func (q *Queries) RetryCustomerOperationBlobCleanup(ctx context.Context, db DBTX
 }
 
 const retryDeferredAlertFire = `-- name: RetryDeferredAlertFire :exec
+WITH rejected AS (
+    UPDATE alert_episodes e SET unsettled_pagerduty_fires = e.unsettled_pagerduty_fires - f.channel_id::text
+      FROM alert_deferred_fires f JOIN alert_deliveries d ON d.id = f.delivery_id
+     WHERE f.id = $2::uuid AND f.leased_until = $4::timestamptz
+       AND (e.unsettled_pagerduty_fires->>f.channel_id::text)::timestamptz = f.leased_until
+       AND e.id = (SELECT x.id FROM alert_episodes x
+                    WHERE x.rule_id = d.rule_id AND x.opened_at <= d.fired_at
+                      AND (x.resolved_at IS NULL OR x.resolved_at >= d.fired_at)
+                    ORDER BY x.opened_at DESC LIMIT 1)
+)
 UPDATE alert_deferred_fires SET
    next_attempt_at = CASE WHEN ordinary_due_at IS NULL THEN $1::timestamptz ELSE next_attempt_at END,
    ordinary_due_at = CASE WHEN ordinary_due_at IS NOT NULL THEN $1::timestamptz END,
@@ -111330,6 +111415,8 @@ type RetryDeferredAlertFireParams struct {
 	LeaseUntil    pgtype.Timestamptz
 }
 
+// Clear only the attempt with a recorded failure. An older unsettled lease
+// still owes PagerDuty a recovery, even when the replay itself failed.
 func (q *Queries) RetryDeferredAlertFire(ctx context.Context, db DBTX, arg RetryDeferredAlertFireParams) error {
 	_, err := db.Exec(ctx, retryDeferredAlertFire,
 		arg.NextAttemptAt,
@@ -116795,7 +116882,7 @@ WITH live_app AS MATERIALIZED (
          AND NOT EXISTS (SELECT 1 FROM alert_webhook_stand_downs s WHERE s.rule_id = r.id AND s.webhook_url = f.webhook_url)
        ELSE EXISTS (SELECT 1 FROM alert_rule_channels b WHERE b.rule_id = r.id AND b.channel_id = f.channel_id)
          AND NOT EXISTS (SELECT 1 FROM alert_channel_stand_downs s
-             WHERE s.rule_id = r.id AND s.channel_id = f.channel_id AND s.observation_transition)
+             WHERE s.rule_id = r.id AND s.channel_id = f.channel_id AND (s.observation_transition OR s.recovery_due_at IS NOT NULL))
          AND NOT EXISTS (SELECT 1 FROM alert_channel_resolve_retries x
              JOIN notification_channels old ON old.id = x.channel_id
              JOIN notification_channels target ON target.id = f.channel_id
