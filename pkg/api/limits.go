@@ -12399,14 +12399,13 @@ var (
 	SandboxBrowseMaxChars     = 100_000
 	SandboxBrowseDefaultChars = 20_000
 	// Interactive browser sessions (ADR-20261117065818). A session gregale_browser
-	// opens closes after SandboxBrowserIdleCloseSec with no action, and at
-	// SandboxBrowserLifetimeSec at the latest; it runs at most
-	// SandboxBrowserActionsMax actions, each within
+	// opens closes after SandboxBrowserIdleCloseSec with no action, and at the
+	// plan's SandboxMaxLifetimeSec at the latest (ADR-20261201180101 §3); it
+	// runs at most SandboxBrowserActionsMax actions, each within
 	// SandboxBrowserActionTimeoutSec. A snapshot's page text defaults to
 	// SandboxBrowserSnapshotDefaultChars, and type enters at most
 	// SandboxBrowserTypeMaxChars.
 	SandboxBrowserIdleCloseSec         = [4]int{0, 300, 600, 600}
-	SandboxBrowserLifetimeSec          = [4]int{0, 1800, 3600, 3600}
 	SandboxBrowserActionsMax           = [4]int{0, 200, 500, 500}
 	SandboxBrowserActionTimeoutSec     = [4]int{0, 30, 30, 30}
 	SandboxBrowserSnapshotDefaultChars = 4000
@@ -12458,6 +12457,14 @@ var (
 	SandboxBrowserRecordingGBPerAccount  = [4]int{0, 5, 50, 200}
 	SandboxBrowserRecordingFPS           = 2
 	SandboxBrowserRecordingSegmentSec    = 10
+	// ADR-20261201180101 §2: the session browser saves downloads into the
+	// workspace, each at most SandboxBrowserDownloadMaxMB (a larger one is
+	// canceled and its partial file deleted). Downloads count toward
+	// SandboxWorkspaceMaxMB like any workspace file. A browser started
+	// without the plan's value (from an SDK) uses
+	// SandboxBrowserDownloadDefaultMB.
+	SandboxBrowserDownloadMaxMB     = [4]int{0, 100, 500, 1024}
+	SandboxBrowserDownloadDefaultMB = 100
 	// SandboxScreenshotMaxBytes caps one gregale_browser screenshot; a larger
 	// one is not kept. SandboxScreenshotRetentionSec is how long a session's
 	// screenshots outlive it (ADR-20261117065818 §5).

@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net/http"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -242,5 +243,37 @@ func TestBrowserActionEndsReachTheirThreadOnceAndFit(t *testing.T) {
 	sessions.ends = append(sessions.ends, actionEnd("a-5", "sbx-1", "call_5", "back", 5, &zero, string(page)))
 	if _, err := f.h.DeliverSandboxActions(context.Background()); err == nil || sessions.delivered["a-5"] {
 		t.Fatal("a failed publish was settled")
+	}
+}
+
+// adr: 20261201180101 §2 — an action's downloads reach its tool result,
+// fewer of them when they would not fit the inbox.
+func TestBrowserActionResultsListDownloads(t *testing.T) {
+	f, _, sessions := newBrowserFixture(t)
+	zero := 0
+	one, _ := json.Marshal(map[string]any{"url": "https://e.com/", "title": "E", "status": 200,
+		"downloads": []map[string]any{{"path": "downloads/invoice.pdf", "bytes": 400, "state": "completed"}}})
+	var many []map[string]any
+	for i := range 100 {
+		many = append(many, map[string]any{"name": strings.Repeat("x", 180) + strconv.Itoa(i), "bytes": 1, "state": "canceled", "reason": "too_large"})
+	}
+	lots, _ := json.Marshal(map[string]any{"url": "https://e.com/", "title": "E", "status": 200, "downloads": many})
+	sessions.ends = []agentstore.SandboxActionEnd{actionEnd("a-1", "sbx-1", "call_1", "click", 2, &zero, string(one)),
+		actionEnd("a-2", "sbx-1", "call_2", "click", 3, &zero, string(lots))}
+	for i := range sessions.ends {
+		sessions.ends[i].Call.IssuedAt = f.now
+	}
+	if settled, err := f.h.DeliverSandboxActions(context.Background()); err != nil || settled != 2 {
+		t.Fatalf("deliver = %d, %v", settled, err)
+	}
+	r := runResult(t, f.inbox.messages[0])
+	if d, ok := r["downloads"].([]any); !ok || len(d) != 1 || d[0].(map[string]any)["path"] != "downloads/invoice.pdf" {
+		t.Fatalf("downloads %v", r["downloads"])
+	}
+	if m := f.inbox.messages[1]; len(m.Data) > api.AgentCallbackPayloadMaxBytes {
+		t.Fatalf("a result with many downloads is %d bytes", len(m.Data))
+	}
+	if d, _ := runResult(t, f.inbox.messages[1])["downloads"].([]any); len(d) == 0 || len(d) >= 100 {
+		t.Fatalf("shortened downloads: %d", len(d))
 	}
 }

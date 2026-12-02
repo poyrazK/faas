@@ -265,7 +265,10 @@ const (
 
 // sandboxBrowserCommands is req with the browser's commands.
 // The start command names the plan's live view limits (ADR-20261128180713
-// §1); a plan without a live view starts no live server.
+// §1), where a plan without a live view starts no live server, and its
+// download cap (ADR-20261201180101 §2). The cap goes in the environment,
+// which guest-init's /bin/sh -c reads: a guest from before downloads
+// ignores it, where it would refuse an unknown flag.
 func sandboxBrowserCommands(req SandboxWakeRequest) SandboxWakeRequest {
 	req.StartCmd, req.ReadyCmd, req.ReadyTimeout = sandboxBrowserStartCommand(req.Plan), sandboxBrowserReadyCmd, sandboxBrowserReadyTimeout
 	return req
@@ -274,11 +277,12 @@ func sandboxBrowserCommands(req SandboxWakeRequest) SandboxWakeRequest {
 // sandboxBrowserStartCommand is the browser's start command on plan.
 func sandboxBrowserStartCommand(plan api.Plan) string {
 	i := plan.PlanIndex()
+	env := fmt.Sprintf("GREGALE_BROWSER_DOWNLOAD_MAX_MB=%d ", api.SandboxBrowserDownloadMaxMB[i])
 	if api.SandboxLiveViewersMax[i] < 1 {
 		// Explicit: the guest's own default starts a live server.
-		return sandboxBrowserStartCmd + " --live-viewers 0"
+		return env + sandboxBrowserStartCmd + " --live-viewers 0"
 	}
-	return fmt.Sprintf("%s --live-viewers %d --live-fps %d", sandboxBrowserStartCmd, api.SandboxLiveViewersMax[i], api.SandboxLiveViewFPS[i])
+	return env + fmt.Sprintf("%s --live-viewers %d --live-fps %d", sandboxBrowserStartCmd, api.SandboxLiveViewersMax[i], api.SandboxLiveViewFPS[i])
 }
 
 // prewarmSandboxBrowser runs gregale-browser --prewarm in a capture's VM:
