@@ -15,6 +15,26 @@ GATES = {
     "process": ("test-commit", "PostgreSQL and Linux process acceptance; native KVM qualification is separate"),
     "consumer-load": ("test-commit-consumer-load", "Sustained Linux consumer acceptance; native KVM and production qualification are separate"),
 }
+FAILURE_PACKAGES = frozenset(
+    "github.com/onebox-faas/faas/" + name
+    for name in ("pkg/commit", "pkg/commitmanaged", "pkg/state", "pkg/sched", "pkg/apid/apidserver", "cmd/e2e")
+)
+PROCESS_TEST_PACKAGE = "github.com/onebox-faas/faas/cmd/e2e"
+PROCESS_TEST_LOCATION = re.compile(
+    r"\s*((?:commit_(?:cli_|consumer_)?e2e_test|normal_path_e2e_test|harness)\.go:[1-9]\d{0,4}):"
+)
+PROCESS_TEST_OPERATION = re.compile(
+    r'\s*Commit operation diagnostic: state=(pending|queued|leased|running|completed|failed|cancelled|expired)'
+    r' attempts=([0-9]{1,3}) error="([^"\\\r\n]{0,100})"\s*'
+)
+PROCESS_TEST_OPERATION_REASONS = {
+    "accepted deployment version is unavailable": "deployment_unavailable",
+    "application cannot be woken": "wake_rejected",
+    "attempt budget exhausted": "attempt_budget_exhausted",
+    "operation commit temporarily unavailable": "commit_unavailable",
+    "operation delivery failed": "delivery_failed",
+    "worker is temporarily unavailable": "worker_unavailable",
+}
 
 
 def write_report(path, report):
@@ -43,22 +63,59 @@ def prepare(path, gate="process"):
     })
 
 
-def failure_counts(output):
+def failure_evidence(output):
     counts = {"failed_tests": 0, "skipped_tests": 0, "failed_packages": 0}
     found = False
+    failures = []
+    locations_by_test = {}
+    operations_by_test = {}
     for line in output:
         try:
             event = json.loads(line)
         except (json.JSONDecodeError, UnicodeDecodeError):
             continue
-        if not isinstance(event, dict) or event.get("Action") not in ("fail", "skip"):
+        if not isinstance(event, dict):
+            continue
+        action, package, test = event.get("Action"), event.get("Package"), event.get("Test")
+        if action == "output" and package == PROCESS_TEST_PACKAGE and isinstance(test, str):
+            message = event.get("Output")
+            location = PROCESS_TEST_LOCATION.match(message) if isinstance(message, str) else None
+            if location:
+                locations = locations_by_test.setdefault(test, [])
+                if location[1] not in locations:
+                    locations.append(location[1])
+                    del locations[:-8]
+                operation = PROCESS_TEST_OPERATION.fullmatch(message, location.end())
+                if operation:
+                    state, attempts, error = operation.groups()
+                    operations_by_test[test] = {
+                        "state": state, "attempts": int(attempts),
+                        "reason": PROCESS_TEST_OPERATION_REASONS.get(error, "other"),
+                    }
+        if action not in ("fail", "skip"):
             continue
         found = True
-        if event.get("Test"):
-            counts["failed_tests" if event["Action"] == "fail" else "skipped_tests"] += 1
-        elif event["Action"] == "fail":
+        if test:
+            counts["failed_tests" if action == "fail" else "skipped_tests"] += 1
+        elif action == "fail":
             counts["failed_packages"] += 1
-    return counts if found else None
+        if not isinstance(package, str) or package not in FAILURE_PACKAGES or len(failures) == 20:
+            continue
+        failure = {"action": action, "package": package}
+        if test:
+            # Subtest names and output can contain fixture data.
+            parent = test.split("/", 1)[0] if isinstance(test, str) else ""
+            if not re.fullmatch(r"Test[A-Z0-9][A-Za-z0-9_]{0,99}", parent):
+                continue
+            failure["test"] = parent
+            # Keep only allowlisted Go basenames and numeric source lines.
+            if action == "fail" and package == PROCESS_TEST_PACKAGE and test in locations_by_test:
+                failure["locations"] = locations_by_test.pop(test)
+                if test in operations_by_test:
+                    failure["operation"] = operations_by_test.pop(test)
+        if failure not in failures:
+            failures.append(failure)
+    return (counts if found else None), failures
 
 
 def sdk_ran_without_skips(output):
@@ -109,7 +166,7 @@ def run(path, gate="process"):
     with tempfile.TemporaryFile(mode="w+t", encoding="utf-8", errors="replace") as output:
         result = subprocess.run(["make", command], stdout=output, stderr=subprocess.STDOUT, check=False)
         output.seek(0)
-        counts = failure_counts(output)
+        counts, failures = failure_evidence(output)
         output.seek(0)
         if gate == "process":
             check = sdk_ran_without_skips(output) if result.returncode == 0 else None
@@ -125,6 +182,8 @@ def run(path, gate="process"):
     report["elapsed_seconds"] = round(time.monotonic() - start, 2)
     if counts is not None:
         report["failure_event_counts"] = counts
+    if failures:
+        report["failure_events"] = failures
     write_report(path, report)
     print("Commit acceptance " + report["status"] + ". Raw output is not included in CI evidence.")
     return 0 if passed else (result.returncode or 1)

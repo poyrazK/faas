@@ -1339,12 +1339,13 @@ gregale release wait 00000000000000000000000000000001 --rollout --progress
 
 Verify an application response from an exact live deployment
 
-`gregale release verify [--app <SLUG>] [--path <PATH>] [--project-id <UUID>] [--environment-id <UUID>] <deployment-uuid>`
+`gregale release verify [--app <SLUG>] [--path <PATH>] [--expect-json <JSON>] [--project-id <UUID>] [--environment-id <UUID>] <deployment-uuid>`
 
 | Flag | Meaning | |
 |---|---|---|
 | `--app <SLUG>` | app slug (defaults to the linked app) |  |
 | `--path <PATH>` | app-relative GET path (default /) |  |
+| `--expect-json <JSON>` | require the response body to match this JSON value |  |
 | `--project-id <UUID>` | project identity for a named environment (looked up when omitted) |  |
 | `--environment-id <UUID>` | environment identity for a named environment (looked up when omitted) |  |
 

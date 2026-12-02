@@ -180,7 +180,7 @@ func TestFetchAnomalyAlertMetricUsesEligibleSamples(t *testing.T) {
 				if !gotAt.Equal(at) {
 					t.Errorf("query at %v, want %v", gotAt, at)
 				}
-				want := append([]string{`count_over_time(`, `timestamp(`, `[5m]`, `time() - 60`}, tc.want...)
+				want := append([]string{`count_over_time(`, `timestamp(`, `[5m]`, `time() - 60`, `and on (job, instance) up`}, tc.want...)
 				for _, fragment := range want {
 					if !strings.Contains(query, fragment) {
 						t.Errorf("query %q missing %q", query, fragment)
@@ -237,7 +237,7 @@ func TestFetchAnomalyAlertHistoryRequiresAlignedSamples(t *testing.T) {
 				values[5].Value = -1
 				return []pkgpromql.QueryRangeSeries{{Values: values}}, nil
 			}}
-			values, qualified, source := appmetrics.FetchAnomalyAlertHistory(t.Context(), stub, nil, "app-1", "", "15m", "request_count", at)
+			values, qualified, source := appmetrics.FetchAnomalyAlertHistory(t.Context(), stub, nil, "app-1", "", "15m", "request_count", at, time.Time{})
 			if tc.shift == 0 && (source != appmetrics.SourcePrometheus || len(values) != 6 || qualified != 6) {
 				t.Fatalf("values=%v source=%q, want only six windows with coverage", values, source)
 			}

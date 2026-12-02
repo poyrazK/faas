@@ -11,6 +11,60 @@ import (
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
 )
 
+type alertEnvironmentBindingKey struct{}
+
+// WithAlertEnvironmentBinding ties a validated scope to the environment row
+// that was resolved by the API, even if its slug is deleted and reused.
+func WithAlertEnvironmentBinding(ctx context.Context, env ProjectEnvironment) context.Context {
+	if env.ID == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, alertEnvironmentBindingKey{}, env)
+}
+
+func (m *MemStore) alertEnvironmentBindingCurrentLocked(ctx context.Context) bool {
+	env, bound := ctx.Value(alertEnvironmentBindingKey{}).(ProjectEnvironment)
+	if !bound {
+		return true
+	}
+	current, ok := m.projectEnvironments[env.ID]
+	return ok && current.ProjectID == env.ProjectID && current.Slug == env.Slug
+}
+
+// An explicit re-selection of an unbound named scope must use the
+// environment validated by the API. Promotion alone cannot rebind it.
+func alertScopeRebinding(ctx context.Context, rule AlertRule, patch UpdateAlertRuleParams) (ProjectEnvironment, bool) {
+	env, bound := ctx.Value(alertEnvironmentBindingKey{}).(ProjectEnvironment)
+	if !bound || patch.EnvironmentScope == nil || env.Slug != *patch.EnvironmentScope ||
+		*patch.EnvironmentScope != rule.EnvironmentScope || rule.EnvironmentScopeID != "" {
+		return ProjectEnvironment{}, false
+	}
+	return env, true
+}
+
+// bindAlertScopeLocked mirrors the database trigger that resolves a selected
+// slug against the app's own project. The caller holds m.mu.
+func (m *MemStore) bindAlertScopeLocked(rule *AlertRule) {
+	rule.EnvironmentScopeID = ""
+	if rule.EnvironmentScope == "" || rule.EnvironmentScope == api.DefaultEnvScope {
+		return
+	}
+	app, ok := m.apps[rule.AppID]
+	if !ok || app.AccountID != rule.AccountID {
+		return
+	}
+	for _, env := range m.projectEnvironments {
+		if env.ProjectID == app.ProjectID && env.AccountID == app.AccountID && env.Slug == rule.EnvironmentScope {
+			rule.EnvironmentScopeID = env.ID
+			return
+		}
+	}
+}
+
+func enabledAlertScopeBound(rule AlertRule) bool {
+	return !rule.Enabled || rule.EnvironmentScope == "" || rule.EnvironmentScope == api.DefaultEnvScope || rule.EnvironmentScopeID != ""
+}
+
 type AlertObservationStore interface {
 	RecordAlertObservation(context.Context, AlertRule, time.Time, api.AlertAnomalyEvaluation) (bool, error)
 }
@@ -87,7 +141,7 @@ func ApplyAlertObservation(history []api.AlertObservedIncident, limit int, at ti
 		opened := api.AlertObservedIncident{EnvironmentScope: environmentScope, OpenedAt: at, EligibleNotifications: 1, LastEligibleAt: at}
 		return append([]api.AlertObservedIncident{opened}, history[:min(len(history), limit-1)]...)
 	}
-	if anomalySkippedState(reason) != "" || reason == api.AlertAnomalyRecoveryPending {
+	if anomalySkippedState(reason, "") != "" || reason == api.AlertAnomalyRecoveryPending {
 		return history
 	}
 	return endObservedIncident(history, at, api.AlertObservationRecovered)
@@ -101,6 +155,9 @@ func marshalObservedIncidents(incidents []api.AlertObservedIncident) ([]byte, er
 }
 
 func applyAlertRuleObservation(rule AlertRule, at time.Time, evidence api.AlertAnomalyEvaluation) []api.AlertObservedIncident {
+	if anomalySkippedState(evidence.Reason, rule.Comparison) != "" {
+		return rule.ObservedIncidents
+	}
 	incidents := ApplyAlertObservation(rule.ObservedIncidents, api.AnomalyObservedIncidentLimit, at, rule.CooldownMinutes, evidence.Reason, rule.EnvironmentScope)
 	if evidence.Reason == api.AlertAnomalyObservedBreach && incidents[0].OpenedAt.Equal(at) &&
 		evidence.Observed != nil && evidence.Baseline != nil && evidence.TriggerValue != nil {
@@ -133,20 +190,23 @@ func (s *PgStore) RecordAlertObservation(ctx context.Context, rule AlertRule, at
 		return false, err
 	}
 	n, err := sqlc.New().RecordCustomerAlertObservation(ctx, s.pool, sqlc.RecordCustomerAlertObservationParams{
-		ID:                       id,
-		EvaluatedAt:              pgtype.Timestamptz{Time: at, Valid: true},
-		ExpectedUpdatedAt:        pgtype.Timestamptz{Time: rule.UpdatedAt, Valid: true},
-		ExpectedEnvironmentScope: rule.EnvironmentScope,
-		ExpectedLastEvaluatedAt:  pgtype.Timestamptz{Time: rule.LastEvaluatedAt, Valid: !rule.LastEvaluatedAt.IsZero()},
-		Evidence:                 payload,
-		Incidents:                incidents,
-		SkipReason:               string(observationSkipReason(evidence.Reason)),
-		CoverageCutoff:           pgtype.Timestamptz{Time: at.Add(-alertObservationCoverageWindow), Valid: true},
+		ID:                         id,
+		EvaluatedAt:                pgtype.Timestamptz{Time: at, Valid: true},
+		CheckedAt:                  anomalyCheckedAt(ctx),
+		ExpectedUpdatedAt:          pgtype.Timestamptz{Time: rule.UpdatedAt, Valid: true},
+		ExpectedEnvironmentScope:   rule.EnvironmentScope,
+		ExpectedLastEvaluatedAt:    pgtype.Timestamptz{Time: rule.LastEvaluatedAt, Valid: !rule.LastEvaluatedAt.IsZero()},
+		Evidence:                   payload,
+		Incidents:                  incidents,
+		SkipReason:                 string(observationSkipReason(evidence.Reason, rule.Comparison)),
+		CoverageCutoff:             pgtype.Timestamptz{Time: at.Add(-alertObservationCoverageWindow), Valid: true},
+		ObservationIntervalSeconds: observationIntervalFromContext(ctx),
+		ScheduledAt:                pgtype.Timestamptz{Time: alertObservationScheduledAt(ctx, at), Valid: true},
 	})
 	return n > 0, err
 }
 
-func (m *MemStore) RecordAlertObservation(_ context.Context, rule AlertRule, at time.Time, evidence api.AlertAnomalyEvaluation) (bool, error) {
+func (m *MemStore) RecordAlertObservation(ctx context.Context, rule AlertRule, at time.Time, evidence api.AlertAnomalyEvaluation) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	current, ok := m.alertRules[rule.ID]
@@ -156,18 +216,34 @@ func (m *MemStore) RecordAlertObservation(_ context.Context, rule AlertRule, at 
 		!rule.LastEvaluatedAt.Equal(current.LastEvaluatedAt) || !at.After(current.LastEvaluatedAt) {
 		return false, nil
 	}
+	scheduled := alertObservationScheduledAt(ctx, at)
+	if !scheduled.After(current.observationStartedAt) || !acceptAnomalyCheck(ctx, &current) {
+		return false, nil
+	}
 	evidence = observeAlertRecovery(current, evidence)
 	evidence.EvaluatedAt = at
 	current.LastEvaluatedAt = at
 	current.AnomalyEvaluation = evidence
 	current.ObservedIncidents = applyAlertRuleObservation(current, at, evidence)
-	current.observationChecks = appendAlertObservationCheck(current.observationChecks, at, evidence.Reason)
+	if interval := observationIntervalFromContext(ctx); interval.Valid {
+		if time.Duration(interval.Int32)*time.Second != observationCadence(current) {
+			current.observationScheduleAt = time.Time{}
+		}
+		current.observationIntervalSeconds = interval.Int32
+	}
+	if current.observationScheduleAt.IsZero() {
+		current.observationScheduleAt = scheduled
+	}
+	current.observationChecks = appendAlertObservationCheck(current.observationChecks, alertObservationCheck{
+		at: at, scheduled: scheduled, anchor: current.observationScheduleAt, cadence: observationCadence(current),
+		skipReason: observationSkipReason(evidence.Reason, current.Comparison),
+	})
 	m.alertRules[rule.ID] = current
 	return true, nil
 }
 
 func observeAlertRecovery(rule AlertRule, evidence api.AlertAnomalyEvaluation) api.AlertAnomalyEvaluation {
-	if evidence.Reason != api.AlertAnomalyObservedBreach && anomalySkippedState(evidence.Reason) == "" &&
+	if evidence.Reason != api.AlertAnomalyObservedBreach && anomalySkippedState(evidence.Reason, rule.Comparison) == "" &&
 		len(rule.ObservedIncidents) > 0 && rule.ObservedIncidents[0].EndedAt == nil {
 		return ConfirmAlertAnomalyRecovery(rule, evidence)
 	}

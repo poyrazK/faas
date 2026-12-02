@@ -552,7 +552,14 @@ func cmdDeploymentWait(args []string) int {
 				if jsonOutput {
 					_ = writeJSON(d)
 				}
-				return printErr("Deployment did not become live", fmt.Errorf("deployment %s reached terminal status %s: %s", d.ID, d.Status, d.Error))
+				detail := fmt.Sprintf("deployment %s reached terminal status %s: %s", d.ID, d.Status, d.Error)
+				if d.ErrorCode != "" {
+					return printErr("Deployment did not become live", &APIError{Problem: api.Problem{
+						Status: 400, Code: d.ErrorCode, Title: "Deployment did not become live",
+						Detail: detail, Hint: d.ErrorHint, Fix: d.ErrorFix, Why: d.ErrorWhy,
+					}})
+				}
+				return printErr("Deployment did not become live", errors.New(detail))
 			}
 			if *rollout && d.RolloutState == rolloutStateAborted {
 				if jsonOutput {

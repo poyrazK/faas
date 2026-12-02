@@ -401,6 +401,22 @@ deployment ID, path, and observed status to the user. The check uses owner
 access and works with private apps. Public access remains unverified
 (`public_access_verified: false`).
 
+To check the body as part of verification, pass `expect_json` as a string
+containing the entire expected JSON response. In the CLI, use
+`--expect-json '{"status":"ok"}'` for a route that returns exactly that object.
+Check `http_2xx` and `content_check` separately: a healthy HTTP response with
+unexpected JSON is not verified. Object key order and whitespace do not
+matter; extra fields and different number representations do. Truncated
+bodies cannot pass. Without an expectation the check remains status-only.
+Neither check proves the deployment is receiving public traffic.
+
+If a new-app plan stops with `plan_limit_apps`, do not retry unchanged, delete
+anything, or silently deploy to a different app. Ask the owner to make space
+or have them explicitly choose a different target. An unexpired first-deploy
+proposal can be reopened by its original plan ID and slug even before the app
+exists; reopening does not grant apply permission. Before apply, this temporary
+proposal is not guaranteed to survive an MCP server restart.
+
 ## Run the CLI non-interactively
 
 Put the global `--non-interactive` and `--json` options before the command:

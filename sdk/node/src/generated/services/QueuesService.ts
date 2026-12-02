@@ -346,18 +346,26 @@ export class QueuesService {
   public static putPostgresChanges({
     slug,
     requestBody,
+    deploymentId,
   }: {
     /**
      * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
      */
     slug: string,
     requestBody: PutPostgresChangesRequest,
+    /**
+     * Apply this capture configuration only after the specified deployment takes all production traffic.
+     */
+    deploymentId?: string,
   }): CancelablePromise<PostgresChangesResponse> {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'PUT',
       url: '/v1/apps/{slug}/postgres-changes',
       path: {
         'slug': slug,
+      },
+      query: {
+        'deployment_id': deploymentId,
       },
       body: requestBody,
       mediaType: 'application/json',
@@ -391,11 +399,16 @@ export class QueuesService {
    */
   public static deletePostgresChanges({
     slug,
+    deploymentId,
   }: {
     /**
      * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
      */
     slug: string,
+    /**
+     * Stop manifest-managed capture only if this deployment serves all production traffic.
+     */
+    deploymentId?: string,
   }): CancelablePromise<void> {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'DELETE',
@@ -403,10 +416,15 @@ export class QueuesService {
       path: {
         'slug': slug,
       },
+      query: {
+        'deployment_id': deploymentId,
+      },
       errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
         401: `code: unauthorized`,
         403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
         404: `code: not_found`,
+        409: `code: conflict`,
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
@@ -422,8 +440,8 @@ export class QueuesService {
     });
   }
   /**
-   * Store the relay login for a database you run; credentials are never returned.
-   * The URL must log in as the relay role the install created and verify TLS. Owner credentials are refused.
+   * Activate installed Postgres change capture for a database you run.
+   * Supply the capture marker committed by the installer. Include a relay URL when there is no stored login or when replacing it. The URL must authenticate as the relay role and verify TLS. An existing legacy install can rotate its login with a URL alone.
    * @returns void
    * @throws ApiError
    */
@@ -436,7 +454,11 @@ export class QueuesService {
      */
     slug: string,
     requestBody: {
-      connection_url: string;
+      connection_url?: string;
+      /**
+       * Marker committed in the customer database.
+       */
+      capture_id?: string;
     },
   }): CancelablePromise<void> {
     return __request(this?.clientConfig ?? OpenAPI, {
@@ -751,6 +773,7 @@ export class QueuesService {
   }
   /**
    * Request durable replay after correcting an unaccepted source event.
+   * The event UUID may be outside the latest blocked-event snapshot. The relay releases only a currently blocked, unaccepted event in the bound database. Missing and already released events are safe no-ops.
    * @returns any Replay request persisted; this is not downstream acceptance or completion.
    * @throws ApiError
    */
@@ -787,6 +810,7 @@ export class QueuesService {
       errors: {
         401: `code: unauthorized`,
         404: `code: not_found`,
+        429: `The source has reached its pending replay request limit (commit_replay_capacity).`,
         503: `Generic 503 envelope. Used by the API capacity gate (e.g.
         host age recipient not loaded → registry credential PUT
         returns 503 instead of accepting plaintext).

@@ -46,6 +46,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/appstandards"
 	"github.com/onebox-faas/faas/pkg/db"
+	"github.com/onebox-faas/faas/pkg/gregalemanifest"
 	"github.com/onebox-faas/faas/pkg/state"
 	"github.com/onebox-faas/faas/pkg/wire"
 	"google.golang.org/grpc/codes"
@@ -337,6 +338,19 @@ func TestEnqueueBuild_HappyPath(t *testing.T) {
 		spoolRoot:   spoolRoot,
 	}
 
+	var stagedDeployment string
+	g.preparePostgresChanges = func(_ context.Context, acct state.Account, app state.App, manifest *gregalemanifest.Manifest, scope string) (func(context.Context, state.Deployment) error, *api.Problem) {
+		if acct.ID != accountID || app.ID != appID || manifest != nil || !state.IsProductionScope(scope) {
+			t.Fatalf("unexpected capture staging inputs: account=%s app=%s manifest=%v scope=%q", acct.ID, app.ID, manifest, scope)
+		}
+		return func(_ context.Context, deployment state.Deployment) error {
+			if len(store.updateStatusCalls) != 0 {
+				t.Fatal("capture must be staged before the build starts")
+			}
+			stagedDeployment = deployment.ID
+			return nil
+		}, nil
+	}
 	resp, err := g.EnqueueBuild(context.Background(), &githubdpb.EnqueueBuildRequest{
 		AccountId:    accountID,
 		AppId:        appID,
@@ -358,6 +372,9 @@ func TestEnqueueBuild_HappyPath(t *testing.T) {
 	}
 	if resp.DeploymentId != "dep-1" {
 		t.Errorf("DeploymentId = %q, want %q", resp.DeploymentId, "dep-1")
+	}
+	if stagedDeployment != resp.DeploymentId {
+		t.Errorf("capture staged for %q, want %q", stagedDeployment, resp.DeploymentId)
 	}
 	if store.createDeploymentReturned.Tag != "v1.2.3" {
 		t.Errorf("deployment tag = %q, want %q", store.createDeploymentReturned.Tag, "v1.2.3")

@@ -5457,6 +5457,7 @@ from .post_otlp_metrics_response_200 import PostOTLPMetricsResponse200
 from .post_sweep_stuck_builds_confirm import PostSweepStuckBuildsConfirm
 from .postgres_change_feed import PostgresChangeFeed
 from .postgres_change_feed_operations_item import PostgresChangeFeedOperationsItem
+from .postgres_changes_pending_install import PostgresChangesPendingInstall
 from .postgres_changes_response import PostgresChangesResponse
 from .postgres_migration_pull_request import PostgresMigrationPullRequest
 from .postgres_migration_pull_request_status import PostgresMigrationPullRequestStatus
@@ -5827,6 +5828,7 @@ from .project_migration_service_public_build_urls import ProjectMigrationService
 from .project_migration_service_public_service_connections import ProjectMigrationServicePublicServiceConnections
 from .project_migration_service_service_connections import ProjectMigrationServiceServiceConnections
 from .project_migration_status import ProjectMigrationStatus
+from .project_postgres_changes_install import ProjectPostgresChangesInstall
 from .project_promotion_admission import ProjectPromotionAdmission
 from .project_promotion_control import ProjectPromotionControl
 from .project_promotion_control_action import ProjectPromotionControlAction
@@ -13045,6 +13047,7 @@ __all__ = (
     "PostForceRestartInstanceConfirm",
     "PostgresChangeFeed",
     "PostgresChangeFeedOperationsItem",
+    "PostgresChangesPendingInstall",
     "PostgresChangesResponse",
     "PostgresMigrationPullRequest",
     "PostgresMigrationPullRequestStatus",
@@ -13386,6 +13389,7 @@ __all__ = (
     "ProjectMigrationServicePublicServiceConnections",
     "ProjectMigrationServiceServiceConnections",
     "ProjectMigrationStatus",
+    "ProjectPostgresChangesInstall",
     "ProjectPromotionAdmission",
     "ProjectPromotionControl",
     "ProjectPromotionControlAction",

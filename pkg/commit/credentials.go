@@ -55,24 +55,30 @@ func SealConnection(recipient *age.X25519Recipient, sourceID, raw string) ([]byt
 // seal domain and the fleet recipient while the domain rolls out (ADR
 // 20261022111812). Any one of them opens the connection.
 func SealConnectionTo(recipients []*age.X25519Recipient, sourceID, raw string) ([]byte, error) {
-	if _, err := uuid.Parse(sourceID); err != nil {
+	id, err := uuid.Parse(sourceID)
+	if err != nil {
 		return nil, errors.New("commit: invalid source ID")
 	}
 	if err := ValidateConnection(raw); err != nil {
 		return nil, err
 	}
-	return secretbox.SealBytesTo(recipients, ConnectionNamespace(sourceID), []byte(raw), CredentialMaxBytes)
+	return secretbox.SealBytesTo(recipients, ConnectionNamespace(id.String()), []byte(raw), CredentialMaxBytes)
 }
+
+const connectionNamespacePrefix = "gregale.commit.database."
 
 // ConnectionNamespace is the namespace a commit source's connection is
 // sealed under; it binds the ciphertext to its source.
 func ConnectionNamespace(sourceID string) string {
-	return "gregale.commit.database." + sourceID
+	return connectionNamespacePrefix + sourceID
 }
 
 func OpenConnection(identities []*age.X25519Identity, sourceID string, blob []byte) (string, error) {
 	namespace, plain, err := secretbox.OpenBytesMulti(identities, blob)
-	if err != nil || namespace != ConnectionNamespace(sourceID) {
+	expected, expectedErr := uuid.Parse(sourceID)
+	bound, hasPrefix := strings.CutPrefix(namespace, connectionNamespacePrefix)
+	actual, actualErr := uuid.Parse(bound)
+	if err != nil || !hasPrefix || expectedErr != nil || actualErr != nil || actual != expected {
 		return "", errors.New("commit: database credential unavailable")
 	}
 	raw := string(plain)
