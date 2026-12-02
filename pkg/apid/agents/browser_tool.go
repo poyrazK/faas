@@ -210,6 +210,10 @@ func (h *Handler) startBrowser(ctx context.Context, grant CallbackToken, inv rap
 	if err != nil {
 		return h.problem(caller.Account, "browser session", err)
 	}
+	if th.Desktop {
+		return h.answerTool(ctx, grant, inv, toolBrowser+": session "+strconv.Quote(args.SessionID)+
+			" is a gregale_desktop session, not a browser; use gregale_desktop for it")
+	}
 	if browserSessionEnded(th.State) {
 		return h.answerTool(ctx, grant, inv, toolBrowser+": the session ended; open a new one")
 	}
@@ -273,6 +277,9 @@ func (h *Handler) deliverActionEnd(ctx context.Context, end agentstore.SandboxAc
 	}
 	if live {
 		post := h.browserEndPost(grant, rapInvocation{ID: end.Call.ToolCallID}, end)
+		if agentstore.IsDesktopAction(end.Kind) {
+			post = h.desktopEndPost(grant, rapInvocation{ID: end.Call.ToolCallID}, end)
+		}
 		_, err := h.Inbox.AppendManagedRealtimeChannelMetadata(ctx, grant.EndpointID, api.AgentInboxChannel, post.Data, false,
 			callbackIdempotencyKey(grant.ThreadID, post.MessageID), callbackMetadata(grant.ThreadID, post))
 		if err != nil && !errors.Is(err, state.ErrNotFound) && !errors.Is(err, state.ErrConflict) {

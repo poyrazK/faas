@@ -128,7 +128,7 @@ func TestAgentRunDrivesStageOnlyWhenConfigured(t *testing.T) {
 	// staged and imaged running, and a background retry stages it once it
 	// can.
 	ubuntuKey := storagekey.BaseForArch(storagekey.SandboxUbuntuBaseRuntime, "amd64")
-	hs.h.ubuntuBaseRetryFirst = 10 * time.Millisecond
+	hs.h.sandboxBaseRetryFirst = 10 * time.Millisecond
 	retryCtx, cancelRetry := context.WithCancel(ctx)
 	defer cancelRetry()
 	setEnv(SandboxUbuntuBaseRefEnv, "ghcr.io/poyrazk/sandbox-ubuntu:latest")
@@ -157,6 +157,22 @@ func TestAgentRunDrivesStageOnlyWhenConfigured(t *testing.T) {
 		t.Fatalf("ubuntu base staging = %+v, %v", got, err)
 	}
 	for _, key := range []string{ubuntuKey, wire.ScanKeyForBaseKey(ubuntuKey)} {
+		rc, err := hs.be.Get(ctx, key)
+		if err != nil {
+			t.Fatalf("%s not published: %v", key, err)
+		}
+		_ = rc.Close()
+	}
+
+	// adr: 20261124075005 amendment 2 — the desktop base stages the same
+	// way, after the Ubuntu one.
+	desktopKey := storagekey.BaseForArch(storagekey.SandboxDesktopBaseRuntime, "amd64")
+	setEnv(SandboxDesktopBaseRefEnv, "ghcr.io/poyrazk/sandbox-desktop@sha256:"+strings.Repeat("e", 64))
+	got, err = hs.h.EnsureAgentRunDrives(ctx, "amd64", lookup)
+	if err != nil || len(got) != 3 || got[2].Runtime != storagekey.SandboxDesktopBaseRuntime {
+		t.Fatalf("desktop base staging = %+v, %v", got, err)
+	}
+	for _, key := range []string{desktopKey, wire.ScanKeyForBaseKey(desktopKey)} {
 		rc, err := hs.be.Get(ctx, key)
 		if err != nil {
 			t.Fatalf("%s not published: %v", key, err)

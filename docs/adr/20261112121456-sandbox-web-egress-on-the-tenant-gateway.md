@@ -5,6 +5,7 @@
 - **Amends (when accepted):**
   - ADR-20261027090014 §4.4 and its consequence "all must exist before any web-capable agent runs": a sandbox session in `web` mode may run before the dedicated agent egress gateway and the politeness proxy exist.
   - ADR-20261027090013 §6: the `web` row.
+- **Amended by:** ADR-20261117185346 (accepted 2026-12-02; §1: sandbox sessions leave the tenant gateway path for the agent gateway once it ships).
 - **Builds on:** ADR-361 (default-deny tenant egress), ADR-372 (tenant egress gateway), ADR-373 (pinned DNS, blocklist, DNS-gated egress), ADR-371 (flow log), ADR-20261027090013 §6 and §10 (sandbox registries mode and the guest MAC guard).
 
 ## Context

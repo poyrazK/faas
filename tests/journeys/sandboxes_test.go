@@ -104,6 +104,7 @@ func TestSandboxes(t *testing.T) {
 	// kept from idling out (SandboxIdleExpirySec) until close_session.
 	s.check("persistent_pause_resume_fork", j.keepingMainAlive(j.persistent))
 	s.check("implicit_resume", j.keepingMainAlive(j.implicitResume))
+	s.check("desktop_actions_and_live_view", j.keepingMainAlive(j.desktop))
 	s.step("close_session", j.close)
 }
 

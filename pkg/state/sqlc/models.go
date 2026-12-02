@@ -17686,6 +17686,8 @@ type SandboxSession struct {
 	BrowserProfileID   pgtype.UUID
 	BrowserProfileMode pgtype.Text
 	Record             bool
+	// ADR-20261124075005: a desktop session's screen as WIDTHxHEIGHT; agentd starts gregale-desktop at it. NULL: not a desktop.
+	DesktopResolution pgtype.Text
 }
 
 type SandboxSessionCapture struct {
