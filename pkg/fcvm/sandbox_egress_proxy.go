@@ -29,6 +29,11 @@ const EgressProxyURLMaxBytes = 2048
 // one answers "".
 func (m *Manager) sandboxEgressProxy(req SandboxWakeRequest) (string, error) {
 	if len(req.EgressProxySealed) == 0 {
+		if req.EgressProxyID != "" {
+			// A deleted proxy, or a caller that lost its URL: never leave
+			// from Gregale's addresses in its place.
+			return "", ErrEgressProxyUnavailable
+		}
 		return "", nil
 	}
 	if req.Network != api.SandboxNetworkWeb || req.EgressProxyID == "" {

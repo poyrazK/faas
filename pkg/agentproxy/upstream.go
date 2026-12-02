@@ -93,21 +93,22 @@ func (u *Upstream) Display() string {
 }
 
 // dialUpstream connects to target (host:port) through up, leaving from
-// egress. It answers the open tunnel, or the outcome that refused it.
-func (p *Proxy) dialUpstream(ctx context.Context, egress netip.Addr, up *Upstream, target string) (net.Conn, string) {
+// egress. It answers the open tunnel, or the outcome that refused it, and
+// the proxy's answer to CONNECT when it gave one.
+func (p *Proxy) dialUpstream(ctx context.Context, egress netip.Addr, up *Upstream, target string) (net.Conn, string, int) {
 	// The proxy is a destination too: a blocked host is never dialed.
 	if p.Blocklist.Blocks(up.Host) {
-		return nil, OutcomeBlocklist
+		return nil, OutcomeBlocklist, 0
 	}
 	ctx, cancel := context.WithTimeout(ctx, upstreamTimeout)
 	defer cancel()
 	addr, ok := p.upstreamAddr(ctx, up.Host)
 	if !ok {
-		return nil, OutcomeProxyUnreachable
+		return nil, OutcomeProxyUnreachable, 0
 	}
 	conn, err := p.Dial(ctx, egress, netip.AddrPortFrom(addr, up.Port))
 	if err != nil {
-		return nil, OutcomeProxyUnreachable
+		return nil, OutcomeProxyUnreachable, 0
 	}
 	if deadline, ok := ctx.Deadline(); ok {
 		_ = conn.SetDeadline(deadline)
@@ -118,7 +119,7 @@ func (p *Proxy) dialUpstream(ctx context.Context, egress netip.Addr, up *Upstrea
 		tc := tls.Client(conn, &tls.Config{MinVersion: tls.VersionTLS12, ServerName: up.Host})
 		if err := tc.HandshakeContext(ctx); err != nil {
 			_ = conn.Close()
-			return nil, OutcomeProxyUnreachable
+			return nil, OutcomeProxyUnreachable, 0
 		}
 		conn = tc
 	}
@@ -130,22 +131,22 @@ func (p *Proxy) dialUpstream(ctx context.Context, egress netip.Addr, up *Upstrea
 	b.WriteString("\r\n")
 	if _, err := conn.Write([]byte(b.String())); err != nil {
 		_ = conn.Close()
-		return nil, OutcomeProxyUnreachable
+		return nil, OutcomeProxyUnreachable, 0
 	}
 	br := bufio.NewReader(conn)
 	resp, err := http.ReadResponse(br, &http.Request{Method: http.MethodConnect})
 	if err != nil {
 		_ = conn.Close()
-		return nil, OutcomeProxyUnreachable
+		return nil, OutcomeProxyUnreachable, 0
 	}
 	_ = resp.Body.Close()
 	// A proxy that sends bytes before the client spoke is not a tunnel.
 	if resp.StatusCode/100 != 2 || br.Buffered() > 0 {
 		_ = conn.Close()
-		return nil, OutcomeProxyRefused
+		return nil, OutcomeProxyRefused, resp.StatusCode
 	}
 	_ = conn.SetDeadline(time.Time{})
-	return conn, ""
+	return conn, "", resp.StatusCode
 }
 
 // upstreamAddr is the public IPv4 address the customer's proxy answers on.

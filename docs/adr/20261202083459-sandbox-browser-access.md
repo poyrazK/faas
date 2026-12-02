@@ -67,7 +67,7 @@ What remains is what a well-behaved product can offer: customers bring their own
   - Agents still get no live link (ADR-20261128180713 §1).
 - **Alert.** agentd, which records an action's end, inserts a `sandbox_browser_challenges` row for the first challenge in a session and again only after `SandboxBrowserChallengeNotifyIntervalSec` (900 s).
   - meterd's notifier, the ADR-20261107140000 pipeline, emails the account holder, or an org's owners and admins, and sends to the notification channels bound to the event.
-  - The message carries the session, the page's origin, and how to open the live view: `gregale sandbox live <id>`, the SDK, or the console.
+  - The message carries the session, the page's origin, and how to open the live view: `gregale sandbox browser watch <id> --control`, the SDK, or the console.
   - It never carries a token.
   - When sandbox lifecycle webhooks ship (ADR-20261129090000), the same row also emits `sandbox.browser.challenge`.
 - The person solves it under **Take control** and hands back. Agents already wait while control is held.
@@ -118,6 +118,9 @@ Checks:
 - Port 80 goes through the proxy as `CONNECT host:80` too, so the proxy must allow CONNECT to ports 80 and 443. Commercial proxy services do; a stock Squid allows only 443 (`deny CONNECT !SSL_ports`) and plain-HTTP fetches through it end `proxy_refused`. Sending port 80 as absolute-form HTTP would mean parsing every request on a kept-alive connection, which the gateway's byte splice does not do.
 - Fail-closed across versions: vmmd reports `egress_proxy` in `RunSandboxBooted` (schedd relays it in `AgentRunBooted`), and agentd fails a proxied session that boots without it, as with `egress_policy`. vmmd also requires `agentproxyd` to echo the proxy in its registration response and unregisters the VM if it does not, so an older gateway never sends a proxied VM out directly.
 - The proxy's own host is checked against the gateway's blocklist before it is dialed.
+- A fetch task (`gregale_browse`) reports `challenge` in its result but raises no alert: its session closes when the fetch ends, so there is no live view to solve it in. Alerts come from browser actions on a live session.
+- The Booted check catches an older vmmd only after the VM booted, and a cold boot has run the session's start commands by then. So `FAAS_SANDBOX_EGRESS_PROXIES` goes on only after every vmmd, schedd and agentd carries proxies (the env contract says so); the Booted check is the backstop, not the gate.
+- The connection log records the proxy's answer to CONNECT as `proxy_status`, so a 407 (bad credentials) reads differently from a 403 or 502.
 - Slice 3 ships the HTTP API (`/v1/sandbox-egress-proxies`, `network.egress_proxy`). `egress_proxy` in the SDKs, the CLI and `gregale_browser` follows, as the account egress policy's did.
 
 ## Consequences

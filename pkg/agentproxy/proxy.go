@@ -141,7 +141,7 @@ func (p *Proxy) serve(ctx context.Context, conn net.Conn, rec *ConnRecord) strin
 		// The customer's proxy carries it (ADR-20261202083459 §1).
 		rec.Via = reg.Upstream.Display()
 		var outcome string
-		if upstream, outcome = p.dialUpstream(ctx, rec.Egress, reg.Upstream, net.JoinHostPort(host, strconv.Itoa(int(dst.Port())))); outcome != "" {
+		if upstream, outcome, rec.ProxyStatus = p.dialUpstream(ctx, rec.Egress, reg.Upstream, net.JoinHostPort(host, strconv.Itoa(int(dst.Port())))); outcome != "" {
 			return outcome
 		}
 	} else {

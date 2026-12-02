@@ -82,7 +82,7 @@ func TestChallengesEmailTheAccountWithHowToOpenTheLiveView(t *testing.T) {
 	}
 	got := mail.sent[0]
 	for _, want := range []string{"owner@example.com|", "sbx-1", "cloudflare", "https://shop.example",
-		"gregale sandbox-browser live sbx-1 --control", "every 15 minutes", "|sandbox-browser-challenge-c-1"} {
+		"gregale sandbox browser watch sbx-1 --control", "every 15 minutes", "|sandbox-browser-challenge-c-1"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("email lacks %q:\n%s", want, got)
 		}

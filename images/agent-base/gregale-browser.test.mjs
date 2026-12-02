@@ -458,3 +458,12 @@ test('challenge pages are recognized from their markers', async () => {
     assert.equal(classifyChallenge(signals), undefined, JSON.stringify(signals));
   }
 });
+
+// adr: 20261202083459 §3 — a check that fails (the page navigated while it
+// read the markers) is no challenge; the action it follows still succeeds.
+test('a failed challenge check counts as no challenge', async () => {
+  const { detectChallenge } = await import('./gregale-browser.mjs');
+  assert.equal(await detectChallenge(async () => { throw new Error('Execution context was destroyed'); }), undefined);
+  assert.deepEqual(await detectChallenge(async () => ({ title: 'Just a moment...', frames: [], marks: [] })),
+    { kind: 'captcha', provider: 'cloudflare' });
+});

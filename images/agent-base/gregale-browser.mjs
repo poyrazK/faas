@@ -436,8 +436,10 @@ export async function fetchPage(port, { url, maxChars, timeout }) {
     const { result } = await cdp.send('Runtime.evaluate', { expression: PAGE_TEXT, returnByValue: true });
     const page = result.value || {};
     const out = pageResult(url, page.url, status, page.title, page.text, maxChars);
-    const signals = await cdp.send('Runtime.evaluate', { expression: CHALLENGE_SIGNALS, returnByValue: true });
-    const challenge = classifyChallenge(signals.result && signals.result.value);
+    const challenge = await detectChallenge(async () => {
+      const signals = await cdp.send('Runtime.evaluate', { expression: CHALLENGE_SIGNALS, returnByValue: true });
+      return signals.result && signals.result.value;
+    });
     if (challenge) {
       out.challenge = challenge;
     }
@@ -474,6 +476,17 @@ const CHALLENGE_FRAMES = [
   [/^https:\/\/([a-z0-9-]+\.)*captcha-delivery\.com\//, 'datadome'],
   [/^https:\/\/([a-z0-9-]+\.)*(px-cdn\.net|perimeterx\.net|px-cloud\.net)\//, 'perimeterx'],
 ];
+
+// detectChallenge reads the page's challenge signals with read. A page that
+// navigates while they are read (a challenge page often reloads itself)
+// counts as no challenge: the action or fetch it follows still succeeds.
+export async function detectChallenge(read) {
+  try {
+    return classifyChallenge(await read());
+  } catch {
+    return undefined;
+  }
+}
 
 // classifyChallenge answers {kind: 'captcha', provider} when the signals show
 // a challenge, else undefined.
@@ -1171,7 +1184,7 @@ export async function actOn(port, args) {
     if (waitMet !== undefined) {
       page.wait_met = waitMet;
     }
-    const challenge = classifyChallenge(await evaluate(CHALLENGE_SIGNALS));
+    const challenge = await detectChallenge(() => evaluate(CHALLENGE_SIGNALS));
     if (challenge) {
       page.challenge = challenge;
     }
