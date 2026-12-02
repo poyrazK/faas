@@ -1226,6 +1226,29 @@ $$;
 
 
 --
+-- Name: app_runtime_generation_on_secret_group_values(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.app_runtime_generation_on_secret_group_values() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE member uuid;
+BEGIN
+    FOR member IN
+        SELECT DISTINCT a.id FROM secret_group_links l
+          JOIN apps a ON (l.target_kind = 'app' AND a.id = l.app_id)
+                      OR (l.target_kind = 'environment' AND a.project_id = l.project_id AND a.account_id = l.account_id)
+         WHERE l.group_id = NEW.group_id
+         ORDER BY a.id
+    LOOP
+        PERFORM app_runtime_generation_bump(member);
+    END LOOP;
+    RETURN NULL;
+END;
+$$;
+
+
+--
 -- Name: app_slug_hold_check(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -8246,6 +8269,20 @@ $$;
 
 
 --
+-- Name: delete_app_secret_group_links(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.delete_app_secret_group_links() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    DELETE FROM secret_group_links WHERE target_kind = 'app' AND app_id = NEW.id;
+    RETURN NULL;
+END;
+$$;
+
+
+--
 -- Name: delete_exclusive_broker_binding(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -8297,6 +8334,21 @@ CREATE FUNCTION public.delete_object_storage_grants_on_bucket_delete() RETURNS t
 BEGIN
     DELETE FROM object_storage_access_grants WHERE bucket_id = NEW.id;
     RETURN NEW;
+END;
+$$;
+
+
+--
+-- Name: delete_project_environment_secret_group_links(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.delete_project_environment_secret_group_links() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    DELETE FROM secret_group_links
+     WHERE target_kind = 'environment' AND project_id = OLD.project_id AND environment_slug = OLD.slug;
+    RETURN NULL;
 END;
 $$;
 
@@ -20985,6 +21037,43 @@ $$;
 
 
 --
+-- Name: guard_secret_group_value_write(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.guard_secret_group_value_write() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    PERFORM pg_advisory_xact_lock_shared(hashtextextended('release-secret-key-retirement', 0));
+    PERFORM generation FROM release_secret_key_retirement_fence WHERE singleton FOR SHARE;
+    IF EXISTS (SELECT 1 FROM release_secret_key_retirements r WHERE r.kid = NEW.kid) THEN
+        RAISE EXCEPTION 'encrypted release input uses a retired or unlabelled key'
+            USING ERRCODE = '23514', CONSTRAINT = 'release_secret_key_retired';
+    END IF;
+    IF TG_OP = 'INSERT' AND NOT EXISTS (
+        SELECT 1 FROM secret_groups g WHERE g.id = NEW.group_id AND g.account_id = NEW.account_id) THEN
+        RAISE EXCEPTION 'a secret group value must use its group''s namespace'
+            USING ERRCODE = '23514', CONSTRAINT = 'secret_group_values_namespace';
+    END IF;
+    IF TG_OP = 'UPDATE' THEN
+        IF (NEW.group_id, NEW.account_id, NEW.key) IS DISTINCT FROM (OLD.group_id, OLD.account_id, OLD.key) THEN
+            RAISE EXCEPTION 'secret group value identity is immutable'
+                USING ERRCODE = '23514', CONSTRAINT = 'secret_group_values_identity_immutable';
+        END IF;
+        IF NEW.secret_version = OLD.secret_version
+           AND (NEW.value_hash IS DISTINCT FROM OLD.value_hash
+                OR (NEW.ciphertext IS DISTINCT FROM OLD.ciphertext
+                    AND current_setting('faas.release_secret_rekey', true) IS DISTINCT FROM 'on')) THEN
+            RAISE EXCEPTION 'a secret group value change must advance its version'
+                USING ERRCODE = '23514', CONSTRAINT = 'secret_group_values_version_advances';
+        END IF;
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+
+--
 -- Name: guard_sidecar_layer_artifact(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -27884,6 +27973,31 @@ END $$;
 
 
 --
+-- Name: record_secret_group_value_version(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.record_secret_group_value_version() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    -- A cascade from the group's or owner's removal: nothing to keep.
+    IF NOT EXISTS (SELECT 1 FROM secret_groups WHERE id = OLD.group_id) THEN
+        RETURN NULL;
+    END IF;
+    INSERT INTO secret_group_value_versions (group_id, account_id, key, ciphertext, kid, value_hash, secret_version, replaced_by)
+    VALUES (OLD.group_id, OLD.account_id, OLD.key, OLD.ciphertext, OLD.kid, OLD.value_hash, OLD.secret_version,
+            CASE WHEN TG_OP = 'DELETE' THEN 'delete' ELSE 'set' END);
+    DELETE FROM secret_group_value_versions v
+     WHERE v.group_id = OLD.group_id AND v.key = OLD.key
+       AND v.id NOT IN (SELECT id FROM secret_group_value_versions
+                         WHERE group_id = OLD.group_id AND key = OLD.key
+                         ORDER BY id DESC LIMIT 10);
+    RETURN NULL;
+END
+$$;
+
+
+--
 -- Name: record_telemetry_coverage(text, uuid, bigint, boolean, integer, bigint, integer, timestamp with time zone); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -28209,6 +28323,41 @@ CREATE FUNCTION public.release_secret_document_envelopes(payload jsonb, kind tex
  UNION ALL SELECT jsonb_path_query(payload,'$.workloads[*].secret_snapshot[*]') WHERE kind IN ('capture','promotion')
  UNION ALL SELECT jsonb_path_query(payload,'$.workloads[*].secret_target[*]') WHERE kind IN ('capture','promotion')
 $_$;
+
+
+--
+-- Name: secret_group_values; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.secret_group_values (
+    group_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    key text NOT NULL,
+    ciphertext bytea NOT NULL,
+    kid text NOT NULL,
+    value_hash text NOT NULL,
+    secret_version bigint DEFAULT 1 NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT secret_group_values_ciphertext_present CHECK ((octet_length(ciphertext) > 0)),
+    CONSTRAINT secret_group_values_key_shape CHECK (((key ~ '^[A-Za-z][A-Za-z0-9_]*$'::text) AND (length(key) <= 128))),
+    CONSTRAINT secret_group_values_kid_shape CHECK (((kid ~ '^age1[a-z0-9]+$'::text) AND (length(kid) <= 128))),
+    CONSTRAINT secret_group_values_secret_version_positive CHECK ((secret_version >= 1)),
+    CONSTRAINT secret_group_values_value_hash_shape CHECK (((length(value_hash) >= 1) AND (length(value_hash) <= 16)))
+);
+
+
+--
+-- Name: release_secret_group_document(public.secret_group_values); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.release_secret_group_document(s public.secret_group_values) RETURNS jsonb
+    LANGUAGE sql STABLE
+    AS $$
+    SELECT jsonb_build_array(jsonb_build_object('key', (s).key, 'kid', (s).kid,
+        'ciphertext', encode((s).ciphertext, 'base64'), 'value_hash', (s).value_hash,
+        'secret_version', (s).secret_version, 'created_at', (s).created_at, 'updated_at', (s).updated_at))
+$$;
 
 
 --
@@ -30306,6 +30455,136 @@ BEGIN
  END IF;
  RETURN NEW;
 END $$;
+
+
+--
+-- Name: secret_group_link_runtime_change(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.secret_group_link_runtime_change() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF TG_OP = 'DELETE' THEN
+        PERFORM secret_group_link_stamp(OLD, clock_timestamp());
+    ELSE
+        PERFORM secret_group_link_stamp(NEW, clock_timestamp());
+    END IF;
+    RETURN NULL;
+END;
+$$;
+
+
+--
+-- Name: secret_group_links; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.secret_group_links (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    group_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    target_kind text NOT NULL,
+    project_id uuid,
+    environment_slug text,
+    app_id uuid,
+    scope text,
+    created_by uuid,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT secret_group_links_environment_slug_shape CHECK (((environment_slug IS NULL) OR (environment_slug ~ '^[a-z0-9](?:[a-z0-9-]{0,31}[a-z0-9])?$'::text))),
+    CONSTRAINT secret_group_links_scope_shape CHECK (((scope IS NULL) OR (scope ~ '^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$'::text))),
+    CONSTRAINT secret_group_links_target_kind CHECK ((target_kind = ANY (ARRAY['environment'::text, 'app'::text]))),
+    CONSTRAINT secret_group_links_target_shape CHECK ((((target_kind = 'environment'::text) AND (project_id IS NOT NULL) AND (environment_slug IS NOT NULL) AND (app_id IS NULL) AND (scope IS NULL)) OR ((target_kind = 'app'::text) AND (app_id IS NOT NULL) AND (scope IS NOT NULL) AND (project_id IS NULL) AND (environment_slug IS NULL))))
+);
+
+
+--
+-- Name: secret_group_link_stamp(public.secret_group_links, timestamp with time zone); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.secret_group_link_stamp(l public.secret_group_links, changed timestamp with time zone) RETURNS void
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF l.target_kind = 'app' THEN
+        -- Purging an app cascades to its links: there is nothing left to
+        -- stamp, and the change row would reference the removed app.
+        IF NOT EXISTS (SELECT 1 FROM apps WHERE id = l.app_id AND status <> 'deleted') THEN
+            RETURN;
+        END IF;
+        -- An app link's 'default' scope is the app's production lane, which
+        -- its deployments name 'default' or 'production'.
+        INSERT INTO app_runtime_config_scope_changes (app_id, scope, changed_at)
+        SELECT l.app_id, s.scope, changed
+          FROM unnest(CASE WHEN l.scope = 'default' THEN ARRAY['default', 'production'] ELSE ARRAY[l.scope] END) AS s(scope)
+        ON CONFLICT (app_id, scope) DO UPDATE
+            SET changed_at = greatest(app_runtime_config_scope_changes.changed_at, excluded.changed_at);
+        UPDATE snapshots SET stale = true
+          FROM deployments d
+         WHERE snapshots.deployment_id = d.id AND d.app_id = l.app_id
+           AND CASE WHEN coalesce(nullif(d.scope, ''), 'default') = 'production' THEN 'default'
+                    ELSE coalesce(nullif(d.scope, ''), 'default') END = l.scope
+           AND NOT snapshots.stale AND snapshots.created_at <= changed;
+        RETURN;
+    END IF;
+    -- The environment's inherited secret set changed: qualification evidence
+    -- taken against the old set no longer holds (ADR-20261104202808557).
+    UPDATE project_environments SET shared_secret_generation = shared_secret_generation + 1
+     WHERE project_id = l.project_id AND slug = l.environment_slug;
+    WITH member AS (
+        SELECT a.id FROM apps a
+         WHERE a.project_id = l.project_id AND a.account_id = l.account_id AND a.status <> 'deleted'
+    ), stamped AS (
+        INSERT INTO app_runtime_config_scope_changes (app_id, scope, changed_at)
+        SELECT member.id, l.environment_slug, changed FROM member
+        ON CONFLICT (app_id, scope) DO UPDATE
+            SET changed_at = greatest(app_runtime_config_scope_changes.changed_at, excluded.changed_at)
+        RETURNING app_id, scope, changed_at
+    )
+    UPDATE snapshots SET stale = true
+      FROM deployments d, stamped
+     WHERE snapshots.deployment_id = d.id AND d.app_id = stamped.app_id
+       AND coalesce(nullif(d.scope, ''), 'default') = stamped.scope
+       AND NOT snapshots.stale AND snapshots.created_at <= stamped.changed_at;
+    IF l.environment_slug = 'production' THEN
+        INSERT INTO app_runtime_config_scope_changes (app_id, scope, changed_at)
+        SELECT a.id, 'default:project-config', changed FROM apps a
+         WHERE a.project_id = l.project_id AND a.account_id = l.account_id AND a.status <> 'deleted'
+        ON CONFLICT (app_id, scope) DO UPDATE
+            SET changed_at = greatest(app_runtime_config_scope_changes.changed_at, excluded.changed_at);
+        UPDATE snapshots SET stale = true
+          FROM deployments d, apps a
+         WHERE snapshots.deployment_id = d.id AND d.app_id = a.id
+           AND a.project_id = l.project_id AND a.account_id = l.account_id AND a.status <> 'deleted'
+           AND coalesce(nullif(d.scope, ''), 'default') = 'default'
+           AND NOT snapshots.stale AND snapshots.created_at <= changed;
+    END IF;
+END;
+$$;
+
+
+--
+-- Name: secret_group_value_runtime_change(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.secret_group_value_runtime_change() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+    l secret_group_links;
+    changed timestamptz := clock_timestamp();
+    target uuid;
+BEGIN
+    IF TG_OP = 'DELETE' THEN
+        target := OLD.group_id;
+    ELSE
+        target := NEW.group_id;
+    END IF;
+    FOR l IN SELECT * FROM secret_group_links WHERE group_id = target ORDER BY id LOOP
+        PERFORM secret_group_link_stamp(l, changed);
+    END LOOP;
+    RETURN NULL;
+END;
+$$;
 
 
 --
@@ -61838,7 +62117,12 @@ UNION ALL
  SELECT 'project'::text AS kind,
     (((((((p.account_id)::text || '/'::text) || (p.project_id)::text) || '/'::text) || p.environment_slug) || '/'::text) || p.key) AS id,
     public.release_secret_project_document(p.*) AS payload
-   FROM public.project_environment_secrets p;
+   FROM public.project_environment_secrets p
+UNION ALL
+ SELECT 'group'::text AS kind,
+    (((((g.account_id)::text || '/'::text) || (g.group_id)::text) || '/'::text) || g.key) AS id,
+    public.release_secret_group_document(g.*) AS payload
+   FROM public.secret_group_values g;
 
 
 --
@@ -65515,6 +65799,58 @@ CREATE TABLE public.secret_grants (
     granted_at timestamp with time zone DEFAULT now() NOT NULL,
     expires_at timestamp with time zone NOT NULL,
     CONSTRAINT secret_grants_expiry_check CHECK ((expires_at > granted_at))
+);
+
+
+--
+-- Name: secret_group_value_versions; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.secret_group_value_versions (
+    id bigint NOT NULL,
+    group_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    key text NOT NULL,
+    ciphertext bytea NOT NULL,
+    kid text NOT NULL,
+    value_hash text NOT NULL,
+    secret_version bigint NOT NULL,
+    replaced_by text NOT NULL,
+    replaced_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    CONSTRAINT secret_group_value_versions_ciphertext_check CHECK ((octet_length(ciphertext) > 0)),
+    CONSTRAINT secret_group_value_versions_key_check CHECK (((key ~ '^[A-Za-z][A-Za-z0-9_]*$'::text) AND (length(key) <= 128))),
+    CONSTRAINT secret_group_value_versions_replaced_by_check CHECK ((replaced_by = ANY (ARRAY['set'::text, 'delete'::text]))),
+    CONSTRAINT secret_group_value_versions_secret_version_check CHECK ((secret_version >= 1)),
+    CONSTRAINT secret_group_value_versions_value_hash_check CHECK (((length(value_hash) >= 1) AND (length(value_hash) <= 16)))
+);
+
+
+--
+-- Name: secret_group_value_versions_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE public.secret_group_value_versions ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME public.secret_group_value_versions_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
+-- Name: secret_groups; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.secret_groups (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    name text NOT NULL,
+    created_by uuid,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT secret_groups_name_shape CHECK ((name ~ '^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$'::text))
 );
 
 
@@ -82939,6 +83275,46 @@ ALTER TABLE ONLY public.secret_grants
 
 
 --
+-- Name: secret_group_links secret_group_links_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.secret_group_links
+    ADD CONSTRAINT secret_group_links_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: secret_group_value_versions secret_group_value_versions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.secret_group_value_versions
+    ADD CONSTRAINT secret_group_value_versions_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: secret_group_values secret_group_values_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.secret_group_values
+    ADD CONSTRAINT secret_group_values_pkey PRIMARY KEY (group_id, key);
+
+
+--
+-- Name: secret_groups secret_groups_account_name_unique; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.secret_groups
+    ADD CONSTRAINT secret_groups_account_name_unique UNIQUE (account_id, name);
+
+
+--
+-- Name: secret_groups secret_groups_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.secret_groups
+    ADD CONSTRAINT secret_groups_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: secret_open_audit secret_open_audit_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -95861,6 +96237,62 @@ CREATE INDEX secret_grants_expires_idx ON public.secret_grants USING btree (expi
 
 
 --
+-- Name: secret_group_links_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX secret_group_links_account_idx ON public.secret_group_links USING btree (account_id);
+
+
+--
+-- Name: secret_group_links_app_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX secret_group_links_app_idx ON public.secret_group_links USING btree (app_id, scope) WHERE (target_kind = 'app'::text);
+
+
+--
+-- Name: secret_group_links_app_unique; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX secret_group_links_app_unique ON public.secret_group_links USING btree (group_id, app_id, scope) WHERE (target_kind = 'app'::text);
+
+
+--
+-- Name: secret_group_links_environment_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX secret_group_links_environment_idx ON public.secret_group_links USING btree (project_id, environment_slug) WHERE (target_kind = 'environment'::text);
+
+
+--
+-- Name: secret_group_links_environment_unique; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX secret_group_links_environment_unique ON public.secret_group_links USING btree (group_id, project_id, environment_slug) WHERE (target_kind = 'environment'::text);
+
+
+--
+-- Name: secret_group_value_versions_key_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX secret_group_value_versions_key_idx ON public.secret_group_value_versions USING btree (group_id, key, id DESC);
+
+
+--
+-- Name: secret_group_value_versions_replaced_at_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX secret_group_value_versions_replaced_at_idx ON public.secret_group_value_versions USING btree (replaced_at);
+
+
+--
+-- Name: secret_group_values_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX secret_group_values_account_idx ON public.secret_group_values USING btree (account_id);
+
+
+--
 -- Name: secret_open_audit_app_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -97822,6 +98254,13 @@ CREATE TRIGGER app_runtime_generation_release_secret_snapshots AFTER UPDATE ON p
 --
 
 CREATE TRIGGER app_runtime_generation_release_sets AFTER DELETE OR UPDATE ON public.project_release_sets FOR EACH ROW EXECUTE FUNCTION public.app_runtime_generation_on_release_sets();
+
+
+--
+-- Name: secret_group_values app_runtime_generation_secret_group_values; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER app_runtime_generation_secret_group_values AFTER UPDATE ON public.secret_group_values FOR EACH ROW WHEN (((old.ciphertext IS DISTINCT FROM new.ciphertext) OR (old.kid IS DISTINCT FROM new.kid))) EXECUTE FUNCTION public.app_runtime_generation_on_secret_group_values();
 
 
 --
@@ -104461,6 +104900,62 @@ CREATE TRIGGER scenario_webhook_delivery_fence BEFORE INSERT OR UPDATE ON public
 --
 
 CREATE TRIGGER scenario_worker_fault_guard BEFORE DELETE OR UPDATE ON public.scenario_worker_faults FOR EACH ROW EXECUTE FUNCTION public.scenario_worker_fault_guard();
+
+
+--
+-- Name: secret_group_links secret_group_link_runtime_change; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER secret_group_link_runtime_change AFTER INSERT OR DELETE ON public.secret_group_links FOR EACH ROW EXECUTE FUNCTION public.secret_group_link_runtime_change();
+
+
+--
+-- Name: apps secret_group_links_follow_app; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER secret_group_links_follow_app AFTER UPDATE OF status ON public.apps FOR EACH ROW WHEN (((new.status = 'deleted'::text) AND (old.status IS DISTINCT FROM 'deleted'::text))) EXECUTE FUNCTION public.delete_app_secret_group_links();
+
+
+--
+-- Name: project_environments secret_group_links_follow_environment; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER secret_group_links_follow_environment AFTER DELETE ON public.project_environments FOR EACH ROW EXECUTE FUNCTION public.delete_project_environment_secret_group_links();
+
+
+--
+-- Name: secret_group_values secret_group_value_change; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER secret_group_value_change AFTER UPDATE ON public.secret_group_values FOR EACH ROW WHEN (((old.secret_version IS DISTINCT FROM new.secret_version) OR (old.value_hash IS DISTINCT FROM new.value_hash))) EXECUTE FUNCTION public.secret_group_value_runtime_change();
+
+
+--
+-- Name: secret_group_values secret_group_value_runtime_change; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER secret_group_value_runtime_change AFTER INSERT OR DELETE ON public.secret_group_values FOR EACH ROW EXECUTE FUNCTION public.secret_group_value_runtime_change();
+
+
+--
+-- Name: secret_group_values secret_group_value_version_on_delete; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER secret_group_value_version_on_delete AFTER DELETE ON public.secret_group_values FOR EACH ROW EXECUTE FUNCTION public.record_secret_group_value_version();
+
+
+--
+-- Name: secret_group_values secret_group_value_version_on_update; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER secret_group_value_version_on_update AFTER UPDATE OF ciphertext ON public.secret_group_values FOR EACH ROW WHEN (((old.ciphertext IS DISTINCT FROM new.ciphertext) AND (old.value_hash IS DISTINCT FROM new.value_hash))) EXECUTE FUNCTION public.record_secret_group_value_version();
+
+
+--
+-- Name: secret_group_values secret_group_value_write_guard; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER secret_group_value_write_guard BEFORE INSERT OR UPDATE ON public.secret_group_values FOR EACH ROW EXECUTE FUNCTION public.guard_secret_group_value_write();
 
 
 --
@@ -122681,6 +123176,78 @@ ALTER TABLE ONLY public.secret_grants
 
 ALTER TABLE ONLY public.secret_grants
     ADD CONSTRAINT secret_grants_node_id_fkey FOREIGN KEY (node_id) REFERENCES public.compute_nodes(id) ON DELETE CASCADE;
+
+
+--
+-- Name: secret_group_links secret_group_links_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.secret_group_links
+    ADD CONSTRAINT secret_group_links_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.resource_namespaces(id) ON DELETE CASCADE;
+
+
+--
+-- Name: secret_group_links secret_group_links_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.secret_group_links
+    ADD CONSTRAINT secret_group_links_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: secret_group_links secret_group_links_group_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.secret_group_links
+    ADD CONSTRAINT secret_group_links_group_id_fkey FOREIGN KEY (group_id) REFERENCES public.secret_groups(id) ON DELETE CASCADE;
+
+
+--
+-- Name: secret_group_links secret_group_links_project_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.secret_group_links
+    ADD CONSTRAINT secret_group_links_project_id_fkey FOREIGN KEY (project_id) REFERENCES public.projects(id) ON DELETE CASCADE;
+
+
+--
+-- Name: secret_group_value_versions secret_group_value_versions_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.secret_group_value_versions
+    ADD CONSTRAINT secret_group_value_versions_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.resource_namespaces(id) ON DELETE CASCADE;
+
+
+--
+-- Name: secret_group_value_versions secret_group_value_versions_group_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.secret_group_value_versions
+    ADD CONSTRAINT secret_group_value_versions_group_id_fkey FOREIGN KEY (group_id) REFERENCES public.secret_groups(id) ON DELETE CASCADE;
+
+
+--
+-- Name: secret_group_values secret_group_values_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.secret_group_values
+    ADD CONSTRAINT secret_group_values_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.resource_namespaces(id) ON DELETE CASCADE;
+
+
+--
+-- Name: secret_group_values secret_group_values_group_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.secret_group_values
+    ADD CONSTRAINT secret_group_values_group_id_fkey FOREIGN KEY (group_id) REFERENCES public.secret_groups(id) ON DELETE CASCADE;
+
+
+--
+-- Name: secret_groups secret_groups_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.secret_groups
+    ADD CONSTRAINT secret_groups_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.resource_namespaces(id) ON DELETE CASCADE;
 
 
 --
