@@ -1,8 +1,8 @@
 # ADR-20261117185346 · Agent egress gateway: own addresses on the tenant gateway host, the politeness proxy, and per-session connection logs
 
-- **Status:** proposed (owner decisions, 2026-11-17: "same host, own addresses", "all agent-pool egress", "phased PRs")
+- **Status:** accepted (owner, 2026-12-02; decisions 2026-11-17: "same host, own addresses", "all agent-pool egress", "phased PRs"). Accepted before production has a gateway host: switching it on still follows docs/runbooks/agent-egress-production-rollout.md.
 - **Date:** 2026-11-17
-- **Amends (when accepted):**
+- **Amends:**
   - ADR-20261027090014 §4.4: the agent gateway shares the tenant gateway's host and keeps its own addresses and tunnel; it carries every agent VM's egress (sandbox sessions in every mode with egress), not only the browser tier's.
   - ADR-20261112121456 §1: sandbox sessions leave the tenant gateway path once this ships.
 - **Builds on:** ADR-372 (tenant egress gateway), ADR-361 (default-deny tenant egress and connection rates), ADR-373 (DNS-gated egress), ADR-371 (flow log), ADR-20261117091026 (sandbox egress domain policy and reached-domain log).

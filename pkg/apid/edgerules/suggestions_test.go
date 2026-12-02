@@ -107,13 +107,15 @@ func TestGetEdgeRuleSuggestions(t *testing.T) {
 	for _, sg := range out.Suggestions {
 		got[sg.Recipe+":"+sg.Params["path"]] = sg.Reason
 	}
-	for _, want := range []string{"block-unverified-bots:", "rate-limit-path:/login", "rate-limit-path:/api/session", "allow-ips-only:/admin/**"} {
+	// Pro includes WAF rules, so the 1600 writes also suggest the WAF
+	// (amendment 2).
+	for _, want := range []string{"block-unverified-bots:", "inspect-attacks:", "rate-limit-path:/login", "rate-limit-path:/api/session", "allow-ips-only:/admin/**"} {
 		if got[want] == "" {
 			t.Errorf("pro: missing suggestion %s in %v", want, got)
 		}
 	}
-	if len(got) != 4 {
-		t.Errorf("pro: suggestions = %v, want exactly 4", got)
+	if len(got) != 5 {
+		t.Errorf("pro: suggestions = %v, want exactly 5", got)
 	}
 
 	if _, err := mem.CreateEdgeRule(t.Context(), state.CreateEdgeRuleParams{
@@ -128,6 +130,9 @@ func TestGetEdgeRuleSuggestions(t *testing.T) {
 	for _, sg := range out.Suggestions {
 		if sg.Params["path"] == "/api/session" {
 			t.Fatalf("hobby: suggested a path the throttle rule covers: %+v", sg)
+		}
+		if sg.Recipe == api.EdgeRuleRecipeInspectAttacks {
+			t.Fatalf("hobby: suggested the WAF, which the plan does not include: %+v", sg)
 		}
 	}
 

@@ -78,9 +78,15 @@ func (l *Loop) enrichReaperEnvironmentPolicies(ctx context.Context, apps []state
 				if policy.err == nil {
 					policy.scope = normalizedDeploymentScope(policy.deployment.Scope)
 				}
-				// A cancelled or failed deployment has no runtime policy left to
-				// resolve; its instances only need retiring.
-				resolve := policy.err == nil && !reaperDeploymentEnded(policy.deployment.Status)
+				// A cancelled, failed or superseded deployment has no runtime
+				// policy left to resolve; its instances only need retiring. A
+				// superseded deployment of a deleted environment branch has no
+				// environment left to resolve against (state: conflict), so
+				// resolving it first marked its instances policy-unavailable and
+				// they kept running and holding RAM (prod 2026-12-02: nine
+				// instances of deleted brtrial branches).
+				resolve := policy.err == nil && !reaperDeploymentEnded(policy.deployment.Status) &&
+					policy.deployment.Status != state.DeploySuperseded
 				if resolve {
 					policy.app, policy.err = state.ResolveAppForDeployment(ctx, store, app, policy.deployment)
 				}
