@@ -1,4 +1,4 @@
--- filename: 20261201215822500_secret_group_links_follow_app.sql
+-- filename: 20261202155856500_secret_group_links_follow_app.sql
 
 -- ADR-20261130214124 §5: app links leave with the app. Deleting an app is a
 -- soft delete (status 'deleted', restorable within its grace period), so its

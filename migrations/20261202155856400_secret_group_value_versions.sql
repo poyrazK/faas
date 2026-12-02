@@ -1,4 +1,4 @@
--- filename: 20261201215822400_secret_group_value_versions.sql
+-- filename: 20261202155856400_secret_group_value_versions.sql
 
 -- ADR-20261130214124 §7: group values keep version history under
 -- ADR-20261128195037's policy, so `secret-group rotate --undo` restores the
