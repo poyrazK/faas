@@ -33,6 +33,11 @@ case "${runtime_image}" in
     fixture_body='import platform, subprocess; assert platform.libc_ver()[0] == "glibc", platform.libc_ver(); assert subprocess.run(["/usr/local/bin/node", "-e", "process.exit(0)"]).returncode == 0; print("runtime-smoke-ok")'
     runtime_command=(/usr/bin/python3 -I "/tmp/gregale-runtime-smoke/${fixture_name}")
     ;;
+  sandbox-desktop)
+    fixture_name=handler.py
+    fixture_body='import shutil; assert all(shutil.which(p) for p in ("Xvfb", "xfwm4", "xfce4-panel", "xfdesktop", "xfsettingsd", "dbus-run-session", "x11vnc", "websockify", "xdotool", "import", "wmctrl", "chromium", "gregale-desktop")); print("runtime-smoke-ok")'
+    runtime_command=(/usr/bin/python3 -I "/tmp/gregale-runtime-smoke/${fixture_name}")
+    ;;
   runner-python312|runner-python313)
     fixture_name=handler.py
     # zoneinfo needs the system tz database; Django's USE_TZ pages fail without it.

@@ -9,10 +9,12 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/sched"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/storagekey"
 )
 
 func TestSandboxBaseKeysForArch(t *testing.T) {
@@ -88,6 +90,9 @@ func TestSandboxBaseRefused(t *testing.T) {
 		{"no node stages it", enabled, nil, func(a *sched.SandboxAdmission) { a.Base = "ubuntu" }},
 		{"with an image", enabled, []string{"agents-1"}, func(a *sched.SandboxAdmission) { a.Base, a.ImageKey = "ubuntu", "jobs/x.ext4" }},
 		{"with the browser", enabled, []string{"agents-1"}, func(a *sched.SandboxAdmission) { a.Base, a.Browser = "ubuntu", true }},
+		{"with commands on a base that runs none", enabled, []string{"agents-1"}, func(a *sched.SandboxAdmission) {
+			a.Base, a.StartCmd, a.ReadyCmd, a.ReadyTimeout = "ubuntu", "sleep 1", "true", time.Second
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			runner, router := sandboxBaseRunner(t, tc.bases, tc.baseNodes...)
@@ -99,6 +104,25 @@ func TestSandboxBaseRefused(t *testing.T) {
 				t.Fatalf("err = %v, booted %+v", err, router.spec)
 			}
 		})
+	}
+}
+
+// adr: 20261124075005 amendment 2 — a preset desktop boots the desktop base
+// on a node that stages it, with the sandbox layer as drive1 and its start
+// and ready commands carried to vmmd.
+func TestSandboxDesktopBaseCarriesCommands(t *testing.T) {
+	desktop := storagekey.BaseForArch(storagekey.SandboxDesktopBaseRuntime, "amd64")
+	runner, router := sandboxBaseRunner(t, map[string]string{"desktop": desktop}, "agents-1")
+	a := sandboxAdmission()
+	a.Base, a.StartCmd, a.ReadyCmd, a.ReadyTimeout = "desktop", "gregale-desktop start --resolution 1280x800", "gregale-desktop wait", 45*time.Second
+	control := make(chan sched.SandboxControl, 1)
+	err := runner.RunSandbox(context.Background(), a, nil, sched.SandboxHooks{Booted: func(context.Context, sched.SandboxBooted) error {
+		control <- sched.SandboxClose
+		return nil
+	}}, control)
+	if err != nil || router.spec.BaseKey != desktop || router.spec.LayerKey != "base/sandbox-layer-v1-amd64.ext4" || router.spec.ImageKey != "" ||
+		router.spec.StartCmd != a.StartCmd || router.spec.ReadyCmd != a.ReadyCmd || router.spec.ReadyTimeout != a.ReadyTimeout {
+		t.Fatalf("desktop = %v, booted %+v", err, router.spec)
 	}
 }
 

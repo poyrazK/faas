@@ -2,6 +2,7 @@
 
 - **Status:** proposed
 - **Date:** 2026-10-18
+- **Amended by:** ADR-20261117185346 (accepted 2026-12-02; §4.4: the agent gateway shares the tenant gateway's host with its own addresses and tunnel, and carries every agent VM's egress).
 - **Amended by (proposed):** ADR-20261027090018 (§4: fetch results, cache, bring-your-own providers and egress proxy, web monitors; answers open question 2); ADR-20261027090016 (§4 tier 1 tools become capability-gateway MCP tools); ADR-20261027090013 §11 (exposed ports and preview URLs move from §5's phase 2 into the first release); ADR-20261027090015 §3 and §5 (agent VMs are charged and reserved from their measured size history; per-node capacity is re-estimated from measurements).
 - **Amends (when accepted):**
   - ADR-20261027090010: §4 state ownership, §5 admission, §12 web agents, and rollout step 6.

@@ -50,6 +50,22 @@ type SandboxActionArgs struct {
 	WaitMS  int64    `json:"wait_ms,omitempty"`
 	Paths   []string `json:"paths,omitempty"`
 	Tab     int      `json:"tab,omitempty"`
+	// ADR-20261124075005 amendment 4: a desktop action's screen point (X,
+	// Y) and drag end (ToX, ToY), button and double click, scroll Amount
+	// (direction in Direction), Keys, launch's App and AppArgs, open's
+	// Target, and the wait before its screenshot. type's text is in Text.
+	X        *int     `json:"x,omitempty"`
+	Y        *int     `json:"y,omitempty"`
+	ToX      *int     `json:"to_x,omitempty"`
+	ToY      *int     `json:"to_y,omitempty"`
+	Button   string   `json:"button,omitempty"`
+	Double   bool     `json:"double,omitempty"`
+	Amount   int      `json:"amount,omitempty"`
+	Keys     []string `json:"keys,omitempty"`
+	App      string   `json:"app,omitempty"`
+	AppArgs  []string `json:"app_args,omitempty"`
+	Target   string   `json:"target,omitempty"`
+	SettleMS *int     `json:"settle_ms,omitempty"`
 }
 
 // ValidateSandboxAction checks an action's fields for kind with the rules
@@ -413,43 +429,7 @@ func (s *Store) CreateBrowserSession(ctx context.Context, a SandboxAdmission, ar
 	if !a.Browser || a.Task != nil || args.URL == "" {
 		return Sandbox{}, false, errors.New("create browser session: a browser session opens on a url")
 	}
-	if !isUUID(call.EndpointID) || call.ThreadID == "" || call.ToolCallID == "" {
-		return Sandbox{}, false, errors.New("create browser session: incomplete call")
-	}
-	labels, err := json.Marshal(nonNilLabels(a.Labels))
-	if err != nil {
-		return Sandbox{}, false, fmt.Errorf("encode labels: %w", err)
-	}
-	raw, err := json.Marshal(args)
-	if err != nil {
-		return Sandbox{}, false, fmt.Errorf("encode sandbox action: %w", err)
-	}
-	var id string
-	err = s.locked(ctx, a.AccountID, func(tx pgx.Tx) error {
-		found, err := s.q.SandboxActionByCall(ctx, tx, sqlc.SandboxActionByCallParams{EndpointID: call.EndpointID,
-			ThreadID: call.ThreadID, ToolCallID: call.ToolCallID})
-		if err == nil {
-			id, existing = found.SessionID, true
-			return nil
-		}
-		if !errors.Is(err, pgx.ErrNoRows) {
-			return fmt.Errorf("read sandbox action: %w", err)
-		}
-		if id, err = s.insertSandbox(ctx, tx, a, labels); err != nil {
-			return err
-		}
-		if _, err := s.q.InsertSandboxAction(ctx, tx, sqlc.InsertSandboxActionParams{SessionID: id, AccountID: a.AccountID,
-			Kind: "navigate", Args: raw, EndpointID: call.EndpointID, ThreadID: call.ThreadID, ToolCallID: call.ToolCallID,
-			IssuedAt: pgtype.Timestamptz{Time: call.IssuedAt, Valid: true}}); err != nil {
-			return fmt.Errorf("insert sandbox action: %w", err)
-		}
-		return nil
-	})
-	if err != nil {
-		return Sandbox{}, false, err
-	}
-	sb, err = s.Sandbox(ctx, a.AccountID, id)
-	return sb, existing, err
+	return s.createActionSession(ctx, a, "navigate", args, call)
 }
 
 // SandboxThread is the thread a gregale_browser session answers, its state
@@ -461,6 +441,9 @@ type SandboxThread struct {
 	Actions    int
 	// Record: the session records its browser (ADR-20261201081510 §2).
 	Record bool
+	// Desktop: the session is a gregale_desktop session, not a browser
+	// (ADR-20261124075005 amendment 4).
+	Desktop bool
 }
 
 // BrowserSessionThread reads the account's gregale_browser session id. A
@@ -476,7 +459,7 @@ func (s *Store) BrowserSessionThread(ctx context.Context, accountID, id string) 
 	if err != nil {
 		return SandboxThread{}, fmt.Errorf("read browser session: %w", err)
 	}
-	return SandboxThread{State: row.State, EndpointID: row.EndpointID, ThreadID: row.ThreadID, Actions: int(row.Actions), Record: row.Record}, nil
+	return SandboxThread{State: row.State, EndpointID: row.EndpointID, ThreadID: row.ThreadID, Actions: int(row.Actions), Record: row.Record, Desktop: row.Desktop}, nil
 }
 
 // SandboxActionEnd is an ended action whose result apid has not yet
