@@ -27,6 +27,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/gofrs/flock"
+	"gopkg.in/yaml.v3"
+
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/projectsetup"
 	"github.com/onebox-faas/faas/pkg/reposcan"
@@ -55,7 +58,8 @@ type devComposeFlags struct {
 // service Gregale deploys from a Dockerfile or an image. A Compose file of
 // datastores only keeps dev --local's single-app behaviour.
 func devComposeApplies(dir string) bool {
-	if composeFileIn(dir) == "" {
+	services := devComposeServiceNames(dir)
+	if len(services) == 0 {
 		return false
 	}
 	scan, err := reposcan.Scan(os.DirFS(dir))
@@ -63,6 +67,12 @@ func devComposeApplies(dir string) bool {
 		return false
 	}
 	for _, w := range scan.Workloads {
+		// Only Compose services: an app another detector found (a root
+		// Dockerfile beside a Compose file of datastores) keeps dev --local's
+		// single-app behaviour.
+		if !services[strings.ToLower(w.Name)] {
+			continue
+		}
 		if w.Image != "" {
 			return true
 		}
@@ -77,10 +87,36 @@ func devComposeApplies(dir string) bool {
 	return false
 }
 
+// devComposeServiceNames are the lower-cased service names of dir's Compose
+// file; nil without one.
+func devComposeServiceNames(dir string) map[string]bool {
+	file := composeFileIn(dir)
+	if file == "" {
+		return nil
+	}
+	data, err := os.ReadFile(filepath.Join(dir, file))
+	if err != nil {
+		return nil
+	}
+	var doc struct {
+		Services map[string]any `yaml:"services"`
+	}
+	if yaml.Unmarshal(data, &doc) != nil {
+		return nil
+	}
+	out := make(map[string]bool, len(doc.Services))
+	for name := range doc.Services {
+		out[strings.ToLower(name)] = true
+	}
+	return out
+}
+
 // devComposeBase is the project's name prefix for its network, containers
-// and volumes: stable per directory, so a rerun finds its data.
+// and volumes: stable per directory, so a rerun finds its data. Its own
+// "-compose" segment keeps a datastore named pg or s3 off the single-app
+// --offline containers and volumes (<base>-pg, <base>-s3).
 func devComposeBase(dir string) string {
-	return strings.TrimSuffix(offlineNames(dir).Postgres, "-pg")
+	return strings.TrimSuffix(offlineNames(dir).Postgres, "-pg") + "-compose"
 }
 
 // devComposeDataDirs is where each datastore kind keeps its data, for an
@@ -133,12 +169,11 @@ type devComposeRun struct {
 
 // devComposeContainer is a running container service.
 type devComposeContainer struct {
-	app       composeBootApp
-	opts      doctorBootOptions
-	stopLogs  context.CancelFunc
-	logsDone  chan struct{}
-	reported  bool // its exit was printed
-	sourceSum [sha256.Size]byte
+	app      composeBootApp
+	opts     doctorBootOptions
+	stopLogs context.CancelFunc
+	logsDone chan struct{}
+	reported bool // its exit was printed
 }
 
 // cmdDevCompose runs the Compose project in flags.dir until ctx ends.
@@ -162,15 +197,17 @@ func cmdDevCompose(ctx context.Context, flags devComposeFlags) error {
 		r.remote = attachDevLocalRemote(ctx, flags.sourcePath, flags.name, flags.errOut)
 	}
 	defer r.remote.close()
+	lock, err := lockDevCompose(flags.dir)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = lock.Unlock() }()
 	r.splitDatastores()
 	r.cleanStale(ctx)
 	if _, err := docker.run(ctx, "network", "create", "--label", devComposeLabel, r.base); err != nil {
 		return fmt.Errorf("create the project network: %w", err)
 	}
 	defer r.teardown(ctx)
-	if r.host, err = newDevComposeHost(ctx, docker, r.base); err != nil {
-		return err
-	}
 	if err := r.startDatastores(ctx); err != nil {
 		return err
 	}
@@ -193,10 +230,12 @@ func cmdDevCompose(ctx context.Context, flags devComposeFlags) error {
 	var sources sync.WaitGroup
 	defer func() { stopSources(); sources.Wait() }()
 	for _, w := range r.sources {
+		_, svc, _ := r.cfg.service(w.Name)
+		env := r.devComposeEnv(w, svc, devComposeOnHost, nil)
 		sources.Add(1)
-		go func() { defer sources.Done(); r.runSource(srcCtx, w) }()
+		go func() { defer sources.Done(); r.runSource(srcCtx, w, env) }()
 	}
-	r.printBanner()
+	r.printBanner(file)
 	if flags.beforeServe != nil {
 		flags.beforeServe()
 	}
@@ -234,6 +273,25 @@ func (r *devComposeRun) splitDatastores() {
 		where := "a local container, its data kept in volume " + r.base + "-" + api.ServiceDNSName(d.service) + " (--reset wipes it)"
 		r.remote.note("Datastore %s: %s", d.service, where)
 	}
+}
+
+// lockDevCompose holds the project for this run, so a second `dev --local` in
+// it does not remove the first one's containers as leftovers.
+func lockDevCompose(dir string) (*flock.Flock, error) {
+	cache, err := localCacheDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(cache, 0o700); err != nil {
+		return nil, err
+	}
+	lock := flock.New(filepath.Join(cache, "compose.lock"), flock.SetPermissions(0o600))
+	locked, err := lock.TryLock()
+	if err != nil || !locked {
+		_ = lock.Close()
+		return nil, errors.New("another gregale dev --local is running this Compose project; stop it first")
+	}
+	return lock, nil
 }
 
 // cleanStale removes what a run that did not stop cleanly left behind.
@@ -372,6 +430,21 @@ func (r *devComposeRun) publishedPort(ctx context.Context, name string, containe
 	return 0, fmt.Errorf("%s publishes no port for %d", name, containerPort)
 }
 
+// hostAccess makes this machine's loopback ports reachable from the
+// containers, set up on first use: only source services and the session
+// Postgres need it.
+func (r *devComposeRun) hostAccess(ctx context.Context) (*devComposeHost, error) {
+	if r.host != nil {
+		return r.host, nil
+	}
+	h, err := newDevComposeHost(ctx, r.docker, r.base)
+	if err != nil {
+		return nil, err
+	}
+	r.host = h
+	return h, nil
+}
+
 // assignPorts reads each container's serving port and gives every service
 // with a listener a loopback port: --port, then the following ports, in
 // start order then source services, skipping busy ones.
@@ -408,9 +481,11 @@ func (r *devComposeRun) assignPorts(ctx context.Context) error {
 		}
 		key := strings.ToLower(app.workload.Name)
 		r.servePorts[key] = composeBootPort(app, facts)
-		if p := take(); p > 0 {
-			r.hostPorts[key] = p
+		p := take()
+		if p == 0 {
+			return fmt.Errorf("no free local port for %s; pass --port", app.workload.Name)
 		}
+		r.hostPorts[key] = p
 	}
 	for _, w := range r.sources {
 		p := take()
@@ -419,7 +494,11 @@ func (r *devComposeRun) assignPorts(ctx context.Context) error {
 		}
 		key := strings.ToLower(w.Name)
 		r.hostPorts[key] = p
-		addr, err := r.host.expose(ctx, p)
+		host, err := r.hostAccess(ctx)
+		if err != nil {
+			return fmt.Errorf("make %s reachable from the containers: %w", w.Name, err)
+		}
+		addr, err := host.expose(ctx, p)
 		if err != nil {
 			return fmt.Errorf("make %s reachable from the containers: %w", w.Name, err)
 		}
@@ -428,7 +507,11 @@ func (r *devComposeRun) assignPorts(ctx context.Context) error {
 	if r.remote.postgresKey != "" {
 		if u, err := url.Parse(r.remote.Env[r.remote.postgresKey]); err == nil {
 			if port, err := strconv.Atoi(u.Port()); err == nil {
-				addr, err := r.host.expose(ctx, port)
+				host, err := r.hostAccess(ctx)
+				if err != nil {
+					return fmt.Errorf("make the session Postgres reachable from the containers: %w", err)
+				}
+				addr, err := host.expose(ctx, port)
 				if err != nil {
 					return fmt.Errorf("make the session Postgres reachable from the containers: %w", err)
 				}
@@ -585,13 +668,16 @@ func (r *devComposeRun) startContainer(ctx context.Context, app composeBootApp, 
 		r.docker.remove(ctx, opts.name)
 	}
 	if _, problem := startDoctorBoot(ctx, r.docker, opts); problem != nil {
+		// A failed run can leave a created container attached to the
+		// network, which would keep the network from being removed.
+		r.docker.remove(ctx, opts.name)
+		r.mu.Lock()
+		delete(r.containers, key)
+		r.mu.Unlock()
 		return errors.New(problem.Hint)
 	}
 	logCtx, stop := context.WithCancel(context.WithoutCancel(ctx))
 	c := &devComposeContainer{app: app, opts: opts, stopLogs: stop, logsDone: make(chan struct{})}
-	if old != nil {
-		c.sourceSum = old.sourceSum
-	}
 	r.mu.Lock()
 	r.containers[key] = c
 	r.mu.Unlock()
@@ -613,13 +699,11 @@ func (r *devComposeRun) followLogs(ctx context.Context, service, name string) {
 
 // runSource runs a source service with the dev --local app loop until ctx
 // ends. A failure is printed; the other services keep running.
-func (r *devComposeRun) runSource(ctx context.Context, w reposcan.Workload) {
+func (r *devComposeRun) runSource(ctx context.Context, w reposcan.Workload, env map[string]string) {
 	root := filepath.Join(r.flags.dir, filepath.FromSlash(w.RootDir))
 	out, errOut := r.prefixed(w.Name, r.flags.out), r.prefixed(w.Name, r.flags.errOut)
 	defer out.flush()
 	defer errOut.flush()
-	_, svc, _ := r.cfg.service(w.Name)
-	env := r.devComposeEnv(w, svc, devComposeOnHost, nil)
 	base := append(os.Environ(), composeBootEnvPairs(env)...)
 	plan, err := planDevLocalApp(root, "")
 	if err != nil {
@@ -642,7 +726,7 @@ func (r *devComposeRun) runSource(ctx context.Context, w reposcan.Workload) {
 }
 
 // printBanner lists where each service runs.
-func (r *devComposeRun) printBanner() {
+func (r *devComposeRun) printBanner(file []string) {
 	w := r.flags.out
 	r.outMu.Lock()
 	defer r.outMu.Unlock()
@@ -677,7 +761,17 @@ func (r *devComposeRun) printBanner() {
 	for _, row := range rows {
 		_, _ = fmt.Fprintf(w, "  %-16s %-26s %s\n", row.name, row.where, row.what)
 	}
-	if missing := r.remote.missingSecrets(func(string) bool { return false }); len(missing) > 0 && r.remote.App != "" {
+	have := map[string]bool{}
+	for _, kv := range file {
+		key, _, _ := strings.Cut(kv, "=")
+		have[key] = true
+	}
+	for _, svc := range r.cfg.Services {
+		for key := range svc.Environment {
+			have[key] = true
+		}
+	}
+	if missing := r.remote.missingSecrets(func(k string) bool { return have[k] }); len(missing) > 0 && r.remote.App != "" {
 		_, _ = fmt.Fprintf(w, "Secrets stay on Gregale. %s has these keys: %s. Add the ones the services need to an --env-file.\n", r.remote.App, strings.Join(missing, ", "))
 	}
 	reload := "Saving a build service's source rebuilds and restarts it."
@@ -692,10 +786,14 @@ func (r *devComposeRun) printBanner() {
 func (r *devComposeRun) loop(ctx context.Context) {
 	envConfig := devLocalEnvConfig{path: r.flags.envPath}
 	envPrint := envConfig.fingerprint()
+	// attempted is the source each build service was last built from, built
+	// or not, so a failed build or start waits for the next edit instead of
+	// retrying.
+	attempted := map[string][sha256.Size]byte{}
 	for _, app := range r.plan.apps {
 		if app.build {
 			if sum, err := devComposeBuildFingerprint(app); err == nil {
-				r.withContainer(app.workload.Name, func(c *devComposeContainer) { c.sourceSum = sum })
+				attempted[strings.ToLower(app.workload.Name)] = sum
 			}
 		}
 	}
@@ -731,10 +829,8 @@ func (r *devComposeRun) loop(ctx context.Context) {
 				if err != nil {
 					continue // editors rename and remove files while we scan
 				}
-				var running [sha256.Size]byte
-				r.withContainer(app.workload.Name, func(c *devComposeContainer) { running = c.sourceSum })
 				key := strings.ToLower(app.workload.Name)
-				if sum == running {
+				if sum == attempted[key] {
 					delete(changed, key)
 					continue
 				}
@@ -746,18 +842,10 @@ func (r *devComposeRun) loop(ctx context.Context) {
 					continue
 				}
 				delete(changed, key)
-				r.rebuild(ctx, app, sum)
+				attempted[key] = sum
+				r.rebuild(ctx, app)
 			}
 		}
-	}
-}
-
-// withContainer runs f on a service's container record, if it has one.
-func (r *devComposeRun) withContainer(service string, f func(*devComposeContainer)) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if c := r.containers[strings.ToLower(service)]; c != nil {
-		f(c)
 	}
 }
 
@@ -784,16 +872,29 @@ func devComposeBuildFingerprint(app composeBootApp) ([sha256.Size]byte, error) {
 }
 
 // rebuild builds one service and restarts its container; a failed build
-// keeps the running container.
-func (r *devComposeRun) rebuild(ctx context.Context, app composeBootApp, sum [sha256.Size]byte) {
+// keeps the running container. The new image's serving port and HEALTHCHECK
+// apply; a changed port restarts every container, so its siblings get the
+// new service URL.
+func (r *devComposeRun) rebuild(ctx context.Context, app composeBootApp) {
 	name, _, _ := r.cfg.service(app.workload.Name)
 	r.say(r.flags.errOut, "Rebuilding %s…\n", app.workload.Name)
 	if _, err := runDockerEnv(ctx, r.flags.dir, composeBuildEnv(), "compose", "-f", composeFileIn(r.flags.dir), "build", name); err != nil {
 		if ctx.Err() == nil {
 			r.say(r.flags.errOut, "! %s did not build; the previous version keeps running. %v\n", app.workload.Name, err)
 		}
-		r.withContainer(app.workload.Name, func(c *devComposeContainer) { c.sourceSum = sum })
 		return
+	}
+	img, ok := readLocalDockerImage(ctx, app.image)
+	facts := composeBootImageFacts(img, ok)
+	r.images[app.workload.Name] = facts
+	key := strings.ToLower(app.workload.Name)
+	if old, listens := r.servePorts[key]; listens {
+		if port := composeBootPort(app, facts); port != old {
+			r.servePorts[key] = port
+			r.say(r.flags.out, "%s now serves on port %d; restarting every container so the others reach it there.\n", app.workload.Name, port)
+			r.restartAll(ctx)
+			return
+		}
 	}
 	file, err := (devLocalEnvConfig{path: r.flags.envPath}).load()
 	if err != nil {
@@ -804,7 +905,6 @@ func (r *devComposeRun) rebuild(ctx context.Context, app composeBootApp, sum [sh
 		r.say(r.flags.errOut, "! %s did not restart: %v\n", app.workload.Name, err)
 		return
 	}
-	r.withContainer(app.workload.Name, func(c *devComposeContainer) { c.sourceSum = sum })
 	r.say(r.flags.out, "Restarted %s.\n", app.workload.Name)
 }
 
@@ -975,12 +1075,24 @@ func devComposeRelay(ctx context.Context, conn net.Conn, target string) {
 		return
 	}
 	defer func() { _ = up.Close() }()
+	// Each direction ends with a half-close, so a client that shuts down its
+	// write side after the request still gets the whole response.
+	pipe := func(dst, src net.Conn, done chan<- struct{}) {
+		_, _ = io.Copy(dst, src)
+		if tcp, ok := dst.(*net.TCPConn); ok {
+			_ = tcp.CloseWrite()
+		}
+		done <- struct{}{}
+	}
 	done := make(chan struct{}, 2)
-	go func() { _, _ = io.Copy(up, conn); done <- struct{}{} }()
-	go func() { _, _ = io.Copy(conn, up); done <- struct{}{} }()
-	select {
-	case <-done:
-	case <-ctx.Done():
+	go pipe(up, conn, done)
+	go pipe(conn, up, done)
+	for range 2 {
+		select {
+		case <-done:
+		case <-ctx.Done():
+			return
+		}
 	}
 }
 

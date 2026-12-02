@@ -31,6 +31,7 @@ echo "$@" >> "$d/log"
 case "$1" in
 compose) case "$*" in *config*) cat "$d/compose.json" ;; esac ;;
 run) name=""; prev=""; for a in "$@"; do if [ "$prev" = "--name" ]; then name="$a"; fi; prev="$a"; done
+  if [ -f "$d/runfail" ] && case "$name" in *"$(cat "$d/runfail")") true ;; *) false ;; esac; then echo "port is already allocated" >&2; exit 1; fi
   echo "run $name" >> "$d/runenv"; env | grep -E '^(DATABASE_URL|REDIS_URL|GREGALE_SERVICE_|API_URL|SECRET_THING|POSTGRES_PASSWORD|BOOT_ONLY|DEV_ONLY)' | sort >> "$d/runenv"; echo cid ;;
 inspect) case "$*" in *Health.Status*) cat "$d/dsstate" ;; *) cat "$d/state" ;; esac ;;
 port) cat "$d/addr" ;;

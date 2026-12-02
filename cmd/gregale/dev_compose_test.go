@@ -42,6 +42,12 @@ func TestDevComposeApplies(t *testing.T) {
 	if main.DevComposeApplies(t.TempDir()) {
 		t.Fatal("no Compose file, no Compose run")
 	}
+	rootApp := t.TempDir()
+	writeDevComposeFile(t, filepath.Join(rootApp, "compose.yaml"), "services:\n  db:\n    image: postgres:16\n")
+	writeDevComposeFile(t, filepath.Join(rootApp, "Dockerfile"), "FROM scratch\n")
+	if main.DevComposeApplies(rootApp) {
+		t.Fatal("a root Dockerfile beside a Compose file of datastores is a single app, not a Compose service")
+	}
 }
 
 // devComposeProject is the boot project (web → api → db) plus admin, a
@@ -207,6 +213,13 @@ func TestDevComposeRunsProject(t *testing.T) {
 		}
 	}
 
+	// A second run in the same project is refused instead of removing this
+	// run's containers.
+	var errOut2 syncBuffer
+	if err := main.RunDevCompose(ctx, project, freeDevPort(t), false, "", &errOut2, &errOut2, func() {}); err == nil || !strings.Contains(err.Error(), "another gregale dev --local") {
+		t.Fatalf("second run = %v", err)
+	}
+
 	// Saving api's source rebuilds it and restarts its container only.
 	writeDevComposeFile(t, filepath.Join(project, "api", "main.go"), "package main\n\nfunc main() {}\n")
 	waitFor(t, "api to restart", func() bool {
@@ -257,4 +270,49 @@ func TestDevComposeResetWipesDatastoreVolume(t *testing.T) {
 	if want := "--volume " + main.DevComposeBase(project) + "-db:/var/lib/postgresql "; !strings.Contains(log, want) {
 		t.Fatalf("no data volume (%s):\n%s", want, log)
 	}
+}
+
+func TestDevComposeFailedStartWaitsForAnEdit(t *testing.T) {
+	docker := newFakeComposeDocker(t)
+	docker.write(t, "addr", "127.0.0.1:55432\n")
+	project := writeComposeBootProject(t, docker)
+	writeDevComposeFile(t, filepath.Join(project, "api", "main.go"), "package main\n")
+	base := main.DevComposeBase(project)
+	docker.write(t, "runfail", "-api")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var out, errOut syncBuffer
+	ready := make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		done <- main.RunDevCompose(ctx, project, freeDevPort(t), false, "", &out, &errOut, func() { close(ready) })
+	}()
+	select {
+	case <-ready:
+	case err := <-done:
+		t.Fatalf("run ended early: %v\n%s", err, errOut.String())
+	case <-time.After(30 * time.Second):
+		t.Fatal("run did not start")
+	}
+	if !strings.Contains(errOut.String(), "api did not start") {
+		t.Fatalf("the failed start is not reported:\n%s", errOut.String())
+	}
+	// The container a failed run created is removed, so the network can go.
+	if !strings.Contains(docker.read(t, "log"), "rm --force --volumes "+base+"-api") {
+		t.Fatalf("the failed container is not removed:\n%s", docker.read(t, "log"))
+	}
+	// Without an edit there is no rebuild loop.
+	time.Sleep(2 * time.Second)
+	if n := strings.Count(docker.read(t, "log"), "compose -f compose.yaml build api"); n != 1 {
+		t.Fatalf("api built %d times without an edit", n)
+	}
+	// One edit is one rebuild, even when the start keeps failing.
+	writeDevComposeFile(t, filepath.Join(project, "api", "main.go"), "package main\n\nfunc main() {}\n")
+	waitFor(t, "api to rebuild", func() bool { return strings.Count(docker.read(t, "log"), "compose -f compose.yaml build api") >= 2 })
+	time.Sleep(2 * time.Second)
+	if n := strings.Count(docker.read(t, "log"), "compose -f compose.yaml build api"); n != 2 {
+		t.Fatalf("api built %d times after one edit", n)
+	}
+	cancel()
+	<-done
 }
