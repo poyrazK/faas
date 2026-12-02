@@ -42,6 +42,7 @@ from .account_usage_response import AccountUsageResponse
 from .activity_actor_response import ActivityActorResponse
 from .activity_actor_response_type import ActivityActorResponseType
 from .activity_resource_response import ActivityResourceResponse
+from .add_org_owner_request import AddOrgOwnerRequest
 from .advance_canary_request import AdvanceCanaryRequest
 from .advance_deployment_canary_response_202 import AdvanceDeploymentCanaryResponse202
 from .advance_stored_workflow_live_suite_request import AdvanceStoredWorkflowLiveSuiteRequest
@@ -3480,6 +3481,7 @@ __all__ = (
     "ActivityActorResponse",
     "ActivityActorResponseType",
     "ActivityResourceResponse",
+    "AddOrgOwnerRequest",
     "AdvanceCanaryRequest",
     "AdvanceDeploymentCanaryResponse202",
     "AdvanceStoredWorkflowLiveSuiteRequest",

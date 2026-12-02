@@ -24858,9 +24858,11 @@ paths:
       summary: Change a member's role.
       description: |
         Owner-only (`org.change_role`). Role cannot be `owner` on
-        this endpoint; transfer-ownership is the only path to owner.
-        The exactly-one-owner invariant lives::UpdateOrgMemberRole`'s tx; demoting the last
-        active owner surfaces as 409 `org_last_owner`.
+        this endpoint; add an owner with `POST /v1/orgs/{slug}/owners`
+        or transfer ownership. Demoting an owner needs a signed-in
+        browser session (`browser_session_required` for an API key) and
+        step-up; demoting the last active owner surfaces as 409
+        `org_last_owner`.
       requestBody:
         required: true
         content:
@@ -24888,10 +24890,8 @@ paths:
           content: {application/problem+json: {schema: {$ref: '#/components/schemas/Problem'}}}
         '409':
           description: |
-            `409 Conflict` — caller attempted to demote or remove
-            the only remaining active owner of the org. The
-            exactly-one-owner invariant lives on the
-            `org_memberships_one_owner_idx` partial unique index. Stable code `org_last_owner`.
+            `409 Conflict` — caller attempted to demote the last
+            active owner of the org. Stable code `org_last_owner`.
           content: {application/problem+json: {schema: {$ref: '#/components/schemas/Problem'}}}
         '429': {$ref: '#/components/responses/TooManyRequests'}
     delete:
@@ -24901,8 +24901,9 @@ paths:
       description: |
         Owner-only (`org.remove_members`). Stamps `removed_at` on
         the row (the row stays for audit; live-cap count drops).
-        Self-removal is rejected at the boundary; the last-owner
-        invariant surfaces as 409 `org_last_owner`. The member whose email
+        Self-removal is rejected at the boundary. Removing an owner
+        needs a signed-in browser session and step-up; removing the
+        last owner surfaces as 409 `org_last_owner`. The member whose email
         the organization bills to cannot be removed while the organization
         has a billing customer (409 `billing_contact_member`); set another
         billing email with `PUT /v1/orgs/{slug}/billing/email` first.
@@ -24928,10 +24929,8 @@ paths:
           content: {application/problem+json: {schema: {$ref: '#/components/schemas/Problem'}}}
         '409':
           description: |
-            `409 Conflict` — caller attempted to remove (DELETE) the only
-            the only remaining active owner of the org. The
-            exactly-one-owner invariant lives on the
-            `org_memberships_one_owner_idx` partial unique index. Stable code `org_last_owner`.
+            `409 Conflict` — caller attempted to remove (DELETE) the
+            last active owner of the org. Stable code `org_last_owner`.
           content: {application/problem+json: {schema: {$ref: '#/components/schemas/Problem'}}}
         '429': {$ref: '#/components/responses/TooManyRequests'}
         '503': {$ref: '#/components/responses/ServiceUnavailable'}
@@ -24943,8 +24942,9 @@ paths:
       operationId: leaveOrg
       summary: Leave an org.
       description: |
-        Ends the caller's own membership. Any role except owner may leave;
-        the owner transfers ownership first. A personal org cannot be left,
+        Ends the caller's own membership. Any role may leave; the last
+        owner adds another owner or transfers ownership first
+        (`org_last_owner`). A personal org cannot be left,
         and the org's billing contact must be replaced first
         (`billing_contact_member`).
       responses:
@@ -24968,8 +24968,8 @@ paths:
         Atomically promotes `new_owner_account_id` to owner and
         demotes the caller to admin via `Store.TransferOrgOwnership`
         (a single PostgreSQL tx with `FOR UPDATE` locks on both
-        rows). The exactly-one-owner invariant is enforced by the
-        partial unique `org_memberships_one_owner_idx`. The new owner must already be an active
+        rows). To keep your own ownership, add an owner with
+        `POST /v1/orgs/{slug}/owners` instead. The new owner must already be an active
         member of the org whose account is active. For a Free organization, the recipient must have
         available Free-organization ownership capacity; admission is serialized
         with organization creation and other incoming transfers. Needs a
@@ -24997,6 +24997,48 @@ paths:
           content: {application/problem+json: {schema: {$ref: '#/components/schemas/Problem'}}}
         '409':
           description: 'code: org_last_owner (caller not the active owner OR new owner already owner), or conflict (new owner''s account is suspended or pending deletion)'
+          content: {application/problem+json: {schema: {$ref: '#/components/schemas/Problem'}}}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/orgs/{slug}/owners:
+    parameters:
+      - $ref: '#/components/parameters/OrgSlug'
+    post:
+      tags: [orgs]
+      operationId: addOrgOwner
+      summary: Make an active member another owner.
+      description: |
+        Promotes `account_id` to owner. Owners are equal and nobody is
+        demoted; the last owner cannot step down, leave or be removed
+        (`org_last_owner`). Only an owner may call it, from a signed-in
+        browser session (an API key gets `browser_session_required`) with
+        step-up, or a recent sign-in for an account without two-factor.
+        The member's account must be active. For a Free organization the
+        member must have Free-organization ownership capacity. Every owner
+        and the new owner are emailed. Answers 404 where adding owners is
+        not available.
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {$ref: '#/components/schemas/AddOrgOwnerRequest'}}
+      responses:
+        '200':
+          description: The member, now an owner.
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/OrgMemberResponse'}}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403':
+          description: |
+            `403 Forbidden` — the caller is not an owner (`org_role_forbidden`),
+            is not in a signed-in browser (`browser_session_required`), or the
+            member already owns the maximum number of Free organizations
+            (`org_free_limit_exceeded`, with limit and observed count).
+          content: {application/problem+json: {schema: {$ref: '#/components/schemas/Problem'}}}
+        '404':
+          description: 'code: not_found (the member is not an active member, or adding owners is not available)'
+          content: {application/problem+json: {schema: {$ref: '#/components/schemas/Problem'}}}
+        '409':
+          description: 'code: conflict (the member is already an owner, or their account is suspended or pending deletion)'
           content: {application/problem+json: {schema: {$ref: '#/components/schemas/Problem'}}}
         '429': {$ref: '#/components/responses/TooManyRequests'}
   /v1/orgs/{slug}/security-policy:
@@ -58444,13 +58486,19 @@ components:
           type: string
           format: date-time
           readOnly: true
+    AddOrgOwnerRequest:
+      description: POST /v1/orgs/{slug}/owners body. The active member to make another owner.
+      type: object
+      required: [account_id]
+      properties:
+        account_id:
+          type: string
+          pattern: '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
     TransferOwnershipRequest:
       description: |
         POST /v1/orgs/{slug}/transfer_ownership body. The new owner
         must already be an active member of the org; the previous
-        owner becomes admin on success. The exactly-one-owner
-        invariant is enforced by the partial unique index
-        `org_memberships_one_owner_idx`.
+        owner becomes admin on success.
       type: object
       required: [new_owner_account_id]
       properties:
