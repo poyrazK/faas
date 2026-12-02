@@ -1,0 +1,51 @@
+# WAF emergency rules
+
+Platform WAF rules for a new exploit, checked in-path on every gateway for
+every app before the app's own rules (ADR-20261202210153). Use them for a
+virtual patch while customers upgrade. They are not a place for tuning or
+for one customer's traffic.
+
+## Write the rule
+
+One SecLang `SecRule` per rule (a chain counts as one):
+
+- its `id` is 10000 plus the GM number (`GM-0042` → `id:10042`);
+- `phase:1` (headers, URI) or `phase:2` (also the first 2 KiB of the body);
+- metadata, transforms and `chain` only. No `deny`, `block`, `ctl`,
+  `setvar`, `nolog` or file operators: the rule's mode decides what a match
+  does.
+
+```
+SecRule REQUEST_HEADERS|REQUEST_URI|ARGS "@rx (?i)\$\{jndi:" \
+  "id:10001,phase:2,t:none,t:urlDecodeUni,t:lowercase,msg:'JNDI lookup'"
+```
+
+Check it compiles before writing anything:
+
+```
+gregalectl waf-emergency check --id GM-0001 --rule-file log4shell.conf
+```
+
+## Roll it out
+
+1. Add it in observe:
+   `gregalectl waf-emergency add --id GM-0001 --title "Log4Shell JNDI lookup" --reference CVE-2021-44228 --rule-file log4shell.conf --reason "..." --yes`
+2. Watch `gateway_waf_emergency_matches_total{rule="GM-0001"}` by app.
+   Look at the sampled events for false positives before blocking.
+3. Block: `gregalectl waf-emergency mode --id GM-0001 --mode block --reason "..." --yes`.
+4. Kill switch: `--mode off` stops the rule within seconds and keeps it in
+   the set. `remove` deletes it.
+
+Every write compiles the whole set first and is stored with the version it
+read. A gateway that cannot compile a value keeps its previous set and
+reports a failed apply; `gregalectl config show --key edge_waf_emergency_rules`
+shows the status.
+
+## Cost
+
+The rules share the in-path WAF check slots and each app's check budget. A
+check that cannot get a slot or budget lets the request through and counts
+`gateway_waf_emergency_checks_total{outcome="skipped"}`.
+`gateway_waf_emergency_check_seconds` is the latency the check adds (50
+rules: about 60 µs on an M3 Pro). `FAAS_EDGE_WAF_INLINE_DISABLED=1` on a
+gateway turns these checks off with the other in-path WAF checks.

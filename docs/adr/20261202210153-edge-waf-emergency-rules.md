@@ -51,7 +51,7 @@ as quickly.
    set is one runtime config key, `edge_waf_emergency_rules` (ADR-1700),
    holding each rule's id, title, reference (CVE or advisory), SecLang and
    mode: `observe` (record matches, refuse nothing), `block` (403) or
-   `off` (the kill switch). `gregalectl waf emergency add|mode|remove|list`
+   `off` (the kill switch). `gregalectl waf-emergency list|check|add|mode|remove`
    edits it. The usual path is observe, read the fleet-wide matches, then
    block; for an exploit already in use the operator adds the rule in
    block. Every change is a new version with the operator and a reason
