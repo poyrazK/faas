@@ -3,6 +3,7 @@ package state
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"time"
 )
 
@@ -94,4 +95,24 @@ func truncatePlatformAlertError(s string) string {
 		return s[:512]
 	}
 	return s
+}
+
+// PlatformFailedBeforeApp reports an invocation error the scheduler wrote
+// before the app ran: the wake, the version pin or binding the instance
+// failed. PauseCronIfFailing does not count such runs as the app failing.
+func PlatformFailedBeforeApp(lastError string) bool {
+	for _, prefix := range []string{"wake: ", "version pin: ", "bind operation instance: "} {
+		if strings.HasPrefix(lastError, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// cronFailureStreakPauses is the cron failure pause rule (ADR-20261115194000,
+// amendment 2026-11-28): the cron's finished runs since its newest success
+// number at least runs, and the oldest of them was scheduled at least span
+// ago. failed is the streak length; oldest is its oldest due time.
+func cronFailureStreakPauses(failed int, oldest *time.Time, runs int, span time.Duration) bool {
+	return failed >= runs && oldest != nil && time.Since(*oldest) >= span
 }

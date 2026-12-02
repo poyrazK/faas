@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/objectchecksum"
 	"github.com/onebox-faas/faas/pkg/objectstorage"
 	"github.com/onebox-faas/faas/pkg/state"
 )
@@ -34,9 +35,37 @@ func (s *Service) createControlMultipart(ctx context.Context, b state.ObjectBuck
 	return u, http.StatusCreated, err
 }
 
+func (s *Service) controlBucketBackend(b state.ObjectBucket) objectstorage.Backend {
+	if registry := s.Host.ObjectStorage(); registry != nil {
+		backend, err := registry.Resolve(b.BackendID, b.BackendFingerprint)
+		if err == nil {
+			return backend
+		}
+	}
+	return objectstorage.Backend{}
+}
+
 func (s *Service) reserveControlMultipart(ctx context.Context, b state.ObjectBucket, store state.ObjectMultipartUploadStore, req api.CreateObjectMultipartUploadRequest) (state.ObjectMultipartUpload, error) {
-	if !objectstorage.ValidRequestKey(req.Key) || req.SizeBytes > s.Host.ObjectStorage().MaxUploadBytes || objectstorage.ValidateContentType(req.ContentType) != nil || req.Encryption != nil && (!req.Encryption.Valid() || req.Encryption.Empty()) {
+	if !objectstorage.ValidRequestKey(req.Key) || req.SizeBytes > s.Host.ObjectStorage().MaxUploadBytes || objectstorage.ValidateContentType(req.ContentType) != nil || !api.ValidObjectMultipartResumeFingerprint(req.ResumeFingerprint) || req.Encryption != nil && (!req.Encryption.Valid() || req.Encryption.Empty()) {
 		return state.ObjectMultipartUpload{}, objectstorage.ErrInvalid
+	}
+	conditions := api.ObjectWriteConditions{IfMatch: req.IfMatch, IfNoneMatch: req.IfNoneMatch}
+	if !conditions.Valid() || conditions.IfMatch != "" && !objectstorage.ValidExactETag(conditions.IfMatch) {
+		return state.ObjectMultipartUpload{}, objectstorage.ErrInvalid
+	}
+	backend := s.controlBucketBackend(b)
+	if !conditions.Empty() && !backend.ConditionalMultipart {
+		return state.ObjectMultipartUpload{}, objectstorage.ErrUnsupported
+	}
+	var checksum objectchecksum.Snapshot
+	if req.ChecksumAlgorithm != "" {
+		if req.ChecksumAlgorithm != "SHA256" {
+			return state.ObjectMultipartUpload{}, objectstorage.ErrInvalid
+		}
+		if !backend.MultipartChecksumSHA256 {
+			return state.ObjectMultipartUpload{}, objectstorage.ErrUnsupported
+		}
+		checksum.Policy = objectchecksum.Policy{Algorithm: "SHA256", Type: objectchecksum.Composite}
 	}
 	partSize, partCount, err := MultipartLayoutWithLimit(req.SizeBytes, s.Host.ObjectStorage().MaxPartBytes)
 	if err != nil {
@@ -60,5 +89,5 @@ func (s *Service) reserveControlMultipart(ctx context.Context, b state.ObjectBuc
 	if err != nil {
 		return state.ObjectMultipartUpload{}, err
 	}
-	return admitted.ReserveAdmittedObjectMultipartUpload(ctx, state.ObjectMultipartUpload{ID: objectstorage.NewWriteReceiptID(), AccountID: b.AccountID, AppID: b.AppID, BucketID: b.ID, Key: req.Key, SizeBytes: req.SizeBytes, PartSizeBytes: partSize, PartCount: partCount, ContentType: req.ContentType, QueueNodeSettlement: enroll, Protection: protection, Encryption: encryption, ExpiresAt: time.Now().UTC().Add(api.ObjectMultipartUploadTTL)}, api.MaxActiveMultipartUploadsPerBucket, s.Host.ObjectStorage().Accounting)
+	return admitted.ReserveAdmittedObjectMultipartUpload(ctx, state.ObjectMultipartUpload{ID: objectstorage.NewWriteReceiptID(), AccountID: b.AccountID, AppID: b.AppID, BucketID: b.ID, Key: req.Key, SizeBytes: req.SizeBytes, PartSizeBytes: partSize, PartCount: partCount, ContentType: req.ContentType, Metadata: state.ObjectMultipartMetadata{ResumeFingerprint: req.ResumeFingerprint, IfMatch: req.IfMatch, IfNoneMatch: req.IfNoneMatch}, Checksum: checksum, QueueNodeSettlement: enroll, Protection: protection, Encryption: encryption, ExpiresAt: time.Now().UTC().Add(api.ObjectMultipartUploadTTL)}, api.MaxActiveMultipartUploadsPerBucket, s.Host.ObjectStorage().Accounting)
 }

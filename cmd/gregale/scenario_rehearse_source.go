@@ -99,6 +99,11 @@ func (s *testRehearsalSession) captureInputs(o testRehearsalOptions) error {
 	if !ok || scenario.Behavior == nil {
 		return errors.New("select a declared scenario with behavior observations")
 	}
+	if o.Efficiency {
+		if err := validateTestEfficiencyScenario(scenario); err != nil {
+			return err
+		}
+	}
 	s.scenario = scenario
 	s.identity.Scenario, s.identity.RecipeSHA256 = o.Scenario, testBehaviorDigest(scenario)
 	digest := sha256.Sum256(body)
@@ -183,8 +188,12 @@ func (s *testRehearsalSession) validateEngine(o testRehearsalOptions) error {
 		return errors.New("staged scenarios and managed faults require the real-vm engine")
 	}
 	profiles, _ := selectedTestProfiles(o.Profile)
-	if o.Engine == "real-vm" && estimateTestWorkloadMinutes(s.scenario, 2*o.Repeat*len(profiles)) > o.MaxWorkloadMinutes {
-		return errors.New("both revisions exceed --max-workload-minutes; select fewer profiles or attempts, or raise the limit")
+	runs := 2 * o.Repeat * len(profiles)
+	if o.EfficiencyComputeBudget != nil {
+		runs += 2 * o.Repeat
+	}
+	if o.Engine == "real-vm" && estimateTestWorkloadMinutes(s.scenario, runs) > o.MaxWorkloadMinutes {
+		return errors.New("rehearsal runs including any same-build calibration exceed --max-workload-minutes")
 	}
 	return nil
 }
@@ -357,11 +366,16 @@ func rehearsalGitOutput(ctx context.Context, repo string, args ...string) (strin
 func archiveTestRehearsalRevision(ctx context.Context, repo, commit, destination string) error {
 	// git archive omits gitlink contents. Refuse them explicitly rather than
 	// claiming that an incomplete checkout represents the pinned revision.
-	modes, err := rehearsalGitOutput(ctx, repo, "ls-tree", "-r", "--format=%(objectmode)", commit)
-	if err != nil {
-		return err
+	// The default ls-tree record ("<mode> <type> <object>\t<path>") works on
+	// every Git; --format needs Git 2.36. Records are streamed, so a large
+	// tree has no output cap.
+	gitlinks := &gitlinkScanner{}
+	list := rehearsalGitCommand(ctx, repo, "ls-tree", "-r", "-z", commit)
+	list.Stdout = gitlinks
+	if err := list.Run(); err != nil {
+		return fmt.Errorf("local Git ls-tree failed: %w", err)
 	}
-	if strings.Contains(modes, "160000") {
+	if gitlinks.found {
 		return errors.New("rehearsals do not yet materialize Git submodules")
 	}
 	file, err := os.OpenFile(destination, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
@@ -373,6 +387,32 @@ func archiveTestRehearsalRevision(ctx context.Context, repo, commit, destination
 	cmd.Stdout = &testRehearsalLimitWriter{writer: compressed, remaining: deployArchiveMaxExpandedBytes}
 	runErr := cmd.Run()
 	return errors.Join(runErr, compressed.Close(), file.Close())
+}
+
+// gitlinkScanner reads `git ls-tree -r -z` output and records whether any
+// entry is a gitlink (mode 160000, a submodule commit).
+type gitlinkScanner struct {
+	prefix []byte // start of the current record, up to len(gitlinkRecordPrefix)
+	found  bool
+}
+
+// gitlinkRecordPrefix starts every gitlink record of `git ls-tree`.
+const gitlinkRecordPrefix = gitlinkMode + " "
+
+func (s *gitlinkScanner) Write(p []byte) (int, error) {
+	for _, b := range p {
+		if b == 0 {
+			s.prefix = s.prefix[:0]
+			continue
+		}
+		if len(s.prefix) < len(gitlinkRecordPrefix) {
+			s.prefix = append(s.prefix, b)
+			if string(s.prefix) == gitlinkRecordPrefix {
+				s.found = true
+			}
+		}
+	}
+	return len(p), nil
 }
 
 type testRehearsalLimitWriter struct {

@@ -26,7 +26,8 @@ const (
 // the CLI printed only "Not found: no such API route" (#5709).
 func printHTTPLogsUnavailable() int {
 	PrintUsage(osStderr, "HTTP request logs (--source http, or --status, --route, --request, --trace, --limit, --all) are part of the production debugger, which is not enabled for this account; run 'gregale logs <app>' for runtime logs", "logs")
-	return 2
+	// Exit 2 means authentication; this is a usage refusal (prod hunt r66).
+	return 1
 }
 
 // logsHTTPOnlyFlagsSet lists the HTTP-request-only flags the caller passed;
@@ -195,6 +196,12 @@ func runHTTPLogsQuery(ctx context.Context, slug, deploymentID, requestID, traceI
 	}
 	if page != nil {
 		renderHTTPLogQueryPageWarnings(osStderr, *page)
+		// A window query always ends now; requests from the last minute or
+		// two are not recorded yet. One request or trace id is a lookup,
+		// where the delay is not why nothing matched.
+		if len(rows) == 0 && !jsonOutput {
+			_, _ = fmt.Fprintln(osStderr, httpLogsLagNote)
+		}
 	}
 	return 0
 }

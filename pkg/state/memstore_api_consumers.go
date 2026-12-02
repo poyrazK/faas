@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/onebox-faas/faas/pkg/api"
 )
 
 func validateAPIConsumerInput(op, accountID, appID, externalRef, name string) error {
@@ -35,12 +37,14 @@ func (m *MemStore) CreateAPIConsumer(_ context.Context, accountID, appID, extern
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	// External references are unique per app and environment
+	// (ADR-20261104120000): production's rows have no environment.
 	for _, c := range m.apiConsumers {
-		if c.AppID == appID && c.ExternalRef == externalRef {
+		if c.AppID == appID && c.EnvironmentID == "" && c.ExternalRef == externalRef {
 			return APIConsumer{}, ErrConflict
 		}
 	}
-	now := time.Now().UTC()
+	now := m.clock().UTC()
 	c := APIConsumer{
 		ID:          uuid.NewString(),
 		AccountID:   accountID,
@@ -76,7 +80,7 @@ func (m *MemStore) ListAPIConsumersForApp(_ context.Context, accountID, appID st
 	defer m.mu.Unlock()
 	var out []APIConsumer
 	for _, c := range m.apiConsumers {
-		if c.AccountID == accountID && c.AppID == appID {
+		if c.AccountID == accountID && c.AppID == appID && c.EnvironmentID == "" {
 			out = append(out, c)
 		}
 	}
@@ -106,6 +110,7 @@ func (m *MemStore) RevokeAPIConsumer(_ context.Context, accountID, consumerID st
 		c.UpdatedAt = now
 		c.Status = APIConsumerStatusRevoked
 		m.apiConsumers[c.ID] = c
+		m.cascadeConsumerRevocationLocked(c)
 		if wasActive && c.PlatformTenantID != "" {
 			m.enqueuePlatformTenantCustomerLifecycleWebhookLocked(c, PlatformTenantCustomerOffboardedEvent, now)
 		}
@@ -133,6 +138,9 @@ func validateConsumerKeyForConsumer(op, accountID, consumerID, name, prefix stri
 		switch scope {
 		case "read", "write", "admin", "billing":
 		default:
+			if api.ValidConsumerKeyMCPScope(scope) {
+				continue
+			}
 			return fmt.Errorf("memstore: %s: scope %q is not in the closed-set {read, write, admin}", op, scope)
 		}
 	}
@@ -165,11 +173,16 @@ func (m *MemStore) createConsumerKeyForConsumerLocked(accountID, consumerID, nam
 			return ConsumerKey{}, ErrConflict
 		}
 	}
+	// Key names and prefixes are unique per app and environment; a key
+	// belongs to its consumer's environment (ADR-20261104120000).
 	for _, k := range m.consumerKeys {
-		if k.AccountID == c.AccountID && k.AppID == c.AppID && k.Name == name {
+		if k.AppID != c.AppID || k.EnvironmentID != c.EnvironmentID {
+			continue
+		}
+		if k.AccountID == c.AccountID && k.Name == name {
 			return ConsumerKey{}, ErrConflict
 		}
-		if k.AppID == c.AppID && k.Prefix == prefix {
+		if k.Prefix == prefix {
 			return ConsumerKey{}, ErrConflict
 		}
 	}
@@ -184,6 +197,8 @@ func (m *MemStore) createConsumerKeyForConsumerLocked(accountID, consumerID, nam
 		Scopes:     append([]string(nil), scopes...),
 		CreatedAt:  time.Now().UTC(),
 		ExpiresAt:  expiresAt,
+		// A key takes its consumer's environment.
+		EnvironmentID: c.EnvironmentID,
 	}
 	m.consumerKeys[k.ID] = k
 	return k, nil

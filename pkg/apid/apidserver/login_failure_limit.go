@@ -13,6 +13,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/auth"
 	mailpkg "github.com/onebox-faas/faas/pkg/mail"
+	"github.com/onebox-faas/faas/pkg/middleware"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
@@ -168,7 +169,7 @@ type loginNetworkKey struct{}
 // failed-password budget, so a password check counts against the network it
 // came from.
 func withLoginNetwork(ctx context.Context, r *http.Request) context.Context {
-	return context.WithValue(ctx, loginNetworkKey{}, loginNetwork(clientIPFromRequest(r)))
+	return context.WithValue(ctx, loginNetworkKey{}, loginNetwork(middleware.RateLimitClientIP(r)))
 }
 
 // loginNetwork is the client network a password check is counted under: the

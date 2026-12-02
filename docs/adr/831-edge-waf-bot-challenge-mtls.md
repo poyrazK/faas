@@ -1414,3 +1414,450 @@ those paths in `observe`; the bound itself, and so the cost of a check, is
 unchanged. Node.js already refuses more than 16 KiB of headers by default.
 
 Tests: `TestWAFHeadersPastTheInspectionBoundAreADetection`.
+
+## Amendment 21 (2026-11-26): a bounded URI, a wider in-path rule set, a stricter review
+
+A WAF review on main 70cf597319 found three ways `block` protected less than
+its docs said.
+
+1. **A long URI emptied the app's check budget.** Amendment 19 bounded the
+   headers a check scores but left the URI and query "scored in full". A
+   check's cost grows faster than its input (measured on an M3 workstation:
+   8 KiB of query 15 ms, 100 KiB 165 ms, 900 KiB 1.5 s), the edge accepts a
+   1 MiB request line, and the app's inline budget (500 ms a second, burst
+   1 s) is charged after the check. About 30 requests a second with 8 KiB
+   URIs, or one very long URI every two seconds, kept the budget empty, so
+   every other request to the app passed its `block` rule unchecked
+   (`inline_skipped`, reason `budget`); long URIs also held check slots that
+   other accounts' checks then skipped as `busy`. A check now scores at most
+   `api.EdgeWAFMaxInspectURIBytes` (8 KiB) of URI. As amendment 20 does for
+   headers, `warn` and `block` count a longer URI as a detection (category
+   `uninspected-uri`) without running the check, and never box the client
+   for it; a sampled check scores the first 8 KiB (`boundURI`). 8 KiB is
+   nginx's default request-line buffer; Cloudflare allows 16 KiB, so apps
+   with longer URLs keep those paths in `observe`.
+2. **The in-path rule set missed whole attack families.** Amendment 3's
+   addendum chose files 901, 913, 921, 930–932, 941 and 942 for cost, and
+   the claim that it "catches what the full set catches" was measured on the
+   corpus of those families only. `block` therefore passed Log4Shell in a
+   header (944150), Spring4Shell (944130), prototype pollution (934130),
+   Node.js injection (934100), PHP wrappers (933140) and `TRACE` (911100),
+   all of which `observe` reported. The in-path set now adds 911, 933, 934,
+   943 and 944, and applies the same platform policy and overrides as the
+   sampled engine (REST methods allowed, no content-type allow-list), so a
+   family both run gives the same verdict. On the CRS 4.25 regression
+   corpus the in-path check now detects 862 of 862 in-scope attacks (529
+   before, of a smaller scope); the benign corpus still flags only the two
+   documented false positives, and the share of negative corpus tests
+   scored at the threshold by other rules is about the same (22 of 224,
+   was 10 of 129). Protocol enforcement (920) stays sampled only: it cost
+   the most per added detection (about 12% of a check for 32 corpus
+   attacks), and Go's HTTP server already refuses most of the malformed
+   requests it scores. The widened set costs roughly 20–30% more CPU per
+   check on a loaded workstation (`TestInlineRuleSetCost`, noisy);
+   criterion W1 (p95 at most 2 ms) was measured again on 2026-11-26 with
+   `TestEdgeWAFInlineLoad_E2E` (`FAAS_E2E_WAF_LOAD_GATE=1`, 4 apps, 20 s per
+   rate, two passes each) on the 4-vCPU EC2 test host (m7i-flex.xlarge,
+   comparable to the n2-standard-4 reference): in-path p95 0.96–0.98 ms with
+   the baseline set and 1.02–1.34 ms with the wider set
+   (`FAAS_E2E_WAF_LOAD_STRICT=1`) at 100–500 req/s, no check skipped, and
+   gatewayd-internal CPU per request up about 10–13%. The gate passes for
+   both sets. Every run also had about 19% of requests at 500 req/s refused
+   with 404 at the host-ownership step (`ownership_response`), with either
+   set and before any edge rule ran: a separate gateway issue, not the WAF.
+3. **The review could be steered.** Amendment 13 called a group a likely
+   false positive when three or more clients were flagged on one path and
+   none sent most of the detections, and the dashboard offered Exclude.
+   Three attacker addresses probing one endpoint met that bar. Counting how
+   many CRS rules each detection tripped does not separate the two: above
+   the default anomaly threshold every detection trips several rules, and
+   catalogued content (SQL, HTML) trips several of its family. So spread
+   alone now yields `review`, with a reason that says the group is spread
+   like a false positive and asks for the example requests to be read
+   first; only the catalog still yields `likely_false_positive`. Oversized
+   detections (amendments 20 and 21) carry no CRS rule and no longer count
+   toward a client's path breadth, so a client sending long queries to many
+   paths is not taken for a scanner.
+4. **Under `warn`, an oversized request was not sampled.** The request still
+   reaches the app, so padding the query past the bound would have hidden a
+   body payload from the report. Such a request with a body is now sampled
+   (its first 8 KiB of URI and its body prefix); one without a body is not,
+   as there is nothing more to find. `boundURI` cuts on bytes without
+   `safetext.Clean`, and never inside a `%XX` escape, so a check scores only
+   encodings the client sent.
+5. **`observe` reported nothing past the cut.** A sampled check on a URI
+   past the bound scored only the prefix and reported nothing about the
+   rest. It now also reports the URI as `uninspected-uri`, as `warn` and
+   `block` treat it, so `observe` predicts what `block` would refuse.
+
+**Rollout: platform flag `edge_waf_strict_inspection`.** Items 1 and 2
+would make rules already in `block` refuse URIs over 8 KiB and methods
+outside GET, HEAD, POST, OPTIONS, PUT, PATCH and DELETE (911100), with no
+change on the customer's side, so they are released per account by
+their own flag (`gatewayd-internal`, off by default, `WAFSample.Strict`).
+Under the flag: the wider in-path set, `uninspected-uri` detections in
+`warn` and `block`, and `uninspected-uri` reports from sampled checks. Without
+it: amendment 3's in-path set (`baselineInlineRuleFiles`) on the URI's
+first 8 KiB, so the budget fix of item 1 holds for every account, at the
+cost that a payload past 8 KiB of URI passes the in-path check, as
+content past the header bound did before amendment 20. Turn the flag on for
+an account after checking its `observe` detections; retire it once every
+account runs it.
+
+Request bodies are still never blocked (amendment 4); the docs now say so
+first, not last, and point to `kind=validate` and the app's own handling.
+Planted cookies on the shared apps domain still trip `block` until the
+domain is on the Public Suffix List (ADR-20261026100000 amendment 1).
+
+Tests: `TestCheckInline` (the added families and DELETE allowed),
+`TestBoundURI`, `TestWAFURIPastTheInspectionBoundIsADetection`,
+`TestWAFWarnOversizedRequestIsStillSampled`, `TestSampledCheckReportsUninspectedURI`, `TestCheckInlineWithoutStrictInspection`, `TestEdgeWAFStrictInspectionFlag`,
+`TestWAFReviewSpreadIsNotAFalsePositive`, and `TestBenignCorpus`,
+`TestCRSRegressionCorpus` and `TestInlineRuleSetCost` with
+`FAAS_WAF_FTW_DIR` set.
+
+## Amendment 22 (2026-11-27): warn and block check the body's first 2 KiB in-path
+
+Amendment 4 kept request bodies out of the in-path check, and amendment 21
+left that in place: `block` refused an attack in the URL or a header but let
+the same payload through in a JSON or form body, which is where most API
+injection arrives (review finding W3). Bodies were too costly to check
+in-path at the sampled size: a check costs about 60–100 µs per parsed JSON or
+form field (M3), so a full 8 KiB body of small fields took 20–50 ms and
+would empty the app's check budget (500 ms a second) at a few requests a
+second, turning `block` off for the app as amendment 21's long URIs did.
+
+Warn and block rules now also score the first `api.EdgeWAFMaxInlineBodyBytes`
+(2 KiB) of the body in-path. A typical API body of 10–30 fields adds 1–3 ms.
+
+- **Read once, put back.** The gateway reads the prefix once per request,
+  however many waf rules match, and puts the bytes back in front of the rest
+  of the body, so the app and the off-path sample receive the body
+  unchanged. A read error is left with the body for the proxy to report.
+- **The cut is not an evasion hole of its own.** A prefix cut inside a JSON
+  string or form field is processed as it is (`SecRequestBodyLimitAction
+  ProcessPartial`), and the rules still score what was parsed; a truncated
+  body does not fail as a parse error. A payload past 2 KiB passes the
+  in-path check, as one past `inspect_body_bytes` passes the sampled one: the
+  sampled check still scores the rule's whole `inspect_body_bytes` with every
+  rule family and reports it. Counting a long body as a detection, as
+  amendments 20 and 21 do for headers and URIs, would refuse most uploads and
+  is not done; `kind=validate` bounds and shapes bodies.
+- **Read only what admission reads anyway, under its deadlines.** Upload
+  admission (`admitRequestBody`) reads every body to the end before the app
+  wakes, except native gRPC to a gRPC app and upgrades, whose client may
+  send one message and wait for the reply (`requestBodyStreams`). The gate
+  reads only bodies admission would read, chunked ones included, so it
+  never makes a request wait for bytes the request would not have waited
+  for anyway. It reads under admission's deadlines on the connection (the
+  size-derived total and the 15 s sliding idle deadline), so a client that
+  sends its headers and stalls is held no longer than admission would hold
+  it; on a timeout or other read error the bytes read and the error are put
+  back, nothing is scored in-path, and admission answers as before. A
+  connection that cannot take a read deadline is not read. One known gap:
+  scoped local execution (the dev bridge) streams without admission, so a
+  full-duplex dev request under a body-checked block rule waits for 2 KiB,
+  the end of the body or the idle deadline.
+- **What is not scored** (`api.EdgeWAFInlineBodyInspectable`): a compressed
+  body (any `Content-Encoding` but `identity`), which carries no text the
+  rules can read in-path or sampled. Every `Content-Type` is scored: an app
+  may parse a body whatever type the client declares, so skipping by type
+  would let a client hide a JSON payload behind `application/octet-stream`,
+  and CRS parses an unknown type as one URL-encoded argument (901340),
+  which is cheap. Skipping bodies without a `Content-Length` would let a
+  client evade the check by sending chunked, so they are scored too.
+- **Charged by size.** A check reserves the app's inline budget for its
+  body before it runs (1 ms plus 6 µs a byte, the worst M3 rate), so a burst
+  of body checks cannot admit far more work than the app's balance and
+  hold check slots other accounts need; settle trues it up.
+- **Warn still samples.** A warn detection on a request with a body now
+  submits the off-path sample, so the body past the prefix is scored with
+  every family and reported (it was dropped before).
+- **Bounded twice.** The strict in-path engine sets `SecRequestBodyLimit` to
+  2 KiB, and `CheckInline` cuts a longer sample, so no caller can make a
+  check cost more than the prefix.
+
+**Rollout: platform flag `edge_waf_inline_body`**, off by default, and only
+for accounts `edge_waf_strict_inspection` also includes; the baseline in-path
+set never reads the body. A separate flag, because rules already in `block`
+would otherwise start refusing bodies `observe` only reported, including the
+documented false positives on GraphQL bodies (932235, 942290) and prose with
+SQL keywords (942350), with no change on the customer's side; and
+`edge_waf_strict_inspection` is already on for every account. Turn it on per
+account after checking its `observe` body detections; retire it with
+`edge_waf_strict_inspection`.
+
+**Addendum (2026-11-28): at most 6 body fields.** Criterion W1 (in-path
+p95 at most 2 ms at 100-500 req/s) was measured with bodies on the 4-vCPU
+EC2 test host (`TestEdgeWAFInlineLoad_E2E` with `FAAS_E2E_WAF_LOAD_BODY=1`:
+JSON of 10-40 fields, an 8 KiB upload, form posts and body-only attacks;
+two passes each, interleaved, runs with other work on the host discarded).
+The 2 KiB prefix alone failed it: p95 4.8 / 5.0-6.8 / 8.3-8.9 ms at
+100 / 250 / 500 req/s (no bodies: 1.35-1.41 ms), and 512 B or 1 KiB did not
+fix it (2.7-3.7 and 4.6-6.8 ms). A profile showed why: CRS runs each body
+rule once per parsed field, and Coraza 3.8.1 copies the whole argument list
+for every rule (`collections.Map.FindAll`, 65% of a check's allocations),
+so the cost grows with fields, not bytes. The in-path check therefore also
+stops after `api.EdgeWAFMaxInlineBodyFields` (6) JSON leaf values or form
+pairs (`boundBodyFields`; other types are one argument to CRS). Coraza's
+`SecArgumentsLimit` is not used: it caps query arguments too, which would
+let padding hide a URL attack. Measured p95 by field cap at 100 / 250 /
+500 req/s:
+
+| Cap | 100 req/s | 250 req/s | 500 req/s |
+|---|---|---|---|
+| 16 fields | 2.87 ms | 2.89-2.92 ms | 3.83-4.12 ms |
+| 8 fields | 1.81-1.87 ms | 1.87-1.90 ms | 2.28-2.48 ms |
+| 6 fields | 1.48 ms | 1.48 ms | 1.88-1.97 ms |
+| 4 fields | 1.46-1.47 ms | 1.44-1.46 ms | 1.58-1.68 ms |
+
+With 6 fields W1 passes with no check skipped; gatewayd-internal CPU per
+request rises from about 2.3 to 3.5 ms at 100 req/s. An attack past the
+sixth field (or past 2 KiB) passes the in-path check and is still scored
+and reported by the sampled check. Amendment 23 raises the cap to 12 with
+a patched Coraza.
+
+Tests: `TestCheckInline` (XSS and SQLi in a JSON body, a benign body, body
+headers without bytes), `TestCheckInlineBoundsBody`,
+`TestCheckInlineWithoutStrictInspection` (the baseline set ignores the body),
+`TestCheckInlineChargesBodyUpFront`, `TestEdgeWAFInlineBodyInspectable`,
+`TestApplyEdgeRuleWAFInlineBody` (the app receives the body unchanged, read
+under a deadline; compressed, native gRPC and flag-off bodies are not
+scored), `TestApplyEdgeRuleWAFInlineBodyBlocks`,
+`TestApplyEdgeRuleWAFInlineBodyStalledClient`,
+`TestApplyEdgeRuleWAFInlineBodyNeedsReadDeadline`,
+`TestApplyEdgeRuleWAFInlineBodyNotReadWithoutChecker`,
+`TestApplyEdgeRuleWAFWarnDetectionWithBodyIsSampled` and
+`TestApplyEdgeRuleWAFInlineBodyDoesNotWaitOnStreams`.
+
+## Amendment 23 (2026-11-28): a patched Coraza checks 12 body fields in-path
+
+**Context.** Amendment 22 caps the in-path body check at 6 fields because
+Coraza 3.8.1 rebuilds every argument's match for every CRS rule
+(`collections.Map.FindAll` and the `ARGS`/`ARGS_NAMES` concatenations): a
+check costs rules × fields allocations. An attacker can put a payload in the
+seventh field and pass the in-path check. The code is in Coraza's
+`internal/collections` package, so it cannot be changed from outside the
+module.
+
+**Decision.** Gregale builds against a vendored Coraza v3.8.1 in
+`third_party/coraza`, through a `replace` in `go.mod`, with one patch:
+collections count their writes and `FindAll` reuses the matches it built
+for the current count, handing each caller its own slice of pointers
+(`Transaction.GetField` filters it in place). `ConcatKeyed` caches while
+its parts report counts, and `replaceVariable` copies matches instead of
+renaming them in place, so a part's cached matches keep their own variable.
+`third_party/coraza/PATCHES.md` lists every local change and how to
+upgrade. The same patch is offered upstream
+(corazawaf/coraza#1889); when a Coraza release includes it, the `replace`
+and the directory go.
+
+`api.EdgeWAFMaxInlineBodyFields` rises from 6 to 12.
+
+**Evidence.** `BenchmarkInlineBody` (M3, interleaved, median of 5): 12
+fields 2.76 → 1.65 ms, 16 fields 4.33 → 1.91 ms, 32 fields 7.86 → 4.27 ms,
+with 23-25% fewer allocations. Criterion W1 on the 4-vCPU EC2 test host
+(same harness as amendment 22, two clean interleaved passes), in-path p95 at
+100 / 250 / 500 req/s:
+
+| Build | 100 req/s | 250 req/s | 500 req/s |
+|---|---|---|---|
+| Stock Coraza, 6 fields (control) | 1.48 ms | 1.47-1.48 ms | 1.82-1.93 ms |
+| Patched, 12 fields | 1.63 ms | 1.58 ms | 1.90-1.91 ms |
+| Patched, 16 fields | 1.88-1.90 ms | 1.92-1.94 ms | 1.99-2.19 ms |
+
+12 fields passes with no check skipped and the same gatewayd-internal CPU
+per request as the control (2.4-3.4 ms); 16 fields does not hold 2 ms at
+500 req/s. Coraza's own unit tests and its CRS regression suite
+(`testing/coreruleset`, go-ftw) pass with the patch, and its CRS benchmarks
+on the same host improve too (`SimpleGET` −8%, `SimplePOST` −11%,
+`LargePOST` −1%).
+
+**Consequences.** We carry a fork until upstream ships the change: a
+Coraza upgrade means replacing the directory and re-applying
+`PATCHES.md`. An attack past the twelfth field (or past 2 KiB) still passes
+the in-path check and is scored and reported by the sampled check.
+
+Tests: `third_party/coraza/internal/collections/findall_cache_test.go`
+(cache follows every write, caller-owned slices, concatenation does not
+rename its parts), `TestCheckInlineBoundsBodyFields` (now at 12).
+
+## Amendment 24 (2026-11-29): a block rule's sampled detections count toward its penalty
+
+**Context.** A block rule refuses what its in-path check detects, and with a
+penalty (ADR-20261022105846) each refusal counts toward boxing the client.
+The in-path check is bounded: the first 12 fields of an uncompressed body
+(amendment 23), and under load it can be skipped (amendment 12). An attacker
+who puts the payload in the thirteenth field, compresses the body, or sends
+while checks are being skipped gets through every time. The sampled check
+still scores the rule's whole `inspect_body_bytes`, but only after the
+request has been served, so until now its detections were reported and
+nothing more.
+
+**Decision.** When a block rule with an enforced penalty lets a request
+through and the request is sampled, the gateway arms the sample with what a
+penalty count needs, taken while the request is served: the penalty, the
+client, and whether the request was cross-site. If the
+off-path check then detects an attack, the inspector calls
+`WAFSample.PenalizeDetection`, which counts one hit toward the rule's
+penalty exactly like an in-path refusal: the same threshold and window, a
+cross-site-only box capped at `api.EdgePenaltyCrossSiteMaxSeconds`, the same
+`boxed` event and metric. The event is built only when a box is made, from
+the request's match context (the country is looked up then), and stamped
+with the time of the box, so a request that never boxes costs no GeoIP
+lookup or event. The request itself was already served; the box refuses the
+client's next requests.
+
+Not counted: detections whose every match was in a cookie (amendment 18) or
+that only an oversized URI made (amendment 21), which never box in-path
+either. `Result.Oversized` now means the URI's length alone made the
+detection: an attack scored in the URI prefix, headers or body of a request
+with an oversized URI counts, in-path as well; warn and
+observe rules; rules without a penalty; and requests the in-path check
+refused, which already counted and are not sampled.
+
+Released by the platform flag `edge_waf_sampled_penalty` (off by default),
+on top of `edge_waf_blocking`, `edge_penalty_box`,
+`edge_waf_strict_inspection` and `edge_waf_inline_body`. Without the last
+two the in-path check reads no body and leaves out rule families the sampled
+check runs, so a sample could box a client for what the rule never refuses.
+Off by default because existing penalties start boxing clients they did not
+box before.
+
+**Consequences.** A client that keeps sending attacks past the in-path
+bounds is boxed after the rule's threshold, as far as the sample sees it.
+Under load fewer requests are sampled, so it may take more attempts, and a
+backed-up queue counts a hit when it is inspected, not when the request
+arrived. A rule's off-path false positives, past what the in-path check
+reads, can now box a client: review a rule's sampled detections before
+turning the flag on for its account.
+
+Tests: `TestSampledWAFDetectionCountsTowardPenalty` (clean and skipped
+in-path checks, cross-site, cookie-only, oversized, warn, observe, no
+penalty, each of the five flags off),
+`TestBlockedWAFRequestIsNotSampledForPenalty`, `TestInspectorPenalizesDetection`
+(including an oversized URI alone and with a body attack).
+
+## Amendment 25 (2026-11-29): a documented false positive needs evidence before the review offers to exclude it
+
+**Context.** Amendment 21 stopped the review from calling a group a likely
+false positive just because several clients sent it. One path remained: a
+CRS rule in the documented false-positive catalog
+(`api.EdgeWAFKnownFalsePositive`) made its group `likely_false_positive`
+whatever sent it, unless most of it came from scanners (clients flagged on
+`EdgeWAFReviewScannerPaths` or more paths). The CLI then printed an
+`exclude` command and the dashboard showed an Exclude button. The catalog
+includes 942100 (libinjection SQLi) and 941160 (XSS): one attacker sending
+SQL injection to one endpoint got the owner told to switch off SQL-injection
+detection for the whole rule. The dashboard also showed the Exclude button
+on every group, `likely_attack` included.
+
+**Decision.** The catalog says which signatures real traffic trips; it
+cannot say that this traffic is real. A catalog group is
+`likely_false_positive` only when its traffic also looks like real users:
+
+- at least `api.EdgeWAFReviewMinClients` (3) clients,
+- on at least `api.EdgeWAFReviewMinNetworks` (3) distinct /24 (IPv6 /48)
+  networks,
+- none sending more than half of the group's detections,
+- spread over at least `api.EdgeWAFReviewMinSpan` (2 hours),
+- and fewer than half of its clients flagged, in the review window, by a
+  CRS rule outside the catalog or by catalog rules of more than one kind.
+  The kinds are GraphQL (942190 in URLs, 932235 and 942290 in bodies, one
+  client trips all three), SQL text (942100, 942350) and HTML (941160).
+  Real users send one kind of legitimate content; an attacker's probes
+  usually trip other rules, or mix SQL injection with XSS.
+
+Otherwise the group is `review`, and its reason names the catalog entry,
+what is missing and the `gregale edge rule waf update <rule> --add <crs>`
+command that excludes it once the owner has read the examples. The response
+gains `networks` and `other_signature_clients` per group. The dashboard
+shows the Exclude button on `likely_false_positive` groups only (the view's
+`CanExclude`), as the CLI already printed its command only for them.
+
+**Consequences.** A real false positive from a small app (one office, one
+afternoon) stays `review` until more traffic arrives, so its owner reads the
+example requests and excludes it by hand. An attacker who wants a signature
+excluded must now look like several unrelated users over hours, and still
+only gets the owner shown the evidence; nothing is excluded without the
+owner.
+
+Tests: `TestWAFReviewFalsePositiveNeedsEvidence` (real users; IPv6 /48s; one
+attacker; one /24; one IPv6 /48; one burst; one dominant client; clients
+tripping other signatures; GraphQL's two catalog rules),
+`TestWAFReviewGroupsAndAssesses`, `TestWAFReviewSpreadIsNotAFalsePositive`,
+`TestEdgeWAFReviewAndExclusionsAPI`, `TestDashboardEdgeWAFReview`.
+
+## Amendment 26 (2026-11-30): score a GraphQL request's values, not its query text
+
+**Context.** GraphQL query text is the most common false positive in the
+catalog (amendment 6): 942190 fires on `GET /graphql?query={...}`, and 932235
+and 942290 on GraphQL request bodies. Under `block` the first refuses every
+GraphQL GET, and the second is why `edge_waf_inline_body` (amendment 22)
+cannot be widened: GraphQL bodies would start answering 403. The owner's
+only fix was to exclude the three rules, which also stops them catching
+SQL injection in that route's values.
+
+**Decision.** On a GraphQL endpoint a check scores the request's values:
+
+- Each query text (the `query` URL parameter, the `query` member of a JSON
+  body or of each request in a batch array, or a whole `application/graphql`
+  body) is replaced by the string literals it contains, quoted and block
+  strings, decoded. Names, numbers, punctuation and comments are dropped.
+  `variables`, `operationName` and `extensions` are kept as sent.
+- A GraphQL endpoint is a path in `api.EdgeWAFGraphQLDefaultPaths`
+  (`/graphql`, `/api/graphql`) or in the rule's new `graphql_paths` (exact
+  decoded paths with no `%`-escapes or white space, at most
+  `api.MaxEdgeWAFGraphQLPaths`, trailing slashes ignored; CLI
+  `--waf-graphql-paths`). The user chose detection plus configuration
+  (2026-11-30). The first draft also treated any `application/graphql`
+  body as GraphQL; review dropped that, because a client picks its own
+  `Content-Type`, and on a REST route it would have stopped the check
+  scoring the `query` URL parameter's names and comments. The path decides;
+  on a GraphQL path an `application/graphql` body is still read as a
+  query.
+- Dropping names loses no attack surface on a real GraphQL server, which
+  rejects any name outside its schema before a resolver runs. A path that
+  only looks like GraphQL is the risk, so query text holding a byte GraphQL
+  has no token for (a quote mark `'`, a semicolon, a slash, a line break in a
+  string) is not GraphQL and is scored as sent. SQL injection written in
+  GraphQL's own alphabet on a path that is not GraphQL (`query x union
+  select ...` to `/graphql` of a REST app) would be dropped; the auto paths
+  are named for GraphQL, and other paths need the owner to say so.
+- The rewrite applies to the in-path check (before the body field bound of
+  amendment 22, so the literals and variables are what it counts) and to the
+  sampled check alike, so a sampled detection and its penalty (amendment
+  24) agree with what block would have done. A body cut by the check's
+  prefix keeps what it holds: a cut query keeps its literals so far, and a
+  member cut inside its value is kept as a string of its raw bytes. Only a
+  body the check cut may end early: a body with bytes after its JSON value,
+  or invalid JSON, is scored as sent, so nothing a lenient parser behind
+  the gateway reads goes unscored, and so is a body with a second `query`
+  key. Rewritten strings are not HTML-escaped, so rules reading the raw
+  body see a tag as sent, and the rewritten body keeps a Content-Length
+  (CRS 920180 scores a POST without one). The query's literals are written
+  after `variables` and the other members, so the in-path field bound
+  (amendment 22) reaches the variables before a long literal list. A URI
+  past the inspection bound is left alone, so it is still reported as
+  uninspected (amendment 21), and so is one the rewrite's re-escaping
+  would push past it. `graphql_paths` are normalized like request paths
+  (dot segments, duplicate slashes).
+- Platform flag `edge_waf_graphql_values` (off by default) releases it per
+  account, because it changes what existing rules score on those paths.
+
+**Consequences.** The benign corpus's GraphQL GET and POST stop tripping
+942190, 932235 and 942290, sampled and in-path, so `edge_waf_inline_body`
+can be widened to GraphQL apps. SQL injection or XSS in a string literal or
+in variables is still detected, and `application/graphql` on a REST path
+changes nothing. Persisted queries (a hash, no query text) are
+scored as before. The false-positive catalog keeps the three rules: they
+still fire where the flag is off or on a GraphQL path the rule does not
+know. Tests: `TestGraphQLLiterals`, `TestGraphQLJSONBody`, `TestGraphQLURI`,
+`TestGraphQLValues` (pkg/edgewaf), `TestWAFGraphQLRequest` (pkg/gateway),
+`TestEdgeRuleWAFActionGraphQLPaths` (pkg/api).
+
+Release: `graphql_paths` is a new optional field. An N-1 apid beside N
+rebuilds the action without it (an update, or accepting a review
+exclusion), dropping paths an N apid stored, and an N-1 gateway ignores it.
+Set `graphql_paths` only once every apid runs N; the default paths need no
+configuration.

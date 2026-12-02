@@ -9,33 +9,36 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/postgresdiagnosis"
 	"github.com/onebox-faas/faas/pkg/secretscan"
 )
 
 // Requests are private journal inputs, not agent-facing plan contents. The
 // encrypted storedPlan explicitly saves them; plans expose only affected keys.
 type operationPlan struct {
-	Changes           json.RawMessage         `json:"changes,omitempty"`
-	Kind              string                  `json:"kind"`
-	Request           json.RawMessage         `json:"-"`
-	Keys              []string                `json:"keys,omitempty"`
-	ResourceID        string                  `json:"resource_id,omitempty"`
-	ExpectedRevision  int64                   `json:"expected_revision,omitempty"`
-	ScalingBefore     *api.AppScalingSnapshot `json:"scaling_before,omitempty"`
-	EnvIdentityPinned bool                    `json:"env_identity_pinned,omitempty"`
-	RollbackGuarded   bool                    `json:"rollback_guarded,omitempty"`
-	CronHistorySafe   bool                    `json:"cron_history_safe,omitempty"`
-	EnvReceiptProof   string                  `json:"-"`
-	AppHash           string                  `json:"app_configuration_hash"`
-	ResourceHash      string                  `json:"resource_hash,omitempty"`
+	Changes           json.RawMessage                         `json:"changes,omitempty"`
+	Kind              string                                  `json:"kind"`
+	Request           json.RawMessage                         `json:"-"`
+	Keys              []string                                `json:"keys,omitempty"`
+	ResourceID        string                                  `json:"resource_id,omitempty"`
+	ExpectedRevision  int64                                   `json:"expected_revision,omitempty"`
+	ScalingBefore     *api.AppScalingSnapshot                 `json:"scaling_before,omitempty"`
+	PostgresCapacity  *postgresdiagnosis.ScaleCapacityPreview `json:"postgres_capacity,omitempty"`
+	EnvIdentityPinned bool                                    `json:"env_identity_pinned,omitempty"`
+	RollbackGuarded   bool                                    `json:"rollback_guarded,omitempty"`
+	CronHistorySafe   bool                                    `json:"cron_history_safe,omitempty"`
+	EnvReceiptProof   string                                  `json:"-"`
+	AppHash           string                                  `json:"app_configuration_hash"`
+	ResourceHash      string                                  `json:"resource_hash,omitempty"`
 }
 
-var operationKinds = map[string]bool{"restart": true, "scale": true, "env": true, "config_rollback": true, "config_rollback_guarded": true, "cron_update": true, "cron_delete": true, "domain_delete": true}
+var operationKinds = map[string]bool{"restart": true, "scale": true, "env": true, "config_rollback": true, "config_rollback_guarded": true, "cron_update": true, "cron_delete": true, "domain_delete": true, "run_command": true, "dlq_replay": true, "workflow_recovery": true, "monitoring_change": true, "edge_change": true, "preview_change": true, "event_change": true, "consumer_change": true, "workflow_publish": true, "verify_contract_change": true}
 
 type operationArgs struct {
 	App         string `json:"app" jsonschema:"Existing app slug"`
@@ -45,14 +48,15 @@ type operationArgs struct {
 }
 
 type scalePlanArgs struct {
-	App            string `json:"app"`
-	Project        string `json:"project,omitempty"`
-	Environment    string `json:"environment,omitempty"`
-	Reason         string `json:"reason"`
-	RAMMB          *int   `json:"ram_mb,omitempty"`
-	CPUMillicores  *int   `json:"cpu_millicores,omitempty"`
-	MaxConcurrency *int   `json:"max_concurrency,omitempty"`
-	MinInstances   *int   `json:"min_instances,omitempty"`
+	App             string `json:"app"`
+	Project         string `json:"project,omitempty"`
+	Environment     string `json:"environment,omitempty"`
+	Reason          string `json:"reason"`
+	RAMMB           *int   `json:"ram_mb,omitempty"`
+	CPUMillicores   *int   `json:"cpu_millicores,omitempty"`
+	MaxConcurrency  *int   `json:"max_concurrency,omitempty"`
+	MinInstances    *int   `json:"min_instances,omitempty"`
+	PostgresPoolMax *int   `json:"postgres_pool_max,omitempty" jsonschema:"Total PostgreSQL connections per replica per bound database (1–1000), a preview assumption for a replica ceiling increase. Requires managed PostgreSQL read access."`
 }
 
 type configHistoryArgs struct {
@@ -84,7 +88,7 @@ func registerOperations(s *mcp.Server, m *management) {
 	register(s, m, "gregale_list_config_history", "List bounded configuration history and guard decisions without values.", m.listConfigHistory)
 	register(s, m, "gregale_plan_restart", "Review a fresh cold restart of the default app scope so current variables and secrets reach running processes. Native restart is app-wide; named-environment-only connections cannot use it.", m.planRestart)
 	register(s, m, "gregale_get_restart", "Inspect native durable restart processing by wake_id. Completion is separate from application health.", m.getRestart)
-	register(s, m, "gregale_plan_scale", "Review RAM, CPU, concurrency or warm-instance changes. Pins a native scaling revision and immutable target. Apply recovers the same request after interruption; native plan and residency limits apply.", m.planScale)
+	register(s, m, "gregale_plan_scale", "Review RAM, CPU, concurrency or warm-instance changes. With managed PostgreSQL read access, uses serving Data API pool reports or the postgres_pool_max override to estimate extra connections for a higher replica ceiling. Pins a native scaling revision and immutable target. Apply recovers the same request after interruption; native plan and residency limits apply.", m.planScale)
 	if m.hasCapability(api.ScopeEnvWrite) {
 		register(s, m, "gregale_plan_config_rollback", "Review restoring non-secret variables to an exact configuration revision. Secret values cannot be restored. Protected environments require their approved workflow.", m.planConfigRollback)
 		register(s, m, "gregale_plan_env_change", "Review setting non-secret variables in a consented default or named scope. Credential-like inputs are rejected. No secret-write scope is required; apply with gregale_apply_env_change.", m.planNativeEnvChange)
@@ -124,6 +128,7 @@ func (m *management) operationBase(ctx context.Context, a operationArgs, kind st
 	// Agent keys and hosted sign-ins (mcp-login keys) pay from an agent
 	// budget (ADR-20261111114059); a person's own key never does.
 	p.budgeted = m.budgeted(account)
+	p.resourcePlan = app.ResourcePlan
 	if a.Environment != "" {
 		_, p.WorkloadRevision, err = m.client.GetAppInEnvironmentRevision(ctx, a.App, a.Environment)
 	}
@@ -133,6 +138,12 @@ func (m *management) operationBase(ctx context.Context, a operationArgs, kind st
 func (m *management) planRestart(ctx context.Context, a operationArgs) (any, error) {
 	if a.Project != "" || a.Environment != "" {
 		return nil, invalid("unsupported_scope", "the native restart is app-wide; use an approved environment rollout for a named target")
+	}
+	// A parked app has nothing to restart: its next request boots it with the
+	// current configuration. The apply used to be refused with a recovery
+	// that said to plan the same restart again.
+	if instances, err := m.client.ListInstancesWithHistory(ctx, a.App, false); err == nil && !anyInstanceRunning(instances) {
+		return nil, invalid("nothing_to_restart", a.App+" is parked, so nothing is running to restart; its next request boots it with the current variables and secrets. No restart is needed.")
 	}
 	p, err := m.operationBase(ctx, a, "restart", struct{}{})
 	if err != nil {
@@ -168,6 +179,13 @@ func (m *management) planScale(ctx context.Context, a scalePlanArgs) (any, error
 	if a.MinInstances != nil && *a.MinInstances < 0 {
 		return nil, invalid("invalid_argument", "min_instances must be non-negative")
 	}
+	var poolMax int
+	if a.PostgresPoolMax != nil {
+		if a.MaxConcurrency == nil || *a.PostgresPoolMax < 1 || *a.PostgresPoolMax > api.PostgresPoolMaxAccepted {
+			return nil, invalid("invalid_argument", fmt.Sprintf("postgres_pool_max must be between 1 and %d and requires max_concurrency", api.PostgresPoolMaxAccepted))
+		}
+		poolMax = *a.PostgresPoolMax
+	}
 	req := api.UpdateAppRequest{RAMMB: a.RAMMB, CPUMillicores: a.CPUMillicores, MaxConcurrency: a.MaxConcurrency, MinInstances: a.MinInstances}
 	p, err := m.operationBase(ctx, operationArgs{a.App, a.Project, a.Environment, a.Reason}, "scale", req)
 	if err != nil {
@@ -182,10 +200,26 @@ func (m *management) planScale(ctx context.Context, a scalePlanArgs) (any, error
 	}
 	p.Operation.ExpectedRevision = before.Revision
 	p.Operation.ScalingBefore = &before
+	var postgresCapacity *postgresdiagnosis.ScaleCapacityPreview
+	if a.MaxConcurrency != nil && m.hasCapability(api.ScopeManagedPostgresRead) && m.appIDAllowed(p.AppID) {
+		target := postgresdiagnosis.IncidentTarget{App: p.App, AppID: p.AppID, Scope: p.Scope, ProjectID: p.ProjectID, EnvironmentID: p.EnvironmentID, Organization: m.client.ProjectOrganization()}
+		postgresCapacity = postgresdiagnosis.ReadScaleCapacity(ctx, m.client, target, p.resourcePlan, before.Settings.MaxConcurrency, *a.MaxConcurrency, poolMax)
+	}
 	p.AgentBudget = m.previewScaling(ctx, p, a, before.Revision)
 	p.TrafficEffect = "Change selected app resource settings. Warm instances and increased resource sizes can increase usage charges; native quotas and residency rules remain enforced."
 	p.Operation.Changes = p.Operation.Request
-	return m.savePlan(p)
+	saved, err := m.savePlan(p)
+	if err != nil || postgresCapacity == nil {
+		return saved, err
+	}
+	// Capacity is short-lived evidence. Keep it in the review response and
+	// out of the plan journal and the native scaling request.
+	limitPostgresCapacityResponse(&postgresCapacity.CapacityFindings)
+	review := saved.(releasePlan)
+	operation := *review.Operation
+	operation.PostgresCapacity = postgresCapacity
+	review.Operation = &operation
+	return review, nil
 }
 
 func (m *management) getConfig(ctx context.Context, a appArgs) (any, error) {
@@ -385,6 +419,22 @@ func (m *management) runOperation(ctx context.Context, p *releasePlan, retry boo
 			return nil, redactApprovalError(err, p.Operation.EnvReceiptProof)
 		}
 		return result, nil
+	case "dlq_replay", "workflow_recovery", "monitoring_change":
+		return m.runAsyncOperation(ctx, p)
+	case "run_command":
+		return m.runCommand(ctx, p)
+	case "edge_change":
+		return m.runEdgeChange(ctx, p, retry)
+	case "verify_contract_change":
+		return m.runVerifyContractChange(ctx, p)
+	case "preview_change":
+		return m.runPreviewChange(ctx, p, retry)
+	case "event_change":
+		return m.runEventChange(ctx, p)
+	case "consumer_change":
+		return m.runConsumerChange(ctx, p)
+	case "workflow_publish":
+		return m.runWorkflowPublish(ctx, p)
 	case "cron_update", "cron_delete", "domain_delete":
 		return m.applyResourceOperation(ctx, p)
 	}
@@ -477,4 +527,18 @@ func (m *management) previewScaling(ctx context.Context, p *releasePlan, a scale
 		return nil
 	}
 	return &out
+}
+
+// anyInstanceRunning reports an instance holding host memory or booting.
+func anyInstanceRunning(instances []api.InstanceResponse) bool {
+	for _, ins := range instances {
+		switch strings.ToLower(ins.State) {
+		case "running", "waking", "cold_booting":
+			return true
+		}
+		if ins.Resident {
+			return true
+		}
+	}
+	return false
 }

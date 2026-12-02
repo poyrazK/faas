@@ -316,6 +316,8 @@ func (s *PgStore) CountRuntimeCopiesOffDomain(ctx context.Context, kid string) (
 		         WHERE g.status = 'watching' AND s.ciphertext IS NOT NULL AND s.kid IS DISTINCT FROM $1)
 		     + (SELECT count(*) FROM managed_postgres_cutover_credentials
 		         WHERE state = 'sealed' AND kid IS DISTINCT FROM $1)
+		     + (SELECT count(*) FROM app_secret_versions WHERE kid IS DISTINCT FROM $1)
+		     + (SELECT count(*) FROM project_environment_secret_versions WHERE kid IS DISTINCT FROM $1)
 	`, kid).Scan(&n)
 	if err != nil {
 		return 0, fmt.Errorf("state: count runtime copies off the domain: %w", err)

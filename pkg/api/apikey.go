@@ -305,10 +305,12 @@ func ConstantTimeEqualHash(a, b []byte) bool {
 //	               /v1/deployments/{id}, /v1/deployments/{id}/logs,
 //	               /v1/apps/{slug}/instances, /v1/apps/{slug}/logs,
 //	               /v1/apps/{slug}/secrets (list only), /v1/keys,
-//	               /v1/audit-events, /v1/audit-events/{id},
+//	               /v1/audit-events, /v1/audit-events/{id} (app-scoped
+//	               events only; admin reads the whole account),
 //	               /v1/invocations, /v1/invocations/{id},
 //	               /v1/delayed-tasks/{id}, /v1/account,
-//	               /v1/account/export, /v1/crons, /v1/domains.
+//	               /v1/crons, /v1/domains. /v1/account/export is
+//	               admin-only (prod hunt r90).
 //	deploy:write — POST/PATCH/DELETE on /v1/apps, /v1/apps/{slug},
 //	               /v1/domains, /v1/crons, /v1/invocations/queues/*,
 //	               /v1/delayed-tasks, /v1/account/restore,
@@ -397,6 +399,11 @@ const (
 	// deployment authority. Existing deploy:write keys remain valid.
 	ScopeEventsPublish = "events:publish"
 	ScopeQueuesSend    = "queues:send"
+	// ScopeAppsInvoke calls an app's functions through the API (sync and
+	// async invoke) without deployment authority, for a service that only
+	// triggers work. Existing deploy:write keys remain valid (2026-11-29
+	// async review).
+	ScopeAppsInvoke = "apps:invoke"
 	// Consumer keys can lease, ack, nack and extend pull-queue messages
 	// (ADR-1140) without deployment authority.
 	ScopeQueuesConsume = "queues:consume"
@@ -408,6 +415,11 @@ const (
 	ScopeStorageWrite          = "storage:write"
 	ScopeManagedPostgresManage = "postgres:manage"
 	ScopeManagedPostgresRead   = "postgres:read"
+	// ScopeDataRead returns customer data: read-only SQL rows of managed
+	// databases, queue and dead-letter message bodies, workflow inputs and
+	// outputs (ADR-20261117215858, amended 2026-11-17). The *:read metadata
+	// scopes never return those bodies.
+	ScopeDataRead = "data:read"
 	// Project-environment CI can read non-secret environment state and record
 	// qualification without gaining deployment or secret access.
 	ScopeProjectEnvironmentRead    = "project_environments:read"
@@ -466,12 +478,14 @@ var validScopes = map[string]struct{}{
 	ScopeDelayedTasksWrite:         {},
 	ScopeEventsPublish:             {},
 	ScopeQueuesSend:                {},
+	ScopeAppsInvoke:                {},
 	ScopeQueuesConsume:             {},
 	ScopeStorageManage:             {},
 	ScopeStorageRead:               {},
 	ScopeStorageWrite:              {},
 	ScopeManagedPostgresManage:     {},
 	ScopeManagedPostgresRead:       {},
+	ScopeDataRead:                  {},
 	ScopeProjectEnvironmentRead:    {},
 	ScopeProjectEnvironmentQualify: {},
 	ScopeGithubManage:              {},
@@ -647,7 +661,10 @@ var (
 	ScopesDelayedTasksWriteSurface = []string{ScopeAdmin, ScopeDeployWrite, ScopeDelayedTasksWrite}
 	ScopesEventsPublishSurface     = []string{ScopeAdmin, ScopeDeployWrite, ScopeEventsPublish}
 	ScopesQueuesSendSurface        = []string{ScopeAdmin, ScopeDeployWrite, ScopeQueuesSend}
-	ScopesQueuesConsumeSurface     = []string{ScopeAdmin, ScopeDeployWrite, ScopeQueuesConsume}
+	// ScopesAppsInvokeSurface: POST /v1/apps/{slug}/invoke and
+	// /invoke/async. Polling an async result stays on the read surface.
+	ScopesAppsInvokeSurface    = []string{ScopeAdmin, ScopeDeployWrite, ScopeAppsInvoke}
+	ScopesQueuesConsumeSurface = []string{ScopeAdmin, ScopeDeployWrite, ScopeQueuesConsume}
 
 	// ScopesRegistryCredentialsReadSurface: GET on
 	// /v1/apps/{slug}/registry-credentials (issue #461 / ADR-062).
@@ -680,6 +697,7 @@ var (
 	ScopesStorageListSurface               = []string{ScopeAdmin, ScopeStorageManage, ScopeStorageRead, ScopeStorageWrite}
 	ScopesManagedPostgresManageSurface     = []string{ScopeAdmin, ScopeManagedPostgresManage}
 	ScopesManagedPostgresReadSurface       = []string{ScopeAdmin, ScopeManagedPostgresRead}
+	ScopesDataReadSurface                  = []string{ScopeAdmin, ScopeDataRead}
 	ScopesProjectEnvironmentReadSurface    = []string{ScopeAdmin, ScopeAppsRead, ScopeProjectEnvironmentRead}
 	ScopesProjectEnvironmentQualifySurface = []string{ScopeAdmin, ScopeDeployWrite, ScopeProjectEnvironmentQualify}
 	ScopesGithubManageSurface              = []string{ScopeAdmin, ScopeGithubManage}

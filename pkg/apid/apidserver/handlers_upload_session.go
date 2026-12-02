@@ -62,9 +62,11 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/apidsource"
 	"github.com/onebox-faas/faas/pkg/apid/appaccess"
+	"github.com/onebox-faas/faas/pkg/apid/imageupload"
 	authmw "github.com/onebox-faas/faas/pkg/auth/middleware"
 	"github.com/onebox-faas/faas/pkg/logsanitize"
 	"github.com/onebox-faas/faas/pkg/middleware"
+	"github.com/onebox-faas/faas/pkg/ociarchive"
 	"github.com/onebox-faas/faas/pkg/reqbudget"
 	"github.com/onebox-faas/faas/pkg/sourcecontext"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -206,9 +208,9 @@ func (s *server) handleStartUpload(w http.ResponseWriter, r *http.Request, acct 
 	actor := actorAccount(r, acct)
 	acct = owner
 	limits := api.MustLimitsFor(acct.Plan)
-	maxBytes := int64(limits.SourceTarballMaxMB) * 1024 * 1024
-	if req.TotalSize > maxBytes {
-		api.WriteProblem(w, api.ErrSourceTooLarge(limits, req.TotalSize))
+	maxBytes, prob := s.uploadSessionSizeCap(acct, app, limits, req.DeployOptions, req.TotalSize)
+	if prob != nil {
+		api.WriteProblem(w, prob)
 		return
 	}
 	if req.DeployOptions != nil {
@@ -222,6 +224,15 @@ func (s *server) handleStartUpload(w http.ResponseWriter, r *http.Request, acct 
 			return
 		}
 	}
+	s.openUploadSession(w, r, acct, actor, req.AppSlug, req.TotalSize, req.Sha256Hex, req.DeployOptions, limits, maxBytes)
+}
+
+// openUploadSession applies the open-session cap and spool budget, reserves
+// the spool file and records the session. sessionKey is the app slug, or
+// <project>/<workload> for a session staged for a project apply
+// (ADR-20261130140000).
+func (s *server) openUploadSession(w http.ResponseWriter, r *http.Request, acct, actor state.Account,
+	sessionKey string, totalSize int64, sha256Hex string, opts *api.UploadDeployOptions, limits api.Limits, maxBytes int64) {
 	acctUUID := pgtypeFromUUIDString(acct.ID)
 	// Keep the cap and budget checks together with the INSERT. The
 	// checks are intentionally handler-side because plan limits are
@@ -233,7 +244,7 @@ func (s *server) handleStartUpload(w http.ResponseWriter, r *http.Request, acct 
 
 	openCount, err := s.store.CountOpenUploadSessionsByAccountApp(r.Context(), sqlc.CountOpenUploadSessionsByAccountAppParams{
 		Column1: acctUUID,
-		AppSlug: req.AppSlug,
+		AppSlug: sessionKey,
 	})
 	if err != nil {
 		writeCustomerInternalProblem(w, r, s.log, "check open upload sessions",
@@ -243,8 +254,8 @@ func (s *server) handleStartUpload(w http.ResponseWriter, r *http.Request, acct 
 	}
 	if openCount >= uploadSessionOpenCap {
 		api.WriteProblem(w, api.ErrUploadSessionTooMany(
-			fmt.Sprintf("Account has %d open upload sessions on app %q (cap %d). Cancel one before opening another.", openCount, req.AppSlug, uploadSessionOpenCap),
-			maxBytes*uploadSessionSpoolBudgetMultiplier, int64(openCount)*maxBytes))
+			fmt.Sprintf("Account has %d open upload sessions on %s (cap %d). Cancel one before opening another.", openCount, uploadSessionKeyLabel(sessionKey), uploadSessionOpenCap),
+			uploadSpoolBudgetBytes(limits, opts != nil && opts.IsImageArchive()), int64(openCount)*maxBytes))
 		return
 	}
 
@@ -255,11 +266,11 @@ func (s *server) handleStartUpload(w http.ResponseWriter, r *http.Request, acct 
 			"Retry in a moment; if it continues, contact support.", err)
 		return
 	}
-	budgetBytes := maxBytes * uploadSessionSpoolBudgetMultiplier
-	if openBytes+req.TotalSize > budgetBytes {
+	budgetBytes := uploadSpoolBudgetBytes(limits, opts != nil && opts.IsImageArchive())
+	if openBytes+totalSize > budgetBytes {
 		api.WriteProblem(w, api.ErrUploadSessionTooMany(
 			fmt.Sprintf("Account has %d bytes in open upload sessions (budget %d). Commit or cancel one before opening another.", openBytes, budgetBytes),
-			budgetBytes, openBytes+req.TotalSize))
+			budgetBytes, openBytes+totalSize))
 		return
 	}
 
@@ -272,8 +283,8 @@ func (s *server) handleStartUpload(w http.ResponseWriter, r *http.Request, acct 
 	// JSON escaping can expand a request that passed the wire-size cap;
 	// without a session row, the reaper cannot reclaim a rejected upload.
 	deployOptions := []byte("{}")
-	if req.DeployOptions != nil {
-		deployOptions, err = json.Marshal(req.DeployOptions)
+	if opts != nil {
+		deployOptions, err = json.Marshal(opts)
 		if err != nil || len(deployOptions) > 1<<20 {
 			api.WriteProblem(w, api.NewProblem(http.StatusBadRequest, api.CodeValidation,
 				"Invalid deploy_options", "deploy_options must be valid JSON smaller than 1 MiB"))
@@ -296,7 +307,7 @@ func (s *server) handleStartUpload(w http.ResponseWriter, r *http.Request, acct 
 			"Retry in a moment; if it continues, contact support.", err)
 		return
 	}
-	if err := f.Truncate(req.TotalSize); err != nil {
+	if err := f.Truncate(totalSize); err != nil {
 		_ = f.Close()
 		_ = os.Remove(partPath)
 		writeCustomerInternalProblem(w, r, s.log, "reserve upload storage",
@@ -315,10 +326,10 @@ func (s *server) handleStartUpload(w http.ResponseWriter, r *http.Request, acct 
 	row, err := s.store.CreateUploadSession(r.Context(), sqlc.CreateUploadSessionParams{
 		ID:            uploadID,
 		AccountID:     acctUUID,
-		AppSlug:       req.AppSlug,
-		TotalSize:     req.TotalSize,
+		AppSlug:       sessionKey,
+		TotalSize:     totalSize,
 		ChunkSize:     chunkSize,
-		Sha256Hex:     pgtype.Text{String: req.Sha256Hex, Valid: req.Sha256Hex != ""},
+		Sha256Hex:     pgtype.Text{String: sha256Hex, Valid: sha256Hex != ""},
 		PartPath:      partPath,
 		DeployOptions: deployOptions,
 	})
@@ -333,8 +344,8 @@ func (s *server) handleStartUpload(w http.ResponseWriter, r *http.Request, acct 
 	uploadSessionCreatedTotal().WithLabelValues(string(acct.Plan)).Inc()
 
 	s.log.Info("upload session opened",
-		"upload_id", uploadID, "app_slug", logsanitize.Field(req.AppSlug),
-		slog.Int64("total_size", req.TotalSize), "chunk_size", chunkSize,
+		"upload_id", uploadID, "app_slug", logsanitize.Field(sessionKey),
+		slog.Int64("total_size", totalSize), "chunk_size", chunkSize,
 		"plan", acct.Plan, "account", acct.ID, "actor", actor.ID)
 
 	writeJSON(w, http.StatusCreated, startUploadResponse{
@@ -349,7 +360,7 @@ func (s *server) handleStartUpload(w http.ResponseWriter, r *http.Request, acct 
 // resumable protocol state, never the spool path or persisted deployment
 // metadata. This is the discovery seam for clients resuming after restart.
 func (s *server) handleGetUpload(w http.ResponseWriter, r *http.Request, acct state.Account) {
-	uploadID := r.PathValue("id")
+	uploadID := uploadRequestID(r)
 	row, err := s.store.GetUploadSession(r.Context(), uploadID)
 	if err != nil {
 		if errors.Is(err, state.ErrNotFound) {
@@ -382,7 +393,7 @@ func (s *server) handleGetUpload(w http.ResponseWriter, r *http.Request, acct st
 // + body bytes, persists the chunk, then acknowledges it with the
 // atomic CAS in AppendUploadBytes.
 func (s *server) handleAppendUpload(w http.ResponseWriter, r *http.Request, acct state.Account) {
-	uploadID := r.PathValue("id")
+	uploadID := uploadRequestID(r)
 	offsetHeader := r.Header.Get("Upload-Offset")
 	if offsetHeader == "" {
 		api.WriteProblem(w, api.NewProblem(http.StatusBadRequest, api.CodeValidation,
@@ -595,7 +606,7 @@ func (s *server) handleCommitUpload(w http.ResponseWriter, r *http.Request, acct
 	// from here on so the session-app authorization below shares it; the
 	// outcome is recorded idempotently (H9-127), so a client that stops
 	// waiting recovers the deployment on its retry.
-	ctx, cancel := reqbudget.Detached(r.Context(), uploadCommitProcessTimeout(row.TotalSize))
+	ctx, cancel := reqbudget.Detached(r.Context(), uploadCommitProcessTimeout(uploadCommitWorkBytes(row)))
 	defer cancel()
 	r = r.WithContext(ctx)
 	// Membership, role and organization status are checked again at commit:
@@ -711,12 +722,27 @@ func (s *server) handleCommitUpload(w http.ResponseWriter, r *http.Request, acct
 		return
 	}
 	explicitSourceRoot := strings.TrimSpace(opts.SourceRoot) != ""
-	root, rootErr := sourcecontext.DeploymentRoot(opts.SourceRoot, app.RootDir)
-	if rootErr != nil {
-		api.WriteProblem(w, api.ErrSourceInvalid("invalid source_root: "+rootErr.Error()))
-		return
+	imageArchive := opts.IsImageArchive()
+	if imageArchive {
+		// Rechecked at commit: the release flag or the app's signing policy
+		// may have changed while the bytes uploaded.
+		if prob := s.imageUploadReleaseProblem(acct, &opts); prob != nil {
+			api.WriteProblem(w, prob)
+			return
+		}
+		if prob := imageupload.AppProblem(app, opts); prob != nil {
+			api.WriteProblem(w, prob)
+			return
+		}
+		opts.SourceRoot = ""
+	} else {
+		root, rootErr := sourcecontext.DeploymentRoot(opts.SourceRoot, app.RootDir)
+		if rootErr != nil {
+			api.WriteProblem(w, api.ErrSourceInvalid("invalid source_root: "+rootErr.Error()))
+			return
+		}
+		opts.SourceRoot = root
 	}
-	opts.SourceRoot = root
 	if app.Type == state.AppTypeFunction {
 		if opts.Dockerfile && !api.FunctionRuntimeBuildsFromDockerfile(app.Runtime) {
 			api.WriteProblem(w, api.FunctionDockerfileProblem(app.Runtime, true))
@@ -742,72 +768,61 @@ func (s *server) handleCommitUpload(w http.ResponseWriter, r *http.Request, acct
 		return
 	}
 
-	if prob := validateTarballShape(row.PartPath); prob != nil {
-		api.WriteProblem(w, prob)
-		return
-	}
-	// The source_root scan reads every entry body, three passes in all, so it
-	// runs only after the shape check has refused archives whose declared sizes
-	// exceed the budget. Before, a small compression bomb with source_root set
-	// was inflated in full on each commit retry; a failed commit leaves the
-	// session open.
-	if opts.SourceRoot != "" {
-		resolved, present, rootErr := resolveArchiveSourceRoot(row.PartPath, opts.SourceRoot, explicitSourceRoot)
-		if rootErr != nil || !present {
-			if rootErr != nil {
-				api.WriteProblem(w, api.NewProblem(http.StatusBadRequest, api.CodeSourceInvalid, "Bad source", rootErr.Error()))
-			} else {
-				api.WriteProblem(w, sourceRootMissingProblem(opts.SourceRoot, explicitSourceRoot))
-			}
+	var tree uploadedSourceTree
+	var imageSummary *ociarchive.Summary
+	if imageArchive && opts.ReuseImageBase {
+		// A thin upload left out layers the app's image base holds: rebuild
+		// the full archive next to it, and inspect and deploy that.
+		fullBytes, prob := s.rebuildImageUpload(r.Context(), app, row.PartPath, limits)
+		if prob != nil {
+			api.WriteProblem(w, prob)
 			return
 		}
-		opts.SourceRoot = resolved
+		row.PartPath = imageupload.FullPath(row.PartPath)
+		row.ReceivedBytes = fullBytes
 	}
-	if prob := s.scanSourceTarballSecrets(row.PartPath, api.MustLimitsFor(acct.Plan)); prob != nil {
-		api.WriteProblem(w, prob)
-		return
-	}
-	if prob := scanForStatefulShapeAtRoot(row.PartPath, opts.Dockerfile, opts.SourceRoot); prob != nil {
-		api.WriteProblem(w, prob)
-		return
-	}
-	if app.Type == state.AppTypeFunction {
-		hasDockerfile, err := archiveHasRootDockerfileAtRoot(row.PartPath, opts.SourceRoot)
-		if err != nil {
-			api.WriteProblem(w, api.ErrSourceInvalid(err.Error()))
+	if imageArchive {
+		summary, prob := imageupload.Inspect(row.PartPath)
+		if prob != nil {
+			api.WriteProblem(w, prob)
 			return
 		}
-		if problem := api.FunctionDockerfileProblem(app.Runtime, opts.Dockerfile || hasDockerfile); problem != nil {
-			api.WriteProblem(w, problem)
+		imageSummary = &summary
+		tree.manifestApp = app
+		tree.manifestApp.RootDir = ""
+	} else {
+		var prob *api.Problem
+		if tree, prob = s.resolveUploadedSourceTree(row.PartPath, acct, app, &opts, explicitSourceRoot); prob != nil {
+			api.WriteProblem(w, prob)
 			return
 		}
 	}
-	manifestApp := app
-	manifestApp.RootDir = opts.SourceRoot
-	manifest, manifestProblem := loadSourceRefManifest(row.PartPath, manifestApp, acct.Plan, s.agentStepsAllowed(acct))
-	if manifestProblem != nil {
-		api.WriteProblem(w, manifestProblem)
-		return
-	}
-	sourceBuild, hasSourceBuild, buildProblem := resolveSourceDockerfileBuild(row.PartPath, manifestApp.RootDir, app, manifest)
-	if buildProblem != nil {
-		api.WriteProblem(w, buildProblem)
-		return
-	}
+	manifest, manifestApp, sourceBuild, hasSourceBuild := tree.manifest, tree.manifestApp, tree.build, tree.hasBuild
 	rollout, sched, prob := s.prepareSourceDeploymentRollout(r, acct, app, manifest, rolloutReq)
 	if prob != nil {
 		api.WriteProblem(w, prob)
 		return
 	}
-	releaseCommand, releaseProblem := resolveSourceReleaseCommand(row.PartPath, manifestApp, manifest, s.releasePhaseOff)
-	if releaseProblem != nil {
-		api.WriteProblem(w, releaseProblem)
-		return
+	// A prebuilt image has no source manifest to declare a release command.
+	var releaseCommand deploymentReleaseCommand
+	if !imageArchive {
+		var releaseProblem *api.Problem
+		releaseCommand, releaseProblem = resolveSourceReleaseCommand(row.PartPath, manifestApp, manifest, s.releasePhaseOff)
+		if releaseProblem != nil {
+			api.WriteProblem(w, releaseProblem)
+			return
+		}
 	}
 	if !s.admitCanaryDeployment(w, r, rollout) {
 		return
 	}
-	stagedManifest, manifestProblem = s.stageSourceDeploymentManifest(r, acct, app, manifest, rollout, !opts.NoTriggers)
+	// A prebuilt image carries no gregale.yaml: like a registry --image
+	// deploy it leaves access, triggers and crons as they are, rather than
+	// applying an empty manifest that would re-lock the app.
+	var manifestProblem *api.Problem
+	if !imageArchive {
+		stagedManifest, manifestProblem = s.stageSourceDeploymentManifest(r, acct, app, manifest, rollout, !opts.NoTriggers)
+	}
 	if stagedManifest.cronIntent != nil {
 		r = r.WithContext(state.ContextWithDeploymentSubmission(r.Context(), stagedManifest.cronIntent.SessionID))
 	}
@@ -826,7 +841,8 @@ func (s *server) handleCommitUpload(w http.ResponseWriter, r *http.Request, acct
 	// sweeps it 24h after the upload once the deployment is no longer in
 	// flight, so builderd and `deploys retry` can still read it.
 	kind := state.DeploymentKindTarball
-	if opts.Dockerfile || hasSourceBuild {
+	if opts.Dockerfile || hasSourceBuild || imageArchive {
+		// A prebuilt image owns its whole FROM chain, like a Dockerfile build.
 		kind = state.DeploymentKindDockerfile
 	}
 	if !s.admitAccountDeploy(w, r, acct) {
@@ -835,8 +851,15 @@ func (s *server) handleCommitUpload(w http.ResponseWriter, r *http.Request, acct
 	sourceURL := opts.SourceURL
 	if sourceURL == "" {
 		sourceURL = "local-tar://upload-session/" + uploadID
+		if imageArchive {
+			sourceURL = "local-image://upload-session/" + uploadID
+		}
 	}
-	res, err := apidsource.Enqueue(r.Context(), s.store, s.notif, apidsource.EnqueueParams{
+	deployCtx, scheduleResult, ok := s.withDeploymentSchedule(r.Context(), w, r, acct, app, sched)
+	if !ok {
+		return
+	}
+	res, err := apidsource.Enqueue(deployCtx, s.store, s.notif, apidsource.EnqueueParams{
 		OperationDefinitions:      sourceOperationSpecs(manifest),
 		OperationAdmissionEnabled: s.operation.OperationDefinitionsAdmission(app.AccountID, app.ID, rolloutReq.Scope, sourceOperationSpecs(manifest)),
 		Activity:                  s.newDeploymentActivity(r.Context(), r, acct, app, map[string]any{"source": "upload_session", "scope": rolloutReq.Scope}),
@@ -847,6 +870,7 @@ func (s *server) handleCommitUpload(w http.ResponseWriter, r *http.Request, acct
 		SourceRoot:                opts.SourceRoot,
 		DockerfilePath:            sourceBuild.path,
 		DockerfileBuild:           sourceBuild.options,
+		UploadedImage:             imageupload.Params(imageSummary, opts.ImageName),
 		Handler:                   opts.Handler,
 		FunctionRuntime:           functionRuntimeForApp(app),
 		SourceURL:                 sourceURL,
@@ -891,6 +915,9 @@ func (s *server) handleCommitUpload(w http.ResponseWriter, r *http.Request, acct
 		return
 	}
 	manifestCommitted = true
+	if imageSummary != nil {
+		s.saveImageBase(r.Context(), app, row.PartPath, *imageSummary)
+	}
 	// The deployment now exists. Recording which deployment this upload
 	// produced must not depend on the caller still waiting: on production-us
 	// the request deadline expired inside Enqueue's tail, the outcome write
@@ -957,17 +984,14 @@ func (s *server) handleCommitUpload(w http.ResponseWriter, r *http.Request, acct
 		api.WriteProblem(w, api.ErrCapacity("could not read deployment"))
 		return
 	}
-	if prob := s.recordReleaseSchedule(r, acct, app, d, sched); prob != nil {
-		api.WriteProblem(w, prob)
-		return
-	}
+	s.auditDeploymentSchedule(r, acct, app, d, scheduleResult)
 	writeJSON(w, http.StatusCreated, s.deploymentResponse(r.Context(), d, app))
 }
 
 // handleCancelUpload is DELETE /v1/uploads/{id}. Transitions open
 // → cancelled and removes the .part file.
 func (s *server) handleCancelUpload(w http.ResponseWriter, r *http.Request, acct state.Account) {
-	uploadID := r.PathValue("id")
+	uploadID := uploadRequestID(r)
 	unlock := lockUploadSession(uploadID)
 	defer unlock()
 	row, err := s.store.GetUploadSession(r.Context(), uploadID)
@@ -1038,6 +1062,17 @@ func (s *server) authorizeUploadApp(r *http.Request, acct state.Account, app sta
 // that app's resource account. Anything the caller may not see answers the
 // same session-not-found problem as an unknown ID.
 func (s *server) uploadSessionOwner(r *http.Request, acct state.Account, row sqlc.UploadSession) (state.App, state.Account, *api.Problem) {
+	// A session staged for a project apply is reachable only on the project
+	// image upload routes, and an app's session only on the app routes, so
+	// /v1/uploads/{id}/commit can never deploy a staged image on its own
+	// (ADR-20261130140000).
+	if projectImageUploadRoute(r) {
+		owner, prob := stagedUploadOwner(acct, row)
+		return state.App{}, owner, prob
+	}
+	if stagedUploadSession(row) {
+		return state.App{}, state.Account{}, api.ErrUploadSessionNotFound(row.ID)
+	}
 	app, err := s.store.AppBySlug(r.Context(), row.AppSlug)
 	if errors.Is(err, state.ErrNotFound) {
 		return state.App{}, state.Account{}, api.ErrUploadSessionNotFound(row.ID)

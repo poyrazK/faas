@@ -350,6 +350,8 @@ var workloadAppFieldPolicies = map[string]WorkloadFieldPolicy{
 	"WarmPoolSize":              WorkloadFieldCopy,
 	"EvictionPriority":          WorkloadFieldCopy,
 	"SandboxTemplate":           WorkloadFieldIdentity,
+	"ManagedCache":              WorkloadFieldIdentity,
+	"RouteOfAppID":              WorkloadFieldIdentity,
 	"PreviewOfSlug":             WorkloadFieldIdentity,
 	"PreviewPrNumber":           WorkloadFieldIdentity,
 	"PreviewPrState":            WorkloadFieldOperational,
@@ -362,6 +364,18 @@ var workloadAppFieldPolicies = map[string]WorkloadFieldPolicy{
 	// The database's own counter for EgressAllowlist and EgressPorts
 	// (#6742); a clone's row starts its own.
 	"EgressAllowlistRevision": WorkloadFieldOperational,
+
+	// A create-request flag for joining ProjectID (#7860); never persisted,
+	// so a clone has nothing to copy.
+	"AddToProject": WorkloadFieldIdentity,
+
+	// API sandbox markers (#8128) say what this app is (a shareable sandbox
+	// or one of its runs); an environment clone is never a sandbox.
+	"APISandboxSmokePath":         WorkloadFieldIdentity,
+	"APISandboxPartnerLabel":      WorkloadFieldIdentity,
+	"APISandboxRunID":             WorkloadFieldIdentity,
+	"APISandboxRunPartnerWebhook": WorkloadFieldIdentity,
+	"APISandboxScenario":          WorkloadFieldIdentity,
 }
 
 func WorkloadAppFieldPolicies() map[string]WorkloadFieldPolicy {

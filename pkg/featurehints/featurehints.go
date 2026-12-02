@@ -94,8 +94,13 @@ func isPublic(wl api.PlanWorkload) bool {
 }
 
 // declaredCheck reports a Compose healthcheck that runs a command, as
-// opposed to timing-only overrides (which inherit the image's test) or NONE.
+// opposed to timing-only overrides (which inherit the image's test) or NONE,
+// or an HTTP or gRPC check the scan turned into the deployment's probes (a
+// curl or wget healthcheck becomes one and leaves Test ["NONE"]).
 func declaredCheck(wl api.PlanWorkload) bool {
+	if wl.ReadinessCheck != nil {
+		return true
+	}
 	h := wl.ImageHealthcheck
 	return h != nil && len(h.Test) > 0 && h.Test[0] != "NONE"
 }
@@ -113,7 +118,7 @@ func healthcheck(_ Input, ws []api.PlanWorkload) *api.FeatureHint {
 	return &api.FeatureHint{
 		ID:        IDHealthcheck,
 		Workloads: names(hit),
-		Applied: fmt.Sprintf("%s: the Compose healthcheck runs inside each instance before it takes traffic and while it serves; "+
+		Applied: fmt.Sprintf("%s: the Compose healthcheck checks each instance before it takes traffic and while it serves; "+
 			"it replaces the default %s probe. Nothing to configure.", list(names(hit)), defaultHealthzPath),
 		Change: "Edit healthcheck: in the Compose file.",
 	}
@@ -141,10 +146,15 @@ func healthDefault(_ Input, ws []api.PlanWorkload) *api.FeatureHint {
 	}
 }
 
+// publicNeedsKey names the public services a Gregale API key will guard and
+// how to open them in the source. A service that declares `access: key` chose
+// that, so it gets no hint. An agent used to finish a deploy and then stop to
+// ask whether to open the pages (agent eval 2026-11-23, voting-app P11); the
+// plan now asks the question before the deploy (ADR-20261124090000).
 func publicNeedsKey(_ Input, ws []api.PlanWorkload) *api.FeatureHint {
 	var hit []api.PlanWorkload
 	for _, wl := range ws {
-		if isPublic(wl) && wl.PublicAuthMode == api.AppPublicAuthModeBearer {
+		if isPublic(wl) && wl.PublicAuthMode == api.AppPublicAuthModeBearer && wl.Access != api.ServiceAccessKey {
 			hit = append(hit, wl)
 		}
 	}
@@ -159,8 +169,10 @@ func publicNeedsKey(_ Input, ws []api.PlanWorkload) *api.FeatureHint {
 		ID:        IDPublicNeedsKey,
 		Workloads: names(hit),
 		Applied:   fmt.Sprintf("%s will have public URLs that answer 401 without a Gregale API key.", list(names(hit))),
-		Change: "To open a URL to everyone after the deploy, run the command for each app. " +
-			"`gregale deploy --project` does not take --no-require-authn.",
+		Change: "If these are pages or APIs for everyone, declare it in gregale.yaml and every deploy keeps it " +
+			"(project: services: <name>: access: public), or set x-gregale-access: public on the Compose service. " +
+			"To keep the key, declare access: key and this hint goes away. " +
+			"An app already deployed opens now with the command; `gregale deploy --project` does not take --no-require-authn.",
 		Commands: commands,
 	}
 }
@@ -184,7 +196,7 @@ func privateServices(in Input, ws []api.PlanWorkload) *api.FeatureHint {
 	return &api.FeatureHint{
 		ID:        IDPrivateServices,
 		Workloads: names(hit),
-		Applied: fmt.Sprintf("%s get no public URL: Compose publishes no ports for them. Services in the project reach them through "+
+		Applied: fmt.Sprintf("No public URL for %s: Compose publishes no ports for them. Services in the project reach them through "+
 			"service bindings named in depends_on.", list(names(hit))),
 		Change: "Read their logs with the first command. To call them from a service running on your machine, use `gregale dev bridge` " +
 			"with them as --dependencies.",
@@ -304,6 +316,18 @@ func projectReleases(in Input, ws []api.PlanWorkload) *api.FeatureHint {
 	}
 }
 
+// managedNoun names a provisioned resource by its kind.
+func managedNoun(kind string) string {
+	switch kind {
+	case "bucket":
+		return "bucket"
+	case "redis":
+		return "Redis-compatible cache"
+	default:
+		return "managed PostgreSQL database"
+	}
+}
+
 // managed says what happens to each datastore the source declares: a managed
 // PostgreSQL database is created and bound, anything else is not run.
 func managed(in Input, _ []api.PlanWorkload) []api.FeatureHint {
@@ -323,13 +347,17 @@ func managed(in Input, _ []api.PlanWorkload) []api.FeatureHint {
 			if m.Provision.Existing {
 				verb = "reuses"
 			}
-			hints = append(hints, api.FeatureHint{
+			hint := api.FeatureHint{
 				ID:        IDManagedPostgres,
 				Workloads: services,
-				Applied: fmt.Sprintf("%s: Gregale %s the managed PostgreSQL database %s and sets %s. The Compose host %q does not exist "+
-					"on Gregale.", m.Name, verb, m.Provision.Database, list(bound), m.Name),
-				Change: "Code that dials the Compose host directly must read the bound variable instead.",
-			})
+				Applied:   fmt.Sprintf("%s: Gregale %s the %s %s and sets %s.", m.Name, verb, managedNoun(m.Kind), m.Provision.Database, list(bound)),
+			}
+			if m.Source != "gregale.yaml" {
+				// Only a Compose service has a host name code might dial.
+				hint.Applied += fmt.Sprintf(" The Compose host %q does not exist on Gregale.", m.Name)
+				hint.Change = "Code that dials the Compose host directly must read the bound variable instead."
+			}
+			hints = append(hints, hint)
 		case m.Provision == nil && m.Kind != "postgres" && m.Kind != "bucket":
 			var commands []string
 			var services []string
@@ -414,10 +442,22 @@ func sourceHostFix(wl api.PlanWorkload, host string, managed map[string]api.Plan
 				}
 			}
 		}
+		// A Compose redis bound to a managed cache by an earlier apply comes
+		// back unprovisioned as "configured"; telling the agent to run Redis
+		// elsewhere contradicted the cache it had (agent eval 2026-11-23,
+		// voting-app P7). This workload hard-codes the host, so it may not
+		// be one of the services whose key is set: name no key.
+		if m.NotProvisionedReason == api.ComposeRedisConfiguredReason {
+			return fmt.Sprintf("%s is already bound (%s); have %s read that service's connection key instead of the host %s",
+				host, m.NotProvisionedReason, wl.Name, host), ""
+		}
 		if m.Kind != "postgres" && m.Kind != "bucket" {
 			key := strings.ToUpper(strings.ReplaceAll(m.Kind, "-", "_")) + "_URL"
-			return fmt.Sprintf("%s reads %s, set to a %s you run elsewhere", wl.Name, key, m.Kind),
-				"gregale env set --app " + slug(wl) + " " + key + "=<external " + m.Kind + " URL>"
+			fix := fmt.Sprintf("%s reads %s, set to a %s you run elsewhere", wl.Name, key, m.Kind)
+			if m.NotProvisionedReason != "" {
+				fix += " (" + m.NotProvisionedReason + ")"
+			}
+			return fix, "gregale env set --app " + slug(wl) + " " + key + "=<external " + m.Kind + " URL>"
 		}
 	}
 	depends := ""

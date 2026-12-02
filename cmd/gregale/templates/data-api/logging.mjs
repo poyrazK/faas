@@ -1,5 +1,6 @@
 import { randomUUID, createHash } from 'node:crypto'
 import { createTimings, timingPhases } from './timing.mjs'
+import { readinessPath } from './config.mjs'
 
 const trace = Symbol('requestTrace')
 const codes = new Set(['storage_commit_unknown','storage_sessions_unavailable','storage_checksum_mismatch','storage_session_conflict','storage_part_conflict','storage_session_limit','storage_session_not_found','storage_invalid_session','storage_invalid_part','storage_version_conflict','change_hooks_unavailable','change_hooks_busy','change_hooks_observation_unavailable','hooks_owner_required','origin_not_allowed', 'not_found', 'invalid_path', 'method_not_allowed',
@@ -10,23 +11,32 @@ const codes = new Set(['storage_commit_unknown','storage_sessions_unavailable','
   'data_api_public_read_unsafe', 'data_api_public_rpc_unsafe', 'data_api_change_hooks_off', 'data_api_change_hooks_unavailable', 'data_api_change_hooks_not_production',
   'storage_unavailable', 'storage_busy', 'storage_client_busy', 'storage_backend_unavailable', 'storage_commit_failed', 'storage_forbidden', 'storage_rejected',
   'storage_not_found', 'storage_bucket_not_found', 'storage_invalid_name', 'storage_invalid_content_type', 'storage_invalid_length', 'storage_length_required',
-  'storage_object_too_large', 'storage_range_not_satisfiable'])
+  'storage_object_too_large', 'storage_range_not_satisfiable',
+  'data_api_job_unknown', 'data_api_job_invalid', 'data_api_job_mismatch', 'data_api_job_function_unknown', 'data_api_job_failed',
+  'data_api_indexes_owner_required', 'data_api_indexes_unavailable', 'storage_maintenance_unavailable',
+  'data_api_query_too_long', 'data_api_embeddings_unavailable', 'data_api_embeddings_unreachable', 'data_api_embeddings_unconfigured',
+  'data_api_embeddings_response_too_large', 'embedding_dimensions_mismatch'])
+// A provider refusal is logged by its HTTP status; the provider's own code is
+// not, because it is the provider's text.
+const embeddingRefused = /^embedding_refused_\d{3}$/
 
 // Unavailable codes say the runtime or a backend could not serve; busy codes
 // say it shed load.
 const unavailableCodes = new Set(['storage_commit_unknown','storage_sessions_unavailable','change_hooks_unavailable','change_hooks_observation_unavailable','data_api_shared_budget_unavailable','data_api_unavailable', 'data_api_refresh_unavailable', 'serving_contract_unavailable', 'data_api_change_hooks_unavailable',
-  'storage_unavailable', 'storage_backend_unavailable', 'storage_commit_failed'])
+  'storage_unavailable', 'storage_backend_unavailable', 'storage_commit_failed',
+  'storage_maintenance_unavailable', 'data_api_embeddings_unavailable', 'data_api_embeddings_unreachable', 'data_api_embeddings_unconfigured'])
 const overloadedCodes = new Set(['change_hooks_busy','data_api_overloaded', 'storage_busy', 'storage_client_busy'])
 
 function route(url) {
-  if (url === '/healthz' || url === '/livez') return 'health'
-  if (url === '/__gregale/schema') return 'schema'
+  if (url === '/healthz' || url === '/livez' || url === readinessPath) return 'health'
+  if (url === '/__gregale/schema' || url === '/__gregale/indexes') return 'schema'
   if (url === '/openapi.json' || url === '/openapi-3.1.json') return 'openapi'
   if (url.startsWith('/rest/v1/rpc/')) return 'rpc'
   if (url.startsWith('/rest/v1/')) return 'rest'
   if (url.startsWith('/storage/v1/')) return 'storage'
   if (url.startsWith('/__gregale/hooks/')) return 'hooks'
   if (url.startsWith('/__gregale/lifecycle/')) return 'lifecycle'
+  if (url.startsWith('/__gregale/jobs/')) return 'jobs'
   return 'unknown'
 }
 
@@ -40,6 +50,18 @@ function outcome(code, status) {
 }
 
 function writeLog(record) { process.stderr.write(JSON.stringify(record) + '\n') }
+
+// DATA_API_SLOW_QUERY_MS (ADR-20261130200000): a request whose database
+// transaction took at least this long also logs a data_api_slow_query line,
+// which a log-search alert rule counts. Off when unset.
+let slowQueryMs = null
+export function configureSlowQueries(ms) { slowQueryMs = Number.isSafeInteger(ms) && ms > 0 ? ms : null }
+function slowQuery(state, record) {
+  const transaction = state.databaseTimings?.phases?.transaction?.duration_ms
+  if (!slowQueryMs || typeof transaction !== 'number' || transaction < slowQueryMs) return null
+  return { time: record.time, level: 'warn', event: 'data_api_slow_query', request_id: record.request_id, method: record.method, route: record.route,
+    transaction_ms: transaction, threshold_ms: slowQueryMs, ...(state.query ? { operation: state.query.operation, query_shape_id: state.query.query_shape_id } : {}) }
+}
 
 export function traceRequest(req, res, emit = writeLog) {
   const started = performance.now()
@@ -60,20 +82,28 @@ export function traceRequest(req, res, emit = writeLog) {
     const result = completed ? outcome(state.code, status) : 'aborted'
     const record = { time: new Date().toISOString(), level: completed && status < 400 ? 'info' : 'warn',
       event: 'data_api_request', request_id: state.id, method, route: category, status,
-      duration_ms: Math.round((finishedAt - started) * 1000) / 1000, outcome: result, code: state.code, ...(state.access ? { access: state.access } : {}), ...(state.admission ? { admission: state.admission } : {}), ...(state.deadline ? { deadline: state.deadline } : {}), ...(state.responseLimit ? { response_limit: state.responseLimit } : {}), ...(state.rateLimit ? { rate_limit: state.rateLimit } : {}), ...(state.concurrencyLimit ? { concurrency_limit: state.concurrencyLimit } : {}), ...(timings ? { timings } : {}), ...(state.databaseTimings ? { database_timings: state.databaseTimings } : {}), ...(state.query ?? {}) }
+      duration_ms: Math.round((finishedAt - started) * 1000) / 1000, outcome: result, code: state.code, ...(state.access ? { access: state.access } : {}), ...(state.admission ? { admission: state.admission } : {}), ...(state.deadline ? { deadline: state.deadline } : {}), ...(state.responseLimit ? { response_limit: state.responseLimit } : {}), ...(state.rateLimit ? { rate_limit: state.rateLimit } : {}), ...(state.concurrencyLimit ? { concurrency_limit: state.concurrencyLimit } : {}), ...(timings ? { timings } : {}), ...(state.databaseTimings ? { database_timings: state.databaseTimings } : {}), ...(state.job ? { job: state.job } : {}), ...(state.query ?? {}) }
     try { emit(record) } catch { /* Logging failure must not change the response. */ }
+    const slow = slowQuery(state, record)
+    if (slow) try { emit(slow) } catch { /* As above. */ }
   }
   res.once('finish', () => finish(true))
   res.once('close', () => finish(false))
 }
 
 export function markRequest(res, code) {
-  if (res[trace] && codes.has(code)) res[trace].code = code
+  if (res[trace] && (codes.has(code) || embeddingRefused.test(code))) res[trace].code = code
 }
 
 // Access kind and server-key slot only: never subjects, client addresses or keys.
 export function markAccess(res, access) {
-  if (res[trace] && ['user', 'anonymous', 'server'].includes(access?.kind)) res[trace].access = { kind: access.kind, ...(['a', 'b'].includes(access.server_key_slot) ? { server_key_slot: access.server_key_slot, ...(access.server_key_restricted === true ? { server_key_restricted: true } : {}) } : {}) }
+  if (res[trace] && ['user', 'anonymous', 'server'].includes(access?.kind)) res[trace].access = { kind: access.kind, ...(['a', 'b', 'm'].includes(access.server_key_slot) ? { server_key_slot: access.server_key_slot, ...(access.server_key_restricted === true ? { server_key_restricted: true } : {}) } : {}) }
+}
+
+// A scheduled job's name, function and the error code its function returned
+// (ADR-20261130160000); never its arguments, subject or result.
+export function markJob(res, job) {
+  if (res[trace] && !res[trace].closed) res[trace].job = { name: job.name, function: job.function, ...(job.error ? { error: job.error } : {}) }
 }
 
 export function markAdmission(res, admission) {
@@ -127,7 +157,7 @@ export function failureReason(error) {
 // failed: without them every snapshot_prepare crash read only
 // data_api_configuration_invalid (ChronoLake finding 19).
 export function runtimeFailure(event, { stage, error } = {}) {
-  const allowed = ['data_api_configuration_invalid', 'data_api_database_unavailable', 'data_api_postgrest_start_failed', 'data_api_public_read_unsafe', 'data_api_public_rpc_unsafe', 'data_api_storage_unsafe', 'data_api_change_events_unavailable', 'data_api_change_event_rejected', 'data_api_change_events_unsettled', 'data_api_change_hooks_not_production', 'data_api_change_hooks_unbounded', 'data_api_access_recheck_unavailable']
+  const allowed = ['data_api_configuration_invalid', 'data_api_database_unavailable', 'data_api_postgrest_start_failed', 'data_api_public_read_unsafe', 'data_api_public_rpc_unsafe', 'data_api_storage_unsafe', 'data_api_change_events_unavailable', 'data_api_change_event_rejected', 'data_api_change_events_unsettled', 'data_api_change_hooks_not_production', 'data_api_change_hooks_unbounded', 'data_api_access_recheck_unavailable', 'data_api_embeddings_unconfigured', 'data_api_embeddings_failed', 'data_api_embeddings_unstored']
   const record = { time: new Date().toISOString(), level: 'error', event: allowed.includes(event) ? event : 'data_api_runtime_failed' }
   if (failureStages.has(stage)) record.stage = stage
   if (error !== undefined) record.reason = failureReason(error)

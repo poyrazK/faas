@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -43,7 +44,7 @@ const (
 	maxEnvChangeKeys    = 50
 )
 
-var envKey = regexp.MustCompile(`^[A-Z][A-Z0-9_]*$`)
+var envKey = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]*$`)
 
 type localSourcePlan struct {
 	Uploaded    bool            `json:"uploaded,omitempty"`
@@ -76,7 +77,7 @@ type planEnvChangeArgs struct {
 	App         string            `json:"app" jsonschema:"Existing Gregale app slug"`
 	Project     string            `json:"project,omitempty" jsonschema:"Project slug for a named environment"`
 	Environment string            `json:"environment,omitempty" jsonschema:"Named environment; omit for default"`
-	Values      map[string]string `json:"values" jsonschema:"1 to 50 KEY: value pairs; keys match ^[A-Z][A-Z0-9_]*$, values hold no newlines"`
+	Values      map[string]string `json:"values" jsonschema:"1 to 50 KEY: value pairs; keys match ^[A-Za-z][A-Za-z0-9_]*$, values hold no newlines"`
 	Reason      string            `json:"reason" jsonschema:"Reviewable change reason; at most 280 characters"`
 	Restart     bool              `json:"restart,omitempty" jsonschema:"Restart so values apply now; otherwise on the next cold wake"`
 }
@@ -101,7 +102,7 @@ func (m *management) planLocalDeploy(ctx context.Context, args planLocalDeployAr
 	if !api.ValidAppSlug(args.App) {
 		return nil, invalid("invalid_argument", "app must be a valid Gregale app slug")
 	}
-	dir, err := localProjectDir(args.Path)
+	dir, err := localProjectDir(args.Path, args.App)
 	if err != nil {
 		return nil, err
 	}
@@ -177,6 +178,10 @@ func (m *management) applyLocalDeploy(ctx context.Context, args applyArgs) (any,
 		m.mu.Unlock()
 		return receipt, err
 	}
+	if p := m.plans[args.PlanID]; p != nil && p.localInFlight {
+		m.mu.Unlock()
+		return nil, invalid("in_progress", "this plan is already being applied; retry the same plan ID when that call returns")
+	}
 	p, err := m.checkedLocalDeploy(ctx, args.PlanID)
 	if err != nil || p.localReceipt != nil {
 		m.mu.Unlock()
@@ -185,9 +190,23 @@ func (m *management) applyLocalDeploy(ctx context.Context, args applyArgs) (any,
 		}
 		return p.localReceipt, nil
 	}
-	if p.localInFlight {
-		m.mu.Unlock()
-		return nil, invalid("in_progress", "this plan is already being applied; retry the same plan ID when that call returns")
+	if p.uploadApproval != nil {
+		receipt, err := m.checkUploadApproval(ctx, p)
+		if receipt != nil || err != nil {
+			if err == nil {
+				receipt, err = m.saveLocalDeployReceipt(p, receipt)
+			}
+			m.mu.Unlock()
+			return receipt, err
+		}
+	}
+	if p.LocalSource.Uploaded && m.opts.uploads != nil {
+		unpin, err := m.opts.uploads.pinDir(p.LocalSource.Path)
+		if err != nil {
+			m.mu.Unlock()
+			return nil, err
+		}
+		defer unpin()
 	}
 	fingerprint, _, _, err := fingerprintTree(p.LocalSource.Path)
 	if err == nil && fingerprint != p.LocalSource.Fingerprint {
@@ -213,8 +232,12 @@ func (m *management) applyLocalDeploy(ctx context.Context, args applyArgs) (any,
 	defer m.mu.Unlock()
 	p.localInFlight = false
 	if err != nil {
-		return nil, err
+		return nil, m.retainUploadApproval(ctx, p, err)
 	}
+	return m.saveLocalDeployReceipt(p, receipt)
+}
+
+func (m *management) saveLocalDeployReceipt(p *releasePlan, receipt any) (any, error) {
 	p.localReceipt = receipt
 	if err := m.persistPlans(); err != nil {
 		return nil, err
@@ -238,8 +261,13 @@ func (m *management) checkedLocalDeploy(ctx context.Context, id string) (*releas
 	if p == nil || p.Action != "local_deploy" || p.LocalSource == nil {
 		return nil, invalid("invalid_plan", "plan ID is unknown or belongs to a different action or connection")
 	}
-	if time.Now().After(p.ExpiresAt) {
+	if !time.Now().Before(p.ExpiresAt) {
 		delete(m.plans, id)
+		if p.uploadApproval != nil {
+			return nil, p.uploadApproval.problem(http.StatusGone, api.CodeApprovalExpired, "Approval expired",
+				"the original upload approval expired; inspect the app's deployments before creating a new plan",
+				api.AgentApprovalResponse{Status: api.AgentApprovalExpired})
+		}
 		return nil, invalid("plan_expired", "plan expired; inspect the app's deployments before creating a new plan")
 	}
 	account, err := m.client.Whoami(ctx)
@@ -305,19 +333,28 @@ func (m *management) runLocalDeploy(ctx context.Context, p *releasePlan) (any, e
 		// recover that upload on retry, including after approval.
 		ctx = context.WithValue(ctx, hostedCLIStateKey{}, uploadPlanCLIStateDir(source.Path))
 	}
+	if p.uploadApproval != nil {
+		args = append(args, "--resume-upload-id", p.uploadApproval.uploadID)
+	}
 	out, err := m.runCLI(ctx, args, nil)
 	if err != nil {
 		return nil, err
 	}
-	var receipt struct {
-		ID            string `json:"id"`
-		AppURL        string `json:"app_url"`
-		TimedOut      bool   `json:"timed_out"`
-		ResumeCommand string `json:"resume_command"`
-	}
+	var receipt localDeployReceipt
 	if err := json.Unmarshal(out, &receipt); err != nil || validateSegment(receipt.ID, "deployment_id") != nil {
 		return nil, invalid("invalid_response", "the CLI returned no deployment receipt; inspect the app's deployments before retrying this plan")
 	}
+	return m.localDeployResult(ctx, p, receipt)
+}
+
+type localDeployReceipt struct {
+	ID            string `json:"id"`
+	AppURL        string `json:"app_url"`
+	TimedOut      bool   `json:"timed_out"`
+	ResumeCommand string `json:"resume_command"`
+}
+
+func (m *management) localDeployResult(ctx context.Context, p *releasePlan, receipt localDeployReceipt) (any, error) {
 	app, err := m.client.GetApp(ctx, p.App)
 	if err != nil {
 		return nil, err
@@ -370,7 +407,7 @@ func envChangeInput(values map[string]string) ([]string, []byte, error) {
 	keys := make([]string, 0, len(values))
 	for key, value := range values {
 		if !envKey.MatchString(key) {
-			return nil, nil, invalid("invalid_argument", "variable names must match ^[A-Z][A-Z0-9_]*$")
+			return nil, nil, invalid("invalid_argument", "variable names must match ^[A-Za-z][A-Za-z0-9_]*$")
 		}
 		if !utf8.ValidString(value) || strings.ContainsAny(value, "\r\n\x00") {
 			return nil, nil, invalid("invalid_argument", "values must be valid UTF-8 without newlines or NUL bytes")
@@ -390,7 +427,7 @@ func envChangeInput(values map[string]string) ([]string, []byte, error) {
 func secretRefusal(err error, app string) error {
 	var apiErr *api.APIError
 	if err == nil || errors.As(err, &apiErr) && apiErr.Problem.Code == "secret_scan_strict" {
-		return invalid("secret_detected", "a value looks like a credential and was not set. Call gregale_request_secret so the user enters it on Gregale's page, or ask them to run `gregale env set "+app+" KEY` themselves; never ask for or pass a secret value in a tool call")
+		return invalid("secret_detected", "a variable looks like a credential, by its name or its value, and was not set. Call gregale_request_secret so the user enters it on Gregale's page, or ask them to run `gregale env set "+app+" KEY` themselves; never ask for or pass a secret value in a tool call")
 	}
 	return err
 }
@@ -439,8 +476,10 @@ func notFound(err error) bool {
 // localProjectDir accepts an existing, absolute project directory. The
 // filesystem root, the home directory and its ancestors are refused, as is a
 // directory under a linked project context, whose deploys target project
-// environments.
-func localProjectDir(path string) (string, error) {
+// environments. An app-only link is accepted: `gregale deploy` writes one into
+// every directory it deploys, so refusing it let an agent deploy a directory
+// only once. When app is set, the link must name that app.
+func localProjectDir(path, app string) (string, error) {
 	if !filepath.IsAbs(path) {
 		return "", invalid("invalid_path", "path must be an absolute directory path")
 	}
@@ -454,8 +493,8 @@ func localProjectDir(path string) (string, error) {
 		return "", invalid("invalid_path", "refusing to deploy the filesystem root or the home directory; choose the project directory")
 	}
 	for at := dir; ; at = filepath.Dir(at) {
-		if _, err := os.Stat(filepath.Join(at, ".gregale", "project.json")); err == nil {
-			return "", invalid("linked_project", "this directory is linked to a Gregale project; deploy it with `gregale deploy` or the project release tools")
+		if err := checkLocalLink(filepath.Join(at, ".gregale", "project.json"), app); err != nil {
+			return "", err
 		}
 		if at == filepath.Dir(at) {
 			return dir, nil
@@ -463,8 +502,40 @@ func localProjectDir(path string) (string, error) {
 	}
 }
 
+// checkLocalLink refuses a project link (project or environment set), an
+// unreadable link, and an app-only link that names another app.
+func checkLocalLink(path, app string) error {
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	var link struct {
+		Project     string `json:"project"`
+		App         string `json:"app"`
+		Environment string `json:"environment"`
+	}
+	if err != nil || len(data) > 64<<10 || json.Unmarshal(data, &link) != nil || link.Project != "" || link.Environment != "" {
+		return invalid("linked_project", "this directory is linked to a Gregale project; deploy it with `gregale deploy` or the project release tools")
+	}
+	if app != "" && link.App != "" && link.App != app {
+		return invalid("linked_app", fmt.Sprintf("this directory is linked to app %s; deploy it to %s, or remove .gregale/project.json to deploy it as another app", link.App, link.App))
+	}
+	return nil
+}
+
 // fingerprintTree hashes the path, contents, size, mode and modification time of every
 // regular file outside .git, in lexical order. Apply refuses a changed tree.
+//
+// What `gregale deploy` writes for itself is left out, because the deploy
+// being reviewed writes it: a deploy that creates an app links the
+// directory to it (rememberCreatedApp in cmd/gregale), saving
+// .gregale/project.json and adding .gregale/ to the root .gitignore. When the
+// upload commit then waited for a person's approval, the approved retry saw
+// a changed tree and failed with source_changed, so every first deploy of a
+// new app needed a second plan and a second approval (ChatGPT review
+// account, 2026-11-27). The CLI never uploads its local context
+// (cliLocalContext in cmd/gregale/pack.go), and the .gitignore is hashed
+// without the CLI's own lines, so every other edit still counts.
 func fingerprintTree(dir string) (string, int, int64, error) {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
@@ -479,24 +550,42 @@ func fingerprintTree(dir string) (string, int, int64, error) {
 			return err
 		}
 		if entry.IsDir() {
-			if entry.Name() == ".git" && path != dir {
+			if entry.Name() == ".git" && path != dir || cliLocalContext(path, true) {
 				return filepath.SkipDir
 			}
 			return nil
 		}
-		if !entry.Type().IsRegular() {
+		if !entry.Type().IsRegular() || cliLocalContext(path, false) {
 			return nil
 		}
 		info, err := entry.Info()
 		if err != nil {
 			return err
 		}
-		if files++; files > maxLocalSourceFiles {
-			return invalid("source_too_large", fmt.Sprintf("the directory holds more than %d files; deploy it with `gregale deploy`", maxLocalSourceFiles))
-		}
 		rel, err := filepath.Rel(dir, path)
 		if err != nil {
 			return err
+		}
+		if rel == ".gitignore" {
+			ignore, err := root.ReadFile(rel)
+			if err != nil {
+				return err
+			}
+			if ignore = withoutCLIIgnoreLines(ignore); len(ignore) == 0 {
+				return nil
+			}
+			if files++; files > maxLocalSourceFiles {
+				return invalid("source_too_large", fmt.Sprintf("the directory holds more than %d files; deploy it with `gregale deploy`", maxLocalSourceFiles))
+			}
+			size += int64(len(ignore))
+			_, err = fmt.Fprintf(h, "%s\x00%d\x00ignore\n", rel, len(ignore))
+			if err == nil {
+				_, err = h.Write(ignore)
+			}
+			return err
+		}
+		if files++; files > maxLocalSourceFiles {
+			return invalid("source_too_large", fmt.Sprintf("the directory holds more than %d files; deploy it with `gregale deploy`", maxLocalSourceFiles))
 		}
 		size += info.Size()
 		_, err = fmt.Fprintf(h, "%s\x00%d\x00%o\x00%d\n", filepath.ToSlash(rel), info.Size(), info.Mode().Perm(), info.ModTime().UnixNano())
@@ -519,4 +608,37 @@ func fingerprintTree(dir string) (string, int, int64, error) {
 		return "", 0, 0, invalid("invalid_path", "could not read the project directory: "+err.Error())
 	}
 	return hex.EncodeToString(h.Sum(nil)), files, size, nil
+}
+
+// cliLocalContext reports a path under a .gregale directory that only the
+// CLI on this machine uses and never uploads: the app link a deploy saves,
+// local job defaults and accepted-run receipts. It mirrors cliLocalContext
+// in cmd/gregale/pack.go; the rest of .gregale/ ships and is fingerprinted.
+func cliLocalContext(path string, isDir bool) bool {
+	if filepath.Base(filepath.Dir(path)) != ".gregale" {
+		return false
+	}
+	switch base := filepath.Base(path); {
+	case isDir:
+		return base == "accepted-runs"
+	default:
+		return base == "project.json" || base == "jobs.json"
+	}
+}
+
+// withoutCLIIgnoreLines is a .gitignore without its blank lines and the
+// lines the CLI adds when it links a directory (ensureProjectContextIgnored
+// in cmd/gregale): its comment and the .gregale/ entry. Empty means the file
+// holds nothing else, as when the CLI created it.
+func withoutCLIIgnoreLines(data []byte) []byte {
+	var out []byte
+	for line := range strings.SplitSeq(string(data), "\n") {
+		switch strings.TrimSpace(line) {
+		case "", "# Gregale local project context", ".gregale", ".gregale/", "/.gregale", "/.gregale/":
+			continue
+		}
+		out = append(out, line...)
+		out = append(out, '\n')
+	}
+	return out
 }

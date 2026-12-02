@@ -19,7 +19,6 @@ type serviceProxyLiveIdentityStore interface {
 	LiveServiceCallersByHostIP(context.Context, string, string) ([]state.Instance, error)
 	AppTaskByID(context.Context, string, string, string) (state.AppTask, error)
 	InstanceByID(context.Context, string) (state.Instance, error)
-	ScenarioRehearsalNetworkRun(context.Context, string) (string, error)
 }
 
 type resolveServiceCallerClient interface {
@@ -92,24 +91,42 @@ func serviceProxyLiveIdentity(ctx context.Context, store serviceProxyLiveIdentit
 // here without its app-task flag, but its id names no instance row, so it
 // still has no service identity before publication.
 func bootingServiceCaller(ctx context.Context, store serviceProxyLiveIdentityStore, live *vmmdpb.ResolveServiceCallerResponse, nodeName, nodeID, hostIP string) ([]state.Instance, error) {
+	instance, ok, err := bootingInstance(ctx, store, live, nodeID)
+	if err != nil || !ok {
+		return nil, err
+	}
+	return []state.Instance{{ID: instance.ID, AppID: instance.AppID, DeploymentID: instance.DeploymentID,
+		NodeID: nodeName, HostIP: hostIP, State: string(state.StateRunning)}}, nil
+}
+
+// bootingInstance returns the instance row vmmd attributed a booting guest
+// to, when that row is still cold_booting or waking and names the same app
+// and deployment on nodeID. Service DNS uses it too, so a name resolved at
+// boot and the call made with it accept the same caller.
+func bootingInstance(ctx context.Context, store interface {
+	InstanceByID(context.Context, string) (state.Instance, error)
+}, live *vmmdpb.ResolveServiceCallerResponse, nodeID string) (state.Instance, bool, error) {
+	if !live.GetMatched() || live.GetInstanceId() == "" || live.GetAppTask() || live.GetJobTask() ||
+		live.GetAppId() == "" || live.GetDeploymentId() == "" {
+		return state.Instance{}, false, nil
+	}
 	instance, err := store.InstanceByID(ctx, live.GetInstanceId())
 	if errors.Is(err, state.ErrNotFound) {
-		return nil, nil
+		return state.Instance{}, false, nil
 	}
 	if err != nil {
-		return nil, err
+		return state.Instance{}, false, err
 	}
 	switch state.State(instance.State) {
 	case state.StateColdBooting, state.StateWaking:
 	default:
-		return nil, nil
+		return state.Instance{}, false, nil
 	}
 	if instance.AppID != live.GetAppId() || instance.DeploymentID != live.GetDeploymentId() ||
 		nodeID == "" || instance.NodeID != nodeID {
-		return nil, nil
+		return state.Instance{}, false, nil
 	}
-	return []state.Instance{{ID: instance.ID, AppID: instance.AppID, DeploymentID: instance.DeploymentID,
-		NodeID: nodeName, HostIP: hostIP, State: string(state.StateRunning)}}, nil
+	return instance, true, nil
 }
 
 func managedProbeCaller(ctx context.Context, store serviceProxyLiveIdentityStore, live *vmmdpb.ResolveServiceCallerResponse, nodeName, hostIP string) ([]state.Instance, error) {
@@ -137,28 +154,15 @@ func managedProbeCaller(ctx context.Context, store serviceProxyLiveIdentityStore
 		if err != nil {
 			return nil, err
 		}
-		if len(callers) == 1 && callers[0].ID == task.ID && callers[0].AppID == task.AppID && callers[0].DeploymentID == task.DeploymentID {
-			return callers, nil
-		}
-		if len(callers) != 0 {
+		// Ordinary app task VMs (`gregale app exec`, task commands) are in this
+		// lookup too, from the address schedd recorded under the task's lease
+		// (app_task_networks, ADR-20261118070000). A task without that row has
+		// no identity: the gateway never names a caller from vmmd's attestation
+		// and the task row alone.
+		if len(callers) != 1 || callers[0].ID != task.ID || callers[0].AppID != task.AppID || callers[0].DeploymentID != task.DeploymentID {
 			return nil, nil
 		}
-		// An ordinary `app exec` task calls its app's services as its app
-		// (retail-store follow-up, 2026-11-17: every exec call got 403
-		// "caller identity is unknown"). vmmd attests the address belongs to
-		// this task, and the task row is running under a live lease; the
-		// service proxy then applies the app's own bindings and ACLs. A task
-		// of an app inside a rehearsal run keeps the recorder-fenced path
-		// above, so containment is unchanged.
-		runID, err := store.ScenarioRehearsalNetworkRun(ctx, task.AppID)
-		if err != nil {
-			return nil, err
-		}
-		if runID != "" {
-			return nil, nil
-		}
-		return []state.Instance{{ID: task.ID, AppID: task.AppID, DeploymentID: task.DeploymentID,
-			NodeID: nodeName, HostIP: hostIP, State: string(state.StateRunning)}}, nil
+		return callers, nil
 	}
 	if pin.Type != api.BindingTypeService || pin.ManagedService == nil || !pin.ManagedService.Valid() ||
 		pin.ManagedService.CallerDeploymentID != task.DeploymentID || pin.ManagedService.Scope != task.DeploymentScope ||

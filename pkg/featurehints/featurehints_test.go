@@ -63,7 +63,7 @@ func TestVotingAppHints(t *testing.T) {
 	if strings.Join(public.Commands, "|") != "gregale app update result --no-require-authn|gregale app update vote --no-require-authn" {
 		t.Errorf("public commands = %v", public.Commands)
 	}
-	if !strings.Contains(public.Change, "does not take --no-require-authn") {
+	if !strings.Contains(public.Change, "does not take --no-require-authn") || !strings.Contains(public.Change, "access: public") {
 		t.Errorf("public change must say the project deploy flag does not apply: %q", public.Change)
 	}
 	dev := got[featurehints.IDDevSetup]
@@ -121,5 +121,13 @@ func TestQuietPlansGetNoHints(t *testing.T) {
 	none := featurehints.Input{Workloads: []api.PlanWorkload{{Name: "web", ImageHealthcheck: &api.ComposeHealthcheck{Test: []string{"NONE"}}}}}
 	if got := byID(featurehints.For(none)); got[featurehints.IDHealthcheck].ID != "" || got[featurehints.IDHealthDefault].ID == "" {
 		t.Fatalf("NONE must count as no healthcheck: %+v", got)
+	}
+	// A curl or wget healthcheck the scan converted to the deployment's
+	// probes leaves Test ["NONE"] and a readiness check: it is declared.
+	converted := featurehints.Input{Workloads: []api.PlanWorkload{{Name: "web",
+		ImageHealthcheck: &api.ComposeHealthcheck{Test: []string{"NONE"}},
+		ReadinessCheck:   &api.DeploymentHealthcheck{Path: "/health"}}}}
+	if got := byID(featurehints.For(converted)); got[featurehints.IDHealthcheck].ID == "" || got[featurehints.IDHealthDefault].ID != "" {
+		t.Fatalf("a converted healthcheck must count as declared: %+v", got)
 	}
 }

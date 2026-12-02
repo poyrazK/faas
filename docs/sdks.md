@@ -19,8 +19,9 @@ public registry under a similar name is not Gregale's.
 > That name on PyPI belongs to an unrelated company's package. Gregale's
 > Python SDK is distributed as `gregale-sdk` and imported as `faas_sdk`.
 
-There are no release tags yet. Each install below pins what it installs (Go
-in `go.mod`, Python by commit, Node as a tarball you commit), so a rebuild
+The Go SDK has release tags (`v0.1.0` first); the Python and Node SDKs have
+no registry release yet. Each install below pins what it installs (Go in
+`go.mod`, Python by commit, Node as a tarball you commit), so a rebuild
 installs the same SDK. Repeat it to upgrade.
 
 ## Go
@@ -29,9 +30,9 @@ installs the same SDK. Repeat it to upgrade.
 go get github.com/gregale-dev/gregale-go@latest
 ```
 
-`go get` writes the exact version to `go.mod` and `go.sum`. Until the SDK is
-tagged, that version is a pseudo-version of the newest commit
-(`v0.0.0-<date>-<commit>`).
+`@latest` resolves the newest release tag, and `go get` writes that exact
+version to `go.mod` and `go.sum`. Pin one with `@v0.1.0`; versions are listed
+on [pkg.go.dev](https://pkg.go.dev/github.com/gregale-dev/gregale-go?tab=versions).
 
 ```go
 import faas "github.com/gregale-dev/gregale-go"
@@ -113,8 +114,8 @@ After installation, follow the first-request example for your language:
 [Go](https://github.com/gregale-dev/gregale-go#quick-start),
 [Node](https://github.com/gregale-dev/gregale-js/tree/main/packages/sdk-node#first-request),
 or [Python](https://github.com/gregale-dev/gregale-python#usage). Give the program
-your existing credential through `FAAS_TOKEN`; the account/app examples only
-read existing resources. `FAAS_API` optionally selects another API endpoint.
+your existing credential through `GREGALE_TOKEN`; the account/app examples only
+read existing resources. `GREGALE_API_URL` optionally selects another API endpoint.
 
 Before updating a public SDK repository, Gregale CI builds its public tree and
 runs the README example and typed application/error checks from an independent

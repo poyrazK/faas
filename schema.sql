@@ -45,6 +45,92 @@ CREATE TYPE public.compute_node_lifecycle AS ENUM (
 
 
 --
+-- Name: accept_mcp_contract_check(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.accept_mcp_contract_check() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+    accepted mcp_contract_checks%ROWTYPE;
+    prior mcp_contract_checks%ROWTYPE;
+    listing_published timestamptz;
+    listing_sha text;
+    current_sha text;
+    event_payload jsonb;
+BEGIN
+    IF NEW.status <> 'live' OR (TG_OP = 'UPDATE' AND OLD.status = 'live')
+       OR COALESCE(NEW.scope, '') NOT IN ('', 'default', 'production') THEN
+        RETURN NEW;
+    END IF;
+    SELECT l.published_at, l.contract_sha256 INTO listing_published, listing_sha
+      FROM mcp_listings l WHERE l.app_id = NEW.app_id AND l.contract IS NOT NULL;
+    IF listing_sha IS NULL THEN
+        RETURN NEW;
+    END IF;
+    SELECT * INTO prior FROM mcp_contract_checks WHERE deployment_id = NEW.id FOR UPDATE;
+    IF prior.deployment_id IS NULL THEN
+        INSERT INTO mcp_contract_checks (deployment_id, app_id, account_id, baseline_sha256, verdict, accepted_at, live_at)
+        SELECT NEW.id, NEW.app_id, a.account_id, listing_sha, 'unknown', now(), now() FROM apps a WHERE a.id = NEW.app_id;
+        RETURN NEW;
+    END IF;
+    IF prior.accepted_at IS NULL THEN
+        IF prior.verdict IN ('breaking', 'unverified') AND prior.override_id IS NULL THEN
+            RETURN NEW;
+        END IF;
+        -- ADR-20261128135329: high scan findings the baseline had not
+        -- reviewed need a tool_scan override.
+        IF prior.tool_scan_new_high > 0 AND prior.tool_scan_override_id IS NULL THEN
+            RETURN NEW;
+        END IF;
+        -- ADR-20261129075023: failed behavior checks need a behavior
+        -- override.
+        IF prior.behavior_failed > 0 AND prior.behavior_override_id IS NULL THEN
+            RETURN NEW;
+        END IF;
+        -- The baseline GetMCPContractBaseline returns right now.
+        SELECT COALESCE(k.candidate_sha256, listing_sha) INTO current_sha
+          FROM mcp_contract_checks k
+         WHERE k.app_id = NEW.app_id AND k.live_at IS NOT NULL AND k.live_at >= listing_published
+         ORDER BY k.live_at DESC LIMIT 1;
+        IF COALESCE(current_sha, listing_sha) <> prior.baseline_sha256 THEN
+            RETURN NEW;
+        END IF;
+    END IF;
+    UPDATE mcp_contract_checks SET live_at = now(), accepted_at = COALESCE(accepted_at, now())
+     WHERE deployment_id = NEW.id
+    RETURNING * INTO accepted;
+    -- now() is fixed within the statement: a first acceptance has
+    -- accepted_at = live_at.
+    IF accepted.verdict IN ('unchanged', 'unknown') OR accepted.accepted_at <> accepted.live_at THEN
+        RETURN NEW;
+    END IF;
+    event_payload := jsonb_build_object(
+        'app_id', NEW.app_id,
+        'deployment_id', NEW.id,
+        'verdict', accepted.verdict,
+        'baseline_sha256', accepted.baseline_sha256,
+        'contract_sha256', accepted.candidate_sha256,
+        'overridden', accepted.override_id IS NOT NULL,
+        'tools', COALESCE((SELECT jsonb_agg(DISTINCT c->>'tool') FROM jsonb_array_elements(accepted.changes) c
+                            WHERE COALESCE(c->>'tool', '') <> ''), '[]'::jsonb),
+        'changes', jsonb_array_length(accepted.changes)
+    );
+    INSERT INTO app_webhook_deliveries
+        (webhook_id, app_id, account_id, event, payload)
+    SELECT h.id, NEW.app_id, h.account_id, 'mcp.contract.changed', event_payload
+      FROM app_webhooks h
+      JOIN apps a ON a.id = NEW.app_id AND a.account_id = h.account_id
+     WHERE h.scope = 'app'
+       AND h.app_id = NEW.app_id
+       AND h.enabled
+       AND (cardinality(h.event_filter) = 0 OR 'mcp.contract.changed' = ANY(h.event_filter));
+    RETURN NEW;
+END;
+$$;
+
+
+--
 -- Name: account_may_see_org_resources(uuid, uuid); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -1244,11 +1330,11 @@ BEGIN
         FROM (
             SELECT definition FROM jsonb_array_elements(CASE WHEN jsonb_typeof(manifest)='array' THEN manifest ELSE '[]'::jsonb END) definition
             WHERE NOT EXISTS(SELECT 1 FROM stored_workflows w WHERE w.app_id=target_app
-              AND w.name=definition->>'name' AND w.published IS NOT NULL)
+              AND w.name=definition->>'name' AND w.published IS NOT NULL AND w.environment_id IS NULL)
             UNION ALL
             SELECT CASE WHEN published->'trigger'->>'type' IN ('schedule','event')
              THEN jsonb_set(published, '{trigger,enabled}', to_jsonb(enabled), true) ELSE published END
-            FROM stored_workflows WHERE app_id=target_app AND published IS NOT NULL
+            FROM stored_workflows WHERE app_id=target_app AND published IS NOT NULL AND environment_id IS NULL
         ) effective);
 END;
 $$;
@@ -1700,6 +1786,8 @@ CREATE TABLE public.apps (
     github_preview_enabled boolean,
     scaling_revision bigint DEFAULT 1 NOT NULL,
     sandbox_template boolean DEFAULT false NOT NULL,
+    owner_home_node_id uuid,
+    route_of_app_id uuid,
     CONSTRAINT apps_app_cpu_policy_revision_positive CHECK ((app_cpu_policy_revision > 0)),
     CONSTRAINT apps_app_protocol_chk CHECK ((app_protocol = ANY (ARRAY['http1'::text, 'http2'::text, 'grpc'::text]))),
     CONSTRAINT apps_autoscale_target_cpu_pct_range CHECK (((autoscale_target_cpu_pct IS NULL) OR ((autoscale_target_cpu_pct >= 0) AND (autoscale_target_cpu_pct <= 100)))),
@@ -5661,6 +5749,25 @@ $$;
 
 
 --
+-- Name: apps_route_of_app_notify(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.apps_route_of_app_notify() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF NEW.route_of_app_id IS DISTINCT FROM OLD.route_of_app_id THEN
+        PERFORM pg_notify(
+            'app_changed',
+            json_build_object('kind', 'updated', 'app_id', NEW.id::text)::text
+        );
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+
+--
 -- Name: apps_streaming_plan_account_guard(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -5843,6 +5950,24 @@ BEGIN
            SET last_index = greatest(c.last_index, EXCLUDED.last_index);
     END IF;
     RETURN NEW;
+END;
+$$;
+
+
+--
+-- Name: assign_consumer_key_environment(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.assign_consumer_key_environment() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+  IF NEW.consumer_id IS NULL THEN
+    NEW.environment_id := NULL;
+  ELSE
+    SELECT c.environment_id INTO NEW.environment_id FROM api_consumers c WHERE c.id = NEW.consumer_id;
+  END IF;
+  RETURN NEW;
 END;
 $$;
 
@@ -6469,6 +6594,44 @@ END $$;
 
 
 --
+-- Name: bump_data_api_binding_inspection_revision(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.bump_data_api_binding_inspection_revision() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+  IF ROW(NEW.account_id, NEW.database_account_id, NEW.database_id, NEW.app_id, NEW.scope, NEW.environment_key, NEW.access, NEW.state, NEW.deleted_at, NEW.credential_generation, NEW.credential_ref, NEW.provider_identity_id, NEW.rotation_previous_generation, NEW.cutover_id)
+     IS DISTINCT FROM ROW(OLD.account_id, OLD.database_account_id, OLD.database_id, OLD.app_id, OLD.scope, OLD.environment_key, OLD.access, OLD.state, OLD.deleted_at, OLD.credential_generation, OLD.credential_ref, OLD.provider_identity_id, OLD.rotation_previous_generation, OLD.cutover_id) THEN
+    NEW.data_api_inspection_revision := OLD.data_api_inspection_revision + 1;
+  ELSE
+    NEW.data_api_inspection_revision := OLD.data_api_inspection_revision;
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+
+--
+-- Name: bump_data_api_database_inspection_revision(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.bump_data_api_database_inspection_revision() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+  IF ROW(NEW.account_id, NEW.org_id, NEW.cutover_id, NEW.backend_id, NEW.backend_fingerprint, NEW.provider_resource_id, NEW.data_resource_id, NEW.state, NEW.deleted_at, NEW.desired_generation, NEW.observed_generation)
+     IS DISTINCT FROM ROW(OLD.account_id, OLD.org_id, OLD.cutover_id, OLD.backend_id, OLD.backend_fingerprint, OLD.provider_resource_id, OLD.data_resource_id, OLD.state, OLD.deleted_at, OLD.desired_generation, OLD.observed_generation) THEN
+    NEW.data_api_inspection_revision := OLD.data_api_inspection_revision + 1;
+  ELSE
+    NEW.data_api_inspection_revision := OLD.data_api_inspection_revision;
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+
+--
 -- Name: capture_binding_promotion_revision(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -6833,12 +6996,12 @@ DECLARE
   new_billable boolean;
   changed_at timestamptz := clock_timestamp();
 BEGIN
-  new_billable := NEW.state IN ('waking','cold_booting','running','draining','snapshotting','migrating','warm')
+  new_billable := NEW.state IN ('waking','cold_booting','running','draining','warm')
                   AND COALESCE(NEW.mode, 'normal') NOT IN ('mirror', 'refresh');
   IF TG_OP = 'INSERT' THEN
     old_billable := false;
   ELSE
-    old_billable := OLD.state IN ('waking','cold_booting','running','draining','snapshotting','migrating','warm')
+    old_billable := OLD.state IN ('waking','cold_booting','running','draining','warm')
                     AND COALESCE(OLD.mode, 'normal') NOT IN ('mirror', 'refresh');
   END IF;
 
@@ -6893,6 +7056,75 @@ BEGIN
     RETURN NEW;
 END;
 $$;
+
+
+--
+-- Name: capture_native_postgres_storage_alert(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.capture_native_postgres_storage_alert() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+        DECLARE
+            previous native_postgres_storage_alerts%ROWTYPE;
+            next_state text;
+            next_incident uuid;
+            db_name text;
+            growth text;
+        BEGIN
+            IF NEW.sampled_at < statement_timestamp() - interval '5 minutes' THEN
+                RETURN NEW;
+            END IF;
+
+            -- The upsert of the primary sample serializes this decision per VM.
+            SELECT * INTO previous FROM native_postgres_storage_alerts
+            WHERE database_id = NEW.database_id ORDER BY sampled_at DESC LIMIT 1;
+
+            IF NEW.sampled_at <= previous.sampled_at THEN
+                RETURN NEW;
+            END IF;
+            IF NEW.read_only AND previous.state IS DISTINCT FROM 'read_only' THEN
+                next_state := 'read_only';
+            ELSIF NEW.low AND NOT NEW.read_only AND NEW.low_since < NEW.sampled_at
+                AND (previous.state IS NULL OR previous.state = 'recovered') THEN
+                next_state := 'low_space';
+            ELSIF NOT NEW.low AND NOT NEW.read_only AND previous.state IN ('low_space', 'read_only') THEN
+                next_state := 'recovered';
+            ELSE
+                RETURN NEW;
+            END IF;
+
+            -- Native managed databases use the same UUID for the resource and VM.
+            SELECT d.name, CASE
+                WHEN next_state = 'recovered' THEN ''
+                WHEN EXISTS (SELECT 1 FROM managed_postgres_resizes r WHERE r.database_id = d.id
+                    AND r.state = 'pending' AND r.target_storage_limit_bytes > NEW.allocated_bytes) THEN 'resize_queued'
+                WHEN next_state = 'read_only' THEN 'manual_resize_required'
+                WHEN COALESCE(p.max_bytes, 0) = 0 THEN 'disabled'
+                WHEN p.max_bytes <= NEW.allocated_bytes THEN 'ceiling_reached'
+                WHEN p.reason IN ('storage_allowance', 'resize_conflict', 'resize_unavailable', 'node_capacity')
+                    AND p.checked_at >= NEW.state_changed_at THEN p.reason
+                WHEN d.scale_to_zero THEN 'waiting_for_idle'
+                WHEN EXISTS (SELECT 1 FROM native_postgres_maintenance_windows w WHERE w.database_id = NEW.database_id)
+                    THEN 'waiting_for_maintenance_window'
+                ELSE 'maintenance_window_required'
+            END INTO db_name, growth
+            FROM managed_postgres_databases d LEFT JOIN native_postgres_auto_grow p ON p.database_id = d.id
+            WHERE d.id = NEW.database_id AND d.provider_resource_id = NEW.database_id::text
+                AND d.state IN ('ready', 'updating') AND d.clone_resource_role = 'target';
+            IF NOT FOUND THEN
+                RETURN NEW;
+            END IF;
+
+            next_incident := CASE WHEN previous.state IN ('low_space', 'read_only')
+                THEN previous.incident_id ELSE gen_random_uuid() END;
+            INSERT INTO native_postgres_storage_alerts (database_id, incident_id, state, sampled_at,
+                total_bytes, free_bytes, growth_reason, database_name)
+            VALUES (NEW.database_id, next_incident, next_state, NEW.sampled_at,
+                NEW.total_bytes, NEW.free_bytes, growth, db_name);
+            RETURN NEW;
+        END;
+        $$;
 
 
 --
@@ -7022,6 +7254,36 @@ END $$;
 
 
 --
+-- Name: cascade_api_consumer_revocation(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.cascade_api_consumer_revocation() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+  UPDATE api_consumers c SET status = 'revoked', revoked_at = GREATEST(NEW.revoked_at, c.created_at), updated_at = now()
+   WHERE c.source_consumer_id = NEW.id AND c.revoked_at IS NULL;
+  RETURN NULL;
+END;
+$$;
+
+
+--
+-- Name: cascade_consumer_key_revocation(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.cascade_consumer_key_revocation() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+  UPDATE consumer_keys k SET revoked_at = GREATEST(NEW.revoked_at, k.created_at)
+   WHERE k.source_key_id = NEW.id AND k.revoked_at IS NULL;
+  RETURN NULL;
+END;
+$$;
+
+
+--
 -- Name: check_managed_postgres_resize_receipt(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -7076,6 +7338,15 @@ DECLARE
     is_personal boolean;
 BEGIN
     IF NEW.status = 'revoked' THEN RETURN NEW; END IF;
+    -- An organization-owned key outlives its minter: it may rotate (insert
+    -- with rotated_from_id) and change status without the minter being a
+    -- member. A new key still needs one (ADR-20261129100000). Nested for the
+    -- same reason as created_by_account_id below.
+    IF TG_TABLE_NAME = 'api_keys' THEN
+        IF NEW.org_role IS NOT NULL AND (TG_OP = 'UPDATE' OR NEW.rotated_from_id IS NOT NULL) THEN
+            RETURN NEW;
+        END IF;
+    END IF;
     IF TG_TABLE_NAME = 'deploy_tokens' THEN
         SELECT a.org_id INTO target_org FROM apps a WHERE a.id = NEW.app_id;
     ELSE
@@ -7234,6 +7505,105 @@ BEGIN
   IF changed<>1 THEN RAISE EXCEPTION 'migration source retirement was not recorded' USING ERRCODE='23514',CONSTRAINT='migration_source_current'; END IF;
  END IF;
  RETURN NEW;
+END $$;
+
+
+--
+-- Name: commit_receipt_usage_delete(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.commit_receipt_usage_delete() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path TO 'pg_catalog', 'public'
+    AS $$
+DECLARE r record; v_cursor uuid; v_active boolean; v_count bigint; v_bytes bigint;
+BEGIN
+ FOR r IN SELECT get_byte(uuid_send(id),0) AS shard, count(*) AS n,
+   sum(octet_length(payload::text)) AS bytes,
+   array_agg(id ORDER BY id) AS ids, array_agg(octet_length(payload::text) ORDER BY id) AS sizes
+   FROM old_receipts GROUP BY 1 ORDER BY 1 LOOP
+  SELECT scan_in_progress,scan_cursor INTO v_active,v_cursor
+   FROM public.commit_receipt_usage WHERE shard=r.shard FOR UPDATE;
+  v_count:=0; v_bytes:=0;
+  IF v_active AND v_cursor IS NOT NULL THEN
+   SELECT count(*),coalesce(sum(x.bytes),0) INTO v_count,v_bytes
+    FROM unnest(r.ids,r.sizes) AS x(id,bytes) WHERE x.id<=v_cursor;
+  END IF;
+  UPDATE public.commit_receipt_usage SET
+   receipt_count=receipt_count - CASE WHEN initialized THEN r.n ELSE 0 END,
+   payload_json_bytes=payload_json_bytes - CASE WHEN initialized THEN r.bytes ELSE 0 END,
+   scan_count=scan_count - v_count,
+   scan_payload_json_bytes=scan_payload_json_bytes - v_bytes
+  WHERE shard=r.shard;
+ END LOOP;
+ RETURN NULL;
+END $$;
+
+
+--
+-- Name: commit_receipt_usage_insert(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.commit_receipt_usage_insert() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path TO 'pg_catalog', 'public'
+    AS $$
+DECLARE r record; v_cursor uuid; v_active boolean; v_count bigint; v_bytes bigint;
+BEGIN
+ FOR r IN SELECT get_byte(uuid_send(id),0) AS shard, count(*) AS n,
+   sum(octet_length(payload::text)) AS bytes,
+   array_agg(id ORDER BY id) AS ids, array_agg(octet_length(payload::text) ORDER BY id) AS sizes
+   FROM new_receipts GROUP BY 1 ORDER BY 1 LOOP
+  SELECT scan_in_progress,scan_cursor INTO v_active,v_cursor
+   FROM public.commit_receipt_usage WHERE shard=r.shard FOR UPDATE;
+  v_count:=0; v_bytes:=0;
+  IF v_active AND v_cursor IS NOT NULL THEN
+   SELECT count(*),coalesce(sum(x.bytes),0) INTO v_count,v_bytes
+    FROM unnest(r.ids,r.sizes) AS x(id,bytes) WHERE x.id<=v_cursor;
+  END IF;
+  UPDATE public.commit_receipt_usage SET
+   receipt_count=receipt_count + CASE WHEN initialized THEN r.n ELSE 0 END,
+   payload_json_bytes=payload_json_bytes + CASE WHEN initialized THEN r.bytes ELSE 0 END,
+   scan_count=scan_count + v_count,
+   scan_payload_json_bytes=scan_payload_json_bytes + v_bytes
+  WHERE shard=r.shard;
+ END LOOP;
+ RETURN NULL;
+END $$;
+
+
+--
+-- Name: commit_receipt_usage_update(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.commit_receipt_usage_update() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path TO 'pg_catalog', 'public'
+    AS $$
+DECLARE r record; v_cursor uuid; v_active boolean; v_count bigint; v_bytes bigint;
+BEGIN
+ IF OLD.id=NEW.id AND OLD.payload::text=NEW.payload::text THEN RETURN NULL; END IF;
+ FOR r IN WITH deltas AS (
+   SELECT get_byte(uuid_send(OLD.id),0) AS shard,OLD.id AS id,-1::bigint AS n,-octet_length(OLD.payload::text)::bigint AS bytes
+   UNION ALL
+   SELECT get_byte(uuid_send(NEW.id),0),NEW.id,1::bigint,octet_length(NEW.payload::text)::bigint
+  ) SELECT shard,sum(n) AS n,sum(bytes) AS bytes,array_agg(id ORDER BY id,n) AS ids,
+    array_agg(n ORDER BY id,n) AS counts,array_agg(bytes ORDER BY id,n) AS sizes FROM deltas GROUP BY shard ORDER BY shard LOOP
+  SELECT scan_in_progress,scan_cursor INTO v_active,v_cursor
+   FROM public.commit_receipt_usage WHERE shard=r.shard FOR UPDATE;
+  v_count:=0; v_bytes:=0;
+  IF v_active AND v_cursor IS NOT NULL THEN
+   SELECT coalesce(sum(x.n),0),coalesce(sum(x.bytes),0) INTO v_count,v_bytes
+    FROM unnest(r.ids,r.counts,r.sizes) AS x(id,n,bytes) WHERE x.id<=v_cursor;
+  END IF;
+  UPDATE public.commit_receipt_usage SET
+   receipt_count=receipt_count + CASE WHEN initialized THEN r.n ELSE 0 END,
+   payload_json_bytes=payload_json_bytes + CASE WHEN initialized THEN r.bytes ELSE 0 END,
+   scan_count=scan_count + v_count,
+   scan_payload_json_bytes=scan_payload_json_bytes + v_bytes
+  WHERE shard=r.shard;
+ END LOOP;
+ RETURN NULL;
 END $$;
 
 
@@ -7550,6 +7920,20 @@ END $$;
 
 
 --
+-- Name: consumer_key_scopes_valid(text[]); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.consumer_key_scopes_valid(scopes text[]) RETURNS boolean
+    LANGUAGE sql IMMUTABLE PARALLEL SAFE
+    AS $_$
+  SELECT cardinality(scopes) > 0 AND NOT EXISTS (
+    SELECT 1 FROM unnest(scopes) AS s(scope)
+    WHERE NOT (s.scope IN ('read', 'write', 'admin', 'billing')
+      OR (char_length(s.scope) <= 128 AND s.scope ~ '^mcp:[!#-\[\]-~]+$')))
+$_$;
+
+
+--
 -- Name: consumer_keys_set_updated_at(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -7790,7 +8174,7 @@ BEGIN
   END IF;
  ELSIF TG_TABLE_NAME='managed_postgres_bindings' THEN
   PERFORM 1 FROM managed_postgres_databases WHERE id=NEW.database_id FOR UPDATE;
-  IF NEW.access<>'read_only' AND EXISTS(SELECT 1 FROM data_pipelines WHERE database_id=NEW.database_id AND state<>'deleted') THEN
+  IF NEW.access NOT IN ('read_only','replica_only') AND EXISTS(SELECT 1 FROM data_pipelines WHERE database_id=NEW.database_id AND state<>'deleted') THEN
    RAISE EXCEPTION 'pipeline mirrors permit only read-only application bindings';
   END IF;
  ELSIF TG_TABLE_NAME='managed_postgres_databases' THEN
@@ -7832,6 +8216,30 @@ BEGIN
     IF TG_OP = 'DELETE' THEN
         RETURN OLD;
     END IF;
+    RETURN NEW;
+END;
+$$;
+
+
+--
+-- Name: default_api_key_org_role(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.default_api_key_org_role() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF NEW.org_role IS NOT NULL THEN RETURN NEW; END IF;
+    IF NEW.rotated_from_id IS NOT NULL THEN
+        SELECT k.org_role, k.org_role_chosen INTO NEW.org_role, NEW.org_role_chosen
+        FROM api_keys k WHERE k.id = NEW.rotated_from_id;
+        RETURN NEW;
+    END IF;
+    IF NEW.label IS NOT DISTINCT FROM 'mcp-login' THEN RETURN NEW; END IF;
+    SELECT m.role INTO NEW.org_role
+    FROM org_memberships m JOIN orgs o ON o.id = m.org_id
+    WHERE m.org_id = NEW.org_id AND m.account_id = NEW.account_id
+      AND m.removed_at IS NULL AND o.personal_org IS FALSE;
     RETURN NEW;
 END;
 $$;
@@ -8187,6 +8595,21 @@ BEGIN
     PERFORM pg_advisory_xact_lock(711901248671::bigint);
     INSERT INTO control_plane_change_log (resource_type, resource_id, app_id, operation)
     VALUES ('deployment_traffic', NEW.id, NEW.app_id, 'updated');
+    RETURN NEW;
+END;
+$$;
+
+
+--
+-- Name: discard_unused_scheduled_cache(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.discard_unused_scheduled_cache() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    DELETE FROM response_cache_preparations
+    WHERE scheduled_release_id = NEW.id AND publication_id IS NULL;
     RETURN NEW;
 END;
 $$;
@@ -8900,6 +9323,35 @@ $$;
 
 
 --
+-- Name: enqueue_canary_cache_hold_notice(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.enqueue_canary_cache_hold_notice() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    INSERT INTO release_approval_events (
+        id, account_id, app_id, deployment_id, event, channel_ids, payload, next_attempt_at, state
+    )
+    SELECT gen_random_uuid(), a.account_id, a.id, d.id,
+           'canary_cache_held:' || c.id::text, ARRAY[c.id],
+           jsonb_build_object('event', 'canary_cache_held', 'app', a.slug, 'deployment_id', d.id::text,
+               'revision', d.revision, 'traffic_percent', d.traffic_percent, 'detail', left(NEW.detail, 640)),
+           now(), 'cache_pending'
+    FROM deployments d
+    JOIN apps a ON a.id = d.app_id
+    JOIN response_cache_deploy_plans plan ON plan.app_id = a.id AND plan.updated_at = NEW.plan_updated_at
+    JOIN notification_channels c ON c.account_id = a.account_id AND c.id = ANY(plan.notification_channel_ids)
+    WHERE d.id = NEW.deployment_id AND d.app_id = NEW.app_id AND d.deleted_at IS NULL AND d.status = 'live'
+        AND d.rollout_state IN ('pending', 'rolling_out') AND d.canary_step = NEW.step
+        AND d.traffic_percent BETWEEN 1 AND 99 AND c.kind IN ('slack', 'email')
+    ON CONFLICT (deployment_id, event) DO NOTHING;
+    RETURN NULL;
+END;
+$$;
+
+
+--
 -- Name: enqueue_debug_regression_webhooks(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -9153,6 +9605,29 @@ BEGIN
         END IF;
     END IF;
     RETURN NULL;
+END;
+$$;
+
+
+--
+-- Name: enqueue_execution_finished_webhooks(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.enqueue_execution_finished_webhooks() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+ IF NEW.status IN ('succeeded','failed','timed_out','out_of_memory','cancelled') AND OLD.status IS DISTINCT FROM NEW.status THEN
+  INSERT INTO app_webhook_deliveries(webhook_id,app_id,account_id,event,payload,source_event_id)
+  SELECT w.id,NULL,NEW.account_id,'execution.finished',jsonb_strip_nulls(jsonb_build_object(
+   'event_id',NEW.id,'execution_id',NEW.id,'status',NEW.status,'runtime',NEW.runtime,
+   'finished_at',NEW.finished_at,'receipt_url','/v1/executions/'||NEW.id,
+   'environment_id',NEW.environment_id,'workflow_id',NULLIF(NEW.workflow_id,''),
+   'result_validation_status',NEW.result_validation->>'status')),NEW.id
+  FROM app_webhooks w WHERE w.account_id=NEW.account_id AND w.scope='account' AND w.enabled AND 'execution.finished'=ANY(w.event_filter)
+  ON CONFLICT(source_event_id,webhook_id) WHERE source_event_id IS NOT NULL DO NOTHING;
+ END IF;
+ RETURN NEW;
 END;
 $$;
 
@@ -9704,6 +10179,38 @@ END $$;
 
 
 --
+-- Name: enqueue_response_cache_deploy_failure(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.enqueue_response_cache_deploy_failure() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    INSERT INTO release_approval_events (
+        id, account_id, app_id, deployment_id, event, channel_ids, payload, next_attempt_at, state
+    )
+    SELECT gen_random_uuid(), a.account_id, a.id, NEW.target_deployment_id,
+           'cache_refresh_failed:' || NEW.id::text || ':' || c.id::text,
+           ARRAY[c.id], jsonb_build_object(
+               'event', 'cache_refresh_failed', 'app', a.slug, 'deployment_id', NEW.target_deployment_id::text,
+               'reason', NEW.reason, 'failed_path', nullif(left(NEW.failed_path, 320), ''),
+               'cache_paths', ARRAY[left(NEW.request_path, 128)] || ARRAY(
+                   SELECT left(route->>'path', 128) FROM jsonb_array_elements(NEW.additional_routes) AS route
+               )
+           ), now(), 'cache_pending'
+    FROM response_cache_deploy_targets t
+    JOIN response_cache_deploy_plans plan ON plan.app_id = t.app_id
+    JOIN apps a ON a.id = t.app_id
+    JOIN notification_channels c ON c.account_id = a.account_id AND c.id = ANY(plan.notification_channel_ids)
+    WHERE t.app_id = NEW.app_id AND t.deployment_id = NEW.target_deployment_id
+        AND t.updated_at = NEW.deploy_plan_updated_at AND c.kind IN ('slack', 'email')
+    ON CONFLICT DO NOTHING;
+    RETURN NULL;
+END;
+$$;
+
+
+--
 -- Name: enqueue_rollout_outcome_webhooks(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -10005,7 +10512,7 @@ BEGIN
  FOR b IN SELECT * FROM managed_postgres_bindings WHERE app_id=q.app_id AND scope=release_scope AND state<>'deleted' ORDER BY id LOOP
   -- data_api and auth logins are qualified by their own evidence.
   IF b.access IN ('data_api','auth') THEN CONTINUE; END IF;
-  IF b.access NOT IN ('read_write','read_only','migration','session') OR b.state<>'ready' OR b.rotation_previous_generation IS NOT NULL OR b.cutover_id IS NOT NULL THEN RETURN NULL; END IF;
+  IF b.access NOT IN ('read_write','read_only','migration','session','replica_only') OR b.state<>'ready' OR b.rotation_previous_generation IS NOT NULL OR b.cutover_id IS NOT NULL THEN RETURN NULL; END IF;
   SELECT * INTO s FROM app_secrets WHERE app_id=q.app_id AND scope=release_scope AND key=b.environment_key;
   IF s.managed_postgres_binding_id IS DISTINCT FROM b.id OR s.managed_credential_generation IS DISTINCT FROM b.credential_generation OR s.delivery_version IS NULL THEN RETURN NULL; END IF;
   SELECT * INTO receipt FROM environment_qualification_postgres_receipts WHERE request_id=q.id AND attempt=q.attempt AND binding_id=b.id
@@ -10869,7 +11376,7 @@ CREATE FUNCTION public.environment_runtime_inputs_fresh(target_app uuid, target_
    (s.managed_postgres_binding_id IS NULL OR EXISTS (
     SELECT 1 FROM managed_postgres_bindings b WHERE b.id=s.managed_postgres_binding_id
      AND b.account_id=s.account_id AND b.app_id=s.app_id AND b.scope=s.scope
-     AND b.environment_key=s.key AND b.access IN ('read_write','read_only','data_api','auth','session')))
+     AND b.environment_key=s.key AND b.access IN ('read_write','read_only','data_api','auth','session','replica_only')))
  ),
  baseline AS (SELECT coalesce(jsonb_object_agg(s.key,'secret:'||s.key),'{}'::jsonb) AS refs,
   coalesce(jsonb_object_agg(s.scope||'/'||s.key,s.delivery_version),'{}'::jsonb) AS versions FROM eligible s)
@@ -11149,7 +11656,7 @@ BEGIN
   RETURN false;
  END IF;
  IF EXISTS(SELECT 1 FROM jsonb_each_text(frozen_refs) entry
-   WHERE entry.key !~ '^[A-Z][A-Z0-9_]{0,127}$' OR entry.value !~ '^secret:[A-Z][A-Z0-9_]{0,127}$') OR
+   WHERE entry.key !~ '^[A-Za-z][A-Za-z0-9_]{0,127}$' OR entry.value !~ '^secret:[A-Za-z][A-Za-z0-9_]{0,127}$') OR
     EXISTS(SELECT 1 FROM jsonb_object_keys(frozen_refs) secret_key(key)
       JOIN jsonb_object_keys(coalesce(input_value->'variables','{}'::jsonb)) variable_key(key) USING(key)) OR
     EXISTS(SELECT 1 FROM jsonb_object_keys(frozen_refs) secret_key(key)
@@ -12193,6 +12700,33 @@ $_$;
 
 
 --
+-- Name: erase_referral_subject(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.erase_referral_subject() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+ DELETE FROM referral_attributions WHERE account_id=OLD.id;
+ RETURN OLD;
+END $$;
+
+
+--
+-- Name: erase_retired_environment_diagnostics(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.erase_retired_environment_diagnostics() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+ IF NEW.status='deleted' THEN DELETE FROM execution_environment_diagnostics WHERE environment_id=NEW.id; END IF;
+ RETURN NEW;
+END;
+$$;
+
+
+--
 -- Name: event_app_company(uuid); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -12645,6 +13179,105 @@ BEGIN
     NEW.quota_reserved := false;
   END IF;
   RETURN NEW;
+END;
+$$;
+
+
+--
+-- Name: execution_pipeline_completion_fence(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.execution_pipeline_completion_fence() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE p execution_workflow_pipelines;
+BEGIN
+ IF NEW.status IN ('succeeded','failed') AND OLD.status IS DISTINCT FROM NEW.status THEN
+  SELECT * INTO p FROM execution_workflow_pipelines WHERE job_id=NEW.id;
+  IF FOUND THEN
+   IF (p.policy ? 'callback' OR p.policy->>'completion_version'='v1') AND p.completion IS NULL THEN
+    RAISE EXCEPTION 'pipeline completion writer required' USING ERRCODE='23514';
+   END IF;
+   IF p.completion IS NOT NULL THEN
+    INSERT INTO app_webhook_deliveries(webhook_id,app_id,account_id,event,payload,source_event_id)
+    SELECT w.id,NULL,NEW.account_id,'execution.pipeline.finished',jsonb_build_object(
+     'event_id',NEW.id,'workflow_id',NEW.workflow_id,'outcome',p.completion->>'outcome',
+     'finished_at',p.completion->>'finished_at','receipt_url','/v1/execution-workflows/'||NEW.workflow_id),NEW.id
+    FROM app_webhooks w WHERE w.account_id=NEW.account_id AND w.scope='account' AND w.enabled AND 'execution.pipeline.finished'=ANY(w.event_filter)
+    ON CONFLICT(source_event_id,webhook_id) WHERE source_event_id IS NOT NULL DO NOTHING;
+   END IF;
+  END IF;
+ END IF;
+ RETURN NEW;
+END;
+$$;
+
+
+--
+-- Name: execution_pipeline_progress_claim_fence(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.execution_pipeline_progress_claim_fence() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+ IF NEW.status='running' AND NEW.lease_token IS DISTINCT FROM OLD.lease_token
+ AND EXISTS(SELECT 1 FROM execution_workflow_pipelines p WHERE p.job_id=NEW.id AND p.policy->>'progress_version'='v1')
+ AND current_setting('faas.run_pipeline_progress_protocol',true) IS DISTINCT FROM '1' THEN
+ RETURN NULL;
+ END IF;
+ RETURN NEW;
+END $$;
+
+
+--
+-- Name: execution_pipeline_scoped_file_claim_fence(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.execution_pipeline_scoped_file_claim_fence() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+ IF NEW.status='running' AND NEW.lease_token IS DISTINCT FROM OLD.lease_token
+ AND current_setting('faas.run_pipeline_scoped_file_protocol',true) IS DISTINCT FROM '1'
+ AND EXISTS (
+   SELECT 1 FROM execution_workflow_pipelines p
+   WHERE p.job_id=NEW.id AND p.policy->>'scoped_file_inputs'='true'
+ ) THEN
+  RETURN NULL;
+ END IF;
+ RETURN NEW;
+END $$;
+
+
+--
+-- Name: execution_pipeline_writer_fence(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.execution_pipeline_writer_fence() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+ IF NEW.step_label LIKE 'gwf:p2:%' AND current_setting('faas.run_pipeline_protocol',true) IS DISTINCT FROM '1' THEN
+  RAISE EXCEPTION 'pipeline admission protocol required' USING ERRCODE='check_violation';
+ END IF;
+ RETURN NEW;
+END $$;
+
+
+--
+-- Name: execution_run_controls_writer_fence(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.execution_run_controls_writer_fence() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+ IF current_setting('faas.run_controls_protocol',true) IS DISTINCT FROM '1'
+ AND EXISTS (SELECT 1 FROM execution_run_budgets WHERE account_id=NEW.account_id) THEN
+  RAISE EXCEPTION 'Run controls require a compatible admission writer' USING ERRCODE='23514';
+ END IF;
+ RETURN NEW;
 END;
 $$;
 
@@ -14508,6 +15141,26 @@ $$;
 
 
 --
+-- Name: finish_project_rollback_undo_artifact_holds(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.finish_project_rollback_undo_artifact_holds() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF NEW.status = 'blocked' THEN
+        UPDATE project_rollback_undo_artifact_holds
+        SET expires_at = clock_timestamp() + interval '24 hours'
+        WHERE operation_id = NEW.id AND expires_at IS NULL;
+    ELSIF NEW.status = 'complete' THEN
+        DELETE FROM project_rollback_undo_artifact_holds WHERE operation_id = NEW.id;
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+
+--
 -- Name: forbid_runtime_upgrade_native_public_startup_truncate(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -14749,6 +15402,76 @@ BEGIN
     END IF;
     RETURN OLD;
 END $$;
+
+
+--
+-- Name: guard_alert_rule_environment(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.guard_alert_rule_environment() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+  IF TG_OP = 'UPDATE' AND NEW.environment_id IS DISTINCT FROM OLD.environment_id THEN
+    RAISE EXCEPTION 'an alert rule keeps its environment' USING ERRCODE = '23514';
+  END IF;
+  IF NEW.environment_id IS NOT NULL AND NOT EXISTS (
+      SELECT 1 FROM apps a JOIN project_environments e ON e.project_id = a.project_id AND e.account_id = a.account_id
+      WHERE a.id = NEW.app_id AND a.account_id = NEW.account_id AND e.id = NEW.environment_id) THEN
+    RAISE EXCEPTION 'an alert rule environment belongs to its app''s project' USING ERRCODE = '23514';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+
+--
+-- Name: guard_api_consumer_environment(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.guard_api_consumer_environment() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+  IF TG_OP = 'UPDATE' AND NEW.environment_id IS DISTINCT FROM OLD.environment_id THEN
+    RAISE EXCEPTION 'an API consumer keeps its environment' USING ERRCODE = '23514';
+  END IF;
+  IF NEW.environment_id IS NOT NULL AND NOT EXISTS (
+      SELECT 1 FROM apps a JOIN project_environments e ON e.project_id = a.project_id AND e.account_id = a.account_id
+      WHERE a.id = NEW.app_id AND e.id = NEW.environment_id) THEN
+    RAISE EXCEPTION 'an API consumer environment belongs to its app''s project' USING ERRCODE = '23514';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+
+--
+-- Name: guard_api_sandbox_postgres_binding(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.guard_api_sandbox_postgres_binding() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF EXISTS (
+        SELECT 1 FROM apps
+        WHERE id = NEW.app_id AND starts_with(preview_of_slug, 'api-sandbox:')
+          AND NOT (
+              NEW.database_id = NEW.app_id AND NEW.scope = 'default'
+              AND ((NEW.environment_key = 'DATABASE_URL' AND NEW.access = 'read_write')
+                  OR (NEW.environment_key = 'MIGRATION_DATABASE_URL' AND NEW.access = 'migration'))
+          )
+    ) OR EXISTS (
+        SELECT 1 FROM apps
+        WHERE id = NEW.database_id AND id <> NEW.app_id AND starts_with(preview_of_slug, 'api-sandbox:')
+    ) THEN
+        RAISE EXCEPTION 'API sandbox database bindings are dedicated to the sandbox'
+            USING ERRCODE = 'check_violation', CONSTRAINT = 'managed_postgres_sandbox_binding';
+    END IF;
+    RETURN NEW;
+END;
+$$;
 
 
 --
@@ -17104,7 +17827,7 @@ BEGIN
   RAISE EXCEPTION 'scoped service binding requires its original environment target' USING ERRCODE='23514';
  END IF;
  IF TG_OP<>'DELETE' AND EXISTS(SELECT 1 FROM jsonb_each(NEW.variables) v WHERE
-  v.key !~ '^[A-Z][A-Z0-9_]*$' OR length(v.key)>128 OR jsonb_typeof(v.value)<>'string' OR
+  v.key !~ '^[A-Za-z][A-Za-z0-9_]*$' OR length(v.key)>128 OR jsonb_typeof(v.value)<>'string' OR
   octet_length(v.value #>> '{}')>32768) THEN
   RAISE EXCEPTION 'scoped workload variables require valid keys and string values' USING ERRCODE='23514';
  END IF;
@@ -18004,6 +18727,69 @@ $$;
 
 
 --
+-- Name: guard_legacy_project_rollback_pause(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.guard_legacy_project_rollback_pause() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE request_id text := nullif(current_setting('faas.checked_rollback_request', true), '');
+        paused boolean;
+BEGIN
+    IF request_id IS NULL OR NEW.status <> 'live'
+       OR NEW.traffic_percent <= (CASE WHEN OLD.status = 'live' THEN OLD.traffic_percent ELSE 0 END)
+    THEN
+        RETURN NEW;
+    END IF;
+    SELECT p.receipt ? 'pause_requested_at' INTO paused
+    FROM deployment_rollback_operations r
+    JOIN project_rollback_operations p ON (p.status = 'running' OR p.receipt ? 'pause_requested_at')
+       AND p.receipt->'steps' @> jsonb_build_array(jsonb_build_object(
+           'attempt_id', r.id, 'app_id', r.app_id, 'target_deployment_id', r.target_deployment_id,
+           'expected_current_deployment_id', r.current_deployment_id))
+    WHERE r.id = request_id::uuid AND r.app_id = NEW.app_id AND r.target_deployment_id = NEW.id
+      AND r.project_rollback_id IS NULL AND r.status IN ('ready', 'blocked')
+    FOR UPDATE OF p;
+    IF paused THEN
+        RAISE EXCEPTION 'project rollback is paused'
+            USING ERRCODE = '23514', CONSTRAINT = 'checked_rollback_required';
+    END IF;
+    RETURN NEW;
+END $$;
+
+
+--
+-- Name: guard_live_alert_delivery_scope(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.guard_live_alert_delivery_scope() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+    rule_scope text;
+    observing boolean;
+BEGIN
+    IF NOT NEW.is_test THEN
+        SELECT r.environment_scope, r.observe_only INTO rule_scope, observing
+          FROM alert_rules r WHERE r.id = NEW.rule_id FOR UPDATE;
+        IF observing OR coalesce(NEW.payload->>'environment_scope', '') <> rule_scope THEN
+            RAISE check_violation USING MESSAGE = 'live alert delivery does not match the current rule mode or scope',
+                CONSTRAINT = 'alert_deliveries_live_scope';
+        END IF;
+        IF current_setting('faas.alert_handoff_claim', true) IS DISTINCT FROM 'on' AND (
+            EXISTS (SELECT 1 FROM alert_channel_stand_downs s WHERE s.rule_id = NEW.rule_id AND s.observation_transition)
+            OR EXISTS (SELECT 1 FROM alert_webhook_stand_downs s WHERE s.rule_id = NEW.rule_id)
+        ) THEN
+            RAISE check_violation USING MESSAGE = 'live alert delivery requires a handoff-aware evaluator',
+                CONSTRAINT = 'alert_deliveries_live_handoff';
+        END IF;
+    END IF;
+    RETURN NEW;
+END
+$$;
+
+
+--
 -- Name: guard_managed_postgres_accounting_intent(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -18675,6 +19461,45 @@ END $$;
 
 
 --
+-- Name: guard_native_postgres_masked_branch_ready(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.guard_native_postgres_masked_branch_ready() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+        BEGIN
+            -- Logical branches have a source database but no physical restore point.
+            IF NEW.state = 'ready' AND NEW.restore_source_database_id IS NOT NULL
+                AND NEW.restore_source_resource_id IS NULL AND NEW.restore_point_in_time IS NULL
+                AND NOT EXISTS (SELECT FROM native_postgres_masked_branches b
+                    WHERE b.database_id = NEW.id AND b.validated_at IS NOT NULL) THEN
+                RAISE EXCEPTION 'masked branch validation is incomplete' USING ERRCODE = '23514';
+            END IF;
+            RETURN NEW;
+        END;
+        $$;
+
+
+--
+-- Name: guard_native_postgres_masked_preview_owner(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.guard_native_postgres_masked_preview_owner() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+        BEGIN
+            IF EXISTS (SELECT FROM managed_postgres_databases s
+                WHERE s.id = NEW.preview_source_database_id AND s.previews = 'masked')
+                AND (NEW.restore_source_database_id IS DISTINCT FROM NEW.preview_source_database_id
+                    OR NEW.restore_source_resource_id IS NOT NULL OR NEW.restore_point_in_time IS NOT NULL) THEN
+                RAISE EXCEPTION 'masked preview requires a logical copy' USING ERRCODE = '23514';
+            END IF;
+            RETURN NEW;
+        END;
+        $$;
+
+
+--
 -- Name: guard_node_migration_admissions(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -19175,6 +20000,90 @@ BEGIN
  IF TG_OP='UPDATE' OR pg_trigger_depth()=1
  THEN RAISE EXCEPTION 'project release worker identity is immutable' USING ERRCODE='23514'; END IF;
  RETURN OLD;
+END $$;
+
+
+--
+-- Name: guard_project_rollback_artifact_deletion(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.guard_project_rollback_artifact_deletion() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF project_rollback_protects_artifact(OLD.storage_key) THEN
+        RETURN NULL;
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+
+--
+-- Name: guard_project_rollback_live_traffic(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.guard_project_rollback_live_traffic() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF NEW.status = 'live' AND NEW.traffic_percent > (CASE WHEN OLD.status = 'live' THEN OLD.traffic_percent ELSE 0 END)
+       AND EXISTS (
+           SELECT 1 FROM deployment_rollback_operations r
+           JOIN project_rollback_operations p ON p.id = r.project_rollback_id
+           WHERE r.app_id = NEW.app_id AND r.target_deployment_id = NEW.id
+             AND r.status NOT IN ('complete', 'failed') AND p.receipt->>'verify_live_traffic' = 'true'
+             AND r.id::text IS DISTINCT FROM current_setting('faas.project_rollback_live_traffic_verified', true)
+       ) THEN
+        RAISE EXCEPTION 'project rollback requires live-traffic health authorization'
+            USING ERRCODE = '23514', CONSTRAINT = 'checked_rollback_required';
+    END IF;
+    RETURN NEW;
+END $$;
+
+
+--
+-- Name: guard_project_rollback_pre_cutover_health(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.guard_project_rollback_pre_cutover_health() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF NEW.status = 'live' AND NEW.traffic_percent > (CASE WHEN OLD.status = 'live' THEN OLD.traffic_percent ELSE 0 END)
+       AND EXISTS (
+           SELECT 1 FROM deployment_rollback_operations r
+           JOIN project_rollback_operations p ON p.id = r.project_rollback_id
+           WHERE r.app_id = NEW.app_id AND r.target_deployment_id = NEW.id
+             AND r.status NOT IN ('complete', 'failed') AND p.receipt->>'verify_before_cutover' = 'true'
+             AND r.id::text IS DISTINCT FROM current_setting('faas.project_rollback_pre_cutover_verified', true)
+       ) THEN
+        RAISE EXCEPTION 'project rollback requires pre-cutover health authorization'
+            USING ERRCODE = '23514', CONSTRAINT = 'checked_rollback_required';
+    END IF;
+    RETURN NEW;
+END $$;
+
+
+--
+-- Name: guard_project_rollback_preparation(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.guard_project_rollback_preparation() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF NEW.status = 'live' AND NEW.traffic_percent > (CASE WHEN OLD.status = 'live' THEN OLD.traffic_percent ELSE 0 END)
+       AND EXISTS (
+           SELECT 1 FROM deployment_rollback_operations r
+           WHERE r.app_id = NEW.app_id AND r.target_deployment_id = NEW.id AND r.project_rollback_id IS NOT NULL
+             AND r.status NOT IN ('complete', 'failed')
+             AND r.id::text IS DISTINCT FROM current_setting('faas.project_rollback_cutover', true)
+       ) THEN
+        RAISE EXCEPTION 'project rollback preparation has not released this target'
+            USING ERRCODE = '23514', CONSTRAINT = 'checked_rollback_required';
+    END IF;
+    RETURN NEW;
 END $$;
 
 
@@ -19998,6 +20907,24 @@ END $$;
 
 
 --
+-- Name: guard_scoped_alert_rule_state(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.guard_scoped_alert_rule_state() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF OLD.environment_scope <> '' AND NEW.observe_only = OLD.observe_only
+       AND NEW.state IS DISTINCT FROM OLD.state
+       AND current_setting('faas.scoped_alert_state', true) IS DISTINCT FROM 'on' THEN
+        RETURN NULL;
+    END IF;
+    RETURN NEW;
+END
+$$;
+
+
+--
 -- Name: guard_scoped_queue_binding_work(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -20126,6 +21053,50 @@ BEGIN
   END IF;
  END IF;
  RETURN NEW;
+END $$;
+
+
+--
+-- Name: guard_stored_workflow_environment(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.guard_stored_workflow_environment() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+  IF TG_OP = 'UPDATE' AND NEW.environment_id IS DISTINCT FROM OLD.environment_id THEN
+    RAISE EXCEPTION 'a stored workflow keeps its environment' USING ERRCODE = '23514';
+  END IF;
+  IF NEW.environment_id IS NOT NULL AND NOT EXISTS (
+      SELECT 1 FROM apps a JOIN project_environments e ON e.project_id = a.project_id AND e.account_id = a.account_id
+      WHERE a.id = NEW.app_id AND e.id = NEW.environment_id) THEN
+    RAISE EXCEPTION 'a stored workflow environment belongs to its app''s project' USING ERRCODE = '23514';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+
+--
+-- Name: guard_verified_project_rollback(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.guard_verified_project_rollback() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF NEW.status = 'live' AND NEW.traffic_percent > (CASE WHEN OLD.status = 'live' THEN OLD.traffic_percent ELSE 0 END)
+       AND EXISTS (
+           SELECT 1 FROM deployment_rollback_operations r
+           JOIN project_rollback_operations p ON p.id = r.project_rollback_id
+           WHERE r.app_id = NEW.app_id AND r.target_deployment_id = NEW.id
+             AND r.status NOT IN ('complete', 'failed') AND p.receipt->>'verify' = 'true'
+             AND r.id::text IS DISTINCT FROM current_setting('faas.project_rollback_verified_cutover', true)
+       ) THEN
+        RAISE EXCEPTION 'verified project rollback requires health authorization'
+            USING ERRCODE = '23514', CONSTRAINT = 'checked_rollback_required';
+    END IF;
+    RETURN NEW;
 END $$;
 
 
@@ -20461,6 +21432,22 @@ BEGIN
  END IF;
  RETURN NEW;
 END $$;
+
+
+--
+-- Name: invalidate_product_plan_schedule(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.invalidate_product_plan_schedule() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    UPDATE product_control_customer_changes SET schedule_status = 'needs_review'
+    WHERE account_id = OLD.account_id AND app_id = OLD.app_id AND tenant_id = OLD.tenant_id
+      AND schedule_status = 'pending';
+    RETURN NEW;
+END;
+$$;
 
 
 --
@@ -22592,6 +23579,92 @@ $$;
 
 
 --
+-- Name: narrow_org_member_keys(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.narrow_org_member_keys() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF NEW.role IS DISTINCT FROM OLD.role THEN
+        UPDATE api_keys
+        SET org_role = CASE WHEN org_role_chosen THEN org_role_narrower(org_role, NEW.role) ELSE NEW.role END
+        WHERE org_id = NEW.org_id AND account_id = NEW.account_id AND org_role IS NOT NULL;
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+
+--
+-- Name: native_postgres_auto_grow_guard(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.native_postgres_auto_grow_guard() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF NEW.volume_bytes > OLD.volume_bytes AND EXISTS (
+        SELECT 1 FROM managed_postgres_resizes r
+        LEFT JOIN native_postgres_auto_grow p ON p.database_id = r.database_id
+        WHERE r.provider_resource_id = OLD.database_id::text
+            AND r.state = 'pending' AND r.automatic AND r.target_storage_limit_bytes = NEW.volume_bytes
+            AND (OLD.state <> 'parked' OR OLD.replicated OR
+                CASE WHEN OLD.always_on THEN NOT EXISTS (
+                    SELECT 1 FROM native_postgres_base_refreshes a
+                    WHERE a.resize_id = r.id AND a.database_id = OLD.database_id
+                        AND a.node_id = OLD.node_id AND a.finished_at IS NULL
+                        AND a.target_volume_bytes = NEW.volume_bytes
+                ) ELSE (
+                    OLD.held OR OLD.idle_parked_at IS DISTINCT FROM OLD.state_changed_at
+                    OR OLD.idle_parked_at IS DISTINCT FROM r.auto_grow_idle_at
+                    OR p.max_bytes IS NULL OR p.max_bytes < NEW.volume_bytes
+                ) END)
+    ) THEN
+        RAISE EXCEPTION 'automatic storage growth requires an authorized park'
+            USING ERRCODE = 'check_violation';
+    END IF;
+    IF NEW.state = 'waking' AND (
+        EXISTS (
+            SELECT 1 FROM native_postgres_base_refreshes a
+            WHERE a.database_id = OLD.database_id AND a.finished_at IS NULL
+                AND a.resize_id IS NOT NULL AND a.target_volume_bytes > OLD.volume_bytes
+        ) OR (OLD.resize_pending AND EXISTS (
+            SELECT 1 FROM managed_postgres_resizes r
+            WHERE r.provider_resource_id = OLD.database_id::text
+                AND r.state = 'pending' AND r.automatic AND r.target_storage_limit_bytes = OLD.volume_bytes
+        ))
+    ) THEN
+        RAISE EXCEPTION 'automatic storage growth must finish before waking'
+            USING ERRCODE = 'lock_not_available';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+
+--
+-- Name: native_postgres_open_window(integer, integer, integer, timestamp with time zone); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.native_postgres_open_window(weekday integer, start_minute integer, duration_minutes integer, at_time timestamp with time zone) RETURNS timestamp with time zone
+    LANGUAGE sql IMMUTABLE STRICT
+    AS $$
+            WITH clock AS (SELECT at_time AT TIME ZONE 'UTC' AS now_utc),
+            opening AS (
+                SELECT now_utc, date_trunc('day', now_utc)
+                  - make_interval(days => (extract(dow FROM now_utc)::int - weekday + 7) % 7)
+                  + make_interval(mins => start_minute) AS today FROM clock
+            ), latest AS (
+                SELECT now_utc, CASE WHEN today > now_utc THEN today - interval '7 days' ELSE today END AS opened
+                FROM opening
+            )
+            SELECT opened AT TIME ZONE 'UTC' FROM latest
+            WHERE now_utc < opened + make_interval(mins => duration_minutes)
+        $$;
+
+
+--
 -- Name: node_admission_lock_capacity(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -23219,16 +24292,50 @@ $$;
 
 CREATE FUNCTION public.valid_object_conditional_url_request(r jsonb) RETURNS boolean
     LANGUAGE plpgsql IMMUTABLE STRICT
-    AS $$
+    AS $_$
+DECLARE part_checksum jsonb := r #> '{multipart,checksum_sha256}';
+        resume jsonb;
 BEGIN
- IF NOT coalesce(valid_object_versioned_url_request(r-ARRAY['if_match','if_none_match']),false) OR octet_length(r::text)>32768 THEN RETURN false; END IF;
+ IF octet_length(r::text)>32768 THEN RETURN false; END IF;
+ IF r ? 'resume_range' THEN
+  resume:=r->'resume_range';
+  IF r->'verify_multipart' IS DISTINCT FROM 'true'::jsonb OR jsonb_typeof(resume) IS DISTINCT FROM 'object' OR
+   resume-ARRAY['offset','size_bytes']<>'{}' OR jsonb_typeof(resume->'offset') IS DISTINCT FROM 'number' OR
+   jsonb_typeof(resume->'size_bytes') IS DISTINCT FROM 'number' OR (resume->>'offset') !~ '^[1-9][0-9]*$' OR
+   (resume->>'size_bytes') !~ '^[1-9][0-9]*$' OR (resume->>'offset')::bigint >= (resume->>'size_bytes')::bigint OR
+   (resume->>'size_bytes')::bigint>5497558138880 THEN RETURN false; END IF;
+  r:=r-'resume_range';
+ END IF;
+ IF r ? 'verify_multipart' AND (r->'verify_multipart' IS DISTINCT FROM 'true'::jsonb OR
+  r->>'checksum_mode' IS DISTINCT FROM 'ENABLED') THEN RETURN false; END IF;
+ r:=r-'verify_multipart';
+ IF r ? 'checksum_mode' THEN
+  IF r->>'method' IS DISTINCT FROM 'GET' OR r->>'checksum_mode' IS DISTINCT FROM 'ENABLED' OR
+   r ? 'multipart' OR r ? 'checksum_sha256' OR r ? 'if_none_match' THEN RETURN false; END IF;
+  IF r ? 'version_id' THEN
+   IF r ? 'if_match' THEN RETURN false; END IF;
+  ELSIF jsonb_typeof(r->'if_match') IS DISTINCT FROM 'string' OR octet_length(r->>'if_match')>256 OR
+   (r->>'if_match') COLLATE "C" !~ '^"[!#-~]+"$' THEN RETURN false;
+  END IF;
+  RETURN coalesce(valid_object_versioned_url_request(r-ARRAY['checksum_mode','if_match']),false);
+ END IF;
+ IF r ? 'checksum_sha256' THEN
+  IF r->>'method' IS DISTINCT FROM 'PUT' OR r ? 'multipart' OR
+   jsonb_typeof(r->'checksum_sha256') IS DISTINCT FROM 'string' OR (r->>'checksum_sha256') !~ '^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$' THEN RETURN false; END IF;
+  r:=r-'checksum_sha256';
+ END IF;
+ IF part_checksum IS NOT NULL THEN
+  IF jsonb_typeof(part_checksum) IS DISTINCT FROM 'string' OR (r #>> '{multipart,checksum_sha256}') !~ '^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$' THEN RETURN false; END IF;
+  r:=r #- '{multipart,checksum_sha256}';
+ END IF;
+ IF NOT coalesce(valid_object_versioned_url_request(r-ARRAY['if_match','if_none_match']),false) THEN RETURN false; END IF;
  IF NOT (r ? 'if_match' OR r ? 'if_none_match') THEN RETURN true; END IF;
  IF r->>'method'<>'PUT' OR r ? 'multipart' OR r ? 'if_match' AND r ? 'if_none_match' THEN RETURN false; END IF;
  IF r ? 'if_match' AND (jsonb_typeof(r->'if_match') IS DISTINCT FROM 'string' OR octet_length(r->>'if_match') NOT BETWEEN 1 AND 256 OR (r->>'if_match') ~ '[\x01-\x1f\x7f]') THEN RETURN false; END IF;
  IF r ? 'if_none_match' AND (jsonb_typeof(r->'if_none_match') IS DISTINCT FROM 'string' OR r->>'if_none_match'<>'*') THEN RETURN false; END IF;
  RETURN true;
 EXCEPTION WHEN OTHERS THEN RETURN false;
-END $$;
+END $_$;
 
 
 --
@@ -23368,7 +24475,7 @@ CREATE TABLE public.object_storage_multipart_uploads (
     protection_verified boolean DEFAULT false NOT NULL,
     checksum_snapshot jsonb DEFAULT '{}'::jsonb NOT NULL,
     checksum_verified boolean DEFAULT false NOT NULL,
-    CONSTRAINT object_multipart_completion_conditions CHECK (((octet_length(completion_if_match) <= 256) AND (completion_if_match !~ '[[:cntrl:]]'::text) AND (completion_if_none_match = ANY (ARRAY[''::text, '*'::text])) AND ((completion_if_match = ''::text) OR (completion_if_none_match = ''::text)) AND ((state <> ALL (ARRAY['initiating'::text, 'active'::text, 'completing'::text])) OR ((completion_if_match = ''::text) AND (completion_if_none_match = ''::text))) AND ((state <> 'completing_conditional'::text) OR ((part_count = 0) AND ((completion_if_match <> ''::text) OR (completion_if_none_match <> ''::text)))))),
+    CONSTRAINT object_multipart_completion_conditions_v2 CHECK (((octet_length(completion_if_match) <= 256) AND (completion_if_match !~ '[[:cntrl:]]'::text) AND (completion_if_none_match = ANY (ARRAY[''::text, '*'::text])) AND ((completion_if_match = ''::text) OR (completion_if_none_match = ''::text)) AND ((state <> ALL (ARRAY['initiating'::text, 'active'::text, 'completing'::text])) OR ((completion_if_match = ''::text) AND (completion_if_none_match = ''::text))) AND ((state <> 'completing_conditional'::text) OR (((part_count = 0) OR fixed_admission) AND ((completion_if_match <> ''::text) OR (completion_if_none_match <> ''::text)))) AND ((NOT fixed_admission) OR ((state = ANY (ARRAY['initiating'::text, 'active'::text, 'aborting'::text, 'aborted'::text])) AND (completion_if_match = ''::text) AND (completion_if_none_match = ''::text)) OR ((completion_if_match = COALESCE((object_metadata ->> 'if_match'::text), ''::text)) AND (completion_if_none_match = COALESCE((object_metadata ->> 'if_none_match'::text), ''::text)))))),
     CONSTRAINT object_multipart_completion_error CHECK (((completion_error_code = ANY (ARRAY[''::text, 'precondition_failed'::text, 'conditional_conflict'::text, 'conditional_not_found'::text])) AND ((completion_error_code = ''::text) OR ((state = ANY (ARRAY['aborting'::text, 'aborted'::text])) AND ((completion_if_match <> ''::text) OR (completion_if_none_match <> ''::text)))))),
     CONSTRAINT object_multipart_encryption_phase CHECK ((((encryption_lease_token = ''::text) OR ((encryption_snapshot <> '{}'::jsonb) AND (lease_token IS NOT NULL) AND (encryption_lease_token = lease_token))) AND ((NOT encryption_verified) OR ((encryption_snapshot <> '{}'::jsonb) AND (state = 'completed'::text) AND completion_dispatched)) AND ((encryption_snapshot = '{}'::jsonb) OR (state <> 'completed'::text) OR encryption_verified))),
     CONSTRAINT object_multipart_event_protection_snapshot CHECK (public.valid_object_event_write_protection(protection_snapshot)),
@@ -23831,6 +24938,25 @@ BEGIN
  END IF;
  RETURN NEW;
 END $$;
+
+
+--
+-- Name: org_role_narrower(text, text); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.org_role_narrower(a text, b text) RETURNS text
+    LANGUAGE sql IMMUTABLE
+    AS $$
+    SELECT CASE
+        WHEN a IS NULL OR a = b THEN b
+        WHEN b IS NULL THEN a
+        WHEN a = 'owner' THEN b
+        WHEN b = 'owner' THEN a
+        WHEN a = 'admin' THEN b
+        WHEN b = 'admin' THEN a
+        ELSE 'viewer'
+    END
+$$;
 
 
 --
@@ -24324,6 +25450,137 @@ END $$;
 
 
 --
+-- Name: preserve_project_rollback_health_policy(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.preserve_project_rollback_health_policy() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF OLD.receipt->>'verify' = 'true' AND (
+        NEW.receipt->>'verify' IS DISTINCT FROM 'true'
+        OR NEW.receipt->'health_probes' IS DISTINCT FROM OLD.receipt->'health_probes'
+    ) THEN
+        RETURN NULL;
+    END IF;
+    RETURN NEW;
+END $$;
+
+
+--
+-- Name: preserve_project_rollback_live_traffic_policy(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.preserve_project_rollback_live_traffic_policy() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF OLD.receipt->>'verify_live_traffic' = 'true' AND (
+        NEW.receipt->>'verify_live_traffic' IS DISTINCT FROM 'true'
+        OR NEW.receipt->'live_traffic_policies' IS DISTINCT FROM OLD.receipt->'live_traffic_policies'
+    ) THEN
+        RETURN NULL;
+    END IF;
+    RETURN NEW;
+END $$;
+
+
+--
+-- Name: preserve_project_rollback_live_traffic_undo(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.preserve_project_rollback_live_traffic_undo() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF OLD.receipt->>'undo_on_live_traffic_failure' = 'true' AND (
+        NEW.receipt->>'undo_on_live_traffic_failure' IS DISTINCT FROM 'true'
+        OR (
+            OLD.receipt #>> '{auto_undo,trigger}' = 'live_traffic'
+            AND NEW.receipt ? 'auto_undo'
+            AND ((NEW.receipt->'auto_undo') - 'status' - 'problem')
+                IS DISTINCT FROM ((OLD.receipt->'auto_undo') - 'status' - 'problem')
+        )
+    ) THEN
+        RETURN NULL;
+    END IF;
+    RETURN NEW;
+END $$;
+
+
+--
+-- Name: preserve_project_rollback_pause(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.preserve_project_rollback_pause() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF OLD.receipt ? 'pause_requested_at' AND (
+        (NEW.receipt->>'pause_requested_at' IS DISTINCT FROM OLD.receipt->>'pause_requested_at'
+         AND NOT (OLD.status = 'blocked' AND NEW.status = 'running' AND
+                  NEW.receipt->>'phase' IS NOT DISTINCT FROM 'preparing'))
+        OR (OLD.status = 'running' AND
+            (NEW.receipt->>'phase' IS DISTINCT FROM 'releasing' OR NEW.status = 'complete'))
+    ) THEN
+        RETURN NULL;
+    END IF;
+    RETURN NEW;
+END $$;
+
+
+--
+-- Name: preserve_project_rollback_pre_cutover_policy(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.preserve_project_rollback_pre_cutover_policy() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF OLD.receipt->>'verify_before_cutover' = 'true'
+       AND NEW.receipt->>'verify_before_cutover' IS DISTINCT FROM 'true' THEN
+        RETURN NULL;
+    END IF;
+    RETURN NEW;
+END $$;
+
+
+--
+-- Name: preserve_project_rollback_stabilization(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.preserve_project_rollback_stabilization() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF OLD.receipt ? 'stabilize_for_seconds'
+       AND NEW.receipt->'stabilize_for_seconds' IS DISTINCT FROM OLD.receipt->'stabilize_for_seconds' THEN
+        RETURN NULL;
+    END IF;
+    RETURN NEW;
+END $$;
+
+
+--
+-- Name: preserve_project_rollback_undo_link(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.preserve_project_rollback_undo_link() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF (OLD.receipt ? 'undo_operation_id' AND (
+            NEW.receipt->>'undo_operation_id' IS DISTINCT FROM OLD.receipt->>'undo_operation_id'
+            OR NEW.status <> OLD.status
+        )) OR (OLD.receipt ? 'undo_of' AND NEW.receipt->>'undo_of' IS DISTINCT FROM OLD.receipt->>'undo_of')
+    THEN
+        RETURN NULL;
+    END IF;
+    RETURN NEW;
+END $$;
+
+
+--
 -- Name: private_network_set_updated_at(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -24333,6 +25590,30 @@ CREATE FUNCTION public.private_network_set_updated_at() RETURNS trigger
 BEGIN
   NEW.updated_at = now();
   RETURN NEW;
+END;
+$$;
+
+
+--
+-- Name: project_database_handoff_admission(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.project_database_handoff_admission() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+    reserved bigint;
+BEGIN
+    SELECT COALESCE(sum(handoff_reserved_mb), 0) INTO reserved
+    FROM native_postgres_base_refreshes
+    WHERE node_id = NEW.id AND finished_at IS NULL AND handoff_reserved_mb > 0;
+
+    NEW.configured_admission_ceiling_mb := NULL;
+    IF reserved > 0 AND NEW.admission_ceiling_mb > 0 THEN
+        NEW.configured_admission_ceiling_mb := NEW.admission_ceiling_mb;
+        NEW.admission_ceiling_mb := greatest(1, NEW.admission_ceiling_mb - reserved)::integer;
+    END IF;
+    RETURN NEW;
 END;
 $$;
 
@@ -24349,6 +25630,7 @@ DECLARE
     hop jsonb;
     live jsonb;
     alias text;
+    live_alias text;
     query text;
     hops integer;
     present boolean;
@@ -24373,15 +25655,16 @@ BEGIN
         IF query IS NULL OR probe->>'table' IS NULL THEN
             RAISE EXCEPTION 'clone inventory probe is invalid: %', probe USING ERRCODE = '22023';
         END IF;
+        live_alias := CASE WHEN (probe->>'live_on_owner')::boolean IS TRUE THEN alias ELSE 't0' END;
         FOR live IN SELECT value FROM jsonb_array_elements(COALESCE(probe->'live', '[]'::jsonb)) LOOP
             IF live->>'column' IS NULL THEN
                 RAISE EXCEPTION 'clone inventory live condition is invalid: %', live USING ERRCODE = '22023';
             ELSIF (live->>'null')::boolean IS TRUE THEN
-                query := query || format(' AND t0.%I IS NULL', live->>'column');
+                query := query || format(' AND %s.%I IS NULL', live_alias, live->>'column');
             ELSIF live->>'not' IS NOT NULL THEN
-                query := query || format(' AND t0.%I IS DISTINCT FROM %L', live->>'column', live->>'not');
+                query := query || format(' AND %s.%I IS DISTINCT FROM %L', live_alias, live->>'column', live->>'not');
             ELSIF (live->>'source_scope')::boolean IS TRUE THEN
-                query := query || format(' AND coalesce(nullif(t0.%I::text, ''''), ''default'') = ANY ($3)', live->>'column');
+                query := query || format(' AND coalesce(nullif(%s.%I::text, ''''), ''default'') = ANY ($3)', live_alias, live->>'column');
             ELSE
                 RAISE EXCEPTION 'clone inventory live condition is invalid: %', live USING ERRCODE = '22023';
             END IF;
@@ -24644,6 +25927,27 @@ $$;
 
 
 --
+-- Name: project_rollback_protects_artifact(text); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.project_rollback_protects_artifact(key text) RETURNS boolean
+    LANGUAGE sql
+    AS $$
+    SELECT EXISTS (
+        SELECT 1 FROM project_rollback_deploy_protections
+        WHERE (storage_keys @> ARRAY[key] OR
+               (left(key, 5) = 'sigs/' AND right(key, 4) = '.sig'
+                AND storage_keys @> ARRAY[substring(key from 6 for greatest(length(key) - 9, 0))]))
+          AND expires_at > clock_timestamp()
+    ) OR EXISTS (
+        SELECT 1 FROM project_rollback_undo_artifact_holds
+        WHERE storage_keys @> ARRAY[key]
+          AND (expires_at IS NULL OR expires_at > clock_timestamp())
+    );
+$$;
+
+
+--
 -- Name: protect_bound_multipart_journal(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -24673,8 +25977,8 @@ CREATE FUNCTION public.protect_bound_upload_journal() RETURNS trigger
     AS $$
 BEGIN
  IF EXISTS(SELECT 1 FROM object_bucket_mutations WHERE upload_id=OLD.id) AND
-  ((to_jsonb(NEW)-ARRAY['route_id','status','etag','error_code','write_phase','recovery_token','recovery_lease_until','recovery_retry_at','recovery_cursor','recovery_versions_observed','version_id','protection_verified','protection_dispatched','encryption_dispatched','encryption_verified']) IS DISTINCT FROM
-   (to_jsonb(OLD)-ARRAY['route_id','status','etag','error_code','write_phase','recovery_token','recovery_lease_until','recovery_retry_at','recovery_cursor','recovery_versions_observed','version_id','protection_verified','protection_dispatched','encryption_dispatched','encryption_verified']) OR
+  ((to_jsonb(NEW)-ARRAY['route_id','status','etag','error_code','write_phase','recovery_token','recovery_lease_until','recovery_retry_at','recovery_cursor','recovery_versions_observed','version_id','protection_verified','protection_dispatched','encryption_dispatched','encryption_verified','checksum_verified']) IS DISTINCT FROM
+   (to_jsonb(OLD)-ARRAY['route_id','status','etag','error_code','write_phase','recovery_token','recovery_lease_until','recovery_retry_at','recovery_cursor','recovery_versions_observed','version_id','protection_verified','protection_dispatched','encryption_dispatched','encryption_verified','checksum_verified']) OR
    (NEW.route_id IS NOT NULL AND NEW.route_id IS DISTINCT FROM OLD.route_id)) THEN
   RAISE EXCEPTION USING ERRCODE='23514',CONSTRAINT='object_upload_bound_journal_immutable',MESSAGE='An original provider receipt cannot be reassigned to a different upload intent';
  END IF;
@@ -24833,7 +26137,11 @@ BEGIN
   IF FOUND AND b.state<>'deleted' THEN RAISE EXCEPTION USING ERRCODE='23514',MESSAGE='Preserve permanent Object Lock history until physical bucket deletion'; END IF;
   RETURN OLD;
  END IF;
- IF NOT FOUND OR b.state<>'ready' OR (NEW.account_id,NEW.app_id) IS DISTINCT FROM (b.account_id,b.app_id) THEN
+ -- A bucket created with Object Lock journals its accepted request while it
+ -- is provisioning (ADR-20261119065000). Only that first, waiting request
+ -- may be inserted before the bucket is ready.
+ IF NOT FOUND OR (NEW.account_id,NEW.app_id) IS DISTINCT FROM (b.account_id,b.app_id) OR (b.state<>'ready' AND NOT
+  (TG_OP='INSERT' AND b.state='provisioning' AND NEW.enabled_required AND NEW.state='waiting' AND NOT NEW.dispatched AND NEW.revision=1)) THEN
   RAISE EXCEPTION USING ERRCODE='23514',MESSAGE='Object Lock configuration requires an owned ready bucket';
  END IF;
  IF TG_OP='INSERT' THEN
@@ -25845,6 +27153,31 @@ END $$;
 
 
 --
+-- Name: protect_signed_put_checksum(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.protect_signed_put_checksum() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+ IF TG_OP='INSERT' THEN
+  IF NEW.checksum_sha256<>'' AND (NEW.status<>'pending' OR NEW.write_phase<>'prepared' OR NOT EXISTS (
+   SELECT 1 FROM object_storage_s3_credentials c
+   WHERE c.id::text=NEW.subject_id AND c.url_receipt_id=NEW.id AND c.account_id=NEW.account_id AND c.bucket_id=NEW.bucket_id
+    AND c.url_request->>'checksum_sha256'=NEW.checksum_sha256
+  )) THEN
+   RAISE EXCEPTION USING ERRCODE='23514',CONSTRAINT='object_signed_put_checksum_immutable',MESSAGE='Signed PUT checksum requires its original URL authority';
+  END IF;
+ ELSIF NEW.checksum_sha256 IS DISTINCT FROM OLD.checksum_sha256 OR
+  (NEW.checksum_verified IS DISTINCT FROM OLD.checksum_verified AND
+   (OLD.checksum_verified OR OLD.write_phase<>'dispatched' OR NEW.write_phase<>'settled' OR NEW.status<>'completed')) THEN
+  RAISE EXCEPTION USING ERRCODE='23514',CONSTRAINT='object_signed_put_checksum_immutable',MESSAGE='Signed PUT checksum proof can only be recorded while settling the original write';
+ END IF;
+ RETURN NEW;
+END $$;
+
+
+--
 -- Name: prune_pr_preview_set_on_root_delete(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -25989,6 +27322,35 @@ BEGIN
        AND tr.state IN ('pending', 'retry', 'claimed');
     RETURN NEW;
 END;
+$$;
+
+
+--
+-- Name: record_app_secret_version(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.record_app_secret_version() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF OLD.managed_postgres_binding_id IS NOT NULL OR OLD.managed_object_storage_credential_id IS NOT NULL THEN
+        RETURN NULL;
+    END IF;
+    -- A cascade from an account or app removal: nothing to keep.
+    IF NOT EXISTS (SELECT 1 FROM resource_namespaces WHERE id = OLD.account_id)
+       OR NOT EXISTS (SELECT 1 FROM apps WHERE id = OLD.app_id) THEN
+        RETURN NULL;
+    END IF;
+    INSERT INTO app_secret_versions (account_id, app_id, scope, key, ciphertext, kid, value_hash, secret_class, replaced_by)
+    VALUES (OLD.account_id, OLD.app_id, OLD.scope, OLD.key, OLD.ciphertext, OLD.kid, OLD.value_hash, OLD.secret_class,
+            CASE WHEN TG_OP = 'DELETE' THEN 'delete' ELSE 'set' END);
+    DELETE FROM app_secret_versions v
+     WHERE v.app_id = OLD.app_id AND v.scope = OLD.scope AND v.key = OLD.key
+       AND v.id NOT IN (SELECT id FROM app_secret_versions
+                         WHERE app_id = OLD.app_id AND scope = OLD.scope AND key = OLD.key
+                         ORDER BY id DESC LIMIT 10);
+    RETURN NULL;
+END
 $$;
 
 
@@ -26394,6 +27756,31 @@ END $$;
 
 
 --
+-- Name: record_project_environment_secret_version(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.record_project_environment_secret_version() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM resource_namespaces WHERE id = OLD.account_id)
+       OR NOT EXISTS (SELECT 1 FROM projects WHERE id = OLD.project_id) THEN
+        RETURN NULL;
+    END IF;
+    INSERT INTO project_environment_secret_versions (account_id, project_id, environment_slug, key, ciphertext, kid, value_hash, replaced_by)
+    VALUES (OLD.account_id, OLD.project_id, OLD.environment_slug, OLD.key, OLD.ciphertext, OLD.kid, OLD.value_hash,
+            CASE WHEN TG_OP = 'DELETE' THEN 'delete' ELSE 'set' END);
+    DELETE FROM project_environment_secret_versions v
+     WHERE v.project_id = OLD.project_id AND v.environment_slug = OLD.environment_slug AND v.key = OLD.key
+       AND v.id NOT IN (SELECT id FROM project_environment_secret_versions
+                         WHERE project_id = OLD.project_id AND environment_slug = OLD.environment_slug AND key = OLD.key
+                         ORDER BY id DESC LIMIT 10);
+    RETURN NULL;
+END
+$$;
+
+
+--
 -- Name: record_project_release_policy_change(uuid, uuid); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -26461,7 +27848,7 @@ END $$;
 CREATE FUNCTION public.record_request_analytics_coverage(node text, boot uuid, counting boolean, unattributed_drops bigint, app_gaps jsonb) RETURNS void
     LANGUAGE plpgsql
     AS $$
-DECLARE stamp timestamptz:=clock_timestamp(); gap record;
+DECLARE stamp timestamptz:=clock_timestamp(); gap record; backlog_from timestamptz;
 BEGIN
  IF jsonb_typeof(app_gaps) IS DISTINCT FROM 'array' OR unattributed_drops IS NULL OR unattributed_drops<0 OR
   EXISTS(SELECT 1 FROM jsonb_to_recordset(app_gaps) g(app_id uuid,analytics_dropped_count bigint,analytics_pending_count integer)
@@ -26474,14 +27861,23 @@ BEGIN
   WHEN old.counting_since IS NULL OR old.boot_id<>excluded.boot_id OR old.heartbeat_at<stamp-interval '30 seconds'
    OR excluded.unattributed_dropped_total<>old.unattributed_dropped_total THEN stamp
   ELSE old.counting_since END;
- -- Omitted apps have nothing late any more.
- UPDATE request_analytics_app_gaps SET last_gap_at=stamp,pending_count=0,updated_at=stamp WHERE node_name=node AND pending_count>0;
+ -- Omitted apps have nothing late any more; reported ones are left to the
+ -- upsert, so the gap trigger still sees when their backlog began.
+ UPDATE request_analytics_app_gaps SET last_gap_at=stamp,pending_count=0,pending_since=NULL,updated_at=stamp WHERE node_name=node AND pending_count>0
+  AND app_id NOT IN (SELECT g.app_id FROM jsonb_to_recordset(app_gaps) g(app_id uuid,analytics_dropped_count bigint,analytics_pending_count integer)
+   JOIN apps a ON a.id=g.app_id AND a.status<>'deleted' WHERE coalesce(g.analytics_dropped_count,0)>0 OR coalesce(g.analytics_pending_count,0)>0);
+ SELECT least(previous_source_at,stamp) INTO backlog_from FROM request_analytics_coverage_watermarks WHERE node_name=node AND source_kind='analytics';
+ backlog_from:=coalesce(backlog_from,stamp);
  FOR gap IN SELECT g.app_id,coalesce(g.analytics_dropped_count,0) AS dropped,coalesce(g.analytics_pending_count,0) AS pending
   FROM jsonb_to_recordset(app_gaps) g(app_id uuid,analytics_dropped_count bigint,analytics_pending_count integer) ORDER BY g.app_id LOOP
  IF (gap.dropped>0 OR gap.pending>0) AND EXISTS(SELECT 1 FROM apps WHERE id=gap.app_id AND status<>'deleted') THEN
- INSERT INTO request_analytics_app_gaps AS old(node_name,app_id,last_gap_at,pending_count,updated_at)
- VALUES(node,gap.app_id,stamp,gap.pending,stamp)
- ON CONFLICT(node_name,app_id) DO UPDATE SET last_gap_at=stamp,pending_count=excluded.pending_count,updated_at=stamp;
+ -- The dropped total is cumulative: the gap trigger marks a loss only when
+ -- it grows, not for counts still in flight.
+ INSERT INTO request_analytics_app_gaps AS old(node_name,app_id,last_gap_at,pending_count,pending_since,dropped_total,updated_at)
+ VALUES(node,gap.app_id,stamp,gap.pending,CASE WHEN gap.pending>0 THEN backlog_from END,gap.dropped,stamp)
+ ON CONFLICT(node_name,app_id) DO UPDATE SET last_gap_at=stamp,pending_count=excluded.pending_count,
+  pending_since=CASE WHEN excluded.pending_count>0 THEN coalesce(old.pending_since,CASE WHEN old.pending_count>0 THEN old.last_gap_at END,backlog_from) END,
+  dropped_total=old.dropped_total+excluded.dropped_total,updated_at=stamp;
  END IF;
  END LOOP;
 END $$;
@@ -26503,10 +27899,22 @@ $$;
 --
 
 CREATE FUNCTION public.record_telemetry_coverage(node text, boot uuid, seq bigint, is_enabled boolean, sampling integer, drops bigint, pending integer, source_stamp timestamp with time zone, scoped boolean, unattributed_drops bigint, app_gaps jsonb) RETURNS void
+    LANGUAGE sql
+    AS $$
+ SELECT record_telemetry_coverage(node,boot,seq,is_enabled,sampling,drops,pending,source_stamp,scoped,unattributed_drops,app_gaps,false)
+$$;
+
+
+--
+-- Name: record_telemetry_coverage(text, uuid, bigint, boolean, integer, bigint, integer, timestamp with time zone, boolean, bigint, jsonb, boolean); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.record_telemetry_coverage(node text, boot uuid, seq bigint, is_enabled boolean, sampling integer, drops bigint, pending integer, source_stamp timestamp with time zone, scoped boolean, unattributed_drops bigint, app_gaps jsonb, stopped boolean) RETURNS void
     LANGUAGE plpgsql
     AS $$
-DECLARE stamp timestamptz:=clock_timestamp(); attributed_pending bigint; attributed_losses bigint; gap record;
+DECLARE stamp timestamptz:=clock_timestamp(); attributed_pending bigint; attributed_losses bigint; gap record; backlog_from timestamptz;
 BEGIN
+ IF stopped IS NULL THEN RAISE EXCEPTION 'invalid telemetry coverage stop flag' USING ERRCODE='22023'; END IF;
  IF jsonb_typeof(app_gaps) IS DISTINCT FROM 'array' OR (NOT scoped AND jsonb_array_length(app_gaps)>0) THEN
  RAISE EXCEPTION 'invalid app telemetry coverage' USING ERRCODE='22023'; END IF;
  IF EXISTS(SELECT 1 FROM jsonb_to_recordset(app_gaps) g(app_id uuid,dropped_count bigint,pending_count integer) WHERE app_id IS NULL OR app_id='00000000-0000-0000-0000-000000000000'::uuid OR dropped_count IS NULL OR dropped_count<0 OR pending_count IS NULL OR pending_count<0) OR
@@ -26519,27 +27927,44 @@ BEGIN
  -- FK app locks precede the node lock, matching promotion's app-before-node
  -- ordering. The writer cannot hold a node while waiting on a promotion app.
  PERFORM 1 FROM apps a WHERE a.id IN (SELECT app_id FROM jsonb_to_recordset(app_gaps) g(app_id uuid)) ORDER BY a.id FOR KEY SHARE;
- INSERT INTO request_telemetry_coverage AS old(node_name,boot_id,sequence,enabled,sampling_basis_points,dropped_total,pending_count,source_at,received_at,healthy_since,app_scoped,unattributed_dropped_total,unattributed_pending_count)
+ INSERT INTO request_telemetry_coverage AS old(node_name,boot_id,sequence,enabled,sampling_basis_points,dropped_total,pending_count,source_at,received_at,healthy_since,app_scoped,unattributed_dropped_total,unattributed_pending_count,clean_stop_at)
  VALUES(node,boot,seq,is_enabled,sampling,drops,pending,source_stamp,stamp,
  CASE WHEN is_enabled AND sampling=10000 AND (CASE WHEN scoped THEN unattributed_drops=0 AND pending=attributed_pending ELSE drops=0 AND pending=0 END) THEN stamp END,
- scoped,unattributed_drops,(pending-attributed_pending)::integer)
+ scoped,unattributed_drops,(pending-attributed_pending)::integer,CASE WHEN stopped THEN stamp END)
  ON CONFLICT(node_name) DO UPDATE SET boot_id=excluded.boot_id,sequence=excluded.sequence,enabled=excluded.enabled,sampling_basis_points=excluded.sampling_basis_points,
  dropped_total=excluded.dropped_total,pending_count=excluded.pending_count,source_at=excluded.source_at,received_at=excluded.received_at,
  app_scoped=excluded.app_scoped,unattributed_dropped_total=excluded.unattributed_dropped_total,unattributed_pending_count=excluded.unattributed_pending_count,
+ clean_stop_at=excluded.clean_stop_at,
  healthy_since=CASE WHEN NOT excluded.enabled OR excluded.sampling_basis_points<>10000 OR (CASE WHEN excluded.app_scoped THEN excluded.unattributed_pending_count ELSE excluded.pending_count END)<>0 THEN NULL
- WHEN old.boot_id<>excluded.boot_id OR old.received_at<stamp-interval '30 seconds' OR excluded.dropped_total<old.dropped_total OR
+ -- A new boot continues the coverage of a predecessor that stopped cleanly
+ -- (every row delivered or journaled) within the silence grace, provided it
+ -- has lost nothing it cannot attribute. Any other new boot starts fresh.
+ WHEN old.boot_id<>excluded.boot_id THEN
+  CASE WHEN old.clean_stop_at IS NOT NULL AND old.clean_stop_at>=stamp-interval '30 seconds' AND old.healthy_since IS NOT NULL
+    AND (CASE WHEN excluded.app_scoped THEN excluded.unattributed_dropped_total=0 ELSE excluded.dropped_total=0 END)
+   THEN old.healthy_since ELSE stamp END
+ WHEN old.received_at<stamp-interval '30 seconds' OR excluded.dropped_total<old.dropped_total OR
  (excluded.app_scoped AND excluded.dropped_total-old.dropped_total>attributed_losses+greatest(excluded.unattributed_dropped_total-old.unattributed_dropped_total,0)) OR (CASE WHEN excluded.app_scoped THEN old.unattributed_dropped_total<>excluded.unattributed_dropped_total ELSE old.dropped_total<>excluded.dropped_total END) THEN stamp
  ELSE coalesce(old.healthy_since,stamp) END
  WHERE excluded.source_at>old.source_at AND (old.boot_id<>excluded.boot_id OR excluded.sequence>old.sequence);
  IF NOT FOUND THEN RAISE EXCEPTION 'telemetry coverage replay or out-of-order heartbeat' USING ERRCODE='22023'; END IF;
  -- Omitted apps have no current backlog. Recovery starts at this receipt,
- -- never at the previous unhealthy heartbeat.
- UPDATE request_telemetry_app_gaps SET last_gap_at=stamp,pending_count=0,updated_at=stamp WHERE node_name=node AND pending_count>0;
+ -- never at the previous unhealthy heartbeat. Reported apps are left to the
+ -- upsert, so the gap trigger still sees when their backlog began.
+ UPDATE request_telemetry_app_gaps SET last_gap_at=stamp,pending_count=0,pending_since=NULL,updated_at=stamp WHERE node_name=node AND pending_count>0
+  AND app_id NOT IN (SELECT g.app_id FROM jsonb_to_recordset(app_gaps) g(app_id uuid,dropped_count bigint,pending_count integer)
+   JOIN apps a ON a.id=g.app_id AND a.status<>'deleted' WHERE g.dropped_count>0 OR g.pending_count>0);
+ -- A backlog that begins now holds rows the previous heartbeat did not
+ -- count as pending, so it reaches back to that heartbeat and no further.
+ SELECT least(previous_source_at,stamp) INTO backlog_from FROM request_analytics_coverage_watermarks WHERE node_name=node AND source_kind='raw';
+ backlog_from:=coalesce(backlog_from,stamp);
  FOR gap IN SELECT * FROM jsonb_to_recordset(app_gaps) g(app_id uuid,dropped_count bigint,pending_count integer) ORDER BY app_id LOOP
  IF (gap.dropped_count>0 OR gap.pending_count>0) AND EXISTS(SELECT 1 FROM apps WHERE id=gap.app_id AND status<>'deleted') THEN
- INSERT INTO request_telemetry_app_gaps AS old(node_name,app_id,last_gap_at,pending_count,dropped_total,updated_at)
- VALUES(node,gap.app_id,stamp,gap.pending_count,gap.dropped_count,stamp)
- ON CONFLICT(node_name,app_id) DO UPDATE SET last_gap_at=stamp,pending_count=excluded.pending_count,dropped_total=old.dropped_total+excluded.dropped_total,updated_at=stamp;
+ INSERT INTO request_telemetry_app_gaps AS old(node_name,app_id,last_gap_at,pending_count,pending_since,dropped_total,updated_at)
+ VALUES(node,gap.app_id,stamp,gap.pending_count,CASE WHEN gap.pending_count>0 THEN backlog_from END,gap.dropped_count,stamp)
+ ON CONFLICT(node_name,app_id) DO UPDATE SET last_gap_at=stamp,pending_count=excluded.pending_count,
+  pending_since=CASE WHEN excluded.pending_count>0 THEN coalesce(old.pending_since,CASE WHEN old.pending_count>0 THEN old.last_gap_at END,backlog_from) END,
+  dropped_total=old.dropped_total+excluded.dropped_total,updated_at=stamp;
  END IF;
  END LOOP;
 END $$;
@@ -26598,6 +28023,19 @@ BEGIN
     DELETE FROM event_routing_backlog b WHERE b.outbox_id=p_outbox_id
         AND (p_subscription_id IS NULL OR b.subscription_id=p_subscription_id)
         AND NOT EXISTS (SELECT 1 FROM candidates c WHERE c.subscription_id=b.subscription_id);
+END;
+$$;
+
+
+--
+-- Name: reject_data_api_inspection_evidence_update(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.reject_data_api_inspection_evidence_update() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+  RAISE EXCEPTION 'Data API inspection evidence is immutable' USING ERRCODE = '23514';
 END;
 $$;
 
@@ -26730,7 +28168,7 @@ CREATE TABLE public.app_secrets (
     CONSTRAINT app_secrets_delivery_state_consistent CHECK ((((delivery_status = 'delivered'::text) AND (delivered_version = delivery_version) AND (last_delivery_attempt_at IS NOT NULL) AND (last_delivered_at IS NOT NULL) AND (last_delivery_error_code IS NULL) AND (last_delivered_wake_id IS NOT NULL) AND (last_delivered_instance_id IS NOT NULL)) OR ((delivery_status = 'failed'::text) AND (last_delivery_attempt_at IS NOT NULL) AND (last_delivery_error_code IS NOT NULL) AND ((delivered_version IS NULL) OR (delivered_version < delivery_version))) OR ((delivery_status = 'pending'::text) AND (last_delivery_error_code IS NULL) AND ((delivered_version IS NULL) OR (delivered_version < delivery_version))))),
     CONSTRAINT app_secrets_delivery_status_shape CHECK ((delivery_status = ANY (ARRAY['pending'::text, 'delivered'::text, 'failed'::text]))),
     CONSTRAINT app_secrets_delivery_version_positive CHECK ((delivery_version >= 1)),
-    CONSTRAINT app_secrets_key_shape CHECK (((key ~ '^[A-Z][A-Z0-9_]*$'::text) AND (length(key) <= 128))),
+    CONSTRAINT app_secrets_key_shape_v2 CHECK (((key ~ '^[A-Za-z][A-Za-z0-9_]*$'::text) AND (length(key) <= 128))),
     CONSTRAINT app_secrets_managed_postgres_owner_chk CHECK ((((managed_postgres_binding_id IS NULL) AND (managed_credential_ref IS NULL) AND (managed_credential_generation IS NULL)) OR ((managed_postgres_binding_id IS NOT NULL) AND (managed_credential_ref IS NOT NULL) AND (managed_credential_generation >= 1)))),
     CONSTRAINT app_secrets_runtime_reload_observation_consistent CHECK ((((last_runtime_reload_version IS NULL) AND (last_runtime_reload_revision IS NULL) AND (last_runtime_reload_projection IS NULL) AND (last_runtime_reload_signal IS NULL) AND (last_runtime_reload_at IS NULL) AND (last_runtime_reload_error_code IS NULL) AND (last_runtime_reload_instance_id IS NULL)) OR ((last_runtime_reload_version IS NOT NULL) AND (last_runtime_reload_revision IS NOT NULL) AND (last_runtime_reload_projection IS NOT NULL) AND (last_runtime_reload_signal IS NOT NULL) AND (last_runtime_reload_at IS NOT NULL) AND (last_runtime_reload_instance_id IS NOT NULL) AND (last_runtime_reload_version >= 1) AND (last_runtime_reload_version <= delivery_version) AND (last_runtime_reload_revision ~ '^[a-f0-9]{64}$'::text) AND (last_runtime_reload_projection = ANY (ARRAY['updated'::text, 'unchanged'::text, 'failed'::text])) AND (last_runtime_reload_signal = ANY (ARRAY['sent'::text, 'queued'::text, 'failed'::text, 'not_attempted'::text])) AND (last_runtime_reload_at IS NOT NULL) AND (last_runtime_reload_instance_id IS NOT NULL) AND (((last_runtime_reload_projection = 'failed'::text) AND (last_runtime_reload_signal = 'not_attempted'::text) AND (last_runtime_reload_error_code IS NOT NULL) AND (last_runtime_reload_error_code = 'projection_failed'::text)) OR ((last_runtime_reload_projection = 'updated'::text) AND (last_runtime_reload_signal = ANY (ARRAY['sent'::text, 'not_attempted'::text])) AND (last_runtime_reload_error_code IS NULL)) OR ((last_runtime_reload_projection = 'updated'::text) AND (last_runtime_reload_signal = 'queued'::text) AND (last_runtime_reload_error_code IS NULL)) OR ((last_runtime_reload_projection = 'updated'::text) AND (last_runtime_reload_signal = 'failed'::text) AND (last_runtime_reload_error_code IS NOT NULL) AND (last_runtime_reload_error_code = 'signal_failed'::text)) OR ((last_runtime_reload_projection = 'unchanged'::text) AND (last_runtime_reload_signal = 'not_attempted'::text) AND (last_runtime_reload_error_code IS NULL)))))),
     CONSTRAINT app_secrets_scope_shape CHECK ((scope ~ '^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$'::text)),
@@ -26790,7 +28228,7 @@ CREATE TABLE public.project_environment_secrets (
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     CONSTRAINT project_environment_secrets_ciphertext_present CHECK ((octet_length(ciphertext) > 0)),
     CONSTRAINT project_environment_secrets_environment_slug_shape CHECK ((environment_slug ~ '^[a-z0-9](?:[a-z0-9-]{0,31}[a-z0-9])?$'::text)),
-    CONSTRAINT project_environment_secrets_key_shape CHECK (((key ~ '^[A-Z][A-Z0-9_]*$'::text) AND (length(key) <= 128))),
+    CONSTRAINT project_environment_secrets_key_shape_v2 CHECK (((key ~ '^[A-Za-z][A-Za-z0-9_]*$'::text) AND (length(key) <= 128))),
     CONSTRAINT project_environment_secrets_kid_shape CHECK (((kid ~ '^age1[a-z0-9]+$'::text) AND (length(kid) <= 128))),
     CONSTRAINT project_environment_secrets_secret_version_positive CHECK ((secret_version >= 1)),
     CONSTRAINT project_environment_secrets_value_hash_shape CHECK (((length(value_hash) >= 1) AND (length(value_hash) <= 16)))
@@ -27015,13 +28453,18 @@ END $$;
 CREATE FUNCTION public.request_analytics_record_coverage_gap() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
-DECLARE first_gap timestamptz:=NEW.last_gap_at; kind text:=CASE WHEN TG_TABLE_NAME='request_analytics_app_gaps' THEN 'analytics' ELSE 'raw' END;
+DECLARE kind text:=CASE WHEN TG_TABLE_NAME='request_analytics_app_gaps' THEN 'analytics' ELSE 'raw' END;
+ lost bigint:=NEW.dropped_total; first_gap timestamptz:=least(NEW.updated_at,NEW.last_gap_at);
 BEGIN
  SELECT least(first_gap,previous_source_at) INTO first_gap FROM request_analytics_coverage_watermarks WHERE node_name=NEW.node_name AND source_kind=kind;
- first_gap:=coalesce(first_gap,NEW.last_gap_at);
- IF TG_OP='UPDATE' AND OLD.pending_count>0 THEN first_gap:=least(first_gap,OLD.last_gap_at); END IF;
+ first_gap:=least(coalesce(first_gap,NEW.updated_at),coalesce(NEW.pending_since,NEW.updated_at));
+ IF TG_OP='UPDATE' THEN
+  lost:=NEW.dropped_total-OLD.dropped_total;
+  IF OLD.pending_count>0 THEN first_gap:=least(first_gap,coalesce(OLD.pending_since,OLD.last_gap_at)); END IF;
+ END IF;
+ IF lost<=0 THEN RETURN NEW; END IF;
  INSERT INTO request_analytics_coverage_gaps(node_name,source_kind,app_id,gap_from,gap_until)
- VALUES(NEW.node_name,kind,NEW.app_id,first_gap,greatest(first_gap,NEW.updated_at))
+ VALUES(NEW.node_name,kind,NEW.app_id,first_gap,NEW.updated_at)
  ON CONFLICT(node_name,source_kind,app_id,gap_from) DO UPDATE SET gap_until=greatest(request_analytics_coverage_gaps.gap_until,EXCLUDED.gap_until);
  RETURN NEW;
 END $$;
@@ -27047,6 +28490,48 @@ BEGIN
  END IF;
  RETURN NEW;
 END $$;
+
+
+--
+-- Name: require_api_sandbox_release_admission(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.require_api_sandbox_release_admission() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+    policy app_release_approval_policies%ROWTYPE;
+BEGIN
+    SELECT * INTO policy FROM app_release_approval_policies WHERE app_id = NEW.app_id FOR SHARE;
+    IF NOT FOUND OR NOT policy.require_passing_sandbox_suite THEN
+        RETURN NULL;
+    END IF;
+
+    -- Match the existing pre-command approval boundary. A first production
+    -- release has no serving baseline and other scopes have their own lane.
+    IF EXISTS (
+        SELECT 1 FROM deployments d JOIN apps a ON a.id = d.app_id
+        WHERE d.id = NEW.deployment_id AND d.app_id = NEW.app_id
+          AND d.status = 'snapshotting' AND cardinality(d.release_command) > 0
+          AND coalesce(nullif(d.scope, ''), 'default') IN ('default', 'production')
+          AND coalesce(a.manifest->>'execution_mode', '') IN ('', 'request')
+          AND NOT (d.environment_workload_runtime IS NOT NULL AND d.environment_workload_held)
+          AND d.rollout_completed_at IS NULL
+          AND (d.created_at >= policy.created_at OR d.rollout_started_at >= policy.created_at)
+          AND EXISTS (
+              SELECT 1 FROM deployments live WHERE live.app_id = d.app_id AND live.status = 'live'
+                AND live.scope IN ('default', 'production')
+          )
+    ) AND NOT EXISTS (
+        SELECT 1 FROM api_sandbox_release_admissions
+        WHERE deployment_id = NEW.deployment_id AND task_id = NEW.id
+    ) THEN
+        RAISE EXCEPTION 'production release command requires a sandbox suite admission'
+            USING ERRCODE = 'check_violation', CONSTRAINT = 'api_sandbox_release_command_requires_admission';
+    END IF;
+    RETURN NULL;
+END;
+$$;
 
 
 --
@@ -27311,6 +28796,84 @@ END $$;
 
 
 --
+-- Name: retain_project_rollback_phase(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.retain_project_rollback_phase() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF OLD.receipt ? 'phase' AND NOT (NEW.receipt ? 'phase') THEN
+        NEW.receipt := NEW.receipt || jsonb_build_object(
+            'phase', OLD.receipt->'phase', 'preparation_deadline', OLD.receipt->'preparation_deadline');
+    END IF;
+    RETURN NEW;
+END $$;
+
+
+--
+-- Name: retain_project_rollback_plan_hash(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.retain_project_rollback_plan_hash() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF OLD.receipt ? 'plan_hash' THEN
+        NEW.receipt := NEW.receipt || jsonb_build_object('plan_hash', OLD.receipt->'plan_hash');
+    END IF;
+    IF OLD.receipt ? 'resume_plan_hash' AND NOT (OLD.status = 'blocked' AND NEW.status = 'running') THEN
+        NEW.receipt := NEW.receipt || jsonb_build_object('resume_plan_hash', OLD.receipt->'resume_plan_hash');
+    END IF;
+    RETURN NEW;
+END $$;
+
+
+--
+-- Name: retain_project_rollback_preparation(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.retain_project_rollback_preparation() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF TG_OP = 'INSERT' THEN
+        SELECT p.id INTO NEW.project_rollback_id
+        FROM apps a JOIN project_rollback_operations p ON p.project_id = a.project_id
+        WHERE a.id = NEW.app_id AND p.status = 'running'
+          AND p.receipt->>'phase' IN ('preparing', 'cutover', 'releasing')
+          AND EXISTS (
+              SELECT 1 FROM jsonb_array_elements(p.receipt->'steps') AS step
+              WHERE step->>'attempt_id' = NEW.id::text AND step->>'app_id' = NEW.app_id::text
+                AND step->>'target_deployment_id' = NEW.target_deployment_id::text
+                AND step->>'expected_current_deployment_id' = NEW.current_deployment_id::text
+          );
+    ELSE
+        NEW.project_rollback_id := OLD.project_rollback_id;
+    END IF;
+    IF NEW.project_rollback_id IS NOT NULL THEN
+        NEW.receipt := NEW.receipt || jsonb_build_object('project_rollback_id', NEW.project_rollback_id);
+    END IF;
+    RETURN NEW;
+END $$;
+
+
+--
+-- Name: retain_project_rollback_start_request(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.retain_project_rollback_start_request() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF NEW.start_request_id IS NOT NULL THEN
+        NEW.receipt := NEW.receipt || jsonb_build_object('request_id', NEW.start_request_id);
+    END IF;
+    RETURN NEW;
+END $$;
+
+
+--
 -- Name: retain_queue_dead_letter_failures(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -27399,7 +28962,10 @@ CREATE FUNCTION public.revoke_removed_org_member_credentials() RETURNS trigger
 BEGIN
     IF NEW.removed_at IS NOT NULL AND OLD.removed_at IS NULL THEN
         UPDATE api_keys SET status = 'revoked', revoked_at = coalesce(revoked_at, now())
-        WHERE org_id = NEW.org_id AND account_id = NEW.account_id AND status <> 'revoked';
+        WHERE org_id = NEW.org_id AND account_id = NEW.account_id AND org_role IS NULL AND status <> 'revoked';
+        -- The organization's keys outlive the member, never as an owner.
+        UPDATE api_keys SET org_role = org_role_narrower(org_role, 'admin')
+        WHERE org_id = NEW.org_id AND account_id = NEW.account_id AND org_role IS NOT NULL;
         UPDATE deploy_tokens t SET status = 'revoked', revoked_at = coalesce(t.revoked_at, now())
         FROM apps a WHERE t.app_id = a.id AND a.org_id = NEW.org_id
           AND (t.account_id = NEW.account_id OR t.created_by_account_id = NEW.account_id)
@@ -29710,6 +31276,39 @@ $_$;
 
 
 --
+-- Name: stored_workflow_environment_key(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.stored_workflow_environment_key() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+  NEW.environment_key := COALESCE(NEW.environment_id, '00000000-0000-0000-0000-000000000000'::uuid);
+  RETURN NEW;
+END;
+$$;
+
+
+--
+-- Name: stored_workflow_revision_environment(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.stored_workflow_revision_environment() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+  IF NEW.environment_id IS NULL THEN
+    SELECT w.environment_id INTO NEW.environment_id FROM stored_workflows w
+    WHERE w.app_id = NEW.app_id AND w.name = NEW.name
+    ORDER BY (w.environment_id IS NULL) DESC
+    LIMIT 1;
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+
+--
 -- Name: sync_app_task_schedule_occurrence(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -30745,12 +32344,14 @@ CREATE TABLE public.account_billing_connections (
     collection text DEFAULT 'none'::text NOT NULL,
     days_until_due integer DEFAULT 30 NOT NULL,
     automatic_tax boolean DEFAULT false NOT NULL,
+    stripe_account_id text,
     CONSTRAINT account_billing_connections_api_url_chk CHECK (((api_url IS NULL) OR ((char_length(api_url) <= 512) AND (api_url ~~ 'https://%'::text)))),
     CONSTRAINT account_billing_connections_automatic_tax_chk CHECK (((NOT automatic_tax) OR (provider = 'stripe'::text))),
     CONSTRAINT account_billing_connections_collection_chk CHECK ((((provider = 'stripe'::text) AND (collection = ANY (ARRAY['none'::text, 'send'::text, 'charge'::text]))) OR ((provider = 'paddle'::text) AND (collection = ANY (ARRAY['none'::text, 'send'::text]))) OR ((provider = 'lago'::text) AND (collection = ANY (ARRAY['none'::text, 'charge'::text]))))),
     CONSTRAINT account_billing_connections_days_until_due_chk CHECK (((days_until_due >= 1) AND (days_until_due <= 365))),
     CONSTRAINT account_billing_connections_last4_chk CHECK ((char_length(key_last4) = 4)),
-    CONSTRAINT account_billing_connections_provider_chk CHECK ((provider = ANY (ARRAY['stripe'::text, 'paddle'::text, 'lago'::text])))
+    CONSTRAINT account_billing_connections_provider_chk CHECK ((provider = ANY (ARRAY['stripe'::text, 'paddle'::text, 'lago'::text]))),
+    CONSTRAINT account_billing_connections_stripe_account_chk CHECK (((stripe_account_id IS NULL) OR ((provider = 'stripe'::text) AND (stripe_account_id ~ '^acct_[A-Za-z0-9]+$'::text))))
 );
 
 
@@ -31179,6 +32780,18 @@ CREATE TABLE public.agent_budget_spend (
 
 
 --
+-- Name: agent_budget_standing; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_budget_standing (
+    key_id uuid NOT NULL,
+    standing_millicents bigint DEFAULT 0 NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT agent_budget_standing_standing_millicents_check CHECK ((standing_millicents >= 0))
+);
+
+
+--
 -- Name: agent_callback_revocations; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -31378,6 +32991,65 @@ COMMENT ON TABLE public.agent_run_ai_spend IS 'ADR-20261027090010 §7 per-run mo
 
 
 --
+-- Name: agent_run_approval_decisions; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_run_approval_decisions (
+    approval_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    decision text NOT NULL,
+    note text DEFAULT ''::text NOT NULL,
+    decided_by text DEFAULT ''::text NOT NULL,
+    decided_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT agent_run_approval_decisions_decided_by_check CHECK ((char_length(decided_by) <= 200)),
+    CONSTRAINT agent_run_approval_decisions_decision_check CHECK ((decision = ANY (ARRAY['approve'::text, 'deny'::text]))),
+    CONSTRAINT agent_run_approval_decisions_note_check CHECK ((octet_length(note) <= 1024))
+);
+
+
+--
+-- Name: TABLE agent_run_approval_decisions; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.agent_run_approval_decisions IS 'ADR-20261027090016 amendment 2: the seller''s decision on an agent run approval, written once by apid; outboundd reads it.';
+
+
+--
+-- Name: agent_run_approvals; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_run_approvals (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    run_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    tool text NOT NULL,
+    arguments_sha256 text NOT NULL,
+    arguments_summary text DEFAULT ''::text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    released_at timestamp with time zone,
+    CONSTRAINT agent_run_approvals_arguments_sha256_check CHECK ((arguments_sha256 ~ '^[0-9a-f]{64}$'::text)),
+    CONSTRAINT agent_run_approvals_arguments_summary_check CHECK ((octet_length(arguments_summary) <= 2048)),
+    CONSTRAINT agent_run_approvals_check CHECK ((expires_at > created_at)),
+    CONSTRAINT agent_run_approvals_tool_check CHECK (((char_length(tool) >= 1) AND (char_length(tool) <= 64)))
+);
+
+
+--
+-- Name: TABLE agent_run_approvals; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.agent_run_approvals IS 'ADR-20261027090016 amendment 2: approval requests of agent runs, written by outboundd. arguments_summary is untrusted agent text.';
+
+
+--
+-- Name: COLUMN agent_run_approvals.released_at; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.agent_run_approvals.released_at IS 'ADR-20261027090016 amendment 3: when outboundd stopped holding the call; null while held or from an older outboundd.';
+
+
+--
 -- Name: agent_run_callbacks; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -31402,6 +33074,52 @@ CREATE TABLE public.agent_run_callbacks (
 --
 
 COMMENT ON TABLE public.agent_run_callbacks IS 'ADR-20261030125501 gregale_run links written by apid: the thread and tool call a finished agent run answers.';
+
+
+--
+-- Name: agent_run_capability_decisions; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_run_capability_decisions (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    run_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    tool text NOT NULL,
+    decision text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT agent_run_capability_decisions_decision_check CHECK ((decision = ANY (ARRAY['denied'::text, 'budget'::text, 'disabled'::text]))),
+    CONSTRAINT agent_run_capability_decisions_tool_check CHECK (((char_length(tool) >= 1) AND (char_length(tool) <= 64)))
+);
+
+
+--
+-- Name: TABLE agent_run_capability_decisions; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.agent_run_capability_decisions IS 'ADR-20261027090016 amendment 1: capability calls outboundd refused, by policy (denied), exhausted budget (budget) or a tool switched off (disabled).';
+
+
+--
+-- Name: agent_run_capability_summaries; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_run_capability_summaries (
+    run_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    tool_calls integer DEFAULT 0 NOT NULL,
+    refused_calls integer DEFAULT 0 NOT NULL,
+    first_call_at timestamp with time zone DEFAULT now() NOT NULL,
+    last_call_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT agent_run_capability_summaries_refused_calls_check CHECK ((refused_calls >= 0)),
+    CONSTRAINT agent_run_capability_summaries_tool_calls_check CHECK ((tool_calls >= 0))
+);
+
+
+--
+-- Name: TABLE agent_run_capability_summaries; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.agent_run_capability_summaries IS 'ADR-20261027090016 amendment 1: per-run capability counts written by outboundd. tool_calls are the calls admitted against the run''s tool-call budget.';
 
 
 --
@@ -31510,6 +33228,7 @@ CREATE TABLE public.agent_runs (
     workflow_run_id uuid,
     workflow_step text,
     workflow_event text,
+    deadline_credit_max_sec integer DEFAULT 0 NOT NULL,
     CONSTRAINT agent_runs_ai_budget_millicents_check CHECK (((ai_budget_millicents IS NULL) OR ((ai_budget_millicents >= 1) AND (ai_budget_millicents <= '1000000000000'::bigint)))),
     CONSTRAINT agent_runs_attempt_check CHECK ((attempt >= 1)),
     CONSTRAINT agent_runs_boot_ms_check CHECK (((boot_ms IS NULL) OR (boot_ms >= 0))),
@@ -31555,6 +33274,13 @@ COMMENT ON TABLE public.agent_runs IS 'ADR-20261027090010 agent runs; apid inser
 --
 
 COMMENT ON COLUMN public.agent_runs.lease_owner IS 'ADR-20261027090014 agentd replica holding the lease; diagnostics only.';
+
+
+--
+-- Name: COLUMN agent_runs.deadline_credit_max_sec; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.agent_runs.deadline_credit_max_sec IS 'ADR-20261027090016 amendment 3: approval-wait credit this run may add to its deadline, written by agentd at running.';
 
 
 --
@@ -31633,6 +33359,7 @@ CREATE TABLE public.agent_versions (
     ai_budget_millicents bigint,
     deliveries jsonb DEFAULT '[]'::jsonb NOT NULL,
     pause_during_model_calls boolean DEFAULT true NOT NULL,
+    capability_policy jsonb,
     CONSTRAINT agent_versions_ai_budget_millicents_check CHECK (((ai_budget_millicents IS NULL) OR ((ai_budget_millicents >= 1) AND (ai_budget_millicents <= '1000000000000'::bigint)))),
     CONSTRAINT agent_versions_deliveries_check CHECK (((jsonb_typeof(deliveries) = 'array'::text) AND (jsonb_array_length(deliveries) <= 4))),
     CONSTRAINT agent_versions_harness_check CHECK (((harness_preset IS NULL) <> (harness_image IS NULL))),
@@ -31654,6 +33381,13 @@ CREATE TABLE public.agent_versions (
 --
 
 COMMENT ON TABLE public.agent_versions IS 'ADR-20261027090010 immutable agent versions: harness descriptor, prompt template, size and timeout.';
+
+
+--
+-- Name: COLUMN agent_versions.capability_policy; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.agent_versions.capability_policy IS 'ADR-20261027090016 amendment 1: the tools a run of this version may call over the capability gateway, and its per-run tool-call budget. Written by apid; read by outboundd.';
 
 
 --
@@ -31718,9 +33452,28 @@ CREATE TABLE public.alert_channel_stand_downs (
     attempts integer DEFAULT 0 NOT NULL,
     next_attempt_at timestamp with time zone NOT NULL,
     last_error text DEFAULT ''::text NOT NULL,
+    observation_transition boolean DEFAULT false NOT NULL,
+    pagerduty_target_sealed bytea,
+    pagerduty_region text,
     CONSTRAINT alert_channel_stand_downs_attempts_check CHECK ((attempts >= 0)),
     CONSTRAINT alert_channel_stand_downs_last_error_check CHECK ((char_length(last_error) <= 512)),
     CONSTRAINT alert_channel_stand_downs_reason_check CHECK ((reason = ANY (ARRAY['disabled'::text, 'not_released'::text, 'app_deleted'::text, 'deleted'::text])))
+);
+
+
+--
+-- Name: alert_deferred_fires; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.alert_deferred_fires (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    delivery_id uuid NOT NULL,
+    channel_id uuid,
+    webhook_url text DEFAULT ''::text NOT NULL,
+    channel_only boolean DEFAULT false NOT NULL,
+    started boolean DEFAULT false NOT NULL,
+    next_attempt_at timestamp with time zone NOT NULL,
+    CONSTRAINT alert_deferred_fires_check CHECK (((channel_id IS NOT NULL) <> (webhook_url <> ''::text)))
 );
 
 
@@ -31781,6 +33534,17 @@ CREATE TABLE public.alert_historical_rollback_claims (
 
 
 --
+-- Name: alert_observation_checks; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.alert_observation_checks (
+    rule_id uuid NOT NULL,
+    evaluated_at timestamp with time zone NOT NULL,
+    skip_reason text NOT NULL
+);
+
+
+--
 -- Name: alert_presets; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -31804,7 +33568,7 @@ CREATE TABLE public.alert_presets (
     CONSTRAINT alert_presets_cooldown_chk CHECK (((default_cooldown_minutes >= 5) AND (default_cooldown_minutes <= 1440))),
     CONSTRAINT alert_presets_description_len_chk CHECK (((char_length(description) >= 1) AND (char_length(description) <= 512))),
     CONSTRAINT alert_presets_display_name_len_chk CHECK (((char_length(display_name) >= 1) AND (char_length(display_name) <= 128))),
-    CONSTRAINT alert_presets_metric_chk CHECK (((metric = ANY (ARRAY['error_rate_pct'::text, 'latency_p95_ms'::text, 'cold_start_pct'::text, 'api_up'::text, 'account_spend_eur'::text, 'deployment_failed'::text, 'cert_expiry_seconds'::text, 'cert_issuance_failed'::text, 'queue_depth'::text, 'new_error_fingerprint'::text, 'daily_cost_cents'::text, 'slo_burn_rate'::text, 'canary_stuck_step'::text, 'safedeploy_audit_emit_failing'::text, 'deployment_audit_gc_failing'::text, 'canary_fleet_in_flight_high'::text, 'pre_auth_target_threshold'::text, 'pre_auth_target_signal_gap_pct'::text, 'workflow_due_age_seconds'::text, 'workflow_failures'::text, 'pre_auth_pressure'::text, 'edge_validation_failures'::text, 'edge_rejections'::text, 'edge_waf_detections'::text])) OR (metric = ANY (ARRAY['mcp_policy_unconverged_gateways'::text, 'mcp_policy_unverified'::text])) OR (metric = ANY (ARRAY['mcp_catalog_drift'::text, 'mcp_catalog_monitor_unavailable'::text])) OR (metric = ANY (ARRAY['mcp_oauth_reauthorization_required'::text, 'mcp_oauth_renewal_failed'::text, 'mcp_oauth_retirement_expiring'::text, 'mcp_oauth_issuance_unknown'::text])) OR (metric = 'mcp_readiness_unhealthy'::text) OR (metric = 'route_insights_detected'::text) OR (metric = ANY (ARRAY['route_monitor_incidents'::text, 'route_health_holds'::text])) OR (metric = 'ai_budget_alerts'::text))),
+    CONSTRAINT alert_presets_metric_chk CHECK (((metric = ANY (ARRAY['error_rate_pct'::text, 'latency_p95_ms'::text, 'cold_start_pct'::text, 'api_up'::text, 'account_spend_eur'::text, 'deployment_failed'::text, 'cert_expiry_seconds'::text, 'cert_issuance_failed'::text, 'queue_depth'::text, 'new_error_fingerprint'::text, 'daily_cost_cents'::text, 'slo_burn_rate'::text, 'canary_stuck_step'::text, 'safedeploy_audit_emit_failing'::text, 'deployment_audit_gc_failing'::text, 'canary_fleet_in_flight_high'::text, 'pre_auth_target_threshold'::text, 'pre_auth_target_signal_gap_pct'::text, 'workflow_due_age_seconds'::text, 'workflow_failures'::text, 'pre_auth_pressure'::text, 'edge_validation_failures'::text, 'edge_rejections'::text, 'edge_waf_detections'::text])) OR (metric = ANY (ARRAY['mcp_policy_unconverged_gateways'::text, 'mcp_policy_unverified'::text])) OR (metric = ANY (ARRAY['mcp_catalog_drift'::text, 'mcp_catalog_monitor_unavailable'::text])) OR (metric = ANY (ARRAY['mcp_oauth_reauthorization_required'::text, 'mcp_oauth_renewal_failed'::text, 'mcp_oauth_retirement_expiring'::text, 'mcp_oauth_issuance_unknown'::text])) OR (metric = 'mcp_readiness_unhealthy'::text) OR (metric = 'route_insights_detected'::text) OR (metric = ANY (ARRAY['route_monitor_incidents'::text, 'route_health_holds'::text])) OR (metric = 'ai_budget_alerts'::text) OR (metric = ANY (ARRAY['boot_failures'::text, 'job_failures'::text])) OR (metric = 'cron_missed_runs'::text) OR (metric = ANY (ARRAY['cache_memory_used_pct'::text, 'cache_evicted_keys'::text, 'cache_resets'::text])))),
     CONSTRAINT alert_presets_name_len_chk CHECK (((char_length(name) >= 1) AND (char_length(name) <= 64))),
     CONSTRAINT alert_presets_plan_chk CHECK ((minimum_plan = ANY (ARRAY['free'::text, 'hobby'::text, 'pro'::text, 'scale'::text]))),
     CONSTRAINT alert_presets_window_chk CHECK ((window_spec = ANY (ARRAY['5m'::text, '15m'::text, '1h'::text, '6h'::text, '24h'::text, '7d'::text, '15d'::text])))
@@ -31875,19 +33639,34 @@ CREATE TABLE public.alert_rules (
     created_by_account_id uuid,
     notify_resolved boolean DEFAULT false NOT NULL,
     custom_metric_labels jsonb,
+    latest_anomaly_evaluation jsonb,
+    observe_only boolean DEFAULT false NOT NULL,
+    observation_enabled boolean DEFAULT false NOT NULL,
+    observed_incidents jsonb,
+    environment_scope text DEFAULT ''::text NOT NULL,
+    recovery_confirmation_checks integer DEFAULT 1 NOT NULL,
+    environment_id uuid,
+    job_name text,
+    cron_id uuid,
     CONSTRAINT alert_rules_action_chk CHECK ((action = ANY (ARRAY['webhook'::text, 'rollback'::text, 'demote'::text, 'promote'::text]))),
     CONSTRAINT alert_rules_ai_budget_alerts_chk CHECK (((metric <> 'ai_budget_alerts'::text) OR ((app_id IS NOT NULL) AND (event_subscription_id IS NULL) AND (action = 'webhook'::text) AND (window_spec = ANY (ARRAY['5m'::text, '15m'::text, '1h'::text, '6h'::text, '24h'::text]))))),
+    CONSTRAINT alert_rules_cache_metric_action_chk CHECK (((metric <> ALL (ARRAY['cache_memory_used_pct'::text, 'cache_evicted_keys'::text, 'cache_resets'::text])) OR (action = 'webhook'::text))),
     CONSTRAINT alert_rules_comparison_chk CHECK ((comparison = ANY (ARRAY['gt'::text, 'gte'::text, 'lt'::text, 'lte'::text, 'above_baseline'::text, 'below_baseline'::text]))),
     CONSTRAINT alert_rules_cooldown_chk CHECK (((cooldown_minutes >= 5) AND (cooldown_minutes <= 1440))),
+    CONSTRAINT alert_rules_cron_id_chk CHECK (((cron_id IS NULL) OR ((metric = 'failed_invocations'::text) AND (failure_source = 'cron'::text) AND (app_id IS NOT NULL)) OR ((metric = 'cron_missed_runs'::text) AND (app_id IS NOT NULL)))),
+    CONSTRAINT alert_rules_cron_missed_runs_chk CHECK (((metric <> 'cron_missed_runs'::text) OR ((action = 'webhook'::text) AND (app_id IS NOT NULL) AND (environment_id IS NULL) AND (comparison = ANY (ARRAY['gt'::text, 'gte'::text]))))),
     CONSTRAINT alert_rules_custom_metric_chk CHECK ((((metric = 'custom_metric'::text) = (custom_metric_name IS NOT NULL)) AND ((metric <> 'custom_metric'::text) OR ((app_id IS NOT NULL) AND (event_subscription_id IS NULL) AND (action = 'webhook'::text) AND (window_spec = ANY (ARRAY['5m'::text, '15m'::text, '1h'::text, '6h'::text, '24h'::text])) AND (custom_metric_name ~ '^[a-z][a-z0-9_]{0,62}$'::text))))),
     CONSTRAINT alert_rules_custom_metric_labels_chk CHECK (((custom_metric_labels IS NULL) OR ((metric = 'custom_metric'::text) AND (jsonb_typeof(custom_metric_labels) = 'object'::text)))),
     CONSTRAINT alert_rules_edge_rule_chk CHECK ((((metric = ANY (ARRAY['edge_rule_hits'::text, 'edge_rule_log_hits'::text, 'edge_rule_activity'::text])) AND (app_id IS NOT NULL) AND (event_subscription_id IS NULL) AND (action = 'webhook'::text) AND (window_spec = ANY (ARRAY['1h'::text, '6h'::text, '24h'::text, '7d'::text]))) OR ((metric <> ALL (ARRAY['edge_rule_hits'::text, 'edge_rule_log_hits'::text, 'edge_rule_activity'::text])) AND (edge_rule_id IS NULL)))),
     CONSTRAINT alert_rules_edge_security_notification_chk CHECK (((metric <> ALL (ARRAY['pre_auth_pressure'::text, 'edge_validation_failures'::text, 'edge_rejections'::text, 'edge_waf_detections'::text])) OR (action = 'webhook'::text))),
+    CONSTRAINT alert_rules_environment_scope_chk CHECK (((environment_scope = ''::text) OR ((app_id IS NOT NULL) AND (comparison = ANY (ARRAY['above_baseline'::text, 'below_baseline'::text])) AND (metric = ANY (ARRAY['request_count'::text, 'error_rate_pct'::text, 'latency_p95_ms'::text])) AND (observe_only OR (action = 'webhook'::text)) AND (environment_scope <> 'pr-preview'::text) AND (environment_scope ~ '^[a-z0-9]([a-z0-9-]{0,31}[a-z0-9])?$'::text)))),
     CONSTRAINT alert_rules_event_consumer_chk CHECK ((((metric = ANY (ARRAY['event_pending_recipients'::text, 'event_oldest_pending_seconds'::text, 'event_retry_rate_per_second'::text, 'event_terminal_failure_pct'::text, 'event_routing_latency_p95_seconds'::text, 'event_paused_seconds'::text, 'event_drain_rate_per_second'::text, 'event_execution_dead_letters'::text, 'event_execution_dead_letter_rate_per_second'::text, 'event_handler_failure_pct'::text, 'event_completion_latency_p95_seconds'::text])) AND (event_subscription_id IS NOT NULL) AND (app_id IS NOT NULL) AND (action = 'webhook'::text) AND (window_spec = ANY (ARRAY['5m'::text, '15m'::text, '1h'::text, '6h'::text, '24h'::text]))) OR ((NOT (metric = ANY (ARRAY['event_pending_recipients'::text, 'event_oldest_pending_seconds'::text, 'event_retry_rate_per_second'::text, 'event_terminal_failure_pct'::text, 'event_routing_latency_p95_seconds'::text, 'event_paused_seconds'::text, 'event_drain_rate_per_second'::text, 'event_execution_dead_letters'::text, 'event_execution_dead_letter_rate_per_second'::text, 'event_handler_failure_pct'::text, 'event_completion_latency_p95_seconds'::text]))) AND (event_subscription_id IS NULL)))),
     CONSTRAINT alert_rules_event_retention_chk CHECK (((metric <> ALL (ARRAY['event_retention_expiring_receipts'::text, 'event_storage_utilization_pct'::text])) OR ((app_id IS NOT NULL) AND (event_subscription_id IS NULL) AND (action = 'webhook'::text) AND (window_spec = ANY (ARRAY['5m'::text, '15m'::text, '1h'::text, '6h'::text, '24h'::text]))))),
+    CONSTRAINT alert_rules_failure_actions_chk CHECK ((((metric <> 'job_failures'::text) OR (action = 'webhook'::text)) AND ((metric <> 'boot_failures'::text) OR (action = 'webhook'::text) OR ((action = 'rollback'::text) AND (post_deploy_rollback_window_seconds > 0))))),
     CONSTRAINT alert_rules_failure_source_chk CHECK (((failure_source IS NULL) OR (failure_source = ANY (ARRAY['any'::text, 'cron'::text, 'queue'::text, 'delayed_task'::text, 'async_invoke'::text, 'inbound_webhook'::text])))),
     CONSTRAINT alert_rules_failure_source_xor_chk CHECK ((((metric = 'failed_invocations'::text) AND (failure_source IS NOT NULL)) OR ((metric <> 'failed_invocations'::text) AND (failure_source IS NULL)))),
     CONSTRAINT alert_rules_historical_rollback_chk CHECK (((post_deploy_rollback_window_seconds = 0) OR ((action = 'rollback'::text) AND (app_id IS NOT NULL)))),
+    CONSTRAINT alert_rules_job_name_chk CHECK (((job_name IS NULL) OR ((metric = 'job_failures'::text) AND ((length(job_name) >= 1) AND (length(job_name) <= 128))))),
     CONSTRAINT alert_rules_log_search_chk CHECK ((((metric = 'log_search_matches'::text) = (log_query IS NOT NULL)) AND ((metric <> 'log_search_matches'::text) OR ((app_id IS NOT NULL) AND (event_subscription_id IS NULL) AND (action = 'webhook'::text) AND (window_spec = ANY (ARRAY['5m'::text, '15m'::text, '1h'::text, '6h'::text, '24h'::text])) AND (octet_length(log_query) <= 2048))))),
     CONSTRAINT alert_rules_mcp_catalog_chk CHECK (((metric <> ALL (ARRAY['mcp_catalog_drift'::text, 'mcp_catalog_monitor_unavailable'::text])) OR ((app_id IS NOT NULL) AND (action = 'webhook'::text)))),
     CONSTRAINT alert_rules_mcp_connection_health_action_chk CHECK (((metric <> ALL (ARRAY['mcp_oauth_reauthorization_required'::text, 'mcp_oauth_renewal_failed'::text, 'mcp_oauth_retirement_expiring'::text, 'mcp_oauth_issuance_unknown'::text])) OR (action = 'webhook'::text))),
@@ -31900,11 +33679,14 @@ END)::double precision)) OR ((metric <> ALL (ARRAY['mcp_protocol_error_rate_pct'
     CONSTRAINT alert_rules_mcp_readiness_action_chk CHECK (((metric <> 'mcp_readiness_unhealthy'::text) OR ((action = 'webhook'::text) AND (app_id IS NOT NULL)))),
     CONSTRAINT alert_rules_mcp_readiness_scope_chk CHECK (((mcp_readiness_scope = ''::text) OR ((metric = 'mcp_readiness_unhealthy'::text) AND (app_id IS NOT NULL) AND (mcp_readiness_scope ~ '^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$'::text)))),
     CONSTRAINT alert_rules_mcp_tasks_notification_chk CHECK (((metric <> ALL (ARRAY['mcp_tasks_oldest_age_seconds'::text, 'mcp_tasks_metrics_stale'::text, 'mcp_task_promotion_hold_age_seconds'::text])) OR (action = 'webhook'::text))),
-    CONSTRAINT alert_rules_metric_chk CHECK (((metric = ANY (ARRAY['error_rate_pct'::text, 'latency_p50_ms'::text, 'latency_p95_ms'::text, 'latency_p99_ms'::text, 'cold_start_pct'::text, 'request_count'::text, 'failed_invocations'::text, 'api_up'::text, 'account_spend_eur'::text, 'deployment_failed'::text, 'cert_expiry_seconds'::text, 'cert_issuance_failed'::text, 'queue_depth'::text, 'new_error_fingerprint'::text, 'cold_wake_rate_pct'::text, 'daily_cost_cents'::text, 'slo_burn_rate'::text, 'canary_stuck_step'::text, 'safedeploy_audit_emit_failing'::text, 'deployment_audit_gc_failing'::text, 'canary_fleet_in_flight_high'::text, 'pre_auth_target_threshold'::text, 'pre_auth_target_signal_gap_pct'::text, 'event_pending_recipients'::text, 'event_oldest_pending_seconds'::text, 'event_retry_rate_per_second'::text, 'event_terminal_failure_pct'::text, 'event_routing_latency_p95_seconds'::text, 'event_paused_seconds'::text, 'event_drain_rate_per_second'::text, 'event_execution_dead_letters'::text, 'event_execution_dead_letter_rate_per_second'::text, 'event_handler_failure_pct'::text, 'event_completion_latency_p95_seconds'::text, 'event_recovery_stalled_jobs'::text, 'event_recovery_expiring_jobs'::text, 'event_recovery_capacity_wait_jobs'::text, 'event_recovery_execution_waiting_jobs'::text, 'event_recovery_execution_prolonged_wait_jobs'::text, 'event_recovery_execution_unknown_jobs'::text, 'event_recovery_execution_retention_risk_jobs'::text, 'event_recovery_notification_admission_overdue_jobs'::text, 'event_recovery_notification_admission_dead_jobs'::text, 'event_recovery_notification_admission_unknown_jobs'::text, 'event_recovery_notification_admission_no_receivers_jobs'::text, 'event_recovery_notification_execution_overdue_jobs'::text, 'event_recovery_notification_execution_dead_jobs'::text, 'event_recovery_notification_execution_unknown_jobs'::text, 'event_recovery_notification_execution_no_receivers_jobs'::text, 'event_retention_expiring_receipts'::text, 'event_storage_utilization_pct'::text, 'workflow_failures'::text, 'workflow_schedule_quota_skips'::text, 'workflow_pending_age_seconds'::text, 'workflow_waiting_age_seconds'::text, 'workflow_due_age_seconds'::text, 'pre_auth_pressure'::text, 'edge_validation_failures'::text, 'edge_rejections'::text, 'edge_waf_detections'::text, 'mcp_tasks_oldest_age_seconds'::text, 'mcp_tasks_metrics_stale'::text, 'mcp_task_promotion_hold_age_seconds'::text, 'edge_rule_hits'::text, 'edge_rule_log_hits'::text])) OR (metric = ANY (ARRAY['mcp_policy_unconverged_gateways'::text, 'mcp_policy_unverified'::text])) OR (metric = ANY (ARRAY['mcp_catalog_drift'::text, 'mcp_catalog_monitor_unavailable'::text])) OR (metric = ANY (ARRAY['mcp_oauth_reauthorization_required'::text, 'mcp_oauth_renewal_failed'::text, 'mcp_oauth_retirement_expiring'::text, 'mcp_oauth_issuance_unknown'::text])) OR (metric = 'custom_metric'::text) OR (metric = ANY (ARRAY['log_error_lines'::text, 'log_warn_lines'::text])) OR (metric = ANY (ARRAY['slo_budget_burn'::text, 'slo_budget_remaining_pct'::text])) OR (metric = ANY (ARRAY['synthetic_check_consecutive_failures'::text, 'synthetic_check_latency_p95_ms'::text])) OR (metric = ANY (ARRAY['mcp_protocol_error_rate_pct'::text, 'mcp_protocol_execution_p95_ms'::text])) OR (metric = 'mcp_readiness_unhealthy'::text) OR (metric = 'edge_rule_activity'::text) OR (metric = 'route_insights_detected'::text) OR (metric = 'log_search_matches'::text) OR (metric = ANY (ARRAY['queue_backlog'::text, 'queue_oldest_age_seconds'::text])) OR (metric = ANY (ARRAY['route_monitor_incidents'::text, 'route_health_holds'::text])) OR (metric = 'ai_budget_alerts'::text))),
+    CONSTRAINT alert_rules_metric_chk CHECK (((metric = ANY (ARRAY['error_rate_pct'::text, 'latency_p50_ms'::text, 'latency_p95_ms'::text, 'latency_p99_ms'::text, 'cold_start_pct'::text, 'request_count'::text, 'failed_invocations'::text, 'api_up'::text, 'account_spend_eur'::text, 'deployment_failed'::text, 'cert_expiry_seconds'::text, 'cert_issuance_failed'::text, 'queue_depth'::text, 'new_error_fingerprint'::text, 'cold_wake_rate_pct'::text, 'daily_cost_cents'::text, 'slo_burn_rate'::text, 'canary_stuck_step'::text, 'safedeploy_audit_emit_failing'::text, 'deployment_audit_gc_failing'::text, 'canary_fleet_in_flight_high'::text, 'pre_auth_target_threshold'::text, 'pre_auth_target_signal_gap_pct'::text, 'event_pending_recipients'::text, 'event_oldest_pending_seconds'::text, 'event_retry_rate_per_second'::text, 'event_terminal_failure_pct'::text, 'event_routing_latency_p95_seconds'::text, 'event_paused_seconds'::text, 'event_drain_rate_per_second'::text, 'event_execution_dead_letters'::text, 'event_execution_dead_letter_rate_per_second'::text, 'event_handler_failure_pct'::text, 'event_completion_latency_p95_seconds'::text, 'event_recovery_stalled_jobs'::text, 'event_recovery_expiring_jobs'::text, 'event_recovery_capacity_wait_jobs'::text, 'event_recovery_execution_waiting_jobs'::text, 'event_recovery_execution_prolonged_wait_jobs'::text, 'event_recovery_execution_unknown_jobs'::text, 'event_recovery_execution_retention_risk_jobs'::text, 'event_recovery_notification_admission_overdue_jobs'::text, 'event_recovery_notification_admission_dead_jobs'::text, 'event_recovery_notification_admission_unknown_jobs'::text, 'event_recovery_notification_admission_no_receivers_jobs'::text, 'event_recovery_notification_execution_overdue_jobs'::text, 'event_recovery_notification_execution_dead_jobs'::text, 'event_recovery_notification_execution_unknown_jobs'::text, 'event_recovery_notification_execution_no_receivers_jobs'::text, 'event_retention_expiring_receipts'::text, 'event_storage_utilization_pct'::text, 'workflow_failures'::text, 'workflow_schedule_quota_skips'::text, 'workflow_pending_age_seconds'::text, 'workflow_waiting_age_seconds'::text, 'workflow_due_age_seconds'::text, 'pre_auth_pressure'::text, 'edge_validation_failures'::text, 'edge_rejections'::text, 'edge_waf_detections'::text, 'mcp_tasks_oldest_age_seconds'::text, 'mcp_tasks_metrics_stale'::text, 'mcp_task_promotion_hold_age_seconds'::text, 'edge_rule_hits'::text, 'edge_rule_log_hits'::text])) OR (metric = ANY (ARRAY['mcp_policy_unconverged_gateways'::text, 'mcp_policy_unverified'::text])) OR (metric = ANY (ARRAY['mcp_catalog_drift'::text, 'mcp_catalog_monitor_unavailable'::text])) OR (metric = ANY (ARRAY['mcp_oauth_reauthorization_required'::text, 'mcp_oauth_renewal_failed'::text, 'mcp_oauth_retirement_expiring'::text, 'mcp_oauth_issuance_unknown'::text])) OR (metric = 'custom_metric'::text) OR (metric = ANY (ARRAY['log_error_lines'::text, 'log_warn_lines'::text])) OR (metric = ANY (ARRAY['slo_budget_burn'::text, 'slo_budget_remaining_pct'::text])) OR (metric = ANY (ARRAY['synthetic_check_consecutive_failures'::text, 'synthetic_check_latency_p95_ms'::text])) OR (metric = ANY (ARRAY['mcp_protocol_error_rate_pct'::text, 'mcp_protocol_execution_p95_ms'::text])) OR (metric = 'mcp_readiness_unhealthy'::text) OR (metric = 'edge_rule_activity'::text) OR (metric = 'route_insights_detected'::text) OR (metric = 'log_search_matches'::text) OR (metric = ANY (ARRAY['queue_backlog'::text, 'queue_oldest_age_seconds'::text])) OR (metric = ANY (ARRAY['route_monitor_incidents'::text, 'route_health_holds'::text])) OR (metric = 'ai_budget_alerts'::text) OR (metric = 'oom_kills'::text) OR (metric = ANY (ARRAY['boot_failures'::text, 'job_failures'::text])) OR (metric = 'cron_missed_runs'::text) OR (metric = ANY (ARRAY['cache_memory_used_pct'::text, 'cache_evicted_keys'::text, 'cache_resets'::text])))),
     CONSTRAINT alert_rules_name_len_chk CHECK (((char_length(name) >= 1) AND (char_length(name) <= 64))),
+    CONSTRAINT alert_rules_observe_only_chk CHECK ((((NOT observe_only) AND (NOT observation_enabled)) OR (observe_only AND (NOT enabled) AND (app_id IS NOT NULL) AND (comparison = ANY (ARRAY['above_baseline'::text, 'below_baseline'::text]))))),
+    CONSTRAINT alert_rules_observed_incidents_chk CHECK (((observed_incidents IS NULL) OR (jsonb_typeof(observed_incidents) = 'array'::text))),
     CONSTRAINT alert_rules_post_deploy_rollback_window_seconds_check CHECK (((post_deploy_rollback_window_seconds >= 0) AND (post_deploy_rollback_window_seconds <= 3600))),
     CONSTRAINT alert_rules_preauth_notification_chk CHECK (((metric <> ALL (ARRAY['pre_auth_target_threshold'::text, 'pre_auth_target_signal_gap_pct'::text])) OR (action = 'webhook'::text))),
     CONSTRAINT alert_rules_queue_backlog_chk CHECK (((metric <> ALL (ARRAY['queue_backlog'::text, 'queue_oldest_age_seconds'::text])) OR ((app_id IS NOT NULL) AND (event_subscription_id IS NULL) AND (action = 'webhook'::text)))),
+    CONSTRAINT alert_rules_recovery_confirmation_chk CHECK (((recovery_confirmation_checks = 1) OR ((recovery_confirmation_checks = 2) AND (app_id IS NOT NULL) AND (comparison = ANY (ARRAY['above_baseline'::text, 'below_baseline'::text]))))),
     CONSTRAINT alert_rules_recovery_health_chk CHECK (((metric <> ALL (ARRAY['event_recovery_stalled_jobs'::text, 'event_recovery_expiring_jobs'::text, 'event_recovery_capacity_wait_jobs'::text, 'event_recovery_execution_waiting_jobs'::text, 'event_recovery_execution_prolonged_wait_jobs'::text, 'event_recovery_execution_unknown_jobs'::text, 'event_recovery_execution_retention_risk_jobs'::text, 'event_recovery_notification_admission_overdue_jobs'::text, 'event_recovery_notification_admission_dead_jobs'::text, 'event_recovery_notification_admission_unknown_jobs'::text, 'event_recovery_notification_admission_no_receivers_jobs'::text, 'event_recovery_notification_execution_overdue_jobs'::text, 'event_recovery_notification_execution_dead_jobs'::text, 'event_recovery_notification_execution_unknown_jobs'::text, 'event_recovery_notification_execution_no_receivers_jobs'::text])) OR ((app_id IS NOT NULL) AND (event_subscription_id IS NULL) AND (action = 'webhook'::text) AND (window_spec = ANY (ARRAY['5m'::text, '15m'::text, '1h'::text, '6h'::text, '24h'::text]))))),
     CONSTRAINT alert_rules_route_alerts_chk CHECK (((metric <> ALL (ARRAY['route_monitor_incidents'::text, 'route_health_holds'::text])) OR ((app_id IS NOT NULL) AND (event_subscription_id IS NULL) AND (action = 'webhook'::text) AND (window_spec = ANY (ARRAY['5m'::text, '15m'::text, '1h'::text, '6h'::text, '24h'::text]))))),
     CONSTRAINT alert_rules_route_insights_chk CHECK (((metric <> 'route_insights_detected'::text) OR ((app_id IS NOT NULL) AND (event_subscription_id IS NULL) AND (action = 'webhook'::text) AND (window_spec = ANY (ARRAY['6h'::text, '24h'::text, '7d'::text]))))),
@@ -31946,6 +33728,60 @@ CREATE TABLE public.alert_test_sends (
 --
 
 COMMENT ON TABLE public.alert_test_sends IS 'Test sends apid relays to meterd, which holds the alerting seal-domain key (ADR 20261022111812). Short-lived: apid deletes a row once it reads the result, meterd prunes abandoned ones.';
+
+
+--
+-- Name: alert_webhook_stand_downs; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.alert_webhook_stand_downs (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    rule_id uuid NOT NULL,
+    app_id uuid,
+    rule_name text NOT NULL,
+    metric text NOT NULL,
+    comparison text NOT NULL,
+    threshold double precision NOT NULL,
+    window_spec text NOT NULL,
+    environment_scope text NOT NULL,
+    webhook_url text NOT NULL,
+    webhook_secret_sealed bytea NOT NULL,
+    queued_at timestamp with time zone NOT NULL,
+    next_attempt_at timestamp with time zone NOT NULL,
+    attempts integer DEFAULT 0 NOT NULL,
+    CONSTRAINT alert_webhook_stand_downs_attempts_check CHECK ((attempts >= 0))
+);
+
+
+--
+-- Name: analytics_cohort_members; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.analytics_cohort_members (
+    cohort_id uuid NOT NULL,
+    customer_id uuid NOT NULL
+);
+
+
+--
+-- Name: analytics_cohorts; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.analytics_cohorts (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    environment_id uuid NOT NULL,
+    key text NOT NULL,
+    definition jsonb NOT NULL,
+    members integer DEFAULT 0 NOT NULL,
+    truncated boolean DEFAULT false NOT NULL,
+    refreshed_at timestamp with time zone,
+    refresh_requested_at timestamp with time zone DEFAULT now() NOT NULL,
+    refresh_error text DEFAULT ''::text NOT NULL,
+    created_by text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT analytics_cohorts_chk CHECK (((key ~ '^[a-z][a-z0-9_-]{0,63}$'::text) AND (jsonb_typeof(definition) = 'object'::text) AND ((definition ->> 'kind'::text) = ANY (ARRAY['did'::text, 'did_not'::text, 'funnel'::text])) AND (members >= 0) AND (length(refresh_error) <= 512) AND ((length(created_by) >= 1) AND (length(created_by) <= 256))))
+);
 
 
 --
@@ -32065,6 +33901,75 @@ COMMENT ON TABLE public.api_consumer_credit_grants IS 'Prepaid credit granted to
 
 
 --
+-- Name: api_consumer_credit_pack_settings; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.api_consumer_credit_pack_settings (
+    app_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    return_url text NOT NULL,
+    packs jsonb NOT NULL,
+    CONSTRAINT api_consumer_credit_pack_settings_packs_check CHECK ((jsonb_typeof(packs) = 'array'::text))
+);
+
+
+--
+-- Name: api_consumer_credit_purchases; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.api_consumer_credit_purchases (
+    id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    app_id uuid NOT NULL,
+    consumer_id uuid NOT NULL,
+    pack_id text NOT NULL,
+    label text NOT NULL,
+    currency text NOT NULL,
+    amount_millicents bigint NOT NULL,
+    amount_minor bigint NOT NULL,
+    return_url text NOT NULL,
+    stripe_customer text NOT NULL,
+    stripe_session text,
+    livemode boolean NOT NULL,
+    status text DEFAULT 'pending'::text NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    next_check_at timestamp with time zone NOT NULL,
+    CONSTRAINT api_consumer_credit_purchases_amount_millicents_check CHECK (((amount_millicents >= 1) AND (amount_millicents <= '1000000000000'::bigint))),
+    CONSTRAINT api_consumer_credit_purchases_amount_minor_check CHECK ((amount_minor > 0)),
+    CONSTRAINT api_consumer_credit_purchases_check CHECK (((status <> 'credited'::text) OR (stripe_session IS NOT NULL))),
+    CONSTRAINT api_consumer_credit_purchases_currency_check CHECK ((currency ~ '^[A-Z]{3}$'::text)),
+    CONSTRAINT api_consumer_credit_purchases_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'credited'::text, 'expired'::text])))
+);
+
+
+--
+-- Name: api_consumer_identities; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.api_consumer_identities (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    app_id uuid NOT NULL,
+    consumer_id uuid NOT NULL,
+    issuer text NOT NULL,
+    subject text NOT NULL,
+    email text DEFAULT ''::text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT api_consumer_identities_email_chk CHECK ((char_length(email) <= 254)),
+    CONSTRAINT api_consumer_identities_issuer_chk CHECK (((char_length(issuer) >= 1) AND (char_length(issuer) <= 2048))),
+    CONSTRAINT api_consumer_identities_subject_chk CHECK (((char_length(subject) >= 1) AND (char_length(subject) <= 255)))
+);
+
+
+--
+-- Name: TABLE api_consumer_identities; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.api_consumer_identities IS 'OAuth identities (issuer + subject) of an app''s API consumers: MCP oauth-proxy sign-ins enroll as consumers (ADR-20261124094745).';
+
+
+--
 -- Name: api_consumer_meter_usage_minutes; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -32157,6 +34062,30 @@ COMMENT ON TABLE public.api_consumer_plan_assignments IS 'Append-only, minute-ef
 
 
 --
+-- Name: api_consumer_plan_route_admissions; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.api_consumer_plan_route_admissions (
+    consumer_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    route text NOT NULL,
+    minute_start timestamp with time zone NOT NULL,
+    minute_used bigint DEFAULT 0 NOT NULL,
+    month_start timestamp with time zone NOT NULL,
+    month_used bigint DEFAULT 0 NOT NULL,
+    CONSTRAINT api_consumer_plan_route_admissions_route_chk CHECK (((char_length(route) >= 3) AND (char_length(route) <= 256))),
+    CONSTRAINT api_consumer_plan_route_admissions_used_chk CHECK (((minute_used >= 0) AND (month_used >= 0)))
+);
+
+
+--
+-- Name: TABLE api_consumer_plan_route_admissions; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.api_consumer_plan_route_admissions IS 'Cross-replica admission counters for plan route limits: requests on one route this minute and this UTC month.';
+
+
+--
 -- Name: api_consumer_plans; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -32170,6 +34099,7 @@ CREATE TABLE public.api_consumer_plans (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     alert_thresholds_percent integer[] DEFAULT '{}'::integer[] NOT NULL,
+    route_limits jsonb DEFAULT '{}'::jsonb NOT NULL,
     CONSTRAINT api_consumer_plans_alert_thresholds_chk CHECK (((cardinality(alert_thresholds_percent) <= 5) AND (1 <= ALL (alert_thresholds_percent)) AND (100 >= ALL (alert_thresholds_percent)) AND ((cardinality(alert_thresholds_percent) = 0) OR (max_units_per_month > 0)))),
     CONSTRAINT api_consumer_plans_limits_chk CHECK (((max_requests_per_minute >= 0) AND (max_units_per_month >= 0))),
     CONSTRAINT api_consumer_plans_name_chk CHECK ((name ~ '^[a-z0-9][a-z0-9-]{0,62}$'::text))
@@ -32188,6 +34118,13 @@ COMMENT ON TABLE public.api_consumer_plans IS 'Named consumer plans: enforcement
 --
 
 COMMENT ON COLUMN public.api_consumer_plans.alert_thresholds_percent IS 'Percentages of max_units_per_month at which a consumer.usage_threshold webhook fires, once per consumer per UTC month.';
+
+
+--
+-- Name: COLUMN api_consumer_plans.route_limits; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.api_consumer_plans.route_limits IS 'Per-route caps keyed by billing route label: {"MCP /tools/search": {"max_requests_per_minute": n, "max_requests_per_month": n}}.';
 
 
 --
@@ -32211,6 +34148,7 @@ CREATE TABLE public.api_consumer_rate_cards (
     base_fee_millicents_per_month bigint DEFAULT 0 NOT NULL,
     minimum_millicents_per_month bigint DEFAULT 0 NOT NULL,
     prorate_monthly_fees boolean DEFAULT false NOT NULL,
+    model_prices jsonb DEFAULT '{}'::jsonb NOT NULL,
     CONSTRAINT api_consumer_rate_cards_currency_chk CHECK ((currency ~ '^[A-Z]{3}$'::text)),
     CONSTRAINT api_consumer_rate_cards_effective_minute_chk CHECK ((effective_from = date_trunc('minute'::text, effective_from))),
     CONSTRAINT api_consumer_rate_cards_included_units_chk CHECK ((included_units_per_month >= 0)),
@@ -32297,6 +34235,9 @@ CREATE TABLE public.api_consumer_signup_settings (
     customer_closing boolean DEFAULT false NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    oauth_consumers boolean DEFAULT false NOT NULL,
+    free_plan_id uuid,
+    account_tools boolean DEFAULT false NOT NULL,
     CONSTRAINT api_consumer_signup_settings_limit_chk CHECK (((daily_limit >= 1) AND (daily_limit <= 1000))),
     CONSTRAINT api_consumer_signup_settings_name_chk CHECK (((char_length(display_name) >= 1) AND (char_length(display_name) <= 80))),
     CONSTRAINT api_consumer_signup_settings_plans_chk CHECK ((cardinality(plan_ids) <= 20)),
@@ -32312,6 +34253,27 @@ CREATE TABLE public.api_consumer_signup_settings (
 --
 
 COMMENT ON TABLE public.api_consumer_signup_settings IS 'Self-service sign-up for an app''s API customers (ADR-20261021143000).';
+
+
+--
+-- Name: COLUMN api_consumer_signup_settings.oauth_consumers; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.api_consumer_signup_settings.oauth_consumers IS 'Callers signed in through the app''s MCP oauth-proxy issuer become consumers on free_plan_id (ADR-20261124094745).';
+
+
+--
+-- Name: COLUMN api_consumer_signup_settings.free_plan_id; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.api_consumer_signup_settings.free_plan_id IS 'Offered plan that charges nothing: joining it skips Checkout (ADR-20261124094745).';
+
+
+--
+-- Name: COLUMN api_consumer_signup_settings.account_tools; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.api_consumer_signup_settings.account_tools IS 'The gateway adds account_usage and account_plans tools to the app''s MCP server for OAuth consumers (ADR-20261125194510).';
 
 
 --
@@ -32383,6 +34345,21 @@ CREATE TABLE public.api_consumer_spend_caps (
 --
 
 COMMENT ON TABLE public.api_consumer_spend_caps IS 'Monthly spend cap per API consumer; apid checks the month to date and the gateway denies capped consumers (ADR-1306).';
+
+
+--
+-- Name: api_consumer_stripe_links; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.api_consumer_stripe_links (
+    consumer_id uuid NOT NULL,
+    stripe_account_id text NOT NULL,
+    livemode boolean NOT NULL,
+    stripe_customer_id text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT api_consumer_stripe_links_account_chk CHECK ((stripe_account_id ~ '^acct_[A-Za-z0-9]+$'::text)),
+    CONSTRAINT api_consumer_stripe_links_customer_chk CHECK ((stripe_customer_id ~ '^cus_[A-Za-z0-9]+$'::text))
+);
 
 
 --
@@ -32531,6 +34508,7 @@ CREATE TABLE public.api_consumer_usage_statements (
     revision integer DEFAULT 1 NOT NULL,
     credit_applied_millicents bigint DEFAULT 0 NOT NULL,
     fees jsonb DEFAULT '[]'::jsonb NOT NULL,
+    waiver jsonb,
     CONSTRAINT api_consumer_usage_statements_buckets_chk CHECK ((jsonb_typeof(buckets) = 'array'::text)),
     CONSTRAINT api_consumer_usage_statements_credit_chk CHECK (((credit_applied_millicents >= 0) AND (credit_applied_millicents <= amount_millicents))),
     CONSTRAINT api_consumer_usage_statements_currency_chk CHECK (((currency IS NULL) OR (currency ~ '^[A-Z]{3}$'::text))),
@@ -32566,6 +34544,8 @@ CREATE TABLE public.api_consumers (
     revoked_at timestamp with time zone,
     platform_tenant_id uuid,
     platform_tenant_managed boolean DEFAULT false NOT NULL,
+    environment_id uuid,
+    source_consumer_id uuid,
     CONSTRAINT api_consumers_external_ref_len_chk CHECK (((char_length(external_ref) >= 1) AND (char_length(external_ref) <= 256))),
     CONSTRAINT api_consumers_name_len_chk CHECK (((char_length(name) >= 1) AND (char_length(name) <= 128))),
     CONSTRAINT api_consumers_revoked_state_chk CHECK (((revoked_at IS NULL) OR (revoked_at >= created_at))),
@@ -32615,6 +34595,24 @@ COMMENT ON TABLE public.api_key_approval_categories IS 'ADR-20261104140058 the a
 
 
 --
+-- Name: api_key_connect_grants; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.api_key_connect_grants (
+    key_id uuid NOT NULL,
+    granted_by uuid NOT NULL,
+    granted_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+--
+-- Name: TABLE api_key_connect_grants; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.api_key_connect_grants IS 'ADR-20261127160000 the Connect consent that approves a hosted MCP key''s deploys; apid is the only writer.';
+
+
+--
 -- Name: api_key_project_limits; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -32655,9 +34653,257 @@ CREATE TABLE public.api_keys (
     parent_key_id uuid,
     runs_principal_id uuid DEFAULT gen_random_uuid() NOT NULL,
     display_prefix text,
+    org_role text,
+    org_role_chosen boolean DEFAULT false NOT NULL,
     CONSTRAINT api_keys_display_prefix_chk CHECK (((display_prefix IS NULL) OR (display_prefix ~ '^fp_[a-z]+_[0-9a-f]{8}$'::text))),
-    CONSTRAINT api_keys_scopes_vocab_v4_chk CHECK (((scopes <@ ARRAY['admin'::text, 'apps:read'::text, 'deploy:write'::text, 'secrets:read'::text, 'secrets:write'::text, 'secrets:request'::text, 'usage:read'::text, 'env:read'::text, 'env:write'::text, 'registry_credentials:read'::text, 'registry_credentials:write'::text, 'upstreams:write'::text, 'metrics:write'::text, 'delayed_tasks:read'::text, 'delayed_tasks:write'::text, 'events:publish'::text, 'queues:send'::text, 'queues:consume'::text, 'storage:manage'::text, 'storage:read'::text, 'storage:write'::text, 'postgres:manage'::text, 'postgres:read'::text, 'github:manage'::text, 'project_environments:read'::text, 'project_environments:qualify'::text, 'runs:read'::text, 'runs:write'::text, 'agent'::text]) AND (cardinality(scopes) > 0))),
+    CONSTRAINT api_keys_org_role_check CHECK (((org_role IS NULL) OR (org_role = ANY (ARRAY['owner'::text, 'admin'::text, 'developer'::text, 'viewer'::text, 'billing'::text])))),
+    CONSTRAINT api_keys_scopes_vocab_v6_chk CHECK (((scopes <@ ARRAY['admin'::text, 'apps:read'::text, 'deploy:write'::text, 'secrets:read'::text, 'secrets:write'::text, 'secrets:request'::text, 'usage:read'::text, 'env:read'::text, 'env:write'::text, 'registry_credentials:read'::text, 'registry_credentials:write'::text, 'upstreams:write'::text, 'metrics:write'::text, 'delayed_tasks:read'::text, 'delayed_tasks:write'::text, 'events:publish'::text, 'queues:send'::text, 'queues:consume'::text, 'storage:manage'::text, 'storage:read'::text, 'storage:write'::text, 'postgres:manage'::text, 'postgres:read'::text, 'data:read'::text, 'apps:invoke'::text, 'github:manage'::text, 'project_environments:read'::text, 'project_environments:qualify'::text, 'runs:read'::text, 'runs:write'::text, 'agent'::text]) AND (cardinality(scopes) > 0))),
     CONSTRAINT api_keys_status_check CHECK ((status = ANY (ARRAY['active'::text, 'grace'::text, 'revoked'::text])))
+);
+
+
+--
+-- Name: api_sandbox_approval_checks; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.api_sandbox_approval_checks (
+    comparison_id uuid NOT NULL,
+    baseline_artifact_pin text NOT NULL,
+    candidate_artifact_pin text NOT NULL,
+    CONSTRAINT api_sandbox_approval_checks_baseline_artifact_pin_check CHECK ((char_length(baseline_artifact_pin) = 64)),
+    CONSTRAINT api_sandbox_approval_checks_candidate_artifact_pin_check CHECK ((char_length(candidate_artifact_pin) = 64))
+);
+
+
+--
+-- Name: api_sandbox_comparisons; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.api_sandbox_comparisons (
+    id uuid NOT NULL,
+    baseline_run_id uuid NOT NULL,
+    candidate_run_id uuid NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT api_sandbox_comparisons_check CHECK ((baseline_run_id <> candidate_run_id))
+);
+
+
+--
+-- Name: api_sandbox_partners; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.api_sandbox_partners (
+    app_id uuid NOT NULL,
+    label text NOT NULL,
+    invite_hash bytea,
+    invited_at timestamp with time zone,
+    redeemed_at timestamp with time zone,
+    revoked_at timestamp with time zone,
+    consumer_key_id uuid,
+    first_success_at timestamp with time zone,
+    CONSTRAINT api_sandbox_partners_check CHECK (((invite_hash IS NULL) OR ((invited_at IS NOT NULL) AND (redeemed_at IS NULL) AND (revoked_at IS NULL)))),
+    CONSTRAINT api_sandbox_partners_check1 CHECK (((consumer_key_id IS NULL) = (redeemed_at IS NULL))),
+    CONSTRAINT api_sandbox_partners_check2 CHECK (((first_success_at IS NULL) OR ((redeemed_at IS NOT NULL) AND (first_success_at >= redeemed_at)))),
+    CONSTRAINT api_sandbox_partners_invite_hash_check CHECK (((invite_hash IS NULL) OR (octet_length(invite_hash) = 32))),
+    CONSTRAINT api_sandbox_partners_label_check CHECK (((char_length(label) >= 1) AND (char_length(label) <= 100)))
+);
+
+
+--
+-- Name: api_sandbox_provisioning; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.api_sandbox_provisioning (
+    app_id uuid NOT NULL,
+    smoke_path text DEFAULT ''::text NOT NULL,
+    phase text DEFAULT 'preparing_database'::text NOT NULL,
+    started_at timestamp with time zone DEFAULT now() NOT NULL,
+    next_attempt_at timestamp with time zone DEFAULT now(),
+    lease_token uuid,
+    lease_until timestamp with time zone,
+    deployment_id uuid,
+    failure jsonb,
+    verification jsonb,
+    scenario bytea,
+    CONSTRAINT api_sandbox_provisioning_check CHECK (((lease_token IS NULL) = (lease_until IS NULL))),
+    CONSTRAINT api_sandbox_provisioning_check1 CHECK (((phase = ANY (ARRAY['live'::text, 'failed'::text])) = (next_attempt_at IS NULL))),
+    CONSTRAINT api_sandbox_provisioning_check2 CHECK (((phase = 'live'::text) = (verification IS NOT NULL))),
+    CONSTRAINT api_sandbox_provisioning_check3 CHECK (((verification IS NULL) OR ((deployment_id IS NOT NULL) AND (jsonb_typeof(verification) = 'object'::text) AND (NOT ((verification ->> 'deployment_id'::text) IS DISTINCT FROM (deployment_id)::text))))),
+    CONSTRAINT api_sandbox_provisioning_phase_check CHECK ((phase = ANY (ARRAY['preparing_database'::text, 'running_migrations'::text, 'starting_release'::text, 'verifying_api'::text, 'live'::text, 'failed'::text]))),
+    CONSTRAINT api_sandbox_provisioning_scenario_check CHECK (((scenario IS NULL) OR ((octet_length(scenario) >= 2) AND (octet_length(scenario) <= 24704)))),
+    CONSTRAINT api_sandbox_provisioning_smoke_path_check CHECK ((octet_length(smoke_path) <= 512))
+);
+
+
+--
+-- Name: api_sandbox_release_admissions; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.api_sandbox_release_admissions (
+    deployment_id uuid NOT NULL,
+    task_id uuid NOT NULL,
+    suite_run_id uuid NOT NULL
+);
+
+
+--
+-- Name: api_sandbox_runs; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.api_sandbox_runs (
+    id uuid NOT NULL,
+    source_deployment_id uuid NOT NULL,
+    sandbox_app_id uuid,
+    scenario_revision uuid NOT NULL,
+    scenario_name text NOT NULL,
+    status text DEFAULT 'queued'::text NOT NULL,
+    steps jsonb DEFAULT '[]'::jsonb NOT NULL,
+    failure_code text DEFAULT ''::text NOT NULL,
+    sandbox_deployment_id uuid,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    started_at timestamp with time zone,
+    finished_at timestamp with time zone,
+    lease_token uuid,
+    lease_until timestamp with time zone,
+    share_hash bytea,
+    share_expires_at timestamp with time zone,
+    partner_step_count integer DEFAULT 0 NOT NULL,
+    partner_claim uuid,
+    partner_claim_until timestamp with time zone,
+    partner_webhook boolean DEFAULT false NOT NULL,
+    partner_outcome_until timestamp with time zone,
+    CONSTRAINT api_sandbox_runs_check CHECK (((share_expires_at IS NULL) = (share_hash IS NULL))),
+    CONSTRAINT api_sandbox_runs_check1 CHECK (((lease_token IS NULL) = (lease_until IS NULL))),
+    CONSTRAINT api_sandbox_runs_check2 CHECK (((status = 'running'::text) = (lease_token IS NOT NULL))),
+    CONSTRAINT api_sandbox_runs_check3 CHECK (((status = ANY (ARRAY['passed'::text, 'failed'::text, 'interrupted'::text])) = (finished_at IS NOT NULL))),
+    CONSTRAINT api_sandbox_runs_partner_claim_pair CHECK (((partner_claim IS NULL) = (partner_claim_until IS NULL))),
+    CONSTRAINT api_sandbox_runs_partner_step_count_check CHECK (((partner_step_count >= 0) AND (partner_step_count <= 7))),
+    CONSTRAINT api_sandbox_runs_scenario_name_check CHECK (((char_length(scenario_name) >= 1) AND (char_length(scenario_name) <= 100))),
+    CONSTRAINT api_sandbox_runs_share_hash_check CHECK (((share_hash IS NULL) OR (octet_length(share_hash) = 32))),
+    CONSTRAINT api_sandbox_runs_status_check CHECK ((status = ANY (ARRAY['queued'::text, 'running'::text, 'passed'::text, 'failed'::text, 'interrupted'::text]))),
+    CONSTRAINT api_sandbox_runs_steps_check CHECK ((jsonb_typeof(steps) = 'array'::text))
+);
+
+
+--
+-- Name: api_sandbox_scenarios; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.api_sandbox_scenarios (
+    deployment_id uuid NOT NULL,
+    revision uuid NOT NULL,
+    definition bytea NOT NULL,
+    source_request_id uuid,
+    CONSTRAINT api_sandbox_scenarios_definition_check CHECK (((octet_length(definition) >= 2) AND (octet_length(definition) <= 24576)))
+);
+
+
+--
+-- Name: TABLE api_sandbox_scenarios; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.api_sandbox_scenarios IS 'The currently saved API sandbox scenario for a retained release. Each sandbox stores its own copy.';
+
+
+--
+-- Name: api_sandbox_suite_auto_requests; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.api_sandbox_suite_auto_requests (
+    deployment_id uuid NOT NULL,
+    run_id uuid NOT NULL,
+    status text DEFAULT 'queued'::text NOT NULL,
+    next_attempt_at timestamp with time zone,
+    CONSTRAINT api_sandbox_suite_auto_requests_check CHECK (((next_attempt_at IS NULL) = (status = ANY (ARRAY['started'::text, 'approval_ended'::text, 'disabled'::text])))),
+    CONSTRAINT api_sandbox_suite_auto_requests_status_check CHECK ((status = ANY (ARRAY['queued'::text, 'waiting_for_capacity'::text, 'waiting_for_baseline'::text, 'waiting_for_scenarios'::text, 'unavailable'::text, 'started'::text, 'approval_ended'::text, 'disabled'::text])))
+);
+
+
+--
+-- Name: api_sandbox_suite_runs; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.api_sandbox_suite_runs (
+    id uuid NOT NULL,
+    app_id uuid NOT NULL,
+    suite_revision uuid NOT NULL,
+    baseline_deployment_id uuid NOT NULL,
+    candidate_deployment_id uuid NOT NULL,
+    baseline_artifact_pin text NOT NULL,
+    candidate_artifact_pin text NOT NULL,
+    scenario_count smallint NOT NULL,
+    completed_count smallint DEFAULT 0 NOT NULL,
+    created_at timestamp with time zone NOT NULL,
+    deadline_at timestamp with time zone NOT NULL,
+    finished_at timestamp with time zone,
+    next_attempt_at timestamp with time zone,
+    lease_token uuid,
+    lease_until timestamp with time zone,
+    failure_code text DEFAULT ''::text NOT NULL,
+    automatic boolean DEFAULT false NOT NULL,
+    waiting_for_capacity boolean DEFAULT false NOT NULL,
+    CONSTRAINT api_sandbox_suite_runs_baseline_artifact_pin_check CHECK ((char_length(baseline_artifact_pin) = 64)),
+    CONSTRAINT api_sandbox_suite_runs_candidate_artifact_pin_check CHECK ((char_length(candidate_artifact_pin) = 64)),
+    CONSTRAINT api_sandbox_suite_runs_check CHECK (((completed_count >= 0) AND (completed_count <= scenario_count))),
+    CONSTRAINT api_sandbox_suite_runs_check1 CHECK ((deadline_at > created_at)),
+    CONSTRAINT api_sandbox_suite_runs_check2 CHECK ((baseline_deployment_id <> candidate_deployment_id)),
+    CONSTRAINT api_sandbox_suite_runs_check3 CHECK (((next_attempt_at IS NULL) = (finished_at IS NOT NULL))),
+    CONSTRAINT api_sandbox_suite_runs_check4 CHECK (((lease_token IS NULL) = (lease_until IS NULL))),
+    CONSTRAINT api_sandbox_suite_runs_check5 CHECK (((failure_code = ''::text) OR (finished_at IS NOT NULL))),
+    CONSTRAINT api_sandbox_suite_runs_failure_code_check CHECK ((failure_code = ANY (ARRAY[''::text, 'timed_out'::text, 'approval_inputs_changed'::text, 'entitlement_changed'::text]))),
+    CONSTRAINT api_sandbox_suite_runs_scenario_count_check CHECK (((scenario_count >= 1) AND (scenario_count <= 5)))
+);
+
+
+--
+-- Name: api_sandbox_suite_scenarios; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.api_sandbox_suite_scenarios (
+    suite_run_id uuid NOT NULL,
+    "position" smallint NOT NULL,
+    scenario_id uuid NOT NULL,
+    scenario_revision uuid NOT NULL,
+    scenario_name text NOT NULL,
+    definition bytea NOT NULL,
+    comparison_id uuid NOT NULL,
+    CONSTRAINT api_sandbox_suite_scenarios_definition_check CHECK (((octet_length(definition) >= 2) AND (octet_length(definition) <= 24576))),
+    CONSTRAINT api_sandbox_suite_scenarios_position_check CHECK ((("position" >= 0) AND ("position" <= 4))),
+    CONSTRAINT api_sandbox_suite_scenarios_scenario_name_check CHECK (((char_length(scenario_name) >= 1) AND (char_length(scenario_name) <= 100)))
+);
+
+
+--
+-- Name: api_sandbox_suites; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.api_sandbox_suites (
+    app_id uuid NOT NULL,
+    revision uuid NOT NULL,
+    scenario_ids uuid[] NOT NULL,
+    run_before_approval boolean DEFAULT false NOT NULL,
+    CONSTRAINT api_sandbox_suites_scenario_ids_check CHECK (((cardinality(scenario_ids) <= 5) AND (array_position(scenario_ids, NULL::uuid) IS NULL)))
+);
+
+
+--
+-- Name: api_sandbox_webhook_partners; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.api_sandbox_webhook_partners (
+    run_id uuid NOT NULL,
+    source_deployment_id uuid NOT NULL,
+    scenario_revision uuid NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    invite_hash bytea,
+    target_url text DEFAULT ''::text NOT NULL,
+    signing_secret_sealed bytea,
+    outcome_token_hash bytea,
+    ready_at timestamp with time zone,
+    outcome_count integer,
+    outcome_at timestamp with time zone,
+    CONSTRAINT api_sandbox_webhook_partners_check CHECK (((outcome_at IS NULL) = (outcome_count IS NULL))),
+    CONSTRAINT api_sandbox_webhook_partners_outcome_count_check CHECK (((outcome_count >= 0) AND (outcome_count <= 1000)))
 );
 
 
@@ -32675,6 +34921,22 @@ CREATE TABLE public.app_api_routes (
     CONSTRAINT app_api_routes_check CHECK ((last_seen >= first_seen)),
     CONSTRAINT app_api_routes_request_count_check CHECK ((request_count > 0)),
     CONSTRAINT app_api_routes_route_template_check CHECK (((length(route_template) >= 1) AND (length(route_template) <= 256)))
+);
+
+
+--
+-- Name: app_api_sandbox_scenarios; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.app_api_sandbox_scenarios (
+    app_id uuid NOT NULL,
+    id uuid NOT NULL,
+    revision uuid NOT NULL,
+    name text NOT NULL,
+    definition bytea NOT NULL,
+    source_request_id uuid,
+    CONSTRAINT app_api_sandbox_scenarios_definition_check CHECK (((octet_length(definition) >= 2) AND (octet_length(definition) <= 24576))),
+    CONSTRAINT app_api_sandbox_scenarios_name_check CHECK (((char_length(name) >= 1) AND (char_length(name) <= 100)))
 );
 
 
@@ -32760,7 +35022,7 @@ CREATE TABLE public.app_config_guard_secrets (
     secret_class text,
     CONSTRAINT app_config_guard_secrets_check CHECK ((existed = (ciphertext IS NOT NULL))),
     CONSTRAINT app_config_guard_secrets_check1 CHECK ((existed = (secret_class IS NOT NULL))),
-    CONSTRAINT app_config_guard_secrets_config_key_check CHECK (((config_key ~ '^[A-Z][A-Z0-9_]*$'::text) AND (length(config_key) <= 128))),
+    CONSTRAINT app_config_guard_secrets_config_key_v2_check CHECK (((config_key ~ '^[A-Za-z][A-Za-z0-9_]*$'::text) AND (length(config_key) <= 128))),
     CONSTRAINT app_config_guard_secrets_secret_class_check CHECK (((secret_class IS NULL) OR (secret_class = ANY (ARRAY['persistent'::text, 'ephemeral'::text]))))
 );
 
@@ -32992,7 +35254,7 @@ CREATE TABLE public.app_environment_secret_refs (
     updated_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
     CONSTRAINT app_environment_secret_refs_key_v2_check CHECK (((key ~ '^[A-Za-z][A-Za-z0-9_]*$'::text) AND (octet_length(key) <= 128))),
     CONSTRAINT app_environment_secret_refs_scope_check CHECK ((scope ~ '^[a-z0-9]([a-z0-9-]{0,31}[a-z0-9])?$'::text)),
-    CONSTRAINT app_environment_secret_refs_secret_name_check CHECK (((secret_name ~ '^[A-Z][A-Z0-9_]*$'::text) AND (octet_length(secret_name) <= 128)))
+    CONSTRAINT app_environment_secret_refs_secret_name_v2_check CHECK (((secret_name ~ '^[A-Za-z][A-Za-z0-9_]*$'::text) AND (octet_length(secret_name) <= 128)))
 );
 
 
@@ -33741,6 +36003,7 @@ CREATE TABLE public.app_release_approval_policies (
     updated_by text NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    require_passing_sandbox_suite boolean DEFAULT false NOT NULL,
     CONSTRAINT app_release_approval_policies_after_stage_check CHECK (((after_stage >= 1) AND (after_stage <= 10))),
     CONSTRAINT app_release_approval_policies_approvers_check CHECK ((approvers = ANY (ARRAY['admin'::text, 'developer'::text]))),
     CONSTRAINT app_release_approval_policies_notify_channel_ids_check CHECK ((cardinality(notify_channel_ids) <= 5)),
@@ -33921,7 +36184,7 @@ CREATE TABLE public.app_secret_revocations (
     scope text NOT NULL,
     key text NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT app_secret_revocations_key_shape CHECK (((key ~ '^[A-Z][A-Z0-9_]*$'::text) AND (length(key) <= 128))),
+    CONSTRAINT app_secret_revocations_key_shape_v2 CHECK (((key ~ '^[A-Za-z][A-Za-z0-9_]*$'::text) AND (length(key) <= 128))),
     CONSTRAINT app_secret_revocations_scope_shape CHECK ((scope ~ '^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$'::text))
 );
 
@@ -33972,6 +36235,45 @@ CREATE TABLE public.app_secret_runtime_reload_observations (
     CONSTRAINT app_secret_runtime_reload_observation_signal_chk CHECK ((signal = ANY (ARRAY['sent'::text, 'queued'::text, 'failed'::text, 'not_attempted'::text]))),
     CONSTRAINT app_secret_runtime_reload_observation_version_chk CHECK ((secret_version >= 1)),
     CONSTRAINT app_secret_runtime_reload_observation_workload_name_chk CHECK (((workload_name = ''::text) OR (workload_name ~ '^[a-z0-9][a-z0-9-]{0,62}$'::text)))
+);
+
+
+--
+-- Name: app_secret_versions; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.app_secret_versions (
+    id bigint NOT NULL,
+    account_id uuid NOT NULL,
+    app_id uuid NOT NULL,
+    scope text NOT NULL,
+    key text NOT NULL,
+    ciphertext bytea NOT NULL,
+    kid text,
+    value_hash text,
+    secret_class text NOT NULL,
+    replaced_by text NOT NULL,
+    replaced_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    CONSTRAINT app_secret_versions_ciphertext_check CHECK ((octet_length(ciphertext) > 0)),
+    CONSTRAINT app_secret_versions_key_check CHECK (((key ~ '^[A-Za-z][A-Za-z0-9_]*$'::text) AND (length(key) <= 128))),
+    CONSTRAINT app_secret_versions_replaced_by_check CHECK ((replaced_by = ANY (ARRAY['set'::text, 'delete'::text]))),
+    CONSTRAINT app_secret_versions_scope_check CHECK ((scope ~ '^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$'::text)),
+    CONSTRAINT app_secret_versions_secret_class_check CHECK ((secret_class = ANY (ARRAY['persistent'::text, 'ephemeral'::text]))),
+    CONSTRAINT app_secret_versions_value_hash_check CHECK (((value_hash IS NULL) OR (length(value_hash) <= 16)))
+);
+
+
+--
+-- Name: app_secret_versions_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE public.app_secret_versions ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME public.app_secret_versions_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
 );
 
 
@@ -34133,6 +36435,7 @@ CREATE TABLE public.app_tasks (
     exclusive_generation bigint,
     binding_verification jsonb,
     capacity_wait_started_at timestamp with time zone,
+    run_limit integer,
     CONSTRAINT app_tasks_artifact_key_chk CHECK (((octet_length(artifact_key) >= 1) AND (octet_length(artifact_key) <= 2048))),
     CONSTRAINT app_tasks_binding_verification_check CHECK ((((binding_verification IS NULL) OR COALESCE(((jsonb_typeof(binding_verification) = 'object'::text) AND (binding_verification ?& ARRAY['type'::text, 'binding'::text, 'revision'::text]) AND ((binding_verification ->> 'type'::text) = ANY (ARRAY['service'::text, 'postgres'::text, 'object_storage'::text, 'outbound'::text])) AND ((NOT (binding_verification ? 'object_storage_mode'::text)) OR ((binding_verification ->> 'object_storage_mode'::text) = ''::text) OR (((binding_verification ->> 'type'::text) = 'object_storage'::text) AND ((binding_verification ->> 'object_storage_mode'::text) = ANY (ARRAY['write'::text, 'read_write'::text])) AND ((binding_verification ->> 'object_storage_mode'::text) = command[3]))) AND ((binding_verification ->> 'binding'::text) = command[2]) AND ((binding_verification ->> 'revision'::text) ~ '^[a-f0-9]{64}$'::text) AND (cardinality(command) =
 CASE
@@ -34158,7 +36461,7 @@ END)), false)) AND ((binding_verification IS NULL) OR (COALESCE((binding_verific
     CONSTRAINT app_tasks_exit_code_chk CHECK (((exit_code IS NULL) OR ((exit_code >= 0) AND (exit_code <= 255)))),
     CONSTRAINT app_tasks_failure_shape_chk CHECK ((((failure_code IS NULL) = (failure_message IS NULL)) AND ((failure_code IS NULL) OR (status = ANY (ARRAY['failed'::text, 'timed_out'::text])) OR ((status = 'queued'::text) AND (retry_at IS NOT NULL))) AND ((failure_code IS NULL) OR ((octet_length(failure_code) >= 1) AND (octet_length(failure_code) <= 64))) AND ((failure_message IS NULL) OR (octet_length(failure_message) <= 4096)))),
     CONSTRAINT app_tasks_image_digest_chk CHECK ((((octet_length(image_digest) >= 1) AND (octet_length(image_digest) <= 255)) OR ((image_digest = ''::text) AND COALESCE(((kind = 'manual'::text) AND (NOT command_shell) AND ((binding_verification ->> 'type'::text) = 'service'::text) AND (jsonb_typeof((binding_verification -> 'managed_service'::text)) = 'object'::text) AND (((binding_verification -> 'managed_service'::text) ->> 'version'::text) = '1'::text) AND (((binding_verification -> 'managed_service'::text) ->> 'caller_deployment_id'::text) = (deployment_id)::text) AND (((binding_verification -> 'managed_service'::text) ->> 'scope'::text) = deployment_scope) AND (((binding_verification -> 'managed_service'::text) ->> 'service'::text) = (binding_verification ->> 'binding'::text)) AND (((binding_verification -> 'managed_service'::text) ->> 'target_deployment_id'::text) = (binding_verification ->> 'target_deployment_id'::text)) AND (((binding_verification -> 'managed_service'::text) ->> 'context_revision'::text) = (binding_verification ->> 'revision'::text)) AND (((binding_verification -> 'managed_service'::text) ->> 'release_id'::text) ~ '^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$'::text) AND (((binding_verification -> 'managed_service'::text) ->> 'target_app_id'::text) ~ '^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$'::text)), false)))),
-    CONSTRAINT app_tasks_kind_chk CHECK ((kind = ANY (ARRAY['manual'::text, 'release'::text, 'cron'::text]))),
+    CONSTRAINT app_tasks_kind_v2_chk CHECK ((kind = ANY (ARRAY['manual'::text, 'release'::text, 'cron'::text, 'schema'::text]))),
     CONSTRAINT app_tasks_lease_shape_chk CHECK ((((lease_token IS NULL) AND (lease_owner IS NULL) AND (lease_expires_at IS NULL)) OR ((lease_token IS NOT NULL) AND (lease_owner IS NOT NULL) AND (lease_expires_at IS NOT NULL)))),
     CONSTRAINT app_tasks_lease_status_chk CHECK (((status = ANY (ARRAY['restoring'::text, 'running'::text])) = (lease_token IS NOT NULL))),
     CONSTRAINT app_tasks_lifecycle_order_chk CHECK (((updated_at >= created_at) AND ((started_at IS NULL) OR (started_at >= created_at)) AND ((finished_at IS NULL) OR (finished_at >= created_at)) AND ((started_at IS NULL) OR (finished_at IS NULL) OR (finished_at >= started_at)) AND ((cancel_requested_at IS NULL) OR (cancel_requested_at >= created_at)) AND ((lease_expires_at IS NULL) OR (lease_expires_at > created_at)))),
@@ -34255,6 +36558,35 @@ CREATE TABLE public.app_udp_listeners (
     CONSTRAINT app_udp_listeners_protocol_chk CHECK ((protocol = 'udp'::text)),
     CONSTRAINT app_udp_listeners_public_port_chk CHECK (((public_port >= 40000) AND (public_port <= 49999)))
 );
+
+
+--
+-- Name: app_verification_contracts; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.app_verification_contracts (
+    app_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    contract jsonb NOT NULL,
+    contract_sha256 text NOT NULL,
+    byte_size integer NOT NULL,
+    check_count integer NOT NULL,
+    revision bigint NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT app_verification_contracts_byte_size_check CHECK (((byte_size >= 1) AND (byte_size <= 262144))),
+    CONSTRAINT app_verification_contracts_check_count_check CHECK (((check_count >= 1) AND (check_count <= 32))),
+    CONSTRAINT app_verification_contracts_contract_check CHECK ((jsonb_typeof(contract) = 'object'::text)),
+    CONSTRAINT app_verification_contracts_contract_sha256_check CHECK ((contract_sha256 ~ '^[0-9a-f]{64}$'::text)),
+    CONSTRAINT app_verification_contracts_revision_check CHECK ((revision >= 1))
+);
+
+
+--
+-- Name: TABLE app_verification_contracts; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.app_verification_contracts IS 'Per-app gregale.verify.yaml contract (validated JSON) run against deployment candidates before promotion (ADR-20261122220000).';
 
 
 --
@@ -34367,11 +36699,19 @@ CREATE TABLE public.app_webhooks (
     created_by_account_id uuid,
     previous_secret_sealed bytea DEFAULT '\x'::bytea NOT NULL,
     previous_secret_expires_at timestamp with time zone,
+    data_change_filter jsonb,
     CONSTRAINT app_webhooks_delivery_format_chk CHECK ((delivery_format = ANY (ARRAY['json'::text, 'cloudevents'::text, 'datadog'::text]))),
     CONSTRAINT app_webhooks_retry_policy_chk CHECK ((retry_policy = ANY (ARRAY['default'::text, 'aggressive'::text, 'none'::text]))),
-    CONSTRAINT app_webhooks_scope_chk CHECK ((((scope = 'app'::text) AND (app_id IS NOT NULL) AND (platform_tenant_id IS NULL)) OR ((scope = 'account'::text) AND (app_id IS NULL) AND (platform_tenant_id IS NULL) AND ((cardinality(event_filter) >= 1) AND (cardinality(event_filter) <= 9)) AND (array_position(event_filter, NULL::text) IS NULL) AND (event_filter <@ ARRAY['deployment.live'::text, 'deployment.failed'::text, 'rollout.completed'::text, 'rollout.aborted'::text, 'environment.gitops.changed'::text, 'agent_run.finished'::text, 'agent.approval.requested'::text, 'agent.approval.approved'::text, 'agent.approval.denied'::text])) OR ((scope = 'platform_tenant'::text) AND (app_id IS NULL) AND (platform_tenant_id IS NOT NULL) AND ((cardinality(event_filter) >= 1) AND (cardinality(event_filter) <= 8)) AND (array_lower(event_filter, 1) = 1) AND (array_position(event_filter, NULL::text) IS NULL) AND (event_filter <@ ARRAY['platform_tenant.statement.finalized'::text, 'platform_tenant.hostname.verified'::text, 'platform_tenant.surface.certificate.changed'::text, 'platform_tenant.surface.deployment.changed'::text, 'platform_tenant.customer.linked'::text, 'platform_tenant.customer.offboarded'::text, 'platform_tenant.reconciliation.applied'::text, 'operation.effect'::text]) AND ((cardinality(event_filter) < 2) OR (event_filter[1] <> event_filter[2])) AND ((cardinality(event_filter) < 3) OR ((event_filter[1] <> event_filter[3]) AND (event_filter[2] <> event_filter[3]))) AND ((cardinality(event_filter) < 4) OR ((event_filter[1] <> event_filter[4]) AND (event_filter[2] <> event_filter[4]) AND (event_filter[3] <> event_filter[4]))) AND ((cardinality(event_filter) < 5) OR ((event_filter[1] <> event_filter[5]) AND (event_filter[2] <> event_filter[5]) AND (event_filter[3] <> event_filter[5]) AND (event_filter[4] <> event_filter[5]))) AND ((cardinality(event_filter) < 6) OR ((event_filter[1] <> event_filter[6]) AND (event_filter[2] <> event_filter[6]) AND (event_filter[3] <> event_filter[6]) AND (event_filter[4] <> event_filter[6]) AND (event_filter[5] <> event_filter[6]))) AND ((cardinality(event_filter) < 7) OR ((event_filter[1] <> event_filter[7]) AND (event_filter[2] <> event_filter[7]) AND (event_filter[3] <> event_filter[7]) AND (event_filter[4] <> event_filter[7]) AND (event_filter[5] <> event_filter[7]) AND (event_filter[6] <> event_filter[7]))) AND ((cardinality(event_filter) < 8) OR ((event_filter[1] <> event_filter[8]) AND (event_filter[2] <> event_filter[8]) AND (event_filter[3] <> event_filter[8]) AND (event_filter[4] <> event_filter[8]) AND (event_filter[5] <> event_filter[8]) AND (event_filter[6] <> event_filter[8]) AND (event_filter[7] <> event_filter[8])))))),
+    CONSTRAINT app_webhooks_scope_chk CHECK ((((scope = 'app'::text) AND (app_id IS NOT NULL) AND (platform_tenant_id IS NULL)) OR ((scope = 'account'::text) AND (app_id IS NULL) AND (platform_tenant_id IS NULL) AND ((cardinality(event_filter) >= 1) AND (cardinality(event_filter) <= 12)) AND (array_position(event_filter, NULL::text) IS NULL) AND (event_filter <@ ARRAY['deployment.live'::text, 'deployment.failed'::text, 'rollout.completed'::text, 'rollout.aborted'::text, 'environment.gitops.changed'::text, 'agent_run.finished'::text, 'execution.finished'::text, 'execution.pipeline.finished'::text, 'execution.budget.threshold'::text, 'agent.approval.requested'::text, 'agent.approval.approved'::text, 'agent.approval.denied'::text])) OR ((scope = 'platform_tenant'::text) AND (app_id IS NULL) AND (platform_tenant_id IS NOT NULL) AND ((cardinality(event_filter) >= 1) AND (cardinality(event_filter) <= 8)) AND (array_lower(event_filter, 1) = 1) AND (array_position(event_filter, NULL::text) IS NULL) AND (event_filter <@ ARRAY['platform_tenant.statement.finalized'::text, 'platform_tenant.hostname.verified'::text, 'platform_tenant.surface.certificate.changed'::text, 'platform_tenant.surface.deployment.changed'::text, 'platform_tenant.customer.linked'::text, 'platform_tenant.customer.offboarded'::text, 'platform_tenant.reconciliation.applied'::text, 'operation.effect'::text]) AND ((cardinality(event_filter) < 2) OR (event_filter[1] <> event_filter[2])) AND ((cardinality(event_filter) < 3) OR ((event_filter[1] <> event_filter[3]) AND (event_filter[2] <> event_filter[3]))) AND ((cardinality(event_filter) < 4) OR ((event_filter[1] <> event_filter[4]) AND (event_filter[2] <> event_filter[4]) AND (event_filter[3] <> event_filter[4]))) AND ((cardinality(event_filter) < 5) OR ((event_filter[1] <> event_filter[5]) AND (event_filter[2] <> event_filter[5]) AND (event_filter[3] <> event_filter[5]) AND (event_filter[4] <> event_filter[5]))) AND ((cardinality(event_filter) < 6) OR ((event_filter[1] <> event_filter[6]) AND (event_filter[2] <> event_filter[6]) AND (event_filter[3] <> event_filter[6]) AND (event_filter[4] <> event_filter[6]) AND (event_filter[5] <> event_filter[6]))) AND ((cardinality(event_filter) < 7) OR ((event_filter[1] <> event_filter[7]) AND (event_filter[2] <> event_filter[7]) AND (event_filter[3] <> event_filter[7]) AND (event_filter[4] <> event_filter[7]) AND (event_filter[5] <> event_filter[7]) AND (event_filter[6] <> event_filter[7]))) AND ((cardinality(event_filter) < 8) OR ((event_filter[1] <> event_filter[8]) AND (event_filter[2] <> event_filter[8]) AND (event_filter[3] <> event_filter[8]) AND (event_filter[4] <> event_filter[8]) AND (event_filter[5] <> event_filter[8]) AND (event_filter[6] <> event_filter[8]) AND (event_filter[7] <> event_filter[8])))))),
     CONSTRAINT app_webhooks_target_url_len_chk CHECK (((char_length(target_url) >= 8) AND (char_length(target_url) <= 2048)))
 );
+
+
+--
+-- Name: COLUMN app_webhooks.data_change_filter; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.app_webhooks.data_change_filter IS 'ADR-20261129210000 Data API change rules {"rules":[{"table","ops","changed"}]} for event data_api.change; NULL otherwise.';
 
 
 --
@@ -34939,7 +37279,7 @@ CREATE TABLE public.automatic_route_checks (
 CREATE TABLE public.base_image_producer_current (
     storage_key text NOT NULL,
     producer_id uuid NOT NULL,
-    CONSTRAINT base_image_producer_current_storage_key_check CHECK (((storage_key ~ '^base/[^/]+[.]ext4$'::text) AND (length(storage_key) <= 512)))
+    CONSTRAINT base_image_producer_current_run_environment_storage_key_check CHECK ((((storage_key ~ '^base/[^/]+[.]ext4$'::text) OR (storage_key ~ '^run-environments/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{32})/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/base[.]ext4$'::text)) AND (length(storage_key) <= 512)))
 );
 
 
@@ -34959,7 +37299,7 @@ CREATE TABLE public.base_image_producers (
     CONSTRAINT base_image_producers_check2 CHECK (((parent_producer_id IS NULL) OR (parent_producer_id <> id))),
     CONSTRAINT base_image_producers_input_hash_check CHECK ((input_hash ~ '^[a-f0-9]{64}$'::text)),
     CONSTRAINT base_image_producers_input_snapshot_check CHECK ((jsonb_typeof(input_snapshot) = 'object'::text)),
-    CONSTRAINT base_image_producers_storage_key_check CHECK (((storage_key ~ '^base/[^/]+[.]ext4$'::text) AND (length(storage_key) <= 512)))
+    CONSTRAINT base_image_producers_run_environment_storage_key_check CHECK ((((storage_key ~ '^base/[^/]+[.]ext4$'::text) OR (storage_key ~ '^run-environments/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{32})/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/base[.]ext4$'::text)) AND (length(storage_key) <= 512)))
 );
 
 
@@ -34970,7 +37310,7 @@ CREATE TABLE public.base_image_producers (
 CREATE TABLE public.base_image_scan_current (
     storage_key text NOT NULL,
     scan_id uuid NOT NULL,
-    CONSTRAINT base_image_scan_current_storage_key_check CHECK (((storage_key ~ '^base/[^/]+[.]ext4$'::text) AND (length(storage_key) <= 512)))
+    CONSTRAINT base_image_scan_current_run_environment_storage_key_check CHECK ((((storage_key ~ '^base/[^/]+[.]ext4$'::text) OR (storage_key ~ '^run-environments/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{32})/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/base[.]ext4$'::text)) AND (length(storage_key) <= 512)))
 );
 
 
@@ -34993,7 +37333,7 @@ CREATE TABLE public.base_image_scans (
     CONSTRAINT base_image_scans_input_hash_check CHECK ((input_hash ~ '^[a-f0-9]{64}$'::text)),
     CONSTRAINT base_image_scans_input_snapshot_check CHECK ((jsonb_typeof(input_snapshot) = 'object'::text)),
     CONSTRAINT base_image_scans_result_snapshot_check CHECK ((jsonb_typeof(result_snapshot) = 'object'::text)),
-    CONSTRAINT base_image_scans_storage_key_check CHECK (((storage_key ~ '^base/[^/]+[.]ext4$'::text) AND (length(storage_key) <= 512)))
+    CONSTRAINT base_image_scans_run_environment_storage_key_check CHECK ((((storage_key ~ '^base/[^/]+[.]ext4$'::text) OR (storage_key ~ '^run-environments/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{32})/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/base[.]ext4$'::text)) AND (length(storage_key) <= 512)))
 );
 
 
@@ -35217,6 +37557,9 @@ CREATE TABLE public.billing_run_items (
     attempts integer DEFAULT 0 NOT NULL,
     next_attempt_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    usage_gap_hours jsonb,
+    usage_held_at timestamp with time zone,
+    usage_recovered_at timestamp with time zone,
     CONSTRAINT billing_run_items_app_chk CHECK (((source_kind = 'app_consumer'::text) = (app_id IS NOT NULL))),
     CONSTRAINT billing_run_items_completeness_chk CHECK (((completeness IS NULL) OR (completeness = ANY (ARRAY['verified'::text, 'partial'::text, 'gaps_detected'::text, 'unverifiable'::text])))),
     CONSTRAINT billing_run_items_counts_chk CHECK (((attempts >= 0) AND (exported_count >= 0) AND ((revision IS NULL) OR (revision >= 1)))),
@@ -35576,6 +37919,56 @@ CREATE TABLE public.builds (
     CONSTRAINT builds_failure_class_check CHECK (((failure_class IS NULL) OR (failure_class = ANY (ARRAY['oom'::text, 'timeout'::text, 'user_error'::text, 'infra'::text])))),
     CONSTRAINT builds_kind_check CHECK ((kind = ANY (ARRAY['railpack'::text, 'dockerfile'::text, 'tarball'::text, 'github'::text, 'preview'::text]))),
     CONSTRAINT builds_status_check CHECK ((status = ANY (ARRAY['queued'::text, 'running'::text, 'succeeded'::text, 'failed'::text, 'cancelled'::text])))
+);
+
+
+--
+-- Name: canary_cache_preflights; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.canary_cache_preflights (
+    deployment_id uuid NOT NULL,
+    plan_updated_at timestamp with time zone NOT NULL,
+    attempt_id uuid NOT NULL,
+    attempts integer DEFAULT 1 NOT NULL,
+    started_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    lease_until timestamp with time zone,
+    retry_at timestamp with time zone,
+    result jsonb,
+    CONSTRAINT canary_cache_preflights_attempts_check CHECK ((attempts > 0))
+);
+
+
+--
+-- Name: canary_cache_preparations; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.canary_cache_preparations (
+    deployment_id uuid NOT NULL,
+    app_id uuid NOT NULL,
+    step integer NOT NULL,
+    plan_updated_at timestamp with time zone NOT NULL,
+    policy text NOT NULL,
+    state text NOT NULL,
+    attempt_id uuid,
+    lease_until timestamp with time zone,
+    stage_id uuid,
+    fresh_until timestamp with time zone,
+    requested_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    ready_at timestamp with time zone,
+    cutover_at timestamp with time zone,
+    detail text DEFAULT ''::text NOT NULL,
+    held_at timestamp with time zone,
+    recovery_action text DEFAULT ''::text NOT NULL,
+    recovery_at timestamp with time zone,
+    recovery_actor text DEFAULT ''::text NOT NULL,
+    first_held_at timestamp with time zone,
+    checks_passed_at timestamp with time zone,
+    prestaged boolean DEFAULT false NOT NULL,
+    CONSTRAINT canary_cache_preparations_policy_check CHECK ((policy = ANY (ARRAY['hold'::text, 'regular_refresh'::text]))),
+    CONSTRAINT canary_cache_preparations_recovery_action_check CHECK ((recovery_action = ANY (ARRAY[''::text, 'retry'::text, 'regular_refresh'::text]))),
+    CONSTRAINT canary_cache_preparations_state_check CHECK ((state = ANY (ARRAY['queued'::text, 'preparing'::text, 'ready'::text, 'failed'::text, 'prepared'::text, 'regular_refresh'::text]))),
+    CONSTRAINT canary_cache_preparations_step_check CHECK ((step >= 0))
 );
 
 
@@ -36237,6 +38630,26 @@ CREATE TABLE public.commit_blocked_events (
 
 
 --
+-- Name: commit_receipt_usage; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.commit_receipt_usage (
+    shard smallint NOT NULL,
+    receipt_count bigint DEFAULT 0 NOT NULL,
+    payload_json_bytes bigint DEFAULT 0 NOT NULL,
+    initialized boolean DEFAULT false NOT NULL,
+    reconciled_at timestamp with time zone,
+    scan_in_progress boolean DEFAULT false NOT NULL,
+    scan_cursor uuid,
+    scan_count bigint DEFAULT 0 NOT NULL,
+    scan_payload_json_bytes bigint DEFAULT 0 NOT NULL,
+    reconcile_token uuid,
+    retry_at timestamp with time zone DEFAULT '-infinity'::timestamp with time zone NOT NULL,
+    CONSTRAINT commit_receipt_usage_shard_check CHECK (((shard >= 0) AND (shard <= 255)))
+);
+
+
+--
 -- Name: commit_receipts; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -36276,6 +38689,7 @@ CREATE TABLE public.commit_replay_requests (
     state text DEFAULT 'pending'::text NOT NULL,
     generation bigint DEFAULT 1 NOT NULL,
     requested_at timestamp with time zone DEFAULT now() NOT NULL,
+    next_attempt_at timestamp with time zone DEFAULT now() NOT NULL,
     CONSTRAINT commit_replay_requests_state_check CHECK ((state = ANY (ARRAY['pending'::text, 'completed'::text])))
 );
 
@@ -36306,6 +38720,14 @@ CREATE TABLE public.commit_sources (
     changes_feeds jsonb,
     managed_database_id uuid,
     poll_interval_ms integer DEFAULT 5000 NOT NULL,
+    relay_next_poll_at timestamp with time zone DEFAULT '-infinity'::timestamp with time zone NOT NULL,
+    relay_poll_token uuid,
+    relay_poll_backoff_ms integer DEFAULT 0 NOT NULL,
+    cleanup_eligible_events bigint,
+    cleanup_observed_at timestamp with time zone,
+    relay_reserved_deferred_check_at timestamp with time zone,
+    relay_connect_ms integer,
+    relay_connect_observed_at timestamp with time zone,
     CONSTRAINT commit_source_operation_policy_name CHECK (((operation_policy IS NULL) OR (operation_policy ~ '^[a-z][a-z0-9-]{0,62}$'::text))),
     CONSTRAINT commit_sources_contract_version_check CHECK ((((destination = 'operation'::text) AND (contract_version = ANY (ARRAY[1, 2])) AND ((NOT allow_tenant_selection) OR (contract_version = 2))) OR ((destination = 'event'::text) AND (contract_version = 3) AND (NOT allow_tenant_selection) AND (operation_policy IS NULL)))),
     CONSTRAINT commit_sources_destination_check CHECK ((destination = ANY (ARRAY['operation'::text, 'event'::text]))),
@@ -36596,12 +39018,14 @@ CREATE TABLE public.consumer_keys (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     consumer_id uuid,
+    environment_id uuid,
+    source_key_id uuid,
     CONSTRAINT consumer_keys_expires_after_created_chk CHECK (((expires_at IS NULL) OR (expires_at > created_at))),
     CONSTRAINT consumer_keys_hashed_secret_credhash_chk CHECK ((octet_length(hashed_secret) = ANY (ARRAY[32, 33]))),
     CONSTRAINT consumer_keys_name_len_chk CHECK (((length(name) >= 1) AND (length(name) <= 64))),
     CONSTRAINT consumer_keys_prefix_len_chk CHECK (((length(prefix) >= 1) AND (length(prefix) <= 16))),
     CONSTRAINT consumer_keys_revoked_state_chk CHECK (((revoked_at IS NULL) OR (revoked_at >= created_at))),
-    CONSTRAINT consumer_keys_scopes_vocab_chk CHECK (((scopes <@ ARRAY['read'::text, 'write'::text, 'admin'::text, 'billing'::text]) AND (cardinality(scopes) > 0)))
+    CONSTRAINT consumer_keys_scopes_vocab_v2_chk CHECK (public.consumer_key_scopes_valid(scopes))
 );
 
 
@@ -37826,6 +40250,93 @@ COMMENT ON COLUMN public.data_api_change_hook_reports.last_dropped_at IS 'ADR-20
 
 
 --
+-- Name: data_api_embedding_reports; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.data_api_embedding_reports (
+    app_id uuid NOT NULL,
+    reported_at timestamp with time zone NOT NULL,
+    report jsonb NOT NULL,
+    CONSTRAINT data_api_embedding_reports_report_check CHECK (((jsonb_typeof(report) = 'object'::text) AND (octet_length((report)::text) <= 32768))),
+    CONSTRAINT data_api_embedding_reports_reported_at_check CHECK (isfinite(reported_at))
+);
+
+
+--
+-- Name: TABLE data_api_embedding_reports; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.data_api_embedding_reports IS 'ADR-20261129170000 embedding progress last reported by each Data API runtime (counts and codes only).';
+
+
+--
+-- Name: data_api_inspection_admissions; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.data_api_inspection_admissions (
+    task_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    app_id uuid NOT NULL,
+    deployment_id uuid NOT NULL,
+    binding_id uuid NOT NULL,
+    database_id uuid NOT NULL,
+    table_name text NOT NULL,
+    nonce text NOT NULL,
+    binding_revision bigint NOT NULL,
+    database_revision bigint NOT NULL,
+    runtime_generation bigint NOT NULL,
+    credential_generation bigint NOT NULL,
+    target_digest text NOT NULL,
+    trust_digest text NOT NULL,
+    CONSTRAINT data_api_inspection_admissions_binding_revision_check CHECK ((binding_revision > 0)),
+    CONSTRAINT data_api_inspection_admissions_credential_generation_check CHECK ((credential_generation > 0)),
+    CONSTRAINT data_api_inspection_admissions_database_revision_check CHECK ((database_revision > 0)),
+    CONSTRAINT data_api_inspection_admissions_nonce_check CHECK ((nonce ~ '^[0-9a-f]{64}$'::text)),
+    CONSTRAINT data_api_inspection_admissions_runtime_generation_check CHECK ((runtime_generation > 0)),
+    CONSTRAINT data_api_inspection_admissions_table_name_check CHECK ((table_name ~ '^[A-Za-z_][A-Za-z0-9_]{0,62}$'::text)),
+    CONSTRAINT data_api_inspection_admissions_target_digest_check CHECK ((target_digest ~ '^[0-9a-f]{64}$'::text)),
+    CONSTRAINT data_api_inspection_admissions_trust_digest_check CHECK ((trust_digest ~ '^[0-9a-f]{64}$'::text))
+);
+
+
+--
+-- Name: data_api_inspection_executions; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.data_api_inspection_executions (
+    task_id uuid NOT NULL,
+    protocol_version smallint NOT NULL,
+    stdout_sha256 bytea NOT NULL,
+    finished_at timestamp with time zone NOT NULL,
+    CONSTRAINT data_api_inspection_executions_protocol_version_check CHECK ((protocol_version = ANY (ARRAY[5, 6]))),
+    CONSTRAINT data_api_inspection_executions_stdout_sha256_check CHECK ((octet_length(stdout_sha256) = 32))
+);
+
+
+--
+-- Name: data_api_mcp_keys; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.data_api_mcp_keys (
+    app_id uuid NOT NULL,
+    sealed_key bytea NOT NULL,
+    subject text DEFAULT ''::text NOT NULL,
+    read_only boolean DEFAULT false NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT data_api_mcp_keys_sealed_key_check CHECK (((octet_length(sealed_key) >= 1) AND (octet_length(sealed_key) <= 8192))),
+    CONSTRAINT data_api_mcp_keys_subject_check CHECK (((octet_length(subject) <= 255) AND (strpos(subject, chr(10)) = 0) AND (strpos(subject, chr(13)) = 0))),
+    CONSTRAINT data_api_mcp_keys_updated_at_check CHECK (isfinite(updated_at))
+);
+
+
+--
+-- Name: TABLE data_api_mcp_keys; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.data_api_mcp_keys IS 'ADR-20261129150000 sealed Data API server key (slot m) apid uses for MCP data tools.';
+
+
+--
 -- Name: data_api_runtime_connection_observations; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -38280,11 +40791,14 @@ CREATE TABLE public.database_nodes (
     lifecycle text DEFAULT 'active'::text NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    recovery_region text DEFAULT ''::text NOT NULL,
+    configured_admission_ceiling_mb integer,
     CONSTRAINT database_nodes_admission_ceiling_mb_check CHECK ((admission_ceiling_mb > 0)),
     CONSTRAINT database_nodes_boot_slots_check CHECK (((boot_slots >= 1) AND (boot_slots <= 256))),
     CONSTRAINT database_nodes_id_check CHECK ((id ~ '^[a-z0-9][a-z0-9-]{0,62}$'::text)),
     CONSTRAINT database_nodes_lifecycle_check CHECK ((lifecycle = ANY (ARRAY['active'::text, 'draining'::text, 'unavailable'::text]))),
     CONSTRAINT database_nodes_postgres_majors_check CHECK ((postgres_majors <@ ARRAY[14, 15, 16, 17, 18])),
+    CONSTRAINT database_nodes_recovery_region_check CHECK (((recovery_region = ''::text) OR (recovery_region ~ '^[a-z0-9][a-z0-9-]{0,62}$'::text))),
     CONSTRAINT database_nodes_target_url_check CHECK ((target_url <> ''::text)),
     CONSTRAINT database_nodes_volume_capacity_bytes_check CHECK ((volume_capacity_bytes > 0))
 );
@@ -38304,9 +40818,12 @@ CREATE TABLE public.database_restore_drills (
     result text DEFAULT 'running'::text NOT NULL,
     recovered_to timestamp with time zone,
     error_code text,
+    request_id uuid,
+    pending_outcome text,
     CONSTRAINT database_restore_drills_error_code CHECK (((error_code IS NULL) OR (error_code ~ '^[a-z0-9_]{1,64}$'::text))),
-    CONSTRAINT database_restore_drills_finished CHECK (((result = 'running'::text) = (finished_at IS NULL))),
-    CONSTRAINT database_restore_drills_result_check CHECK ((result = ANY (ARRAY['running'::text, 'ok'::text, 'failed'::text, 'skipped'::text])))
+    CONSTRAINT database_restore_drills_finished_v2 CHECK (((result = ANY (ARRAY['queued'::text, 'running'::text])) = (finished_at IS NULL))),
+    CONSTRAINT database_restore_drills_pending_outcome_check CHECK ((pending_outcome = ANY (ARRAY['ok'::text, 'failed'::text, 'skipped'::text]))),
+    CONSTRAINT database_restore_drills_result_check_v2 CHECK ((result = ANY (ARRAY['queued'::text, 'running'::text, 'ok'::text, 'failed'::text, 'skipped'::text])))
 );
 
 
@@ -38319,8 +40836,29 @@ CREATE TABLE public.database_role_verifiers (
     role_name text NOT NULL,
     verifier text NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    pool_revision bigint DEFAULT 0 NOT NULL,
     CONSTRAINT database_role_verifiers_role_name_check CHECK ((role_name ~ '^[a-z_][a-z0-9_]{0,62}$'::text)),
     CONSTRAINT database_role_verifiers_verifier_check CHECK ((verifier ~ '^SCRAM-SHA-256\$[0-9]+:[A-Za-z0-9+/=]+\$[A-Za-z0-9+/=]+:[A-Za-z0-9+/=]+$'::text))
+);
+
+
+--
+-- Name: database_upgrade_rehearsals; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.database_upgrade_rehearsals (
+    drill_id uuid NOT NULL,
+    request_id uuid NOT NULL,
+    restore_started boolean DEFAULT false NOT NULL,
+    source_major integer NOT NULL,
+    target_major integer NOT NULL,
+    database_name text NOT NULL,
+    phase text DEFAULT 'restore'::text NOT NULL,
+    recovery_timeline bigint DEFAULT 0 NOT NULL,
+    CONSTRAINT database_upgrade_rehearsals_check CHECK ((target_major > source_major)),
+    CONSTRAINT database_upgrade_rehearsals_phase_check CHECK ((phase = ANY (ARRAY['restore'::text, 'mark'::text, 'upgrade'::text, 'verify'::text]))),
+    CONSTRAINT database_upgrade_rehearsals_recovery_timeline_check CHECK (((recovery_timeline >= 0) AND (recovery_timeline <= '4294967295'::bigint))),
+    CONSTRAINT database_upgrade_rehearsals_source_major_check CHECK ((source_major >= 15))
 );
 
 
@@ -38382,16 +40920,24 @@ CREATE TABLE public.database_vms (
     major_history jsonb DEFAULT '[]'::jsonb NOT NULL,
     held boolean DEFAULT false NOT NULL,
     compute_quota_unit_seconds bigint,
+    idle_parked_at timestamp with time zone,
+    idle_parked_from timestamp with time zone,
+    recovery_region text DEFAULT ''::text NOT NULL,
+    restore_from_recovery boolean DEFAULT false NOT NULL,
+    restore_timeline bigint DEFAULT 0 NOT NULL,
     CONSTRAINT database_vms_compute_quota_check CHECK (((compute_quota_unit_seconds IS NULL) OR (compute_quota_unit_seconds > 0))),
     CONSTRAINT database_vms_last_error_check CHECK (((last_error IS NULL) OR (last_error ~ '^[a-z_]{1,64}$'::text))),
     CONSTRAINT database_vms_major_history CHECK ((jsonb_typeof(major_history) = 'array'::text)),
     CONSTRAINT database_vms_mem_mib_check CHECK (((mem_mib >= 128) AND (mem_mib <= 65536))),
     CONSTRAINT database_vms_move CHECK ((((state = 'moving'::text) = (move_node IS NOT NULL)) AND ((move_node IS NULL) OR ((move_node <> node_id) AND (move_lease_until IS NOT NULL))))),
     CONSTRAINT database_vms_postgres_major_check CHECK (((postgres_major >= 14) AND (postgres_major <= 18))),
+    CONSTRAINT database_vms_recovery_region_check CHECK (((recovery_region = ''::text) OR (recovery_region ~ '^[a-z0-9][a-z0-9-]{0,62}$'::text))),
+    CONSTRAINT database_vms_restore_from_recovery_check CHECK (((NOT restore_from_recovery) OR ((recovery_region <> ''::text) AND (restore_source IS NOT NULL)))),
     CONSTRAINT database_vms_restore_lineage CHECK ((((restore_source IS NULL) = (restore_target IS NULL)) AND (restore_source IS DISTINCT FROM database_id))),
+    CONSTRAINT database_vms_restore_timeline_check CHECK ((((restore_timeline >= 0) AND (restore_timeline <= '4294967295'::bigint)) AND ((restore_timeline = 0) OR (restore_source IS NOT NULL)))),
     CONSTRAINT database_vms_restore_window_seconds_check CHECK ((restore_window_seconds >= 0)),
     CONSTRAINT database_vms_standby CHECK ((((standby_node IS NULL) OR (replicated AND (standby_node <> node_id))) AND ((NOT standby_running) OR (standby_node IS NOT NULL)) AND ((NOT standby_synced) OR (standby_node IS NOT NULL)) AND ((move_node IS NULL) OR (standby_node IS NULL) OR (move_node <> standby_node)) AND (NOT (drop_standby_slot AND replicated)))),
-    CONSTRAINT database_vms_state_check CHECK ((state = ANY (ARRAY['provisioning'::text, 'parked'::text, 'waking'::text, 'running'::text, 'parking'::text, 'moving'::text, 'upgrading'::text, 'deleting'::text, 'failed'::text]))),
+    CONSTRAINT database_vms_state_check_v2 CHECK ((state = ANY (ARRAY['provisioning'::text, 'parked'::text, 'waking'::text, 'running'::text, 'parking'::text, 'moving'::text, 'upgrading'::text, 'deleting'::text, 'failed'::text, 'rehearsal_restore'::text, 'maintenance_handoff'::text, 'regional_restore'::text]))),
     CONSTRAINT database_vms_upgrade CHECK ((((upgrade_major IS NULL) = (upgrade_from IS NULL)) AND ((upgrade_major IS NULL) = (upgrade_operation IS NULL)) AND ((upgrade_major IS NULL) OR ((upgrade_from >= 14) AND (upgrade_major > upgrade_from) AND (upgrade_major <= 18))) AND ((upgrade_operation IS NULL) OR (upgrade_operation ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'::text)) AND ((state = 'upgrading'::text) = (upgrade_lease_until IS NOT NULL)) AND ((state <> 'upgrading'::text) OR ((upgrade_major IS NOT NULL) AND (upgrade_result IS NULL) AND (upgrade_from = postgres_major))) AND ((state = 'upgrading'::text) OR (upgrade_major IS NULL) OR (upgrade_result IS NOT NULL)) AND ((upgrade_result IS NULL) OR (upgrade_result <> 'ok'::text) OR (postgres_major = upgrade_major)) AND ((upgrade_result IS NULL) OR (upgrade_result = 'ok'::text) OR (postgres_major = upgrade_from)))),
     CONSTRAINT database_vms_upgrade_result_check CHECK ((upgrade_result = ANY (ARRAY['ok'::text, 'refused'::text, 'failed'::text]))),
     CONSTRAINT database_vms_vcpu_count_check CHECK (((vcpu_count >= 1) AND (vcpu_count <= 32))),
@@ -39077,6 +41623,7 @@ CREATE TABLE public.deployment_rollback_operations (
     status text NOT NULL,
     receipt jsonb NOT NULL,
     updated_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    project_rollback_id uuid,
     CONSTRAINT deployment_rollback_operations_check CHECK ((target_deployment_id <> current_deployment_id)),
     CONSTRAINT deployment_rollback_operations_check1 CHECK (((receipt ?& ARRAY['id'::text, 'app_id'::text, 'scope'::text, 'target_deployment_id'::text, 'current_deployment_id'::text, 'status'::text]) AND ((receipt ->> 'id'::text) = (id)::text) AND ((receipt ->> 'app_id'::text) = (app_id)::text) AND ((receipt ->> 'scope'::text) = scope) AND ((receipt ->> 'target_deployment_id'::text) = (target_deployment_id)::text) AND ((receipt ->> 'current_deployment_id'::text) = (current_deployment_id)::text) AND ((receipt ->> 'status'::text) = status))),
     CONSTRAINT deployment_rollback_operations_public_receipt_check CHECK (((jsonb_typeof(receipt) = 'object'::text) AND (octet_length(((receipt - '_release_review'::text))::text) <= 16384) AND ((NOT (receipt ? '_release_review'::text)) OR (jsonb_typeof((receipt -> '_release_review'::text)) = ANY (ARRAY['array'::text, 'null'::text]))))),
@@ -39140,7 +41687,7 @@ CREATE TABLE public.deployment_route_policy_snapshots (
     schema_version integer DEFAULT 1 NOT NULL,
     captured_at timestamp with time zone DEFAULT now() NOT NULL,
     CONSTRAINT deployment_route_policy_snapshots_schema_version_positive CHECK ((schema_version >= 1)),
-    CONSTRAINT deployment_route_policy_snapshots_scope_shape CHECK ((scope ~ '^[a-z0-9]([a-z0-9-]{1,38})[a-z0-9]$'::text)),
+    CONSTRAINT deployment_route_policy_snapshots_scope_v2_check CHECK ((scope ~ '^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$'::text)),
     CONSTRAINT deployment_route_policy_snapshots_sha256_shape CHECK ((sha256 ~ '^[0-9a-f]{64}$'::text))
 );
 
@@ -39357,6 +41904,67 @@ CREATE TABLE public.deployment_submission_receipts (
     CONSTRAINT deployment_submission_receipts_accepted_at_check CHECK (isfinite(accepted_at)),
     CONSTRAINT deployment_submission_receipts_attempt_id_check CHECK ((attempt_id ~ '^[0-9a-f]{32}$'::text))
 );
+
+
+--
+-- Name: deployment_verification_leases; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.deployment_verification_leases (
+    deployment_id uuid NOT NULL,
+    app_id uuid NOT NULL,
+    node_name text NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT deployment_verification_leases_node_name_check CHECK (((octet_length(node_name) >= 1) AND (octet_length(node_name) <= 253)))
+);
+
+
+--
+-- Name: TABLE deployment_verification_leases; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.deployment_verification_leases IS 'Node verifying a deployment candidate; secretd opens contract-referenced app secrets only for it (ADR-20261122220000 amendment 2).';
+
+
+--
+-- Name: deployment_verification_queries; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.deployment_verification_queries (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    deployment_id uuid NOT NULL,
+    app_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    check_name text NOT NULL,
+    database_name text NOT NULL,
+    query text NOT NULL,
+    status text DEFAULT 'pending'::text NOT NULL,
+    row_count integer,
+    has_first boolean,
+    first_value text,
+    error_code text,
+    error text,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    claimed_at timestamp with time zone,
+    completed_at timestamp with time zone,
+    expires_at timestamp with time zone NOT NULL,
+    CONSTRAINT deployment_verification_queries_check_name_check CHECK (((octet_length(check_name) >= 1) AND (octet_length(check_name) <= 64))),
+    CONSTRAINT deployment_verification_queries_database_name_check CHECK (((octet_length(database_name) >= 1) AND (octet_length(database_name) <= 63))),
+    CONSTRAINT deployment_verification_queries_error_check CHECK ((octet_length(error) <= 512)),
+    CONSTRAINT deployment_verification_queries_error_code_check CHECK ((octet_length(error_code) <= 64)),
+    CONSTRAINT deployment_verification_queries_first_value_check CHECK ((octet_length(first_value) <= 1024)),
+    CONSTRAINT deployment_verification_queries_query_check CHECK (((octet_length(query) >= 1) AND (octet_length(query) <= 65536))),
+    CONSTRAINT deployment_verification_queries_row_count_check CHECK ((row_count >= 0)),
+    CONSTRAINT deployment_verification_queries_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'running'::text, 'done'::text])))
+);
+
+
+--
+-- Name: TABLE deployment_verification_queries; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.deployment_verification_queries IS 'Read-only SQL checks imaged hands to apid during candidate verification; result is row count and first value only (ADR-20261122220000).';
 
 
 --
@@ -39902,6 +42510,9 @@ CREATE TABLE public.egress_flow_log (
     instance_id text NOT NULL,
     remote_ip inet NOT NULL,
     remote_port integer NOT NULL,
+    blocked boolean DEFAULT false NOT NULL,
+    protocol text DEFAULT 'tcp'::text NOT NULL,
+    source_ip inet,
     CONSTRAINT egress_flow_log_account_id_check CHECK ((length(account_id) <= 64)),
     CONSTRAINT egress_flow_log_app_id_check CHECK ((length(app_id) <= 64)),
     CONSTRAINT egress_flow_log_instance_id_check CHECK (((length(instance_id) >= 1) AND (length(instance_id) <= 128))),
@@ -40634,7 +43245,7 @@ CREATE TABLE public.environment_qualification_postgres_receipts (
     CONSTRAINT environment_qualification_postgres__credential_generation_check CHECK ((credential_generation >= 1)),
     CONSTRAINT environment_qualification_postgres_recei_delivery_version_check CHECK ((delivery_version >= 1)),
     CONSTRAINT environment_qualification_postgres_receip_environment_key_check CHECK ((environment_key ~ '^[A-Z_][A-Z0-9_]{0,126}$'::text)),
-    CONSTRAINT environment_qualification_postgres_receipts_access_v2_check CHECK ((access = ANY (ARRAY['read_write'::text, 'read_only'::text, 'migration'::text, 'session'::text]))),
+    CONSTRAINT environment_qualification_postgres_receipts_access_v3_check CHECK ((access = ANY (ARRAY['read_write'::text, 'read_only'::text, 'migration'::text, 'session'::text, 'replica_only'::text]))),
     CONSTRAINT environment_qualification_postgres_receipts_attempt_check CHECK ((attempt > 0))
 );
 
@@ -42265,6 +44876,32 @@ CREATE TABLE public.exclusive_work_trigger_bindings (
 
 
 --
+-- Name: execution_admissions; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.execution_admissions (
+    account_id uuid NOT NULL,
+    scope_hash bytea NOT NULL,
+    key_hash bytea NOT NULL,
+    request_digest bytea NOT NULL,
+    execution_id uuid NOT NULL,
+    created_at timestamp with time zone NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    CONSTRAINT execution_admissions_check CHECK ((expires_at > created_at)),
+    CONSTRAINT execution_admissions_key_hash_check CHECK ((octet_length(key_hash) = 32)),
+    CONSTRAINT execution_admissions_request_digest_check CHECK ((octet_length(request_digest) = 32)),
+    CONSTRAINT execution_admissions_scope_hash_check CHECK ((octet_length(scope_hash) = 32))
+);
+
+
+--
+-- Name: TABLE execution_admissions; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.execution_admissions IS 'Atomic source Run request identity, committed with quota, grants, payload and receipt; ADR-20261113010000.';
+
+
+--
 -- Name: execution_artifact_grants; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -42284,6 +44921,55 @@ CREATE TABLE public.execution_artifact_grants (
     CONSTRAINT execution_artifact_grants_credhash_chk CHECK ((octet_length(token_hash) = ANY (ARRAY[32, 33]))),
     CONSTRAINT execution_artifact_grants_expiry_check CHECK ((expires_at > created_at)),
     CONSTRAINT execution_artifact_grants_redeemed_pair_check CHECK (((redeemed_at IS NULL) = (redeemed_execution_id IS NULL)))
+);
+
+
+--
+-- Name: execution_environment_diagnostics; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.execution_environment_diagnostics (
+    environment_id uuid NOT NULL,
+    diagnostic_sequence bigint NOT NULL,
+    diagnostics jsonb NOT NULL,
+    CONSTRAINT execution_environment_diagnostics_shape CHECK (((diagnostic_sequence >= 1) AND (jsonb_typeof(diagnostics) = 'array'::text) AND (jsonb_array_length(diagnostics) <= 128) AND (octet_length((diagnostics)::text) <= 524288)))
+);
+
+
+--
+-- Name: execution_environments; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.execution_environments (
+    id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    principal_id text DEFAULT ''::text NOT NULL,
+    runtime text NOT NULL,
+    recipe jsonb NOT NULL,
+    recipe_digest text NOT NULL,
+    base_ref text NOT NULL,
+    status text DEFAULT 'queued'::text NOT NULL,
+    lease text DEFAULT ''::text NOT NULL,
+    lease_expires_at timestamp with time zone,
+    build_attempts integer DEFAULT 0 NOT NULL,
+    image_attempts integer DEFAULT 0 NOT NULL,
+    export_key text DEFAULT ''::text NOT NULL,
+    export_digest text DEFAULT ''::text NOT NULL,
+    base_key text DEFAULT ''::text NOT NULL,
+    image_digest text DEFAULT ''::text NOT NULL,
+    guest_executor_digest text DEFAULT ''::text NOT NULL,
+    artifact_keys text[] DEFAULT '{}'::text[] NOT NULL,
+    artifact_bytes bigint DEFAULT 0 NOT NULL,
+    failure_code text DEFAULT ''::text NOT NULL,
+    created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    CONSTRAINT execution_environments_artifact_bytes_check CHECK (((artifact_bytes >= 0) AND (artifact_bytes <= 1073741824))),
+    CONSTRAINT execution_environments_build_attempts_check CHECK (((build_attempts >= 0) AND (build_attempts <= 3))),
+    CONSTRAINT execution_environments_check CHECK (((status <> 'ready'::text) OR ((image_digest ~ '^[0-9a-f]{64}$'::text) AND (guest_executor_digest ~ '^[0-9a-f]{64}$'::text) AND (base_key <> ''::text) AND (artifact_bytes > 0)))),
+    CONSTRAINT execution_environments_image_attempts_check CHECK (((image_attempts >= 0) AND (image_attempts <= 3))),
+    CONSTRAINT execution_environments_recipe_check CHECK ((octet_length((recipe)::text) <= 2097152)),
+    CONSTRAINT execution_environments_recipe_digest_check CHECK ((recipe_digest ~ '^[0-9a-f]{64}$'::text)),
+    CONSTRAINT execution_environments_runtime_check CHECK ((runtime = ANY (ARRAY['node22'::text, 'node24'::text, 'python312'::text, 'python313'::text]))),
+    CONSTRAINT execution_environments_system_status_check CHECK ((status = ANY (ARRAY['queued'::text, 'building'::text, 'built'::text, 'imaging'::text, 'ready'::text, 'failed'::text, 'retiring'::text, 'deleted'::text, 'queued_system_v1'::text, 'building_system_v1'::text, 'built_system_v1'::text, 'imaging_system_v1'::text])))
 );
 
 
@@ -42336,6 +45022,49 @@ ALTER SEQUENCE public.execution_events_id_seq OWNED BY public.execution_events.i
 
 
 --
+-- Name: execution_file_links; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.execution_file_links (
+    execution_id uuid NOT NULL,
+    file_id uuid NOT NULL
+);
+
+
+--
+-- Name: execution_files; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.execution_files (
+    id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    principal_id uuid,
+    execution_id uuid,
+    name text DEFAULT ''::text NOT NULL,
+    kind text NOT NULL,
+    status text NOT NULL,
+    size_bytes bigint NOT NULL,
+    sha256 text NOT NULL,
+    storage_key text NOT NULL,
+    sealed_key bytea NOT NULL,
+    token uuid,
+    lease_expires_at timestamp with time zone,
+    expires_at timestamp with time zone NOT NULL,
+    created_at timestamp with time zone NOT NULL,
+    updated_at timestamp with time zone NOT NULL,
+    CONSTRAINT execution_files_check CHECK ((((kind = 'upload'::text) AND (execution_id IS NULL) AND (name = ''::text)) OR ((kind = 'output'::text) AND (execution_id IS NOT NULL) AND (name <> ''::text)))),
+    CONSTRAINT execution_files_check1 CHECK (((status <> 'ready'::text) OR (sha256 <> ''::text))),
+    CONSTRAINT execution_files_check2 CHECK (((status <> ALL (ARRAY['uploading'::text, 'deleting'::text])) OR ((token IS NOT NULL) AND (lease_expires_at IS NOT NULL)))),
+    CONSTRAINT execution_files_kind_check CHECK ((kind = ANY (ARRAY['upload'::text, 'output'::text]))),
+    CONSTRAINT execution_files_sealed_key_check CHECK (((octet_length(sealed_key) >= 1) AND (octet_length(sealed_key) <= 8192))),
+    CONSTRAINT execution_files_sha256_check CHECK (((sha256 = ''::text) OR (sha256 ~ '^sha256:[0-9a-f]{64}$'::text))),
+    CONSTRAINT execution_files_size_bytes_check CHECK (((size_bytes >= 0) AND (size_bytes <= 67108864))),
+    CONSTRAINT execution_files_status_check CHECK ((status = ANY (ARRAY['uploading'::text, 'pending'::text, 'ready'::text, 'failed'::text, 'deleting'::text]))),
+    CONSTRAINT execution_files_storage_key_check CHECK (((length(storage_key) >= 1) AND (length(storage_key) <= 512)))
+);
+
+
+--
 -- Name: execution_outbound_integrations; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -42356,6 +45085,141 @@ CREATE TABLE public.execution_payloads (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     CONSTRAINT execution_payloads_kid_check CHECK (((length(kid) >= 1) AND (length(kid) <= 255))),
     CONSTRAINT execution_payloads_sealed_payload_check CHECK (((octet_length(sealed_payload) >= 1) AND (octet_length(sealed_payload) <= 3145728)))
+);
+
+
+--
+-- Name: execution_run_bindings; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.execution_run_bindings (
+    account_id uuid NOT NULL,
+    subject_kind text NOT NULL,
+    subject_id uuid NOT NULL,
+    customer_ref text NOT NULL,
+    agent_ref text NOT NULL,
+    revision bigint NOT NULL,
+    enabled boolean DEFAULT true NOT NULL,
+    CONSTRAINT execution_run_bindings_agent_ref_check CHECK (((agent_ref = ''::text) OR (agent_ref ~ '^[A-Za-z0-9_.:-]{1,96}$'::text))),
+    CONSTRAINT execution_run_bindings_customer_ref_check CHECK ((customer_ref ~ '^[A-Za-z0-9_.:-]{1,96}$'::text)),
+    CONSTRAINT execution_run_bindings_revision_check CHECK ((revision > 0)),
+    CONSTRAINT execution_run_bindings_subject_kind_check CHECK ((subject_kind = ANY (ARRAY['api_key'::text, 'agent_endpoint'::text])))
+);
+
+
+--
+-- Name: execution_run_budget_alerts; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.execution_run_budget_alerts (
+    event_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    kind text NOT NULL,
+    ref text NOT NULL,
+    day date NOT NULL,
+    metric text NOT NULL,
+    threshold_percent integer NOT NULL,
+    maximum bigint NOT NULL,
+    observed bigint NOT NULL,
+    created_at timestamp with time zone NOT NULL,
+    CONSTRAINT execution_run_budget_alerts_kind_check CHECK ((kind = ANY (ARRAY['customer'::text, 'task'::text]))),
+    CONSTRAINT execution_run_budget_alerts_maximum_check CHECK ((maximum > 0)),
+    CONSTRAINT execution_run_budget_alerts_metric_check CHECK ((metric = ANY (ARRAY['concurrent'::text, 'invocations'::text, 'compute_mb_ms'::text]))),
+    CONSTRAINT execution_run_budget_alerts_observed_check CHECK ((observed >= 0)),
+    CONSTRAINT execution_run_budget_alerts_ref_check CHECK ((ref ~ '^[A-Za-z0-9_.:-]{1,96}$'::text)),
+    CONSTRAINT execution_run_budget_alerts_threshold_percent_check CHECK ((threshold_percent = ANY (ARRAY[80, 100])))
+);
+
+
+--
+-- Name: execution_run_budgets; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.execution_run_budgets (
+    account_id uuid NOT NULL,
+    kind text NOT NULL,
+    ref text NOT NULL,
+    revision bigint NOT NULL,
+    enabled boolean NOT NULL,
+    max_concurrent bigint,
+    max_invocations bigint,
+    max_compute_mb_ms bigint,
+    CONSTRAINT execution_run_budgets_kind_check CHECK ((kind = ANY (ARRAY['customer'::text, 'task'::text]))),
+    CONSTRAINT execution_run_budgets_max_compute_mb_ms_check CHECK (((max_compute_mb_ms >= 0) AND (max_compute_mb_ms <= '1000000000000000'::bigint))),
+    CONSTRAINT execution_run_budgets_max_concurrent_check CHECK (((max_concurrent >= 0) AND (max_concurrent <= 32))),
+    CONSTRAINT execution_run_budgets_max_invocations_check CHECK (((max_invocations >= 0) AND (max_invocations <= 1000000000))),
+    CONSTRAINT execution_run_budgets_ref_check CHECK ((ref ~ '^[A-Za-z0-9_.:-]{1,96}$'::text)),
+    CONSTRAINT execution_run_budgets_revision_check CHECK ((revision > 0))
+);
+
+
+--
+-- Name: execution_run_reservations; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.execution_run_reservations (
+    execution_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    customer_ref text NOT NULL,
+    agent_ref text NOT NULL,
+    task_name text NOT NULL,
+    reserved_mb_ms bigint NOT NULL,
+    admitted_at timestamp with time zone NOT NULL,
+    CONSTRAINT execution_run_reservations_agent_ref_check CHECK (((agent_ref = ''::text) OR (agent_ref ~ '^[A-Za-z0-9_.:-]{1,96}$'::text))),
+    CONSTRAINT execution_run_reservations_customer_ref_check CHECK (((customer_ref = ''::text) OR (customer_ref ~ '^[A-Za-z0-9_.:-]{1,96}$'::text))),
+    CONSTRAINT execution_run_reservations_reserved_mb_ms_check CHECK ((reserved_mb_ms >= 0)),
+    CONSTRAINT execution_run_reservations_task_name_check CHECK (((task_name = ''::text) OR (task_name ~ '^[a-z][a-z0-9-]{0,62}$'::text)))
+);
+
+
+--
+-- Name: execution_task_invocations; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.execution_task_invocations (
+    execution_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    version_id uuid NOT NULL,
+    request_digest bytea NOT NULL,
+    callback_key bytea,
+    callback jsonb DEFAULT '{}'::jsonb NOT NULL,
+    delivered_at timestamp with time zone,
+    created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    CONSTRAINT execution_task_invocations_callback_check CHECK (((jsonb_typeof(callback) = 'object'::text) AND (octet_length((callback)::text) <= 4096))),
+    CONSTRAINT execution_task_invocations_callback_key_check CHECK (((callback_key IS NULL) OR (octet_length(callback_key) = 32))),
+    CONSTRAINT execution_task_invocations_check CHECK (((callback_key IS NULL) = (callback = '{}'::jsonb))),
+    CONSTRAINT execution_task_invocations_request_digest_check CHECK ((octet_length(request_digest) = 32))
+);
+
+
+--
+-- Name: execution_task_versions; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.execution_task_versions (
+    id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    name text NOT NULL,
+    version integer NOT NULL,
+    digest text NOT NULL,
+    metadata jsonb NOT NULL,
+    environment_id uuid,
+    runtime text NOT NULL,
+    agent_endpoint_ids uuid[] DEFAULT '{}'::uuid[] NOT NULL,
+    status text DEFAULT 'active'::text NOT NULL,
+    sealed_definition bytea NOT NULL,
+    kid text NOT NULL,
+    created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    CONSTRAINT execution_task_version_content CHECK (((status = 'active'::text) = (octet_length(sealed_definition) > 0))),
+    CONSTRAINT execution_task_versions_agent_endpoint_ids_check CHECK (((cardinality(agent_endpoint_ids) <= 16) AND (array_position(agent_endpoint_ids, NULL::uuid) IS NULL))),
+    CONSTRAINT execution_task_versions_digest_check CHECK ((digest ~ '^[a-f0-9]{64}$'::text)),
+    CONSTRAINT execution_task_versions_kid_check CHECK (((length(kid) >= 1) AND (length(kid) <= 200))),
+    CONSTRAINT execution_task_versions_metadata_check CHECK (((jsonb_typeof(metadata) = 'object'::text) AND (octet_length((metadata)::text) <= 262144))),
+    CONSTRAINT execution_task_versions_name_check CHECK ((name ~ '^[a-z][a-z0-9-]{0,62}$'::text)),
+    CONSTRAINT execution_task_versions_runtime_check CHECK ((runtime = ANY (ARRAY['node22'::text, 'node24'::text, 'python312'::text, 'python313'::text]))),
+    CONSTRAINT execution_task_versions_sealed_definition_check CHECK ((octet_length(sealed_definition) <= 4194304)),
+    CONSTRAINT execution_task_versions_status_check CHECK ((status = ANY (ARRAY['active'::text, 'retired'::text]))),
+    CONSTRAINT execution_task_versions_version_check CHECK (((version >= 1) AND (version <= 1000000)))
 );
 
 
@@ -42381,6 +45245,25 @@ CREATE TABLE public.execution_usage_ledger (
     CONSTRAINT execution_usage_ledger_runtime_check CHECK ((runtime = ANY (ARRAY['node22'::text, 'node24'::text, 'python312'::text, 'python313'::text]))),
     CONSTRAINT execution_usage_ledger_started_check CHECK (((started_at IS NULL) OR ((started_at >= created_at) AND (finished_at >= started_at)))),
     CONSTRAINT execution_usage_ledger_status_check CHECK ((status = ANY (ARRAY['succeeded'::text, 'failed'::text, 'timed_out'::text, 'out_of_memory'::text, 'cancelled'::text])))
+);
+
+
+--
+-- Name: execution_workflow_pipelines; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.execution_workflow_pipelines (
+    job_id uuid NOT NULL,
+    policy jsonb NOT NULL,
+    deadline_at timestamp with time zone NOT NULL,
+    due_at timestamp with time zone NOT NULL,
+    cancel_requested boolean DEFAULT false NOT NULL,
+    completion jsonb,
+    delivered_at timestamp with time zone,
+    journal jsonb DEFAULT '{"sequence": 0}'::jsonb NOT NULL,
+    CONSTRAINT execution_pipeline_completion_chk CHECK (((completion IS NULL) OR ((jsonb_typeof(completion) = 'object'::text) AND (octet_length((completion)::text) <= 1048576)))),
+    CONSTRAINT execution_workflow_pipelines_journal_check CHECK (((jsonb_typeof(journal) = 'object'::text) AND (octet_length((journal)::text) <= 262144))),
+    CONSTRAINT execution_workflow_pipelines_policy_check CHECK (((jsonb_typeof(policy) = 'object'::text) AND (octet_length((policy)::text) <= 65536)))
 );
 
 
@@ -42428,7 +45311,13 @@ CREATE TABLE public.executions (
     runs_principal_id uuid,
     workflow_id text,
     step_label text,
+    result_validation jsonb,
+    max_artifact_bytes bigint,
+    input_file_bytes bigint,
+    execution_class text DEFAULT 'standard'::text NOT NULL,
+    environment_id uuid,
     CONSTRAINT executions_artifacts_check CHECK (((octet_length(artifacts) = 0) OR ((status = 'succeeded'::text) AND (octet_length(artifacts) <= max_output_bytes)))),
+    CONSTRAINT executions_class_timeout_ms_check CHECK (((timeout_ms >= 100) AND (((execution_class = 'standard'::text) AND (timeout_ms <= 30000)) OR ((execution_class = 'extended'::text) AND (timeout_ms <= 300000))))),
     CONSTRAINT executions_cpu_millicores_check CHECK ((cpu_millicores = ANY (ARRAY[250, 500, 1000]))),
     CONSTRAINT executions_deadline_check CHECK ((deadline_at > created_at)),
     CONSTRAINT executions_ephemeral_disk_mb_check CHECK ((ephemeral_disk_mb = ANY (ARRAY[64, 128, 256, 512, 1024, 2048]))),
@@ -42436,6 +45325,7 @@ CREATE TABLE public.executions (
     CONSTRAINT executions_failure_code_check CHECK (((failure_code IS NULL) OR (((length(failure_code) >= 1) AND (length(failure_code) <= 64)) AND (status = ANY (ARRAY['failed'::text, 'timed_out'::text, 'out_of_memory'::text]))))),
     CONSTRAINT executions_failure_message_check CHECK (((failure_message IS NULL) OR (octet_length(failure_message) <= 4096))),
     CONSTRAINT executions_failure_shape_check CHECK (((failure_code IS NULL) = (failure_message IS NULL))),
+    CONSTRAINT executions_file_budget_check CHECK ((((max_artifact_bytes IS NULL) OR ((max_artifact_bytes >= 0) AND (max_artifact_bytes <= 67108864))) AND ((input_file_bytes IS NULL) OR ((input_file_bytes >= 0) AND (input_file_bytes <= 67108864))))),
     CONSTRAINT executions_input_bytes_check CHECK (((input_bytes >= 0) AND (input_bytes <= 1048576))),
     CONSTRAINT executions_lease_shape_check CHECK ((((lease_token IS NULL) AND (lease_owner IS NULL) AND (lease_expires_at IS NULL)) OR ((lease_token IS NOT NULL) AND (lease_owner IS NOT NULL) AND (lease_expires_at IS NOT NULL)))),
     CONSTRAINT executions_lease_status_check CHECK (((status = ANY (ARRAY['restoring'::text, 'running'::text])) = (lease_token IS NOT NULL))),
@@ -42449,12 +45339,12 @@ CREATE TABLE public.executions (
     CONSTRAINT executions_profile_pin_check CHECK (((profile = 'standard'::text) OR (status <> ALL (ARRAY['running'::text, 'succeeded'::text])) OR (runtime_image_digest IS NOT NULL))),
     CONSTRAINT executions_result_bytes_check CHECK ((((result IS NULL) AND (result_bytes = 0)) OR ((result IS NOT NULL) AND ((result_bytes >= 1) AND (result_bytes <= max_output_bytes))))),
     CONSTRAINT executions_result_status_check CHECK (((result IS NULL) OR (status = 'succeeded'::text))),
+    CONSTRAINT executions_result_validation_check CHECK (((result_validation IS NULL) OR ((status = 'succeeded'::text) AND (result_validation = ANY (ARRAY['{"status": "valid"}'::jsonb, '{"status": "invalid", "message": "Run result does not match result_schema"}'::jsonb]))))),
     CONSTRAINT executions_runtime_check CHECK ((runtime = ANY (ARRAY['node22'::text, 'node24'::text, 'python312'::text, 'python313'::text]))),
     CONSTRAINT executions_runtime_image_digest_check CHECK (((runtime_image_digest IS NULL) OR (runtime_image_digest ~ '^sha256:[a-f0-9]{64}$'::text))),
     CONSTRAINT executions_source_bytes_check CHECK (((source_bytes >= 1) AND (source_bytes <= 1048576))),
     CONSTRAINT executions_status_check CHECK ((status = ANY (ARRAY['queued'::text, 'restoring'::text, 'running'::text, 'succeeded'::text, 'failed'::text, 'timed_out'::text, 'out_of_memory'::text, 'cancelled'::text]))),
     CONSTRAINT executions_step_label_check CHECK (((step_label IS NULL) OR ((workflow_id IS NOT NULL) AND ((octet_length(step_label) >= 1) AND (octet_length(step_label) <= 128)) AND (length(btrim(step_label)) = length(step_label)) AND (step_label !~ '[[:cntrl:]]'::text)))),
-    CONSTRAINT executions_timeout_ms_check CHECK (((timeout_ms >= 100) AND (timeout_ms <= 30000))),
     CONSTRAINT executions_timestamps_check CHECK ((((status = 'queued'::text) AND (started_at IS NULL) AND (finished_at IS NULL)) OR ((status = 'restoring'::text) AND (started_at IS NULL) AND (finished_at IS NULL)) OR ((status = 'running'::text) AND (started_at IS NOT NULL) AND (finished_at IS NULL)) OR ((status = ANY (ARRAY['succeeded'::text, 'failed'::text, 'timed_out'::text, 'out_of_memory'::text, 'cancelled'::text])) AND (finished_at IS NOT NULL)))),
     CONSTRAINT executions_updated_at_check CHECK ((updated_at >= created_at)),
     CONSTRAINT executions_usage_check CHECK (((wall_time_ms >= 0) AND (cpu_time_ms >= 0) AND (peak_memory_mb >= 0))),
@@ -43083,8 +45973,13 @@ CREATE TABLE public.flag_experiment_units (
     latency_requests bigint DEFAULT 0 NOT NULL,
     slow_requests bigint DEFAULT 0 NOT NULL,
     value_sum bigint DEFAULT 0 NOT NULL,
+    pre_value double precision,
+    unit_customer_id uuid,
+    subject_hash bytea,
+    den_sum bigint DEFAULT 0 NOT NULL,
     CONSTRAINT flag_experiment_units_chk CHECK ((((length(variant) >= 1) AND (length(variant) <= 128)) AND ((converted_at IS NULL) OR (converted_at >= first_exposed_at)))),
-    CONSTRAINT flag_experiment_units_counts_chk CHECK (((requests >= 0) AND ((errors >= 0) AND (errors <= requests)) AND ((latency_requests >= 0) AND (latency_requests <= requests)) AND ((slow_requests >= 0) AND (slow_requests <= latency_requests))))
+    CONSTRAINT flag_experiment_units_counts_chk CHECK (((requests >= 0) AND ((errors >= 0) AND (errors <= requests)) AND ((latency_requests >= 0) AND (latency_requests <= requests)) AND ((slow_requests >= 0) AND (slow_requests <= latency_requests)))),
+    CONSTRAINT flag_experiment_units_subject_chk CHECK ((((subject_hash IS NULL) AND (unit_customer_id IS NULL)) OR ((length(subject_hash) = 32) AND (unit_customer_id IS NOT NULL))))
 );
 
 
@@ -43117,8 +46012,95 @@ CREATE TABLE public.flag_experiments (
     stop_reason text DEFAULT ''::text NOT NULL,
     breach jsonb,
     value_through_day date,
-    CONSTRAINT flag_experiments_v2_chk CHECK (((key ~ '^[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?$'::text) AND (metric_event ~ '^[a-z][a-z0-9_.-]{0,63}$'::text) AND (metric_kind = ANY (ARRAY['conversion'::text, 'mean'::text])) AND (status = ANY (ARRAY['draft'::text, 'running'::text, 'stopped'::text])) AND (mixing_lift > (0)::double precision) AND (mixing_lift <= (1)::double precision) AND (jsonb_typeof(weights) = 'object'::text) AND (jsonb_typeof(min_p_values) = 'object'::text) AND (jsonb_typeof(guardrails) = 'object'::text) AND ((breach IS NULL) OR (jsonb_typeof(breach) = 'object'::text)) AND ((latency_threshold_ms IS NULL) OR (latency_threshold_ms >= 0)) AND (stop_reason = ANY (ARRAY[''::text, 'manual'::text, 'guardrail_breach'::text, 'shipped'::text])) AND ((status = 'stopped'::text) OR (stop_reason = ''::text)) AND ((length(flag_key) >= 1) AND (length(flag_key) <= 128)) AND ((length(rule_id) >= 1) AND (length(rule_id) <= 128)) AND ((length(control) >= 1) AND (length(control) <= 128)) AND ((length(created_by) >= 1) AND (length(created_by) <= 256)) AND ((status = 'draft'::text) OR (started_at IS NOT NULL)) AND ((status <> 'stopped'::text) OR (stopped_at IS NOT NULL))))
+    metric_definition jsonb DEFAULT '{}'::jsonb NOT NULL,
+    cuped boolean DEFAULT true NOT NULL,
+    min_cuped_p_values jsonb DEFAULT '{}'::jsonb NOT NULL,
+    unit text DEFAULT 'customer'::text NOT NULL,
+    layer text DEFAULT ''::text NOT NULL,
+    traffic integer DEFAULT 0 NOT NULL,
+    layer_from integer DEFAULT 0 NOT NULL,
+    layer_to integer DEFAULT 0 NOT NULL,
+    allocation text DEFAULT 'fixed'::text NOT NULL,
+    bandit jsonb DEFAULT '[]'::jsonb NOT NULL,
+    bandit_weighted_at timestamp with time zone,
+    denominator_event text DEFAULT ''::text NOT NULL,
+    percentile integer DEFAULT 0 NOT NULL,
+    notify_channel_ids uuid[] DEFAULT '{}'::uuid[] NOT NULL,
+    CONSTRAINT flag_experiments_notify_chk CHECK ((cardinality(notify_channel_ids) <= 5)),
+    CONSTRAINT flag_experiments_v4_chk CHECK (((key ~ '^[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?$'::text) AND (metric_event ~ '^[a-z][a-z0-9_.-]{0,63}$'::text) AND (metric_kind = ANY (ARRAY['conversion'::text, 'mean'::text, 'funnel'::text, 'retention'::text, 'ratio'::text, 'percentile'::text])) AND (status = ANY (ARRAY['draft'::text, 'running'::text, 'stopped'::text])) AND (mixing_lift > (0)::double precision) AND (mixing_lift <= (1)::double precision) AND (jsonb_typeof(weights) = 'object'::text) AND (jsonb_typeof(min_p_values) = 'object'::text) AND (jsonb_typeof(min_cuped_p_values) = 'object'::text) AND (jsonb_typeof(metric_definition) = 'object'::text) AND (jsonb_typeof(guardrails) = 'object'::text) AND ((breach IS NULL) OR (jsonb_typeof(breach) = 'object'::text)) AND ((latency_threshold_ms IS NULL) OR (latency_threshold_ms >= 0)) AND (stop_reason = ANY (ARRAY[''::text, 'manual'::text, 'guardrail_breach'::text, 'shipped'::text])) AND ((status = 'stopped'::text) OR (stop_reason = ''::text)) AND ((length(flag_key) >= 1) AND (length(flag_key) <= 128)) AND ((length(rule_id) >= 1) AND (length(rule_id) <= 128)) AND ((length(control) >= 1) AND (length(control) <= 128)) AND ((length(created_by) >= 1) AND (length(created_by) <= 256)) AND ((status = 'draft'::text) OR (started_at IS NOT NULL)) AND ((status <> 'stopped'::text) OR (stopped_at IS NOT NULL)) AND (unit = ANY (ARRAY['customer'::text, 'subject'::text])) AND (allocation = ANY (ARRAY['fixed'::text, 'bandit'::text])) AND ((layer = ''::text) OR (layer ~ '^[a-z][a-z0-9_-]{0,63}$'::text)) AND ((traffic >= 0) AND (traffic <= 10000)) AND ((layer_from >= 0) AND (layer_from <= 10000)) AND ((layer_to >= 0) AND (layer_to <= 10000)) AND (layer_from <= layer_to) AND (jsonb_typeof(bandit) = 'array'::text) AND ((denominator_event = ''::text) OR (denominator_event ~ '^[a-z][a-z0-9_.-]{0,63}$'::text)) AND ((percentile >= 0) AND (percentile <= 99))))
 );
+
+
+--
+-- Name: flag_notification_keys; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.flag_notification_keys (
+    key text NOT NULL,
+    environment_id uuid NOT NULL,
+    kind text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT flag_notification_keys_chk CHECK (((kind = ANY (ARRAY['experiment_decision'::text, 'experiment_problem'::text, 'lifecycle_digest'::text, 'flag_expired'::text])) AND ((length(key) >= 1) AND (length(key) <= 256))))
+);
+
+
+--
+-- Name: TABLE flag_notification_keys; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.flag_notification_keys IS 'Every flag notification key queued, so a swept notification is never queued again (ADR-20261125085913).';
+
+
+--
+-- Name: flag_notification_settings; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.flag_notification_settings (
+    environment_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    channel_ids uuid[] DEFAULT '{}'::uuid[] NOT NULL,
+    updated_by text NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT flag_notification_settings_chk CHECK (((cardinality(channel_ids) <= 5) AND ((length(updated_by) >= 1) AND (length(updated_by) <= 256))))
+);
+
+
+--
+-- Name: TABLE flag_notification_settings; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.flag_notification_settings IS 'Notification channels for an environment''s experiments and flag lifecycle (ADR-20261125085913).';
+
+
+--
+-- Name: flag_notifications; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.flag_notifications (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    org_id uuid,
+    environment_id uuid NOT NULL,
+    kind text NOT NULL,
+    key text NOT NULL,
+    subject text NOT NULL,
+    summary text NOT NULL,
+    channel_ids uuid[] NOT NULL,
+    status text DEFAULT 'pending'::text NOT NULL,
+    attempts integer DEFAULT 0 NOT NULL,
+    next_attempt_at timestamp with time zone DEFAULT now() NOT NULL,
+    last_error text DEFAULT ''::text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    settled_at timestamp with time zone,
+    CONSTRAINT flag_notifications_chk CHECK (((kind = ANY (ARRAY['experiment_decision'::text, 'experiment_problem'::text, 'lifecycle_digest'::text, 'flag_expired'::text])) AND ((length(key) >= 1) AND (length(key) <= 256)) AND ((length(subject) >= 1) AND (length(subject) <= 256)) AND ((length(summary) >= 1) AND (length(summary) <= 8192)) AND ((cardinality(channel_ids) >= 1) AND (cardinality(channel_ids) <= 5)) AND (status = ANY (ARRAY['pending'::text, 'delivered'::text, 'abandoned'::text])) AND (attempts >= 0) AND (length(last_error) <= 512) AND ((status = 'pending'::text) = (settled_at IS NULL))))
+);
+
+
+--
+-- Name: TABLE flag_notifications; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.flag_notifications IS 'Outbox of flag notifications queued by apid and delivered by meterd (ADR-20261125085913).';
 
 
 --
@@ -43291,6 +46273,9 @@ CREATE TABLE public.gateway_traffic_runtime_observations (
     managed_http boolean DEFAULT false NOT NULL,
     managed_circuit boolean DEFAULT false NOT NULL,
     edge_header_secrets_boot uuid,
+    response_cache_publication_boot uuid,
+    response_cache_group_publication_boot uuid,
+    response_cache_prepared_publication_boot uuid,
     CONSTRAINT gateway_traffic_runtime_observations_check CHECK (((NOT managed_circuit) OR managed_http)),
     CONSTRAINT gateway_traffic_runtime_observations_check1 CHECK ((((retry_counter_mode = ANY (ARRAY['shared'::text, 'redis'::text])) AND (retry_backend_id <> ''::text)) OR ((retry_counter_mode = ANY (ARRAY['local'::text, 'unwired'::text])) AND (retry_backend_id = ''::text)))),
     CONSTRAINT gateway_traffic_runtime_observations_generation_check CHECK ((generation > 0)),
@@ -43638,6 +46623,22 @@ CREATE TABLE public.hosted_task_rehearsal_plans (
 
 
 --
+-- Name: hosted_task_rehearsal_runs; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.hosted_task_rehearsal_runs (
+    account_id uuid NOT NULL,
+    id text NOT NULL,
+    run_id uuid NOT NULL,
+    plan_sha256 text NOT NULL,
+    reserved_at timestamp with time zone NOT NULL,
+    approval_expires_at timestamp with time zone NOT NULL,
+    CONSTRAINT hosted_task_rehearsal_runs_check CHECK ((reserved_at < approval_expires_at)),
+    CONSTRAINT hosted_task_rehearsal_runs_plan_sha256_check CHECK ((plan_sha256 ~ '^[0-9a-f]{64}$'::text))
+);
+
+
+--
 -- Name: hosted_task_source_intents; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -43962,7 +46963,7 @@ CREATE TABLE public.inbound_webhook_endpoints (
     CONSTRAINT inbound_webhook_endpoints_credhash_chk CHECK ((octet_length(token_hash) = ANY (ARRAY[32, 33]))),
     CONSTRAINT inbound_webhook_endpoints_delivery_path_chk CHECK ((((char_length(delivery_path) >= 1) AND (char_length(delivery_path) <= 256)) AND ("left"(delivery_path, 1) = '/'::text) AND (POSITION(('?'::text) IN (delivery_path)) = 0) AND (POSITION(('#'::text) IN (delivery_path)) = 0))),
     CONSTRAINT inbound_webhook_endpoints_name_chk CHECK ((name ~ '^[a-z][a-z0-9-]{0,62}$'::text)),
-    CONSTRAINT inbound_webhook_endpoints_provider_chk CHECK ((provider = ANY (ARRAY['stripe'::text, 'generic'::text])))
+    CONSTRAINT inbound_webhook_endpoints_provider_v2_chk CHECK ((provider = ANY (ARRAY['stripe'::text, 'generic'::text, 'standard_webhooks'::text, 'github'::text, 'shopify'::text])))
 );
 
 
@@ -44107,6 +47108,76 @@ CREATE TABLE public.instance_quiet_pauses (
     recorded_at timestamp with time zone DEFAULT now() NOT NULL,
     CONSTRAINT instance_quiet_pauses_order CHECK (((ended_at IS NULL) OR (ended_at >= started_at)))
 );
+
+
+--
+-- Name: instance_resource_minutes; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.instance_resource_minutes (
+    app_id uuid NOT NULL,
+    instance_id text NOT NULL,
+    minute timestamp with time zone NOT NULL,
+    account_id uuid NOT NULL,
+    deployment_id uuid NOT NULL,
+    samples integer NOT NULL,
+    mem_start_mb integer NOT NULL,
+    mem_peak_mb integer NOT NULL,
+    mem_end_mb integer NOT NULL,
+    mem_limit_mb integer NOT NULL,
+    cpu_ms bigint NOT NULL,
+    cpu_peak_millicores integer NOT NULL,
+    cpu_limit_millicores integer NOT NULL,
+    awake_reason text DEFAULT ''::text NOT NULL,
+    CONSTRAINT instance_resource_minutes_check CHECK ((mem_peak_mb >= mem_start_mb)),
+    CONSTRAINT instance_resource_minutes_check1 CHECK (((mem_end_mb >= 0) AND (mem_end_mb <= mem_peak_mb))),
+    CONSTRAINT instance_resource_minutes_cpu_limit_millicores_check CHECK ((cpu_limit_millicores >= 0)),
+    CONSTRAINT instance_resource_minutes_cpu_ms_check CHECK ((cpu_ms >= 0)),
+    CONSTRAINT instance_resource_minutes_cpu_peak_millicores_check CHECK ((cpu_peak_millicores >= 0)),
+    CONSTRAINT instance_resource_minutes_instance_id_check CHECK (((octet_length(instance_id) >= 1) AND (octet_length(instance_id) <= 128))),
+    CONSTRAINT instance_resource_minutes_mem_limit_mb_check CHECK ((mem_limit_mb >= 0)),
+    CONSTRAINT instance_resource_minutes_mem_start_mb_check CHECK ((mem_start_mb >= 0)),
+    CONSTRAINT instance_resource_minutes_minute_check CHECK ((isfinite(minute) AND (minute = date_bin('00:01:00'::interval, minute, '1970-01-01 00:00:00+00'::timestamp with time zone)))),
+    CONSTRAINT instance_resource_minutes_samples_check CHECK ((samples >= 1))
+);
+
+
+--
+-- Name: TABLE instance_resource_minutes; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.instance_resource_minutes IS 'Per-instance app cgroup memory and CPU per minute; written by apid from vmmd, swept by meterd (ADR-20261121170000).';
+
+
+--
+-- Name: instance_route_minutes; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.instance_route_minutes (
+    app_id uuid NOT NULL,
+    instance_id text NOT NULL,
+    minute timestamp with time zone NOT NULL,
+    route text NOT NULL,
+    method text NOT NULL,
+    account_id uuid NOT NULL,
+    requests bigint NOT NULL,
+    busy_ms bigint NOT NULL,
+    max_latency_ms integer NOT NULL,
+    CONSTRAINT instance_route_minutes_busy_ms_check CHECK ((busy_ms >= 0)),
+    CONSTRAINT instance_route_minutes_instance_id_check CHECK (((octet_length(instance_id) >= 1) AND (octet_length(instance_id) <= 128))),
+    CONSTRAINT instance_route_minutes_max_latency_ms_check CHECK ((max_latency_ms >= 0)),
+    CONSTRAINT instance_route_minutes_method_check CHECK ((octet_length(method) <= 16)),
+    CONSTRAINT instance_route_minutes_minute_check CHECK ((isfinite(minute) AND (minute = date_bin('00:01:00'::interval, minute, '1970-01-01 00:00:00+00'::timestamp with time zone)))),
+    CONSTRAINT instance_route_minutes_requests_check CHECK ((requests >= 0)),
+    CONSTRAINT instance_route_minutes_route_check CHECK (((octet_length(route) >= 1) AND (octet_length(route) <= 256)))
+);
+
+
+--
+-- Name: TABLE instance_route_minutes; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.instance_route_minutes IS 'Per-instance route activity per minute; written by apid from gateways, swept by meterd (ADR-20261121170000).';
 
 
 --
@@ -46625,10 +49696,10 @@ PARTITION BY RANGE (occurred_at);
 
 
 --
--- Name: log_events_202611; Type: TABLE; Schema: public; Owner: -
+-- Name: log_events_202612; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.log_events_202611 (
+CREATE TABLE public.log_events_202612 (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     occurred_at timestamp with time zone NOT NULL,
     account_id uuid NOT NULL,
@@ -46667,10 +49738,10 @@ CREATE TABLE public.log_events_202611 (
 
 
 --
--- Name: log_events_202612; Type: TABLE; Schema: public; Owner: -
+-- Name: log_events_202701; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.log_events_202612 (
+CREATE TABLE public.log_events_202701 (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     occurred_at timestamp with time zone NOT NULL,
     account_id uuid NOT NULL,
@@ -46890,6 +49961,57 @@ CREATE TABLE public.managed_postgres_accounting_reconciliations (
 
 
 --
+-- Name: managed_postgres_app_wake_starts; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.managed_postgres_app_wake_starts (
+    database_id uuid NOT NULL,
+    claimed_at timestamp with time zone NOT NULL,
+    CONSTRAINT managed_postgres_app_wake_starts_claimed_at_check CHECK (isfinite(claimed_at))
+);
+
+
+--
+-- Name: TABLE managed_postgres_app_wake_starts; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.managed_postgres_app_wake_starts IS 'Wake-with-app start claims, matched to recorded compute starts; pruned with them after 30 days; written only by apid.';
+
+
+--
+-- Name: managed_postgres_awake_notices; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.managed_postgres_awake_notices (
+    database_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    week_start date NOT NULL,
+    awake_seconds bigint NOT NULL,
+    starts integer NOT NULL,
+    cause text NOT NULL,
+    cause_app_id uuid,
+    cause_detail text DEFAULT ''::text NOT NULL,
+    cause_starts integer NOT NULL,
+    recorded_at timestamp with time zone DEFAULT now() NOT NULL,
+    mailed_at timestamp with time zone,
+    CONSTRAINT managed_postgres_awake_notices_awake_seconds_check CHECK ((awake_seconds >= 0)),
+    CONSTRAINT managed_postgres_awake_notices_cause_check CHECK ((cause = ANY (ARRAY['app_wake'::text, 'cron'::text, 'request'::text, 'app_start'::text, 'running_app'::text, 'external'::text]))),
+    CONSTRAINT managed_postgres_awake_notices_cause_detail_check CHECK ((length(cause_detail) <= 512)),
+    CONSTRAINT managed_postgres_awake_notices_check CHECK (((cause_starts >= 0) AND (cause_starts <= starts))),
+    CONSTRAINT managed_postgres_awake_notices_mailed_at_check CHECK (((mailed_at IS NULL) OR isfinite(mailed_at))),
+    CONSTRAINT managed_postgres_awake_notices_recorded_at_check CHECK (isfinite(recorded_at)),
+    CONSTRAINT managed_postgres_awake_notices_starts_check CHECK ((starts >= 0))
+);
+
+
+--
+-- Name: TABLE managed_postgres_awake_notices; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.managed_postgres_awake_notices IS 'Weekly notices that one cause kept a managed PostgreSQL database awake; mailed once; written only by apid.';
+
+
+--
 -- Name: managed_postgres_bindings; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -46919,12 +50041,14 @@ CREATE TABLE public.managed_postgres_bindings (
     cutover_id uuid,
     connection_limit bigint DEFAULT 0 NOT NULL,
     database_account_id uuid NOT NULL,
-    CONSTRAINT managed_postgres_bindings_access_v2_check CHECK ((access = ANY (ARRAY['read_write'::text, 'read_only'::text, 'migration'::text, 'data_api'::text, 'auth'::text, 'session'::text]))),
+    data_api_inspection_revision bigint DEFAULT 1 NOT NULL,
+    CONSTRAINT managed_postgres_bindings_access_v3_check CHECK ((access = ANY (ARRAY['read_write'::text, 'read_only'::text, 'migration'::text, 'data_api'::text, 'auth'::text, 'session'::text, 'replica_only'::text]))),
     CONSTRAINT managed_postgres_bindings_attempt_count_check CHECK (((attempt_count >= 0) AND (attempt_count <= 30))),
     CONSTRAINT managed_postgres_bindings_check CHECK (((state <> 'ready'::text) OR ((provider_identity_id IS NOT NULL) AND (credential_ref IS NOT NULL)))),
     CONSTRAINT managed_postgres_bindings_check1 CHECK (((state = 'deleted'::text) = (deleted_at IS NOT NULL))),
     CONSTRAINT managed_postgres_bindings_connection_limit_check CHECK (((connection_limit >= 0) AND (connection_limit <= 84))),
     CONSTRAINT managed_postgres_bindings_credential_generation_check CHECK ((credential_generation >= 1)),
+    CONSTRAINT managed_postgres_bindings_data_api_inspection_revision_check CHECK ((data_api_inspection_revision > 0)),
     CONSTRAINT managed_postgres_bindings_environment_key_check CHECK ((environment_key ~ '^[A-Z_][A-Z0-9_]{0,126}$'::text)),
     CONSTRAINT managed_postgres_bindings_last_error_code_check CHECK ((last_error_code ~ '^[a-z][a-z0-9_]{0,62}$'::text)),
     CONSTRAINT managed_postgres_bindings_lease_pair_chk CHECK (((lease_token IS NULL) = (lease_until IS NULL))),
@@ -46996,6 +50120,37 @@ CREATE TABLE public.managed_postgres_checkpoint_maintenance (
     CONSTRAINT managed_postgres_checkpoint_maintenance_state_check CHECK ((state = ANY (ARRAY['reserved'::text, 'role_requested'::text, 'role_reserved'::text, 'database_requested'::text, 'database_created'::text, 'activation_requested'::text, 'ready'::text]))),
     CONSTRAINT managed_postgres_maintenance_original_owner CHECK (((((reserved_by_operation_id IS NOT NULL))::integer + ((reserved_by_cutover_id IS NOT NULL))::integer) = 1))
 );
+
+
+--
+-- Name: managed_postgres_compute_starts; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.managed_postgres_compute_starts (
+    database_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    provider_operation_id text NOT NULL,
+    started_at timestamp with time zone NOT NULL,
+    suspended_at timestamp with time zone,
+    cause text NOT NULL,
+    cause_app_id uuid,
+    cause_detail text DEFAULT ''::text NOT NULL,
+    recorded_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT managed_postgres_compute_starts_cause_check CHECK ((cause = ANY (ARRAY['app_wake'::text, 'cron'::text, 'request'::text, 'app_start'::text, 'running_app'::text, 'external'::text]))),
+    CONSTRAINT managed_postgres_compute_starts_cause_detail_check CHECK ((length(cause_detail) <= 512)),
+    CONSTRAINT managed_postgres_compute_starts_check CHECK (((suspended_at IS NULL) OR (isfinite(suspended_at) AND (suspended_at >= started_at)))),
+    CONSTRAINT managed_postgres_compute_starts_check1 CHECK (((cause = ANY (ARRAY['app_wake'::text, 'external'::text])) OR (cause_app_id IS NOT NULL))),
+    CONSTRAINT managed_postgres_compute_starts_provider_operation_id_check CHECK ((provider_operation_id ~ '^[A-Za-z0-9_-]{1,128}$'::text)),
+    CONSTRAINT managed_postgres_compute_starts_recorded_at_check CHECK (isfinite(recorded_at)),
+    CONSTRAINT managed_postgres_compute_starts_started_at_check CHECK (isfinite(started_at))
+);
+
+
+--
+-- Name: TABLE managed_postgres_compute_starts; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.managed_postgres_compute_starts IS 'Starts of a managed PostgreSQL database''s compute with their likely cause (diagnosis, never billing); pruned after 30 days; written only by apid.';
 
 
 --
@@ -47079,6 +50234,7 @@ CREATE TABLE public.managed_postgres_custom_roles (
     retry_at timestamp with time zone DEFAULT now() NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    default_for text[] DEFAULT '{}'::text[] NOT NULL,
     CONSTRAINT managed_postgres_custom_roles_attempt_count_check CHECK ((attempt_count >= 0)),
     CONSTRAINT managed_postgres_custom_roles_granted_to_check CHECK ((granted_to <@ ARRAY['migration'::text, 'read_only'::text, 'read_write'::text])),
     CONSTRAINT managed_postgres_custom_roles_last_error_check CHECK ((char_length(last_error) <= 128)),
@@ -47108,7 +50264,7 @@ CREATE TABLE public.managed_postgres_cutover_credentials (
     value_hash text,
     verified_at timestamp with time zone,
     CONSTRAINT managed_postgres_cutover_cre_source_credential_generation_check CHECK ((source_credential_generation > 0)),
-    CONSTRAINT managed_postgres_cutover_credentials_access_v2_check CHECK ((access = ANY (ARRAY['read_write'::text, 'read_only'::text, 'migration'::text, 'data_api'::text, 'auth'::text, 'session'::text]))),
+    CONSTRAINT managed_postgres_cutover_credentials_access_v3_check CHECK ((access = ANY (ARRAY['read_write'::text, 'read_only'::text, 'migration'::text, 'data_api'::text, 'auth'::text, 'session'::text, 'replica_only'::text]))),
     CONSTRAINT managed_postgres_cutover_credentials_check CHECK ((((state = 'sealed'::text) AND (num_nonnulls(provider_identity_id, credential_ref, ciphertext, kid, value_hash) = 5) AND (length(provider_identity_id) > 0) AND (length(credential_ref) > 0) AND (length(ciphertext) > 0) AND (length(kid) > 0) AND (length(value_hash) > 0)) OR ((state = ANY (ARRAY['pending'::text, 'revoked'::text, 'published'::text])) AND (provider_identity_id IS NULL) AND (credential_ref IS NULL) AND (ciphertext IS NULL) AND (kid IS NULL) AND (value_hash IS NULL)))),
     CONSTRAINT managed_postgres_cutover_credentials_environment_key_check CHECK ((environment_key ~ '^[A-Z_][A-Z0-9_]{0,126}$'::text)),
     CONSTRAINT managed_postgres_cutover_credentials_state_check CHECK ((state = ANY (ARRAY['pending'::text, 'sealed'::text, 'revoked'::text, 'published'::text]))),
@@ -47387,8 +50543,13 @@ CREATE TABLE public.managed_postgres_databases (
     preview_environment_id text,
     preview_pr_number integer,
     expires_at timestamp with time zone,
+    data_api_inspection_revision bigint DEFAULT 1 NOT NULL,
+    recovery_region text DEFAULT ''::text NOT NULL,
+    restore_from_recovery boolean DEFAULT false NOT NULL,
+    restore_recovery_timeline bigint DEFAULT 0 NOT NULL,
     CONSTRAINT managed_postgres_clone_has_restore CHECK (((environment_clone_operation_id IS NULL) OR ((restore_source_database_id IS NOT NULL) AND (restore_source_resource_id IS NOT NULL) AND (restore_point_in_time IS NOT NULL)))),
     CONSTRAINT managed_postgres_clone_is_independent CHECK (((environment_clone_operation_id IS NULL) OR ((id <> restore_source_database_id) AND ((provider_resource_id IS NULL) OR (provider_resource_id <> restore_source_resource_id))))),
+    CONSTRAINT managed_postgres_copy_fields_ck CHECK ((((restore_source_resource_id IS NULL) AND (restore_point_in_time IS NULL)) OR ((restore_source_database_id IS NOT NULL) AND (restore_source_resource_id IS NOT NULL) AND (restore_point_in_time IS NOT NULL)))),
     CONSTRAINT managed_postgres_databases_attempt_count_check CHECK (((attempt_count >= 0) AND (attempt_count <= 30))),
     CONSTRAINT managed_postgres_databases_availability_check CHECK ((availability = ANY (ARRAY['single_zone'::text, 'high_availability'::text]))),
     CONSTRAINT managed_postgres_databases_backend_fingerprint_check CHECK ((backend_fingerprint ~ '^[a-f0-9]{64}$'::text)),
@@ -47400,19 +50561,21 @@ CREATE TABLE public.managed_postgres_databases (
     CONSTRAINT managed_postgres_databases_check4 CHECK (((data_resource_id IS NULL) OR ((data_resource_id <> ''::text) AND (length(data_resource_id) <= 255) AND (provider_resource_id IS NOT NULL)))),
     CONSTRAINT managed_postgres_databases_check5 CHECK (((clone_resource_role = 'target'::text) OR (environment_clone_operation_id IS NOT NULL))),
     CONSTRAINT managed_postgres_databases_clone_resource_role_check CHECK ((clone_resource_role = ANY (ARRAY['target'::text, 'checkpoint'::text]))),
+    CONSTRAINT managed_postgres_databases_data_api_inspection_revision_check CHECK ((data_api_inspection_revision > 0)),
     CONSTRAINT managed_postgres_databases_desired_generation_check CHECK ((desired_generation >= 1)),
     CONSTRAINT managed_postgres_databases_labels_object_chk CHECK ((jsonb_typeof(labels) = 'object'::text)),
     CONSTRAINT managed_postgres_databases_last_error_code_check CHECK ((last_error_code ~ '^[a-z][a-z0-9_]{0,62}$'::text)),
     CONSTRAINT managed_postgres_databases_name_check CHECK ((name ~ '^[a-z][a-z0-9-]{0,62}$'::text)),
     CONSTRAINT managed_postgres_databases_postgres_major_check CHECK (((postgres_major >= 12) AND (postgres_major <= 99))),
-    CONSTRAINT managed_postgres_databases_previews_chk CHECK ((previews = ANY (ARRAY['off'::text, 'empty'::text, 'copy'::text]))),
     CONSTRAINT managed_postgres_databases_region_check CHECK ((region ~ '^[a-z][a-z0-9-]{0,62}$'::text)),
     CONSTRAINT managed_postgres_databases_restore_window_seconds_check CHECK ((restore_window_seconds >= 0)),
     CONSTRAINT managed_postgres_databases_service_class_check CHECK ((service_class = ANY (ARRAY['development'::text, 'burstable'::text, 'production'::text]))),
     CONSTRAINT managed_postgres_databases_state_check CHECK ((state = ANY (ARRAY['provisioning'::text, 'ready'::text, 'updating'::text, 'deleting'::text, 'failed'::text, 'deleted'::text]))),
     CONSTRAINT managed_postgres_databases_storage_limit_bytes_check CHECK ((storage_limit_bytes >= 0)),
     CONSTRAINT managed_postgres_preview_fields_chk CHECK ((((preview_source_database_id IS NULL) AND (preview_environment_id IS NULL) AND (preview_pr_number IS NULL)) OR ((preview_source_database_id IS NOT NULL) AND (preview_source_database_id <> id) AND (preview_environment_id ~ '^[A-Za-z0-9-]{1,64}$'::text) AND (preview_pr_number > 0) AND (previews = 'off'::text)))),
-    CONSTRAINT managed_postgres_restore_fields_ck CHECK ((((restore_source_database_id IS NULL) AND (restore_source_resource_id IS NULL) AND (restore_point_in_time IS NULL)) OR ((restore_source_database_id IS NOT NULL) AND (restore_source_resource_id IS NOT NULL) AND (restore_point_in_time IS NOT NULL))))
+    CONSTRAINT managed_postgres_previews_mode_ck CHECK ((previews = ANY (ARRAY['off'::text, 'empty'::text, 'copy'::text, 'masked'::text]))),
+    CONSTRAINT managed_postgres_recovery_region_check CHECK (((recovery_region = ''::text) OR ((recovery_region <> region) AND (recovery_region ~ '^[a-z0-9][a-z0-9-]{0,62}$'::text)))),
+    CONSTRAINT managed_postgres_restore_from_recovery_check CHECK (((NOT restore_from_recovery) OR ((restore_source_resource_id IS NOT NULL) AND (restore_point_in_time IS NOT NULL))))
 );
 
 
@@ -47559,6 +50722,36 @@ COMMENT ON TABLE public.managed_postgres_live_logins IS 'ADR-20261016151947 repl
 
 
 --
+-- Name: managed_postgres_migration_rehearsals; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.managed_postgres_migration_rehearsals (
+    account_id uuid NOT NULL,
+    app_id uuid NOT NULL,
+    run_id uuid NOT NULL,
+    database_id uuid NOT NULL,
+    source_database_id uuid NOT NULL,
+    base_sha text NOT NULL,
+    head_sha text NOT NULL,
+    request_sha256 text NOT NULL,
+    plan jsonb,
+    status text NOT NULL,
+    step text NOT NULL,
+    code text DEFAULT ''::text NOT NULL,
+    sqlstate text DEFAULT ''::text NOT NULL,
+    base_smoke jsonb,
+    head_smoke jsonb,
+    created_at timestamp with time zone NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    cleanup_after timestamp with time zone NOT NULL,
+    cleaned_at timestamp with time zone,
+    tested_postgres_major smallint DEFAULT 0 NOT NULL,
+    CONSTRAINT managed_postgres_migration_rehearsa_tested_postgres_major_check CHECK ((tested_postgres_major >= 0)),
+    CONSTRAINT managed_postgres_migration_rehearsals_status_check CHECK ((status = ANY (ARRAY['queued'::text, 'running'::text, 'passed'::text, 'failed'::text, 'expired'::text])))
+);
+
+
+--
 -- Name: managed_postgres_overage_deliveries; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -47572,6 +50765,8 @@ CREATE TABLE public.managed_postgres_overage_deliveries (
     updated_at timestamp with time zone NOT NULL,
     billed_storage_byte_seconds bigint DEFAULT 0 NOT NULL,
     billed_egress_bytes bigint DEFAULT 0 NOT NULL,
+    billed_history_byte_seconds bigint DEFAULT 0 NOT NULL,
+    billed_snapshot_byte_seconds bigint DEFAULT 0 NOT NULL,
     CONSTRAINT managed_postgres_overage_deliveries_billed_unit_seconds_check CHECK ((billed_unit_seconds >= 0)),
     CONSTRAINT managed_postgres_overage_deliveries_check CHECK ((isfinite(updated_at) AND (updated_at >= period_start))),
     CONSTRAINT managed_postgres_overage_deliveries_delivered_millicents_check CHECK ((delivered_millicents > 0)),
@@ -47611,6 +50806,11 @@ CREATE TABLE public.managed_postgres_overage_pending (
     app_egress_bytes bigint DEFAULT 0 NOT NULL,
     egress_allowance_bytes bigint DEFAULT 0 NOT NULL,
     billed_egress_bytes bigint DEFAULT 0 NOT NULL,
+    used_history_byte_seconds bigint DEFAULT 0 NOT NULL,
+    used_snapshot_byte_seconds bigint DEFAULT 0 NOT NULL,
+    included_history_bytes bigint DEFAULT 0 NOT NULL,
+    billed_history_byte_seconds bigint DEFAULT 0 NOT NULL,
+    billed_snapshot_byte_seconds bigint DEFAULT 0 NOT NULL,
     CONSTRAINT managed_postgres_overage_pending_allowance_unit_seconds_check CHECK ((allowance_unit_seconds >= 0)),
     CONSTRAINT managed_postgres_overage_pending_billed_storage_check CHECK ((billed_storage_byte_seconds >= 0)),
     CONSTRAINT managed_postgres_overage_pending_billed_unit_seconds_check CHECK ((billed_unit_seconds >= 0)),
@@ -47657,6 +50857,33 @@ COMMENT ON TABLE public.managed_postgres_plan_excess_notices IS 'Notices for man
 
 
 --
+-- Name: managed_postgres_rehearsal_pull_requests; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.managed_postgres_rehearsal_pull_requests (
+    app_id uuid NOT NULL,
+    binding_id uuid NOT NULL,
+    pr_number bigint NOT NULL,
+    base_sha text DEFAULT ''::text NOT NULL,
+    head_sha text DEFAULT ''::text NOT NULL,
+    attempt_id uuid,
+    opted_in boolean DEFAULT false NOT NULL,
+    status text DEFAULT 'checking'::text NOT NULL,
+    code text DEFAULT ''::text NOT NULL,
+    published text DEFAULT ''::text NOT NULL,
+    next_poll_at timestamp with time zone DEFAULT now(),
+    lease_id uuid,
+    lease_until timestamp with time zone,
+    attempt_namespace uuid DEFAULT gen_random_uuid() NOT NULL,
+    wake_version bigint DEFAULT 0 NOT NULL,
+    attempt_generation bigint DEFAULT 0 NOT NULL,
+    CONSTRAINT managed_postgres_rehearsal_pull_reques_attempt_generation_check CHECK ((attempt_generation >= 0)),
+    CONSTRAINT managed_postgres_rehearsal_pull_requests_pr_number_check CHECK ((pr_number > 0)),
+    CONSTRAINT managed_postgres_rehearsal_pull_requests_status_check CHECK ((status = ANY (ARRAY['checking'::text, 'stale'::text, 'waiting'::text, 'queued'::text, 'running'::text, 'passed'::text, 'failed'::text, 'blocked'::text, 'skipped'::text, 'expired'::text])))
+);
+
+
+--
 -- Name: managed_postgres_resizes; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -47678,6 +50905,8 @@ CREATE TABLE public.managed_postgres_resizes (
     target_storage_limit_bytes bigint,
     target_postgres_major integer,
     error_code text,
+    automatic boolean DEFAULT false NOT NULL,
+    auto_grow_idle_at timestamp with time zone,
     CONSTRAINT managed_postgres_compute_policy_target_check CHECK (((target_scale_to_zero IS NULL) OR ((NOT (target_class IS DISTINCT FROM (source_spec ->> 'Class'::text))) AND (NOT (jsonb_typeof((source_spec -> 'ScaleToZero'::text)) IS DISTINCT FROM 'boolean'::text))))),
     CONSTRAINT managed_postgres_major_upgrade_target_check CHECK (((target_postgres_major IS NULL) OR ((target_scale_to_zero IS NULL) AND (target_storage_limit_bytes IS NULL) AND (target_class = (source_spec ->> 'Class'::text)) AND (jsonb_typeof((source_spec -> 'PostgresMajor'::text)) = 'number'::text) AND ((target_postgres_major)::numeric > ((source_spec ->> 'PostgresMajor'::text))::numeric) AND (target_postgres_major <= 99)))),
     CONSTRAINT managed_postgres_resize_outcome_check CHECK ((((state = 'failed'::text) = (error_code IS NOT NULL)) AND ((error_code IS NULL) OR (error_code ~ '^[a-z_]{1,64}$'::text)))),
@@ -47691,6 +50920,37 @@ CREATE TABLE public.managed_postgres_resizes (
     CONSTRAINT managed_postgres_resizes_state_check CHECK ((state = ANY (ARRAY['pending'::text, 'succeeded'::text, 'failed'::text]))),
     CONSTRAINT managed_postgres_resizes_target_class_check CHECK ((target_class = ANY (ARRAY['development'::text, 'burstable'::text, 'production'::text]))),
     CONSTRAINT managed_postgres_storage_resize_target_check CHECK (((target_storage_limit_bytes IS NULL) OR ((target_scale_to_zero IS NULL) AND (jsonb_typeof((source_spec -> 'StorageLimitBytes'::text)) = 'number'::text) AND (((source_spec ->> 'StorageLimitBytes'::text))::numeric > (0)::numeric) AND ((target_storage_limit_bytes)::numeric > ((source_spec ->> 'StorageLimitBytes'::text))::numeric))))
+);
+
+
+--
+-- Name: managed_postgres_restore_drills; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.managed_postgres_restore_drills (
+    source_database_id uuid NOT NULL,
+    run_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    org_id uuid NOT NULL,
+    policy_subject_id uuid NOT NULL,
+    target_database_id uuid NOT NULL,
+    source_backend_id text NOT NULL,
+    source_backend_fingerprint text NOT NULL,
+    source_resource_id text NOT NULL,
+    point_in_time timestamp with time zone NOT NULL,
+    expect_table text NOT NULL,
+    status text DEFAULT 'running'::text NOT NULL,
+    step text DEFAULT 'restore'::text NOT NULL,
+    code text DEFAULT ''::text NOT NULL,
+    created_at timestamp with time zone NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    retry_at timestamp with time zone NOT NULL,
+    checked_at timestamp with time zone,
+    cleaned_at timestamp with time zone,
+    lease_token uuid,
+    lease_until timestamp with time zone,
+    CONSTRAINT managed_postgres_restore_drills_status_check CHECK ((status = ANY (ARRAY['running'::text, 'passed'::text, 'failed'::text]))),
+    CONSTRAINT managed_postgres_restore_drills_step_check CHECK ((step = ANY (ARRAY['restore'::text, 'check'::text, 'cleanup'::text, 'complete'::text])))
 );
 
 
@@ -47782,6 +51042,26 @@ CREATE TABLE public.managed_postgres_restore_verifications (
 
 
 --
+-- Name: managed_postgres_suspend_timeouts; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.managed_postgres_suspend_timeouts (
+    database_id uuid NOT NULL,
+    seconds integer NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT managed_postgres_suspend_timeouts_seconds_check CHECK (((seconds >= 60) AND (seconds <= 3600))),
+    CONSTRAINT managed_postgres_suspend_timeouts_updated_at_check CHECK (isfinite(updated_at))
+);
+
+
+--
+-- Name: TABLE managed_postgres_suspend_timeouts; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.managed_postgres_suspend_timeouts IS 'Customer-chosen scale-to-zero suspend timeout per managed PostgreSQL database; no row is the platform default; written only by apid.';
+
+
+--
 -- Name: managed_postgres_usage; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -47799,7 +51079,7 @@ CREATE TABLE public.managed_postgres_usage (
     CONSTRAINT managed_postgres_usage_backend_fingerprint_check CHECK ((backend_fingerprint ~ '^[a-f0-9]{64}$'::text)),
     CONSTRAINT managed_postgres_usage_check CHECK ((window_to > window_from)),
     CONSTRAINT managed_postgres_usage_cost_millicents_check CHECK ((cost_millicents >= 0)),
-    CONSTRAINT managed_postgres_usage_meter_check CHECK ((meter = ANY (ARRAY['active_seconds'::text, 'compute_unit_seconds'::text, 'storage_byte_seconds'::text, 'history_byte_seconds'::text, 'egress_bytes'::text, 'operations'::text]))),
+    CONSTRAINT managed_postgres_usage_meter_check CHECK (((meter = ANY (ARRAY['active_seconds'::text, 'compute_unit_seconds'::text, 'storage_byte_seconds'::text, 'history_byte_seconds'::text, 'egress_bytes'::text, 'operations'::text])) OR (meter = 'snapshot_byte_seconds'::text))),
     CONSTRAINT managed_postgres_usage_quantity_check CHECK ((quantity >= 0))
 );
 
@@ -47861,6 +51141,26 @@ CREATE TABLE public.managed_postgres_usage_waivers (
     waived_until timestamp with time zone,
     CONSTRAINT managed_postgres_usage_waivers_check CHECK (((waived_until IS NULL) OR (waived_until >= waived_from)))
 );
+
+
+--
+-- Name: managed_postgres_wake_with_app; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.managed_postgres_wake_with_app (
+    database_id uuid NOT NULL,
+    enabled_at timestamp with time zone DEFAULT now() NOT NULL,
+    last_started_at timestamp with time zone,
+    CONSTRAINT managed_postgres_wake_with_app_enabled_at_check CHECK (isfinite(enabled_at)),
+    CONSTRAINT managed_postgres_wake_with_app_last_started_at_check CHECK (((last_started_at IS NULL) OR isfinite(last_started_at)))
+);
+
+
+--
+-- Name: TABLE managed_postgres_wake_with_app; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.managed_postgres_wake_with_app IS 'Managed PostgreSQL databases that start when a bound app wakes (opt-in); no row is off; written only by apid.';
 
 
 --
@@ -49097,6 +52397,74 @@ CREATE TABLE public.managed_realtime_worker_heartbeats (
 
 
 --
+-- Name: managed_valkey_cache_grants; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.managed_valkey_cache_grants (
+    cache_app_id uuid NOT NULL,
+    app_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    env_key text DEFAULT ''::text NOT NULL,
+    source text DEFAULT 'cli'::text NOT NULL,
+    CONSTRAINT managed_valkey_cache_grants_check CHECK ((cache_app_id <> app_id)),
+    CONSTRAINT managed_valkey_cache_grants_source_chk CHECK ((source = ANY (ARRAY['cli'::text, 'compose'::text, 'manifest'::text])))
+);
+
+
+--
+-- Name: managed_valkey_cache_samples; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.managed_valkey_cache_samples (
+    app_id uuid NOT NULL,
+    sampled_at timestamp with time zone NOT NULL,
+    deployment_id text DEFAULT ''::text NOT NULL,
+    instance_id text DEFAULT ''::text NOT NULL,
+    run_id text NOT NULL,
+    used_memory_bytes bigint NOT NULL,
+    rss_bytes bigint NOT NULL,
+    maxmemory_bytes bigint NOT NULL,
+    keys bigint NOT NULL,
+    evicted_keys bigint NOT NULL,
+    expired_keys bigint NOT NULL,
+    keyspace_hits bigint NOT NULL,
+    keyspace_misses bigint NOT NULL,
+    connected_clients integer NOT NULL,
+    uptime_seconds bigint NOT NULL,
+    evicted_delta bigint DEFAULT 0 NOT NULL,
+    reset boolean DEFAULT false NOT NULL,
+    CONSTRAINT managed_valkey_cache_samples_connected_clients_check CHECK ((connected_clients >= 0)),
+    CONSTRAINT managed_valkey_cache_samples_evicted_delta_check CHECK ((evicted_delta >= 0)),
+    CONSTRAINT managed_valkey_cache_samples_evicted_keys_check CHECK ((evicted_keys >= 0)),
+    CONSTRAINT managed_valkey_cache_samples_expired_keys_check CHECK ((expired_keys >= 0)),
+    CONSTRAINT managed_valkey_cache_samples_keys_check CHECK ((keys >= 0)),
+    CONSTRAINT managed_valkey_cache_samples_keyspace_hits_check CHECK ((keyspace_hits >= 0)),
+    CONSTRAINT managed_valkey_cache_samples_keyspace_misses_check CHECK ((keyspace_misses >= 0)),
+    CONSTRAINT managed_valkey_cache_samples_maxmemory_bytes_check CHECK ((maxmemory_bytes >= 0)),
+    CONSTRAINT managed_valkey_cache_samples_rss_bytes_check CHECK ((rss_bytes >= 0)),
+    CONSTRAINT managed_valkey_cache_samples_run_id_check CHECK ((run_id ~ '^[0-9a-f]{40}$'::text)),
+    CONSTRAINT managed_valkey_cache_samples_uptime_seconds_check CHECK ((uptime_seconds >= 0)),
+    CONSTRAINT managed_valkey_cache_samples_used_memory_bytes_check CHECK ((used_memory_bytes >= 0))
+);
+
+
+--
+-- Name: managed_valkey_caches; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.managed_valkey_caches (
+    app_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    memory_mb integer NOT NULL,
+    eviction_policy text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT managed_valkey_caches_eviction_policy_check CHECK ((eviction_policy = ANY (ARRAY['allkeys-lru'::text, 'allkeys-lfu'::text, 'allkeys-random'::text, 'volatile-lru'::text, 'volatile-lfu'::text, 'volatile-random'::text, 'volatile-ttl'::text, 'noeviction'::text]))),
+    CONSTRAINT managed_valkey_caches_memory_mb_check CHECK ((((memory_mb >= 32) AND (memory_mb <= 4096)) AND ((memory_mb % 32) = 0)))
+);
+
+
+--
 -- Name: mcp_bridge_leases; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -49147,6 +52515,101 @@ CREATE TABLE public.mcp_catalog_monitors (
     CONSTRAINT mcp_catalog_oauth_profiles_chk CHECK (public.mcp_catalog_oauth_profiles_valid(payload)),
     CONSTRAINT mcp_catalog_oauth_renewal_chk CHECK (public.mcp_catalog_oauth_renewal_valid(payload)),
     CONSTRAINT mcp_catalog_observer_oauth_chk CHECK (public.mcp_catalog_observer_oauth_valid(payload))
+);
+
+
+--
+-- Name: mcp_contract_checks; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.mcp_contract_checks (
+    deployment_id uuid NOT NULL,
+    app_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    baseline_sha256 text NOT NULL,
+    candidate_sha256 text,
+    candidate jsonb,
+    verdict text NOT NULL,
+    changes jsonb DEFAULT '[]'::jsonb NOT NULL,
+    override_id uuid,
+    checked_at timestamp with time zone DEFAULT now() NOT NULL,
+    accepted_at timestamp with time zone,
+    live_at timestamp with time zone,
+    tool_scan jsonb,
+    tool_scan_high integer DEFAULT 0 NOT NULL,
+    tool_scan_new_high integer DEFAULT 0 NOT NULL,
+    tool_scan_override_id uuid,
+    tool_scan_reviewed boolean DEFAULT false NOT NULL,
+    behavior jsonb,
+    behavior_failed integer DEFAULT 0 NOT NULL,
+    behavior_override_id uuid,
+    CONSTRAINT mcp_contract_checks_baseline_sha256_check CHECK ((baseline_sha256 ~ '^[0-9a-f]{64}$'::text)),
+    CONSTRAINT mcp_contract_checks_candidate_check CHECK (((candidate IS NULL) OR ((jsonb_typeof(candidate) = 'object'::text) AND (octet_length((candidate)::text) <= 2097152)))),
+    CONSTRAINT mcp_contract_checks_candidate_sha256_check CHECK ((candidate_sha256 ~ '^[0-9a-f]{64}$'::text)),
+    CONSTRAINT mcp_contract_checks_changes_check CHECK (((jsonb_typeof(changes) = 'array'::text) AND (octet_length((changes)::text) <= 262144))),
+    CONSTRAINT mcp_contract_checks_check CHECK (((accepted_at IS NULL) = (live_at IS NULL))),
+    CONSTRAINT mcp_contract_checks_check1 CHECK (((candidate IS NULL) = (candidate_sha256 IS NULL))),
+    CONSTRAINT mcp_contract_checks_check2 CHECK (((verdict = ANY (ARRAY['unverified'::text, 'unknown'::text])) = (candidate IS NULL))),
+    CONSTRAINT mcp_contract_checks_verdict_check CHECK ((verdict = ANY (ARRAY['unchanged'::text, 'compatible'::text, 'review'::text, 'breaking'::text, 'unverified'::text, 'unknown'::text])))
+);
+
+
+--
+-- Name: mcp_contract_overrides; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.mcp_contract_overrides (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    app_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    reason text NOT NULL,
+    created_by text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    deployment_id uuid,
+    used_by_deployment uuid,
+    used_at timestamp with time zone,
+    kind text DEFAULT 'contract'::text NOT NULL,
+    CONSTRAINT mcp_contract_overrides_check CHECK ((expires_at > created_at)),
+    CONSTRAINT mcp_contract_overrides_check1 CHECK (((used_by_deployment IS NULL) = (used_at IS NULL))),
+    CONSTRAINT mcp_contract_overrides_created_by_check CHECK (((char_length(created_by) >= 1) AND (char_length(created_by) <= 200))),
+    CONSTRAINT mcp_contract_overrides_kind_behavior_chk CHECK ((kind = ANY (ARRAY['contract'::text, 'tool_scan'::text, 'behavior'::text]))),
+    CONSTRAINT mcp_contract_overrides_reason_check CHECK (((octet_length(reason) >= 1) AND (octet_length(reason) <= 512)))
+);
+
+
+--
+-- Name: mcp_listings; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.mcp_listings (
+    app_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    title text NOT NULL,
+    summary text DEFAULT ''::text NOT NULL,
+    endpoint text NOT NULL,
+    tools jsonb DEFAULT '[]'::jsonb NOT NULL,
+    registry_name text DEFAULT ''::text NOT NULL,
+    show_usage boolean DEFAULT false NOT NULL,
+    version integer DEFAULT 1 NOT NULL,
+    published_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    contract jsonb,
+    contract_sha256 text,
+    probe_secret text DEFAULT ''::text NOT NULL,
+    tool_scan jsonb,
+    tool_scan_at timestamp with time zone,
+    tool_scan_high integer DEFAULT 0 NOT NULL,
+    tool_scan_review text DEFAULT ''::text NOT NULL,
+    tool_scan_reviewed_by text DEFAULT ''::text NOT NULL,
+    behavior_checks jsonb,
+    behavior_checks_sha256 text DEFAULT ''::text NOT NULL,
+    CONSTRAINT mcp_listings_endpoint_check CHECK (((endpoint ~~ 'https://%'::text) AND (char_length(endpoint) <= 2048))),
+    CONSTRAINT mcp_listings_registry_name_check CHECK (((registry_name = ''::text) OR (registry_name ~ '^[a-zA-Z0-9.-]+/[a-zA-Z0-9._-]+$'::text))),
+    CONSTRAINT mcp_listings_summary_check CHECK ((char_length(summary) <= 500)),
+    CONSTRAINT mcp_listings_title_check CHECK (((char_length(title) >= 1) AND (char_length(title) <= 80))),
+    CONSTRAINT mcp_listings_tools_check CHECK (((jsonb_typeof(tools) = 'array'::text) AND (octet_length((tools)::text) <= 262144))),
+    CONSTRAINT mcp_listings_version_check CHECK ((version > 0))
 );
 
 
@@ -49475,6 +52938,7 @@ CREATE TABLE public.meter_network_checkpoints (
     internal_tx_valid boolean DEFAULT false NOT NULL,
     internal_tx_pending bigint DEFAULT 0 NOT NULL,
     service_reply_pending bigint DEFAULT 0 NOT NULL,
+    node_id text DEFAULT ''::text NOT NULL,
     CONSTRAINT meter_network_checkpoints_net_rx_bytes_check CHECK ((net_rx_bytes >= 0)),
     CONSTRAINT meter_network_checkpoints_net_tx_bytes_check CHECK ((net_tx_bytes >= 0))
 );
@@ -49809,6 +53273,340 @@ CREATE TABLE public.native_issue_ticket_receipts (
 
 
 --
+-- Name: native_postgres_auto_grow; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.native_postgres_auto_grow (
+    database_id uuid NOT NULL,
+    max_bytes bigint NOT NULL,
+    updated_at timestamp with time zone NOT NULL,
+    checked_at timestamp with time zone,
+    reason text DEFAULT 'waiting_for_pressure'::text NOT NULL,
+    CONSTRAINT native_postgres_auto_grow_max_bytes_check CHECK ((max_bytes >= 0))
+);
+
+
+--
+-- Name: native_postgres_autovacuum_settings; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.native_postgres_autovacuum_settings (
+    database_id uuid NOT NULL,
+    profile text NOT NULL,
+    revision bigint NOT NULL,
+    next_attempt_at timestamp with time zone,
+    CONSTRAINT native_postgres_autovacuum_settings_profile_check CHECK ((profile = ANY (ARRAY['default'::text, 'high-churn'::text]))),
+    CONSTRAINT native_postgres_autovacuum_settings_revision_check CHECK ((revision > 0))
+);
+
+
+--
+-- Name: native_postgres_backup_schedules; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.native_postgres_backup_schedules (
+    database_id uuid NOT NULL,
+    owner_id text NOT NULL,
+    org_id text NOT NULL,
+    bucket_account_id uuid NOT NULL,
+    bucket_app_id uuid NOT NULL,
+    bucket_id uuid NOT NULL,
+    utc_minute smallint NOT NULL,
+    next_run_at timestamp with time zone NOT NULL,
+    retry_at timestamp with time zone NOT NULL,
+    run_id uuid,
+    run_deadline timestamp with time zone,
+    export_queued boolean DEFAULT false NOT NULL,
+    lease_token uuid,
+    lease_until timestamp with time zone,
+    last_success_at timestamp with time zone,
+    last_archive_key text,
+    last_error_code text,
+    CONSTRAINT native_postgres_backup_schedules_check CHECK (((run_id IS NULL) = (run_deadline IS NULL))),
+    CONSTRAINT native_postgres_backup_schedules_check1 CHECK (((NOT export_queued) OR (run_id IS NOT NULL))),
+    CONSTRAINT native_postgres_backup_schedules_check2 CHECK (((lease_token IS NULL) = (lease_until IS NULL))),
+    CONSTRAINT native_postgres_backup_schedules_check3 CHECK (((lease_token IS NULL) OR (run_id IS NOT NULL))),
+    CONSTRAINT native_postgres_backup_schedules_check4 CHECK (((last_success_at IS NULL) = (last_archive_key IS NULL))),
+    CONSTRAINT native_postgres_backup_schedules_utc_minute_check CHECK (((utc_minute >= 0) AND (utc_minute <= 1439)))
+);
+
+
+--
+-- Name: native_postgres_base_refreshes; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.native_postgres_base_refreshes (
+    database_id uuid NOT NULL,
+    window_start timestamp with time zone NOT NULL,
+    window_end timestamp with time zone NOT NULL,
+    source_running_at timestamp with time zone NOT NULL,
+    node_id text NOT NULL,
+    started_at timestamp with time zone NOT NULL,
+    recover_after timestamp with time zone NOT NULL,
+    finished_at timestamp with time zone,
+    outcome text DEFAULT ''::text NOT NULL,
+    resize_id uuid,
+    target_volume_bytes bigint,
+    refresh_base boolean DEFAULT true NOT NULL,
+    rolling_standby_node text,
+    rolling_image text,
+    phase text DEFAULT ''::text NOT NULL,
+    reason text DEFAULT ''::text NOT NULL,
+    standby_restarted boolean DEFAULT false NOT NULL,
+    handoff_started boolean DEFAULT false NOT NULL,
+    handoff_reserved_mb bigint DEFAULT 0 NOT NULL,
+    promotion_started boolean DEFAULT false NOT NULL,
+    CONSTRAINT native_postgres_base_refreshes_check CHECK (((finished_at IS NULL) = (outcome = ''::text))),
+    CONSTRAINT native_postgres_base_refreshes_outcome_check CHECK ((outcome = ANY (ARRAY[''::text, 'succeeded'::text, 'still_stale'::text, 'interrupted'::text, 'window_closed'::text, 'runtime_failed'::text]))),
+    CONSTRAINT native_postgres_base_refreshes_rolling_check CHECK ((((rolling_standby_node IS NULL) AND (rolling_image IS NULL) AND (phase = ''::text) AND (NOT standby_restarted)) OR ((rolling_standby_node IS NOT NULL) AND (rolling_standby_node <> node_id) AND refresh_base AND (resize_id IS NULL) AND ((phase = 'refreshing_standby'::text) OR ((phase = ANY (ARRAY['switching_over'::text, 'restoring_redundancy'::text])) AND (COALESCE(rolling_image, ''::text) <> ''::text))))))
+);
+
+
+--
+-- Name: native_postgres_binding_timeouts; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.native_postgres_binding_timeouts (
+    binding_id uuid NOT NULL,
+    statement_timeout_ms integer NOT NULL,
+    lock_timeout_ms integer NOT NULL,
+    idle_in_transaction_session_timeout_ms integer NOT NULL,
+    revision bigint NOT NULL,
+    applied_at timestamp with time zone,
+    retry_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    CONSTRAINT native_postgres_binding_time_idle_in_transaction_session__check CHECK ((idle_in_transaction_session_timeout_ms >= 0)),
+    CONSTRAINT native_postgres_binding_timeouts_lock_timeout_ms_check CHECK ((lock_timeout_ms >= 0)),
+    CONSTRAINT native_postgres_binding_timeouts_revision_check CHECK ((revision > 0)),
+    CONSTRAINT native_postgres_binding_timeouts_statement_timeout_ms_check CHECK ((statement_timeout_ms >= 0))
+);
+
+
+--
+-- Name: native_postgres_error_events; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.native_postgres_error_events (
+    id uuid NOT NULL,
+    database_id uuid NOT NULL,
+    observed_at timestamp with time zone NOT NULL,
+    severity text NOT NULL,
+    sqlstate text NOT NULL,
+    binding_id uuid,
+    CONSTRAINT native_postgres_error_events_severity_check CHECK ((severity = ANY (ARRAY['ERROR'::text, 'FATAL'::text, 'PANIC'::text]))),
+    CONSTRAINT native_postgres_error_events_sqlstate_check CHECK ((sqlstate ~ '^[A-Z0-9]{5}$'::text))
+);
+
+
+--
+-- Name: native_postgres_error_history_settings; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.native_postgres_error_history_settings (
+    database_id uuid NOT NULL,
+    epoch uuid NOT NULL,
+    enabled boolean NOT NULL
+);
+
+
+--
+-- Name: native_postgres_export_objects; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.native_postgres_export_objects (
+    export_id uuid NOT NULL,
+    token uuid NOT NULL,
+    expires_at timestamp with time zone NOT NULL
+);
+
+
+--
+-- Name: native_postgres_exports; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.native_postgres_exports (
+    id uuid NOT NULL,
+    database_id uuid NOT NULL,
+    owner_id text NOT NULL,
+    org_id text NOT NULL,
+    generation bigint NOT NULL,
+    state text NOT NULL,
+    created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    lease_until timestamp with time zone,
+    lease_token uuid,
+    manifest jsonb,
+    artifact_token uuid,
+    CONSTRAINT native_postgres_exports_check CHECK (((state = 'ready'::text) = ((manifest IS NOT NULL) AND (artifact_token IS NOT NULL)))),
+    CONSTRAINT native_postgres_exports_check1 CHECK (((state = 'running'::text) = ((lease_until IS NOT NULL) AND (lease_token IS NOT NULL)))),
+    CONSTRAINT native_postgres_exports_generation_check CHECK ((generation > 0)),
+    CONSTRAINT native_postgres_exports_state_check CHECK ((state = ANY (ARRAY['queued'::text, 'running'::text, 'ready'::text, 'failed'::text])))
+);
+
+
+--
+-- Name: native_postgres_maintenance_windows; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.native_postgres_maintenance_windows (
+    database_id uuid NOT NULL,
+    weekday smallint NOT NULL,
+    start_minute smallint NOT NULL,
+    duration_minutes smallint NOT NULL,
+    stale_since timestamp with time zone,
+    CONSTRAINT native_postgres_maintenance_windows_duration_minutes_check CHECK (((duration_minutes >= 1) AND (duration_minutes <= 1440))),
+    CONSTRAINT native_postgres_maintenance_windows_start_minute_check CHECK (((start_minute >= 0) AND (start_minute <= 1439))),
+    CONSTRAINT native_postgres_maintenance_windows_weekday_check CHECK (((weekday >= 0) AND (weekday <= 6)))
+);
+
+
+--
+-- Name: native_postgres_masked_branches; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.native_postgres_masked_branches (
+    database_id uuid NOT NULL,
+    source_resource_id text NOT NULL,
+    policy jsonb NOT NULL,
+    validated_at timestamp with time zone,
+    preview_policy_revision bigint,
+    CONSTRAINT native_postgres_masked_branches_policy_check CHECK ((jsonb_typeof(policy) = 'array'::text))
+);
+
+
+--
+-- Name: native_postgres_preview_masking_policies; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.native_postgres_preview_masking_policies (
+    database_id uuid NOT NULL,
+    revision bigint NOT NULL,
+    policy jsonb NOT NULL,
+    updated_at timestamp with time zone NOT NULL,
+    CONSTRAINT native_postgres_preview_masking_policies_policy_check CHECK ((jsonb_typeof(policy) = 'array'::text)),
+    CONSTRAINT native_postgres_preview_masking_policies_revision_check CHECK ((revision > 0))
+);
+
+
+--
+-- Name: native_postgres_query_cancels; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.native_postgres_query_cancels (
+    target_id uuid NOT NULL,
+    owner_id uuid NOT NULL,
+    database_id uuid NOT NULL,
+    node_id text NOT NULL,
+    primary_since timestamp with time zone NOT NULL,
+    target jsonb NOT NULL,
+    requested_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    dispatched_at timestamp with time zone,
+    outcome text,
+    CONSTRAINT native_postgres_query_cancels_outcome_check CHECK ((outcome = ANY (ARRAY['signal_sent'::text, 'stale_target'::text, 'unconfirmed'::text])))
+);
+
+
+--
+-- Name: native_postgres_query_intervals; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.native_postgres_query_intervals (
+    database_id uuid NOT NULL,
+    started_at timestamp with time zone NOT NULL,
+    ended_at timestamp with time zone NOT NULL,
+    boot_at timestamp with time zone NOT NULL,
+    counters jsonb NOT NULL,
+    CONSTRAINT native_postgres_query_intervals_check CHECK ((started_at < ended_at))
+);
+
+
+--
+-- Name: native_postgres_query_settings; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.native_postgres_query_settings (
+    database_id uuid NOT NULL,
+    database_name text NOT NULL,
+    enabled boolean NOT NULL,
+    updated_at timestamp with time zone NOT NULL,
+    attempted_at timestamp with time zone,
+    sampled_at timestamp with time zone,
+    baseline jsonb
+);
+
+
+--
+-- Name: native_postgres_query_snapshots; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.native_postgres_query_snapshots (
+    owner_id uuid NOT NULL,
+    observed_at timestamp with time zone NOT NULL,
+    active jsonb NOT NULL,
+    CONSTRAINT native_postgres_query_snapshots_active_check CHECK ((jsonb_typeof(active) = 'array'::text))
+);
+
+
+--
+-- Name: native_postgres_scheduled_growth; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.native_postgres_scheduled_growth (
+    resize_id uuid NOT NULL,
+    window_start timestamp with time zone NOT NULL,
+    window_end timestamp with time zone NOT NULL,
+    source_running_at timestamp with time zone NOT NULL,
+    policy_at timestamp with time zone NOT NULL
+);
+
+
+--
+-- Name: native_postgres_storage_alerts; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.native_postgres_storage_alerts (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    database_id uuid NOT NULL,
+    incident_id uuid NOT NULL,
+    state text NOT NULL,
+    sampled_at timestamp with time zone NOT NULL,
+    total_bytes bigint NOT NULL,
+    free_bytes bigint NOT NULL,
+    growth_reason text NOT NULL,
+    database_name text NOT NULL,
+    available_at timestamp with time zone DEFAULT now() NOT NULL,
+    lease_token uuid,
+    attempts smallint DEFAULT 0 NOT NULL,
+    finished_at timestamp with time zone,
+    CONSTRAINT native_postgres_storage_alerts_check CHECK (((free_bytes >= 0) AND (free_bytes <= total_bytes))),
+    CONSTRAINT native_postgres_storage_alerts_state_check CHECK ((state = ANY (ARRAY['low_space'::text, 'read_only'::text, 'recovered'::text]))),
+    CONSTRAINT native_postgres_storage_alerts_total_bytes_check CHECK ((total_bytes > 0))
+);
+
+
+--
+-- Name: native_postgres_storage_samples; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.native_postgres_storage_samples (
+    database_id uuid NOT NULL,
+    role text NOT NULL,
+    node_id text NOT NULL,
+    state_changed_at timestamp with time zone NOT NULL,
+    allocated_bytes bigint NOT NULL,
+    total_bytes bigint NOT NULL,
+    free_bytes bigint NOT NULL,
+    low boolean NOT NULL,
+    read_only boolean NOT NULL,
+    sampled_at timestamp with time zone NOT NULL,
+    low_since timestamp with time zone,
+    CONSTRAINT native_postgres_storage_samples_allocated_bytes_check CHECK ((allocated_bytes > 0)),
+    CONSTRAINT native_postgres_storage_samples_check CHECK (((free_bytes >= 0) AND (free_bytes <= total_bytes))),
+    CONSTRAINT native_postgres_storage_samples_role_check CHECK ((role = ANY (ARRAY['primary'::text, 'standby'::text]))),
+    CONSTRAINT native_postgres_storage_samples_total_bytes_check CHECK ((total_bytes > 0))
+);
+
+
+--
 -- Name: neon_project_keys; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -50095,6 +53893,7 @@ CREATE TABLE public.object_bucket_notifications (
     revision bigint NOT NULL,
     rules jsonb NOT NULL,
     managed_rules jsonb DEFAULT '[]'::jsonb NOT NULL,
+    clone_paused boolean DEFAULT false NOT NULL,
     CONSTRAINT object_bucket_notifications_revision_check CHECK ((revision > 0)),
     CONSTRAINT object_bucket_notifications_rules_check CHECK (((jsonb_typeof(rules) = 'array'::text) AND (jsonb_array_length(rules) <= 1000))),
     CONSTRAINT object_compute_trigger_ownership_check CHECK (public.object_compute_trigger_ownership_valid(rules, managed_rules))
@@ -50346,6 +54145,30 @@ CREATE TABLE public.object_inventory_schedule (
     mutated_at timestamp with time zone DEFAULT '-infinity'::timestamp with time zone NOT NULL,
     active_since timestamp with time zone DEFAULT '-infinity'::timestamp with time zone NOT NULL,
     CONSTRAINT object_inventory_schedule_check CHECK ((quiet_after <= observed_at))
+);
+
+
+--
+-- Name: object_lifecycle_multipart_releases; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.object_lifecycle_multipart_releases (
+    upload_id uuid NOT NULL,
+    released_part_bytes bigint NOT NULL,
+    CONSTRAINT object_lifecycle_multipart_releases_released_part_bytes_check CHECK ((released_part_bytes >= 0))
+);
+
+
+--
+-- Name: object_lifecycle_protection_deferrals; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.object_lifecycle_protection_deferrals (
+    deletion_id uuid NOT NULL,
+    reason text NOT NULL,
+    observed_at timestamp with time zone NOT NULL,
+    retain_until timestamp with time zone,
+    CONSTRAINT lifecycle_protection_deferral_evidence CHECK ((isfinite(observed_at) AND (((reason = ANY (ARRAY['legal_hold'::text, 'event_hold'::text])) AND (retain_until IS NULL)) OR ((reason = 'retention'::text) AND (retain_until IS NOT NULL) AND isfinite(retain_until) AND (retain_until >= observed_at)))))
 );
 
 
@@ -50648,6 +54471,11 @@ CREATE TABLE public.object_storage_bucket_usage (
     lease_until timestamp with time zone,
     token text DEFAULT ''::text NOT NULL,
     inventory_scope text DEFAULT 'current'::text NOT NULL,
+    version_breakdown_observed_at timestamp with time zone,
+    current_version_bytes bigint,
+    retained_version_bytes bigint,
+    delete_marker_bytes bigint,
+    CONSTRAINT object_bucket_version_breakdown_check CHECK (((num_nonnulls(version_breakdown_observed_at, current_version_bytes, retained_version_bytes, delete_marker_bytes) = 0) OR ((num_nonnulls(version_breakdown_observed_at, current_version_bytes, retained_version_bytes, delete_marker_bytes) = 4) AND (current_version_bytes >= 0) AND (retained_version_bytes >= 0) AND (delete_marker_bytes >= 0)))),
     CONSTRAINT object_storage_bucket_usage_baseline_bytes_check CHECK ((baseline_bytes >= 0)),
     CONSTRAINT object_storage_bucket_usage_baseline_keys_check CHECK ((baseline_keys >= 0)),
     CONSTRAINT object_storage_bucket_usage_check CHECK ((((token = ''::text) AND (lease_until IS NULL)) OR ((token <> ''::text) AND (lease_until IS NOT NULL)))),
@@ -51010,9 +54838,45 @@ CREATE TABLE public.object_storage_version_inventory_entries (
     job_id uuid NOT NULL,
     identity_hash text NOT NULL,
     bytes bigint NOT NULL,
+    inventory_kind text,
     CONSTRAINT object_storage_version_inventory_entries_bytes_check CHECK (((bytes >= 0) AND (bytes <= '5497558138880'::bigint))),
-    CONSTRAINT object_storage_version_inventory_entries_identity_hash_check CHECK ((identity_hash ~ '^[a-f0-9]{64}$'::text))
+    CONSTRAINT object_storage_version_inventory_entries_identity_hash_check CHECK ((identity_hash ~ '^[a-f0-9]{64}$'::text)),
+    CONSTRAINT object_version_inventory_kind_check CHECK ((inventory_kind = ANY (ARRAY['current'::text, 'retained'::text, 'delete_marker'::text])))
 );
+
+
+--
+-- Name: object_storage_workload_credentials; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.object_storage_workload_credentials (
+    id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    bucket_id uuid NOT NULL,
+    caller_app_id uuid NOT NULL,
+    instance_id text NOT NULL,
+    access_key_id text NOT NULL,
+    secret_sealed bytea NOT NULL,
+    kid text NOT NULL,
+    permission text NOT NULL,
+    key_prefix text,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    CONSTRAINT object_storage_workload_credentials_access_key_id_check CHECK ((access_key_id ~ '^GRGW[A-Z2-7]{16}$'::text)),
+    CONSTRAINT object_storage_workload_credentials_check CHECK (((expires_at > created_at) AND (expires_at <= (created_at + '01:05:00'::interval)))),
+    CONSTRAINT object_storage_workload_credentials_instance_id_check CHECK (((octet_length(instance_id) >= 1) AND (octet_length(instance_id) <= 128))),
+    CONSTRAINT object_storage_workload_credentials_key_prefix_check CHECK (((key_prefix IS NULL) OR (((octet_length(key_prefix) >= 1) AND (octet_length(key_prefix) <= 512)) AND ("left"(key_prefix, 1) <> '/'::text)))),
+    CONSTRAINT object_storage_workload_credentials_kid_check CHECK (((length(kid) >= 1) AND (length(kid) <= 255))),
+    CONSTRAINT object_storage_workload_credentials_permission_check CHECK ((permission = ANY (ARRAY['read'::text, 'write'::text, 'read_write'::text]))),
+    CONSTRAINT object_storage_workload_credentials_secret_sealed_check CHECK ((octet_length(secret_sealed) > 0))
+);
+
+
+--
+-- Name: TABLE object_storage_workload_credentials; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.object_storage_workload_credentials IS 'Short-lived per-instance S3 credentials for buckets granted by gregale.yaml uses:; written by apid, resolved by s3-gatewayd, swept by apid after expiry (ADR-20261122191423).';
 
 
 --
@@ -51082,6 +54946,8 @@ CREATE TABLE public.object_upload_completions (
     protection_snapshot jsonb DEFAULT '{}'::jsonb NOT NULL,
     protection_dispatched boolean DEFAULT false NOT NULL,
     protection_verified boolean DEFAULT false NOT NULL,
+    checksum_sha256 text DEFAULT ''::text NOT NULL,
+    checksum_verified boolean DEFAULT false NOT NULL,
     CONSTRAINT object_copy_source_provenance CHECK ((((source_bucket_id IS NULL) AND (source_copy_grant_id IS NULL)) OR ((source_bucket_id IS NOT NULL) AND (source_copy_grant_id IS NOT NULL) AND (origin = 'gateway_copy'::text) AND (source_bucket_id <> bucket_id) AND (source_bucket_id <> '00000000-0000-0000-0000-000000000000'::uuid) AND (source_copy_grant_id <> '00000000-0000-0000-0000-000000000000'::uuid)))),
     CONSTRAINT object_upload_completion_version_outcome CHECK (((version_id = ''::text) OR ((write_phase = 'settled'::text) AND (status = 'completed'::text)))),
     CONSTRAINT object_upload_completion_version_shape CHECK (((version_id = ''::text) OR (version_id = 'null'::text) OR (version_id ~ '^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'::text))),
@@ -52922,7 +56788,7 @@ CREATE TABLE public.platform_mail_outbox_reconciliations (
     CONSTRAINT platform_mail_outbox_reconciliations_reason_check CHECK ((reason ~ '^[a-z][a-z0-9_]{0,63}$'::text)),
     CONSTRAINT platform_mail_outbox_reconciliations_request_hash_check CHECK ((octet_length(request_hash) = 32)),
     CONSTRAINT platform_mail_outbox_reconciliations_request_id_check CHECK ((request_id <> '00000000-0000-0000-0000-000000000000'::uuid)),
-    CONSTRAINT platform_mail_outbox_reconciliations_template_check CHECK ((template = ANY (ARRAY['account_deletion_pending'::text, 'email_verification'::text, 'password_reset'::text, 'magic_link'::text, 'mfa_recovery_used'::text, 'mfa_disable_request'::text, 'mfa_disabled'::text, 'password_changed'::text, 'mfa_enabled'::text, 'payment_failed'::text, 'account_restored'::text, 'account_suspended'::text, 'nonpayment_deletion'::text, 'quota_warning'::text, 'subscription_ended'::text, 'deployment_failed'::text, 'managed_postgres_cap'::text, 'agent_run_delivered'::text, 'managed_postgres_restore_slot'::text, 'managed_postgres_plan_excess'::text])))
+    CONSTRAINT platform_mail_outbox_reconciliations_template_check CHECK ((template = ANY (ARRAY['account_deletion_pending'::text, 'email_verification'::text, 'password_reset'::text, 'magic_link'::text, 'mfa_recovery_used'::text, 'mfa_disable_request'::text, 'mfa_disabled'::text, 'password_changed'::text, 'mfa_enabled'::text, 'payment_failed'::text, 'account_restored'::text, 'account_suspended'::text, 'nonpayment_deletion'::text, 'quota_warning'::text, 'subscription_ended'::text, 'deployment_failed'::text, 'managed_postgres_cap'::text, 'agent_run_delivered'::text, 'managed_postgres_restore_slot'::text, 'managed_postgres_plan_excess'::text, 'managed_postgres_awake'::text])))
 );
 
 
@@ -53000,14 +56866,14 @@ CREATE TABLE public.platform_mail_producer_outbox (
     CONSTRAINT platform_mail_producer_outbox_recipient_address_check CHECK (((length(recipient_address) <= 254) AND (POSITION((chr(10)) IN (recipient_address)) = 0) AND (POSITION((chr(13)) IN (recipient_address)) = 0))),
     CONSTRAINT platform_mail_producer_outbox_restored_check CHECK ((((template = 'account_restored'::text) AND (account_restored_revision IS NOT NULL) AND (account_restored_revision > 0)) OR ((template <> 'account_restored'::text) AND (account_restored_revision IS NULL)))),
     CONSTRAINT platform_mail_producer_outbox_revision_check CHECK ((revision > 0)),
-    CONSTRAINT platform_mail_producer_outbox_security_alert_check CHECK ((((template <> ALL (ARRAY['mfa_recovery_used'::text, 'mfa_disabled'::text, 'password_changed'::text, 'mfa_enabled'::text, 'payment_failed'::text, 'account_restored'::text, 'account_suspended'::text, 'nonpayment_deletion'::text, 'quota_warning'::text, 'subscription_ended'::text, 'deployment_failed'::text, 'managed_postgres_cap'::text, 'agent_run_delivered'::text, 'managed_postgres_restore_slot'::text, 'managed_postgres_plan_excess'::text])) AND (octet_length(sealed_security_alert) = 0) AND (security_alert_key_id = ''::text)) OR ((template = ANY (ARRAY['mfa_recovery_used'::text, 'mfa_disabled'::text, 'password_changed'::text, 'mfa_enabled'::text, 'payment_failed'::text, 'account_restored'::text, 'account_suspended'::text, 'nonpayment_deletion'::text, 'quota_warning'::text, 'subscription_ended'::text, 'deployment_failed'::text, 'managed_postgres_cap'::text, 'agent_run_delivered'::text, 'managed_postgres_restore_slot'::text, 'managed_postgres_plan_excess'::text])) AND (((state = ANY (ARRAY['queued'::text, 'claimed'::text])) AND ((octet_length(sealed_security_alert) >= 64) AND (octet_length(sealed_security_alert) <= 4096)) AND (security_alert_key_id ~ '^[0-9a-f]{64}$'::text)) OR ((state <> ALL (ARRAY['queued'::text, 'claimed'::text])) AND (octet_length(sealed_security_alert) = 0) AND (security_alert_key_id = ''::text)))))),
+    CONSTRAINT platform_mail_producer_outbox_security_alert_check CHECK ((((template <> ALL (ARRAY['mfa_recovery_used'::text, 'mfa_disabled'::text, 'password_changed'::text, 'mfa_enabled'::text, 'payment_failed'::text, 'account_restored'::text, 'account_suspended'::text, 'nonpayment_deletion'::text, 'quota_warning'::text, 'subscription_ended'::text, 'deployment_failed'::text, 'managed_postgres_cap'::text, 'agent_run_delivered'::text, 'managed_postgres_restore_slot'::text, 'managed_postgres_plan_excess'::text, 'managed_postgres_awake'::text])) AND (octet_length(sealed_security_alert) = 0) AND (security_alert_key_id = ''::text)) OR ((template = ANY (ARRAY['mfa_recovery_used'::text, 'mfa_disabled'::text, 'password_changed'::text, 'mfa_enabled'::text, 'payment_failed'::text, 'account_restored'::text, 'account_suspended'::text, 'nonpayment_deletion'::text, 'quota_warning'::text, 'subscription_ended'::text, 'deployment_failed'::text, 'managed_postgres_cap'::text, 'agent_run_delivered'::text, 'managed_postgres_restore_slot'::text, 'managed_postgres_plan_excess'::text, 'managed_postgres_awake'::text])) AND (((state = ANY (ARRAY['queued'::text, 'claimed'::text])) AND ((octet_length(sealed_security_alert) >= 64) AND (octet_length(sealed_security_alert) <= 4096)) AND (security_alert_key_id ~ '^[0-9a-f]{64}$'::text)) OR ((state <> ALL (ARRAY['queued'::text, 'claimed'::text])) AND (octet_length(sealed_security_alert) = 0) AND (security_alert_key_id = ''::text)))))),
     CONSTRAINT platform_mail_producer_outbox_state_check CHECK ((state = ANY (ARRAY['queued'::text, 'claimed'::text, 'admitted'::text, 'failed'::text, 'expired'::text, 'cancelled'::text, 'suppressed'::text]))),
     CONSTRAINT platform_mail_producer_outbox_subscription_ended_check CHECK ((((template = 'subscription_ended'::text) AND (subscription_ended_revision IS NOT NULL) AND (subscription_ended_revision > 0)) OR ((template <> 'subscription_ended'::text) AND (subscription_ended_revision IS NULL)))),
     CONSTRAINT platform_mail_producer_outbox_suspended_check CHECK ((((template = 'account_suspended'::text) AND (suspension_past_due_at IS NOT NULL) AND isfinite(suspension_past_due_at) AND (account_suspended_revision IS NOT NULL) AND (account_suspended_revision > 0)) OR ((template <> 'account_suspended'::text) AND (suspension_past_due_at IS NULL) AND (account_suspended_revision IS NULL)))),
-    CONSTRAINT platform_mail_producer_outbox_template_check CHECK ((template = ANY (ARRAY['account_deletion_pending'::text, 'email_verification'::text, 'password_reset'::text, 'magic_link'::text, 'mfa_recovery_used'::text, 'mfa_disable_request'::text, 'mfa_disabled'::text, 'password_changed'::text, 'mfa_enabled'::text, 'payment_failed'::text, 'account_restored'::text, 'account_suspended'::text, 'nonpayment_deletion'::text, 'quota_warning'::text, 'subscription_ended'::text, 'deployment_failed'::text, 'managed_postgres_cap'::text, 'agent_run_delivered'::text, 'managed_postgres_restore_slot'::text, 'managed_postgres_plan_excess'::text]))),
+    CONSTRAINT platform_mail_producer_outbox_template_check CHECK ((template = ANY (ARRAY['account_deletion_pending'::text, 'email_verification'::text, 'password_reset'::text, 'magic_link'::text, 'mfa_recovery_used'::text, 'mfa_disable_request'::text, 'mfa_disabled'::text, 'password_changed'::text, 'mfa_enabled'::text, 'payment_failed'::text, 'account_restored'::text, 'account_suspended'::text, 'nonpayment_deletion'::text, 'quota_warning'::text, 'subscription_ended'::text, 'deployment_failed'::text, 'managed_postgres_cap'::text, 'agent_run_delivered'::text, 'managed_postgres_restore_slot'::text, 'managed_postgres_plan_excess'::text, 'managed_postgres_awake'::text]))),
     CONSTRAINT platform_mail_producer_outbox_template_version_check CHECK ((template_version = 1)),
     CONSTRAINT platform_mail_producer_outbox_updated_at_check CHECK (isfinite(updated_at)),
-    CONSTRAINT platform_mail_producer_outbox_verification_v2_check CHECK ((((template = 'account_deletion_pending'::text) AND (deletion_requested_at IS NOT NULL) AND (restore_until IS NOT NULL) AND (verification_token_hash IS NULL) AND (octet_length(sealed_verification) = 0) AND (verification_key_id = ''::text) AND (verification_origin = ''::text)) OR ((template = ANY (ARRAY['mfa_recovery_used'::text, 'mfa_disabled'::text, 'password_changed'::text, 'mfa_enabled'::text, 'payment_failed'::text, 'account_restored'::text, 'account_suspended'::text, 'nonpayment_deletion'::text, 'quota_warning'::text, 'subscription_ended'::text, 'deployment_failed'::text, 'managed_postgres_cap'::text, 'agent_run_delivered'::text, 'managed_postgres_restore_slot'::text, 'managed_postgres_plan_excess'::text])) AND (deletion_requested_at IS NULL) AND (restore_until IS NULL) AND (verification_token_hash IS NULL) AND (octet_length(sealed_verification) = 0) AND (verification_key_id = ''::text) AND (verification_origin = ''::text)) OR ((template = ANY (ARRAY['email_verification'::text, 'password_reset'::text, 'magic_link'::text, 'mfa_disable_request'::text])) AND (deletion_requested_at IS NULL) AND (restore_until IS NULL) AND (((state = ANY (ARRAY['queued'::text, 'claimed'::text])) AND (verification_token_hash IS NOT NULL) AND (octet_length(verification_token_hash) = ANY (ARRAY[32, 33])) AND ((octet_length(sealed_verification) >= 64) AND (octet_length(sealed_verification) <= 4096)) AND (verification_key_id ~ '^[0-9a-f]{64}$'::text) AND ((length(verification_origin) >= 9) AND (length(verification_origin) <= 2048)) AND (verification_origin ~ '^https://[^/?#[:space:]]+$'::text)) OR ((state <> ALL (ARRAY['queued'::text, 'claimed'::text])) AND (verification_token_hash IS NULL) AND (octet_length(sealed_verification) = 0) AND (verification_key_id = ''::text) AND (verification_origin = ''::text))))))
+    CONSTRAINT platform_mail_producer_outbox_verification_v2_check CHECK ((((template = 'account_deletion_pending'::text) AND (deletion_requested_at IS NOT NULL) AND (restore_until IS NOT NULL) AND (verification_token_hash IS NULL) AND (octet_length(sealed_verification) = 0) AND (verification_key_id = ''::text) AND (verification_origin = ''::text)) OR ((template = ANY (ARRAY['mfa_recovery_used'::text, 'mfa_disabled'::text, 'password_changed'::text, 'mfa_enabled'::text, 'payment_failed'::text, 'account_restored'::text, 'account_suspended'::text, 'nonpayment_deletion'::text, 'quota_warning'::text, 'subscription_ended'::text, 'deployment_failed'::text, 'managed_postgres_cap'::text, 'agent_run_delivered'::text, 'managed_postgres_restore_slot'::text, 'managed_postgres_plan_excess'::text, 'managed_postgres_awake'::text])) AND (deletion_requested_at IS NULL) AND (restore_until IS NULL) AND (verification_token_hash IS NULL) AND (octet_length(sealed_verification) = 0) AND (verification_key_id = ''::text) AND (verification_origin = ''::text)) OR ((template = ANY (ARRAY['email_verification'::text, 'password_reset'::text, 'magic_link'::text, 'mfa_disable_request'::text])) AND (deletion_requested_at IS NULL) AND (restore_until IS NULL) AND (((state = ANY (ARRAY['queued'::text, 'claimed'::text])) AND (verification_token_hash IS NOT NULL) AND (octet_length(verification_token_hash) = ANY (ARRAY[32, 33])) AND ((octet_length(sealed_verification) >= 64) AND (octet_length(sealed_verification) <= 4096)) AND (verification_key_id ~ '^[0-9a-f]{64}$'::text) AND ((length(verification_origin) >= 9) AND (length(verification_origin) <= 2048)) AND (verification_origin ~ '^https://[^/?#[:space:]]+$'::text)) OR ((state <> ALL (ARRAY['queued'::text, 'claimed'::text])) AND (verification_token_hash IS NULL) AND (octet_length(sealed_verification) = 0) AND (verification_key_id = ''::text) AND (verification_origin = ''::text))))))
 );
 
 
@@ -53770,6 +57636,7 @@ CREATE TABLE public.pr_preview_sets (
     account_id uuid NOT NULL,
     member_pins jsonb,
     member_pins_head text,
+    branch_fallback text,
     CONSTRAINT pr_preview_sets_account_not_null CHECK ((account_id IS NOT NULL)),
     CONSTRAINT pr_preview_sets_commit_sha_check CHECK ((commit_sha ~ '^[0-9a-f]{7,64}$'::text)),
     CONSTRAINT pr_preview_sets_installation_id_check CHECK ((installation_id > 0)),
@@ -53943,8 +57810,11 @@ CREATE TABLE public.product_control_customer_changes (
     fingerprint text NOT NULL,
     receipt jsonb NOT NULL,
     created_at timestamp with time zone NOT NULL,
+    scheduled_for timestamp with time zone,
+    schedule_status text,
     CONSTRAINT product_control_customer_changes_fingerprint_check CHECK ((fingerprint ~ '^[0-9a-f]{64}$'::text)),
-    CONSTRAINT product_control_customer_changes_receipt_check CHECK ((jsonb_typeof(receipt) = 'object'::text))
+    CONSTRAINT product_control_customer_changes_receipt_check CHECK ((jsonb_typeof(receipt) = 'object'::text)),
+    CONSTRAINT product_plan_schedule_status_chk CHECK ((((scheduled_for IS NULL) AND (schedule_status IS NULL)) OR ((scheduled_for IS NOT NULL) AND (schedule_status IS NOT NULL) AND (schedule_status = ANY (ARRAY['pending'::text, 'applied'::text, 'cancelled'::text, 'needs_review'::text])))))
 );
 
 
@@ -54400,6 +58270,30 @@ CREATE TABLE public.product_control_revisions (
 
 
 --
+-- Name: product_control_stripe_invoice_sends; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.product_control_stripe_invoice_sends (
+    export_id uuid NOT NULL,
+    review_hash text NOT NULL,
+    terms_hash text NOT NULL,
+    due_at timestamp with time zone NOT NULL,
+    stage text NOT NULL,
+    send_started_at timestamp with time zone,
+    send_event_id text,
+    send_event_at timestamp with time zone,
+    reminder_hash text,
+    reminder_started_at timestamp with time zone,
+    reminder_sent_at timestamp with time zone,
+    CONSTRAINT product_control_stripe_invoice_sends_event_chk CHECK ((((send_event_id IS NULL) AND (send_event_at IS NULL)) OR ((stage = 'sent'::text) AND (send_event_id IS NOT NULL) AND (send_event_at IS NOT NULL) AND (send_event_id ~ '^evt_[A-Za-z0-9]{1,120}$'::text) AND (send_event_at >= date_trunc('second'::text, send_started_at))))),
+    CONSTRAINT product_control_stripe_invoice_sends_reminder_chk CHECK ((((reminder_hash IS NULL) AND (reminder_started_at IS NULL) AND (reminder_sent_at IS NULL)) OR ((stage = 'sent'::text) AND (reminder_hash IS NOT NULL) AND (length(reminder_hash) = 64) AND (reminder_started_at IS NOT NULL) AND ((reminder_sent_at IS NULL) OR (reminder_sent_at >= reminder_started_at))))),
+    CONSTRAINT product_control_stripe_invoice_sends_review_hash_check CHECK ((length(review_hash) = 64)),
+    CONSTRAINT product_control_stripe_invoice_sends_stage_chk CHECK ((((stage = ANY (ARRAY['preparing'::text, 'finalizing'::text])) AND (send_started_at IS NULL)) OR ((stage = ANY (ARRAY['sending'::text, 'sent'::text])) AND (send_started_at IS NOT NULL)))),
+    CONSTRAINT product_control_stripe_invoice_sends_terms_hash_check CHECK ((length(terms_hash) = 64))
+);
+
+
+--
 -- Name: product_control_waivers; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -54669,6 +58563,17 @@ CREATE TABLE public.project_binding_verification_runs (
     CONSTRAINT project_binding_verification_runs_environment_slug_check CHECK ((environment_slug <> ''::text)),
     CONSTRAINT project_binding_verification_runs_snapshot_check CHECK ((jsonb_typeof(snapshot) = 'object'::text)),
     CONSTRAINT project_binding_verification_runs_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'passed'::text, 'cancelled'::text])))
+);
+
+
+--
+-- Name: project_deploy_rollback_members; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.project_deploy_rollback_members (
+    deployment_id uuid NOT NULL,
+    project_id uuid NOT NULL,
+    deploy_group_id uuid NOT NULL
 );
 
 
@@ -56863,6 +60768,43 @@ CREATE TABLE public.project_environment_route_policies (
 
 
 --
+-- Name: project_environment_secret_versions; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.project_environment_secret_versions (
+    id bigint NOT NULL,
+    account_id uuid NOT NULL,
+    project_id uuid NOT NULL,
+    environment_slug text NOT NULL,
+    key text NOT NULL,
+    ciphertext bytea NOT NULL,
+    kid text NOT NULL,
+    value_hash text NOT NULL,
+    replaced_by text NOT NULL,
+    replaced_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    CONSTRAINT project_environment_secret_versions_ciphertext_check CHECK ((octet_length(ciphertext) > 0)),
+    CONSTRAINT project_environment_secret_versions_environment_slug_check CHECK ((environment_slug ~ '^[a-z0-9](?:[a-z0-9-]{0,31}[a-z0-9])?$'::text)),
+    CONSTRAINT project_environment_secret_versions_key_check CHECK (((key ~ '^[A-Za-z][A-Za-z0-9_]*$'::text) AND (length(key) <= 128))),
+    CONSTRAINT project_environment_secret_versions_replaced_by_check CHECK ((replaced_by = ANY (ARRAY['set'::text, 'delete'::text]))),
+    CONSTRAINT project_environment_secret_versions_value_hash_check CHECK (((length(value_hash) >= 1) AND (length(value_hash) <= 16)))
+);
+
+
+--
+-- Name: project_environment_secret_versions_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE public.project_environment_secret_versions ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME public.project_environment_secret_versions_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
 -- Name: project_environment_workload_deployment_specs; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -57229,6 +61171,74 @@ CREATE TABLE public.project_release_worker_drains (
 
 
 --
+-- Name: project_rollback_deploy_protections; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.project_rollback_deploy_protections (
+    project_id uuid NOT NULL,
+    deploy_group_id uuid NOT NULL,
+    manifest_hash text NOT NULL,
+    deployment_ids text[] NOT NULL,
+    storage_keys text[] NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    layer_bytes bigint NOT NULL,
+    CONSTRAINT project_rollback_deploy_protections_layer_bytes_check CHECK ((layer_bytes > 0))
+);
+
+
+--
+-- Name: project_rollback_http_recovery; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.project_rollback_http_recovery (
+    rollback_id uuid NOT NULL,
+    operation_id uuid NOT NULL,
+    app_id uuid NOT NULL,
+    target_id uuid NOT NULL,
+    service boolean NOT NULL,
+    generation bigint,
+    routing_committed_at timestamp with time zone,
+    expected_gateways text[] DEFAULT '{}'::text[] NOT NULL,
+    acknowledged_gateways text[] DEFAULT '{}'::text[] NOT NULL,
+    gateways_applied_at timestamp with time zone,
+    first_success_at timestamp with time zone,
+    expires_at timestamp with time zone,
+    next_notify_at timestamp with time zone
+);
+
+
+--
+-- Name: project_rollback_operations; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.project_rollback_operations (
+    id uuid NOT NULL,
+    project_id uuid NOT NULL,
+    status text NOT NULL,
+    version bigint DEFAULT 0 NOT NULL,
+    next_run_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    receipt jsonb NOT NULL,
+    start_request_id uuid,
+    start_request_options jsonb,
+    CONSTRAINT project_rollback_operations_status_check CHECK ((status = ANY (ARRAY['running'::text, 'blocked'::text, 'complete'::text]))),
+    CONSTRAINT project_rollback_start_request_pair CHECK (((start_request_id IS NULL) = (start_request_options IS NULL)))
+);
+
+
+--
+-- Name: project_rollback_undo_artifact_holds; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.project_rollback_undo_artifact_holds (
+    operation_id uuid NOT NULL,
+    deployment_id uuid NOT NULL,
+    storage_keys text[] NOT NULL,
+    expires_at timestamp with time zone,
+    CONSTRAINT project_rollback_undo_artifact_holds_storage_keys_check CHECK ((cardinality(storage_keys) > 0))
+);
+
+
+--
 -- Name: project_submissions; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -57526,6 +61536,8 @@ CREATE TABLE public.referral_attributions (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     attribution_source text DEFAULT 'signup'::text NOT NULL,
+    subject_kind text DEFAULT 'account'::text NOT NULL,
+    selected_by uuid,
     CONSTRAINT referral_attributions_check CHECK (((first_paid_invoice_id IS NULL) = (first_paid_at IS NULL))),
     CONSTRAINT referral_attributions_commission_bps_check CHECK (((commission_bps >= 0) AND (commission_bps <= 10000))),
     CONSTRAINT referral_attributions_conversion_days_check CHECK (((conversion_days >= 1) AND (conversion_days <= 365))),
@@ -57540,7 +61552,29 @@ CREATE TABLE public.referral_attributions (
     CONSTRAINT referral_attributions_referred_reward_cents_check CHECK (((referred_reward_cents >= 0) AND (referred_reward_cents <= 100000000))),
     CONSTRAINT referral_attributions_source_check CHECK ((attribution_source = ANY (ARRAY['signup'::text, 'checkout'::text]))),
     CONSTRAINT referral_attributions_stage_check CHECK ((stage = ANY (ARRAY['new'::text, 'contacted'::text, 'qualified'::text, 'lost'::text]))),
+    CONSTRAINT referral_attributions_subject_kind_check CHECK ((subject_kind = ANY (ARRAY['account'::text, 'org'::text]))),
     CONSTRAINT referral_attributions_updated_at_check CHECK (isfinite(updated_at))
+);
+
+
+--
+-- Name: referral_credit_changes; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.referral_credit_changes (
+    id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    from_owner_id uuid,
+    to_owner_id uuid NOT NULL,
+    from_commission_bps integer NOT NULL,
+    to_commission_bps integer NOT NULL,
+    reason text NOT NULL,
+    changed_by uuid,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT referral_credit_changes_created_at_check CHECK (isfinite(created_at)),
+    CONSTRAINT referral_credit_changes_from_commission_bps_check CHECK (((from_commission_bps >= 0) AND (from_commission_bps <= 10000))),
+    CONSTRAINT referral_credit_changes_reason_check CHECK (((octet_length(reason) >= 1) AND (octet_length(reason) <= 500))),
+    CONSTRAINT referral_credit_changes_to_commission_bps_check CHECK (((to_commission_bps >= 0) AND (to_commission_bps <= 10000)))
 );
 
 
@@ -57581,11 +61615,11 @@ CREATE TABLE public.release_approval_events (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     delivered_at timestamp with time zone,
     CONSTRAINT release_approval_events_attempts_check CHECK (((attempts >= 0) AND (attempts <= 10))),
+    CONSTRAINT release_approval_events_cache_event_check CHECK (((event = ANY (ARRAY['requested'::text, 'approved'::text, 'rejected'::text, 'expired'::text, 'schedule_started'::text, 'schedule_blocked'::text])) OR ((event ~ '^cache_refresh_failed:[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}:'::text) AND (event = ((('cache_refresh_failed:'::text || split_part(event, ':'::text, 2)) || ':'::text) || (channel_ids[1])::text)) AND (cardinality(channel_ids) = 1)) OR ((event = ('canary_cache_held:'::text || (channel_ids[1])::text)) AND (cardinality(channel_ids) = 1)))),
+    CONSTRAINT release_approval_events_cache_state_check CHECK ((state = ANY (ARRAY['pending'::text, 'cache_pending'::text, 'delivered'::text, 'failed'::text]))),
     CONSTRAINT release_approval_events_channel_ids_check CHECK (((cardinality(channel_ids) >= 1) AND (cardinality(channel_ids) <= 5))),
-    CONSTRAINT release_approval_events_event_check CHECK ((event = ANY (ARRAY['requested'::text, 'approved'::text, 'rejected'::text, 'expired'::text, 'schedule_started'::text, 'schedule_blocked'::text]))),
     CONSTRAINT release_approval_events_last_error_check CHECK ((length(last_error) <= 512)),
-    CONSTRAINT release_approval_events_payload_check CHECK (((jsonb_typeof(payload) = 'object'::text) AND (octet_length((payload)::text) <= 8192))),
-    CONSTRAINT release_approval_events_state_check CHECK ((state = ANY (ARRAY['pending'::text, 'delivered'::text, 'failed'::text])))
+    CONSTRAINT release_approval_events_payload_check CHECK (((jsonb_typeof(payload) = 'object'::text) AND (octet_length((payload)::text) <= 8192)))
 );
 
 
@@ -57620,7 +61654,7 @@ CREATE TABLE public.release_database_switches (
     source_database_id uuid NOT NULL,
     target_database_id uuid,
     target_name text NOT NULL,
-    restore_point timestamp with time zone NOT NULL,
+    restore_point timestamp with time zone,
     cutover_id uuid,
     phase text NOT NULL,
     failure_code text DEFAULT ''::text NOT NULL,
@@ -57644,6 +61678,9 @@ CREATE TABLE public.release_database_switches (
     retry_at timestamp with time zone NOT NULL,
     created_at timestamp with time zone NOT NULL,
     updated_at timestamp with time zone NOT NULL,
+    migration_operation_id uuid,
+    migration_lease_token text,
+    migration_lease_until timestamp with time zone,
     CONSTRAINT release_database_switches_attempt_count_check CHECK (((attempt_count >= 0) AND (attempt_count <= 1000000))),
     CONSTRAINT release_database_switches_check CHECK (((lease_token IS NULL) = (lease_until IS NULL))),
     CONSTRAINT release_database_switches_check1 CHECK (((phase = ANY (ARRAY['completed'::text, 'failed'::text, 'cancelled'::text])) = (finished_at IS NOT NULL))),
@@ -57657,6 +61694,7 @@ CREATE TABLE public.release_database_switches (
     CONSTRAINT release_database_switches_failure_code_check CHECK ((failure_code ~ '^[a-z_]{0,63}$'::text)),
     CONSTRAINT release_database_switches_failure_detail_check CHECK ((length(failure_detail) <= 500)),
     CONSTRAINT release_database_switches_last_error_code_check CHECK ((last_error_code ~ '^[a-z_]{0,63}$'::text)),
+    CONSTRAINT release_database_switches_migration_check CHECK (((restore_point IS NOT NULL) = (migration_operation_id IS NULL))),
     CONSTRAINT release_database_switches_phase_check CHECK ((phase = ANY (ARRAY['restoring'::text, 'staging'::text, 'verifying'::text, 'fencing'::text, 'settling'::text, 'draining'::text, 'switching'::text, 'resuming'::text, 'aborting'::text, 'completed'::text, 'failed'::text, 'cancelled'::text]))),
     CONSTRAINT release_database_switches_requested_by_check CHECK ((length(requested_by) <= 200)),
     CONSTRAINT release_database_switches_scope_check CHECK ((scope ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'::text)),
@@ -57813,9 +61851,13 @@ CREATE TABLE public.request_analytics_app_gaps (
     last_gap_at timestamp with time zone NOT NULL,
     pending_count integer NOT NULL,
     updated_at timestamp with time zone NOT NULL,
+    dropped_total bigint DEFAULT 0 NOT NULL,
+    pending_since timestamp with time zone,
     CONSTRAINT request_analytics_app_gaps_check CHECK ((last_gap_at <= updated_at)),
+    CONSTRAINT request_analytics_app_gaps_dropped_total_check CHECK ((dropped_total >= 0)),
     CONSTRAINT request_analytics_app_gaps_node_name_check CHECK ((node_name <> ''::text)),
-    CONSTRAINT request_analytics_app_gaps_pending_count_check CHECK ((pending_count >= 0))
+    CONSTRAINT request_analytics_app_gaps_pending_count_check CHECK ((pending_count >= 0)),
+    CONSTRAINT request_analytics_app_gaps_pending_since_check CHECK (((pending_since IS NULL) OR ((pending_count > 0) AND (pending_since <= updated_at))))
 );
 
 
@@ -57895,15 +61937,15 @@ CREATE TABLE public.request_analytics_hours (
     latency_hist bigint[],
     latency_hist_int4 integer[],
     CONSTRAINT request_analytics_hours_bucket_start_check CHECK ((isfinite(bucket_start) AND (bucket_start = date_bin('01:00:00'::interval, bucket_start, '1970-01-01 00:00:00+00'::timestamp with time zone)))),
-    CONSTRAINT request_analytics_hours_check CHECK (((octet_length(method) <= 16) AND ((dimension_kind = 'route'::text) OR (method = ''::text)))),
     CONSTRAINT request_analytics_hours_check1 CHECK (((error_requests >= 0) AND (error_requests <= requests))),
     CONSTRAINT request_analytics_hours_check2 CHECK (((cold_boots >= 0) AND (cold_boots <= requests))),
     CONSTRAINT request_analytics_hours_dimension_check CHECK (((octet_length(dimension) >= 1) AND (octet_length(dimension) <= 512))),
-    CONSTRAINT request_analytics_hours_dimension_kind_check CHECK ((dimension_kind = ANY (ARRAY['route'::text, 'country'::text, 'referrer_host'::text, 'ua_family'::text, 'consumer_id'::text]))),
+    CONSTRAINT request_analytics_hours_dimension_kind_chk CHECK ((dimension_kind = ANY (ARRAY['route'::text, 'country'::text, 'referrer_host'::text, 'ua_family'::text, 'consumer_id'::text, 'route_path_warm'::text, 'route_path_snapshot_restore'::text, 'route_path_fresh_boot'::text, 'route_path_unknown'::text]))),
     CONSTRAINT request_analytics_hours_latency_hist_check CHECK (((cardinality(latency_hist) = 45) AND (array_ndims(latency_hist) = 1) AND (array_position(latency_hist, NULL::bigint) IS NULL))),
     CONSTRAINT request_analytics_hours_latency_hist_int4_chk CHECK (((latency_hist_int4 IS NULL) OR ((cardinality(latency_hist_int4) = 45) AND (array_ndims(latency_hist_int4) = 1) AND (array_position(latency_hist_int4, NULL::integer) IS NULL)))),
     CONSTRAINT request_analytics_hours_latency_hist_present_chk CHECK (((latency_hist IS NOT NULL) OR (latency_hist_int4 IS NOT NULL))),
     CONSTRAINT request_analytics_hours_latency_max_ms_check CHECK ((latency_max_ms >= 0)),
+    CONSTRAINT request_analytics_hours_method_kind_chk CHECK (((octet_length(method) <= 16) AND ((dimension_kind = ANY (ARRAY['route'::text, 'route_path_warm'::text, 'route_path_snapshot_restore'::text, 'route_path_fresh_boot'::text, 'route_path_unknown'::text])) OR (method = ''::text)))),
     CONSTRAINT request_analytics_hours_request_time_ms_check CHECK ((request_time_ms >= 0)),
     CONSTRAINT request_analytics_hours_requests_check CHECK ((requests >= 1)),
     CONSTRAINT request_analytics_hours_status_kind_chk CHECK ((((status >= 100) AND (status <= 599)) OR ((status = 0) AND (dimension_kind <> 'route'::text))))
@@ -58158,9 +62200,15 @@ CREATE TABLE public.request_telemetry (
     platform_refusal boolean DEFAULT false NOT NULL,
     deployment_pinned boolean DEFAULT false NOT NULL,
     long_lived boolean DEFAULT false NOT NULL,
+    execution_path text DEFAULT ''::text NOT NULL,
+    execution_wake_id text DEFAULT ''::text NOT NULL,
+    wake_wait_ms integer DEFAULT 0 NOT NULL,
+    CONSTRAINT request_telemetry_client_family_check CHECK ((ua_family = ANY (ARRAY['chrome'::text, 'edge'::text, 'firefox'::text, 'safari'::text, 'opera'::text, 'curl'::text, 'wget'::text, 'python'::text, 'go'::text, 'java'::text, 'bot'::text, 'other'::text, '__unknown__'::text, 'gregale-async_invoke'::text, 'gregale-exclusive_operation'::text, 'gregale-inbound_webhook'::text, 'gregale-queue'::text, 'gregale-delayed_task'::text, 'gregale-cron'::text, 'gregale-replay'::text]))),
     CONSTRAINT request_telemetry_content_outcome_check CHECK ((content_outcome = ANY (ARRAY[''::text, 'uncacheable'::text, 'first'::text, 'same_60'::text, 'same_300'::text, 'same_3600'::text, 'same_long'::text, 'changed_60'::text, 'changed_300'::text, 'changed_3600'::text, 'changed_long'::text, 'stale'::text]))),
     CONSTRAINT request_telemetry_count_check CHECK ((count >= 1)),
     CONSTRAINT request_telemetry_country_check CHECK (((country = '__unknown__'::text) OR (country ~ '^[A-Z]{2}$'::text))),
+    CONSTRAINT request_telemetry_execution_path_check CHECK ((execution_path = ANY (ARRAY[''::text, 'warm'::text, 'snapshot_restore'::text, 'fresh_boot'::text]))),
+    CONSTRAINT request_telemetry_execution_wake_id_check CHECK (((execution_wake_id = ''::text) OR (execution_wake_id ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'::text))),
     CONSTRAINT request_telemetry_flag_evidence_check CHECK ((jsonb_typeof(flag_evidence) = 'array'::text)),
     CONSTRAINT request_telemetry_guest_cpu_time_ms_check CHECK (((guest_cpu_time_ms >= 0) AND (guest_cpu_time_ms <= 86400000))),
     CONSTRAINT request_telemetry_guest_duration_ms_check CHECK (((guest_duration_ms >= 0) AND (guest_duration_ms <= 86400000))),
@@ -58174,73 +62222,9 @@ CREATE TABLE public.request_telemetry (
     CONSTRAINT request_telemetry_route_check CHECK (((length(route) >= 1) AND (length(route) <= 256))),
     CONSTRAINT request_telemetry_status_check CHECK (((status >= 100) AND (status <= 599))),
     CONSTRAINT request_telemetry_trace_id_check CHECK (((trace_id IS NULL) OR (trace_id ~ '^[0-9a-f]{32}$'::text))),
-    CONSTRAINT request_telemetry_ua_family_check CHECK ((ua_family = ANY (ARRAY['chrome'::text, 'edge'::text, 'firefox'::text, 'safari'::text, 'opera'::text, 'curl'::text, 'wget'::text, 'python'::text, 'go'::text, 'java'::text, 'bot'::text, 'other'::text, '__unknown__'::text])))
+    CONSTRAINT request_telemetry_wake_wait_ms_check CHECK (((wake_wait_ms >= 0) AND (wake_wait_ms <= 86400000)))
 )
 PARTITION BY RANGE (received_at);
-
-
---
--- Name: request_telemetry_202611; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.request_telemetry_202611 (
-    id uuid DEFAULT gen_random_uuid() NOT NULL,
-    account_id uuid NOT NULL,
-    app_id uuid NOT NULL,
-    deployment_id uuid NOT NULL,
-    route text NOT NULL,
-    method text NOT NULL,
-    status integer NOT NULL,
-    latency_ms integer NOT NULL,
-    cold_boot boolean DEFAULT false NOT NULL,
-    trace_id text,
-    spans_summary jsonb,
-    received_at timestamp with time zone DEFAULT now() NOT NULL,
-    count integer DEFAULT 1 NOT NULL,
-    ua_family text DEFAULT '__unknown__'::text NOT NULL,
-    referrer_host text DEFAULT '__none__'::text NOT NULL,
-    country text DEFAULT '__unknown__'::text NOT NULL,
-    wake_id text,
-    instance_id text,
-    guest_duration_ms integer DEFAULT 0 NOT NULL,
-    guest_runtime text DEFAULT '__unknown__'::text NOT NULL,
-    guest_outcome text DEFAULT 'missing'::text NOT NULL,
-    guest_error_class text DEFAULT ''::text NOT NULL,
-    consumer_id uuid,
-    node_id text DEFAULT ''::text NOT NULL,
-    region text DEFAULT ''::text NOT NULL,
-    commit_sha text DEFAULT ''::text NOT NULL,
-    deployment_tag text DEFAULT ''::text NOT NULL,
-    deployment_created_at text DEFAULT ''::text NOT NULL,
-    image_digest text DEFAULT ''::text NOT NULL,
-    platform_tenant_id uuid,
-    guest_cpu_time_ms integer DEFAULT 0 NOT NULL,
-    guest_peak_rss_mb integer DEFAULT 0 NOT NULL,
-    guest_resource_usage_available boolean DEFAULT false NOT NULL,
-    flag_evidence jsonb DEFAULT '[]'::jsonb NOT NULL,
-    content_outcome text DEFAULT ''::text NOT NULL,
-    trace_inferred boolean DEFAULT false NOT NULL,
-    platform_refusal boolean DEFAULT false NOT NULL,
-    deployment_pinned boolean DEFAULT false NOT NULL,
-    long_lived boolean DEFAULT false NOT NULL,
-    CONSTRAINT request_telemetry_content_outcome_check CHECK ((content_outcome = ANY (ARRAY[''::text, 'uncacheable'::text, 'first'::text, 'same_60'::text, 'same_300'::text, 'same_3600'::text, 'same_long'::text, 'changed_60'::text, 'changed_300'::text, 'changed_3600'::text, 'changed_long'::text, 'stale'::text]))),
-    CONSTRAINT request_telemetry_count_check CHECK ((count >= 1)),
-    CONSTRAINT request_telemetry_country_check CHECK (((country = '__unknown__'::text) OR (country ~ '^[A-Z]{2}$'::text))),
-    CONSTRAINT request_telemetry_flag_evidence_check CHECK ((jsonb_typeof(flag_evidence) = 'array'::text)),
-    CONSTRAINT request_telemetry_guest_cpu_time_ms_check CHECK (((guest_cpu_time_ms >= 0) AND (guest_cpu_time_ms <= 86400000))),
-    CONSTRAINT request_telemetry_guest_duration_ms_check CHECK (((guest_duration_ms >= 0) AND (guest_duration_ms <= 86400000))),
-    CONSTRAINT request_telemetry_guest_error_class_check CHECK ((guest_error_class = ANY (ARRAY[''::text, 'http_5xx'::text, 'handler_exec'::text, 'handler_protocol'::text, 'timeout'::text, 'canceled'::text]))),
-    CONSTRAINT request_telemetry_guest_outcome_check CHECK ((guest_outcome = ANY (ARRAY['ok'::text, 'http_error'::text, 'handler_error'::text, 'timeout'::text, 'canceled'::text, 'missing'::text]))),
-    CONSTRAINT request_telemetry_guest_peak_rss_mb_check CHECK (((guest_peak_rss_mb >= 0) AND (guest_peak_rss_mb <= 65536))),
-    CONSTRAINT request_telemetry_guest_runtime_check CHECK ((guest_runtime = ANY (ARRAY['node22'::text, 'node24'::text, 'python312'::text, 'python313'::text, 'go124'::text, 'binary'::text, '__unknown__'::text]))),
-    CONSTRAINT request_telemetry_latency_ms_check CHECK ((latency_ms >= 0)),
-    CONSTRAINT request_telemetry_method_check CHECK ((method = ANY (ARRAY['GET'::text, 'POST'::text, 'PUT'::text, 'PATCH'::text, 'DELETE'::text, 'HEAD'::text, 'OPTIONS'::text]))),
-    CONSTRAINT request_telemetry_referrer_host_check CHECK ((((length(referrer_host) >= 1) AND (length(referrer_host) <= 253)) AND (referrer_host = lower(referrer_host)) AND (referrer_host !~ '[/?#[:space:]]'::text))),
-    CONSTRAINT request_telemetry_route_check CHECK (((length(route) >= 1) AND (length(route) <= 256))),
-    CONSTRAINT request_telemetry_status_check CHECK (((status >= 100) AND (status <= 599))),
-    CONSTRAINT request_telemetry_trace_id_check CHECK (((trace_id IS NULL) OR (trace_id ~ '^[0-9a-f]{32}$'::text))),
-    CONSTRAINT request_telemetry_ua_family_check CHECK ((ua_family = ANY (ARRAY['chrome'::text, 'edge'::text, 'firefox'::text, 'safari'::text, 'opera'::text, 'curl'::text, 'wget'::text, 'python'::text, 'go'::text, 'java'::text, 'bot'::text, 'other'::text, '__unknown__'::text])))
-);
 
 
 --
@@ -58287,9 +62271,15 @@ CREATE TABLE public.request_telemetry_202612 (
     platform_refusal boolean DEFAULT false NOT NULL,
     deployment_pinned boolean DEFAULT false NOT NULL,
     long_lived boolean DEFAULT false NOT NULL,
+    execution_path text DEFAULT ''::text NOT NULL,
+    execution_wake_id text DEFAULT ''::text NOT NULL,
+    wake_wait_ms integer DEFAULT 0 NOT NULL,
+    CONSTRAINT request_telemetry_client_family_check CHECK ((ua_family = ANY (ARRAY['chrome'::text, 'edge'::text, 'firefox'::text, 'safari'::text, 'opera'::text, 'curl'::text, 'wget'::text, 'python'::text, 'go'::text, 'java'::text, 'bot'::text, 'other'::text, '__unknown__'::text, 'gregale-async_invoke'::text, 'gregale-exclusive_operation'::text, 'gregale-inbound_webhook'::text, 'gregale-queue'::text, 'gregale-delayed_task'::text, 'gregale-cron'::text, 'gregale-replay'::text]))),
     CONSTRAINT request_telemetry_content_outcome_check CHECK ((content_outcome = ANY (ARRAY[''::text, 'uncacheable'::text, 'first'::text, 'same_60'::text, 'same_300'::text, 'same_3600'::text, 'same_long'::text, 'changed_60'::text, 'changed_300'::text, 'changed_3600'::text, 'changed_long'::text, 'stale'::text]))),
     CONSTRAINT request_telemetry_count_check CHECK ((count >= 1)),
     CONSTRAINT request_telemetry_country_check CHECK (((country = '__unknown__'::text) OR (country ~ '^[A-Z]{2}$'::text))),
+    CONSTRAINT request_telemetry_execution_path_check CHECK ((execution_path = ANY (ARRAY[''::text, 'warm'::text, 'snapshot_restore'::text, 'fresh_boot'::text]))),
+    CONSTRAINT request_telemetry_execution_wake_id_check CHECK (((execution_wake_id = ''::text) OR (execution_wake_id ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'::text))),
     CONSTRAINT request_telemetry_flag_evidence_check CHECK ((jsonb_typeof(flag_evidence) = 'array'::text)),
     CONSTRAINT request_telemetry_guest_cpu_time_ms_check CHECK (((guest_cpu_time_ms >= 0) AND (guest_cpu_time_ms <= 86400000))),
     CONSTRAINT request_telemetry_guest_duration_ms_check CHECK (((guest_duration_ms >= 0) AND (guest_duration_ms <= 86400000))),
@@ -58303,7 +62293,7 @@ CREATE TABLE public.request_telemetry_202612 (
     CONSTRAINT request_telemetry_route_check CHECK (((length(route) >= 1) AND (length(route) <= 256))),
     CONSTRAINT request_telemetry_status_check CHECK (((status >= 100) AND (status <= 599))),
     CONSTRAINT request_telemetry_trace_id_check CHECK (((trace_id IS NULL) OR (trace_id ~ '^[0-9a-f]{32}$'::text))),
-    CONSTRAINT request_telemetry_ua_family_check CHECK ((ua_family = ANY (ARRAY['chrome'::text, 'edge'::text, 'firefox'::text, 'safari'::text, 'opera'::text, 'curl'::text, 'wget'::text, 'python'::text, 'go'::text, 'java'::text, 'bot'::text, 'other'::text, '__unknown__'::text])))
+    CONSTRAINT request_telemetry_wake_wait_ms_check CHECK (((wake_wait_ms >= 0) AND (wake_wait_ms <= 86400000)))
 );
 
 
@@ -58351,9 +62341,15 @@ CREATE TABLE public.request_telemetry_202701 (
     platform_refusal boolean DEFAULT false NOT NULL,
     deployment_pinned boolean DEFAULT false NOT NULL,
     long_lived boolean DEFAULT false NOT NULL,
+    execution_path text DEFAULT ''::text NOT NULL,
+    execution_wake_id text DEFAULT ''::text NOT NULL,
+    wake_wait_ms integer DEFAULT 0 NOT NULL,
+    CONSTRAINT request_telemetry_client_family_check CHECK ((ua_family = ANY (ARRAY['chrome'::text, 'edge'::text, 'firefox'::text, 'safari'::text, 'opera'::text, 'curl'::text, 'wget'::text, 'python'::text, 'go'::text, 'java'::text, 'bot'::text, 'other'::text, '__unknown__'::text, 'gregale-async_invoke'::text, 'gregale-exclusive_operation'::text, 'gregale-inbound_webhook'::text, 'gregale-queue'::text, 'gregale-delayed_task'::text, 'gregale-cron'::text, 'gregale-replay'::text]))),
     CONSTRAINT request_telemetry_content_outcome_check CHECK ((content_outcome = ANY (ARRAY[''::text, 'uncacheable'::text, 'first'::text, 'same_60'::text, 'same_300'::text, 'same_3600'::text, 'same_long'::text, 'changed_60'::text, 'changed_300'::text, 'changed_3600'::text, 'changed_long'::text, 'stale'::text]))),
     CONSTRAINT request_telemetry_count_check CHECK ((count >= 1)),
     CONSTRAINT request_telemetry_country_check CHECK (((country = '__unknown__'::text) OR (country ~ '^[A-Z]{2}$'::text))),
+    CONSTRAINT request_telemetry_execution_path_check CHECK ((execution_path = ANY (ARRAY[''::text, 'warm'::text, 'snapshot_restore'::text, 'fresh_boot'::text]))),
+    CONSTRAINT request_telemetry_execution_wake_id_check CHECK (((execution_wake_id = ''::text) OR (execution_wake_id ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'::text))),
     CONSTRAINT request_telemetry_flag_evidence_check CHECK ((jsonb_typeof(flag_evidence) = 'array'::text)),
     CONSTRAINT request_telemetry_guest_cpu_time_ms_check CHECK (((guest_cpu_time_ms >= 0) AND (guest_cpu_time_ms <= 86400000))),
     CONSTRAINT request_telemetry_guest_duration_ms_check CHECK (((guest_duration_ms >= 0) AND (guest_duration_ms <= 86400000))),
@@ -58367,7 +62363,77 @@ CREATE TABLE public.request_telemetry_202701 (
     CONSTRAINT request_telemetry_route_check CHECK (((length(route) >= 1) AND (length(route) <= 256))),
     CONSTRAINT request_telemetry_status_check CHECK (((status >= 100) AND (status <= 599))),
     CONSTRAINT request_telemetry_trace_id_check CHECK (((trace_id IS NULL) OR (trace_id ~ '^[0-9a-f]{32}$'::text))),
-    CONSTRAINT request_telemetry_ua_family_check CHECK ((ua_family = ANY (ARRAY['chrome'::text, 'edge'::text, 'firefox'::text, 'safari'::text, 'opera'::text, 'curl'::text, 'wget'::text, 'python'::text, 'go'::text, 'java'::text, 'bot'::text, 'other'::text, '__unknown__'::text])))
+    CONSTRAINT request_telemetry_wake_wait_ms_check CHECK (((wake_wait_ms >= 0) AND (wake_wait_ms <= 86400000)))
+);
+
+
+--
+-- Name: request_telemetry_202702; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.request_telemetry_202702 (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    app_id uuid NOT NULL,
+    deployment_id uuid NOT NULL,
+    route text NOT NULL,
+    method text NOT NULL,
+    status integer NOT NULL,
+    latency_ms integer NOT NULL,
+    cold_boot boolean DEFAULT false NOT NULL,
+    trace_id text,
+    spans_summary jsonb,
+    received_at timestamp with time zone DEFAULT now() NOT NULL,
+    count integer DEFAULT 1 NOT NULL,
+    ua_family text DEFAULT '__unknown__'::text NOT NULL,
+    referrer_host text DEFAULT '__none__'::text NOT NULL,
+    country text DEFAULT '__unknown__'::text NOT NULL,
+    wake_id text,
+    instance_id text,
+    guest_duration_ms integer DEFAULT 0 NOT NULL,
+    guest_runtime text DEFAULT '__unknown__'::text NOT NULL,
+    guest_outcome text DEFAULT 'missing'::text NOT NULL,
+    guest_error_class text DEFAULT ''::text NOT NULL,
+    consumer_id uuid,
+    node_id text DEFAULT ''::text NOT NULL,
+    region text DEFAULT ''::text NOT NULL,
+    commit_sha text DEFAULT ''::text NOT NULL,
+    deployment_tag text DEFAULT ''::text NOT NULL,
+    deployment_created_at text DEFAULT ''::text NOT NULL,
+    image_digest text DEFAULT ''::text NOT NULL,
+    platform_tenant_id uuid,
+    guest_cpu_time_ms integer DEFAULT 0 NOT NULL,
+    guest_peak_rss_mb integer DEFAULT 0 NOT NULL,
+    guest_resource_usage_available boolean DEFAULT false NOT NULL,
+    flag_evidence jsonb DEFAULT '[]'::jsonb NOT NULL,
+    content_outcome text DEFAULT ''::text NOT NULL,
+    trace_inferred boolean DEFAULT false NOT NULL,
+    platform_refusal boolean DEFAULT false NOT NULL,
+    deployment_pinned boolean DEFAULT false NOT NULL,
+    long_lived boolean DEFAULT false NOT NULL,
+    execution_path text DEFAULT ''::text NOT NULL,
+    execution_wake_id text DEFAULT ''::text NOT NULL,
+    wake_wait_ms integer DEFAULT 0 NOT NULL,
+    CONSTRAINT request_telemetry_client_family_check CHECK ((ua_family = ANY (ARRAY['chrome'::text, 'edge'::text, 'firefox'::text, 'safari'::text, 'opera'::text, 'curl'::text, 'wget'::text, 'python'::text, 'go'::text, 'java'::text, 'bot'::text, 'other'::text, '__unknown__'::text, 'gregale-async_invoke'::text, 'gregale-exclusive_operation'::text, 'gregale-inbound_webhook'::text, 'gregale-queue'::text, 'gregale-delayed_task'::text, 'gregale-cron'::text, 'gregale-replay'::text]))),
+    CONSTRAINT request_telemetry_content_outcome_check CHECK ((content_outcome = ANY (ARRAY[''::text, 'uncacheable'::text, 'first'::text, 'same_60'::text, 'same_300'::text, 'same_3600'::text, 'same_long'::text, 'changed_60'::text, 'changed_300'::text, 'changed_3600'::text, 'changed_long'::text, 'stale'::text]))),
+    CONSTRAINT request_telemetry_count_check CHECK ((count >= 1)),
+    CONSTRAINT request_telemetry_country_check CHECK (((country = '__unknown__'::text) OR (country ~ '^[A-Z]{2}$'::text))),
+    CONSTRAINT request_telemetry_execution_path_check CHECK ((execution_path = ANY (ARRAY[''::text, 'warm'::text, 'snapshot_restore'::text, 'fresh_boot'::text]))),
+    CONSTRAINT request_telemetry_execution_wake_id_check CHECK (((execution_wake_id = ''::text) OR (execution_wake_id ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'::text))),
+    CONSTRAINT request_telemetry_flag_evidence_check CHECK ((jsonb_typeof(flag_evidence) = 'array'::text)),
+    CONSTRAINT request_telemetry_guest_cpu_time_ms_check CHECK (((guest_cpu_time_ms >= 0) AND (guest_cpu_time_ms <= 86400000))),
+    CONSTRAINT request_telemetry_guest_duration_ms_check CHECK (((guest_duration_ms >= 0) AND (guest_duration_ms <= 86400000))),
+    CONSTRAINT request_telemetry_guest_error_class_check CHECK ((guest_error_class = ANY (ARRAY[''::text, 'http_5xx'::text, 'handler_exec'::text, 'handler_protocol'::text, 'timeout'::text, 'canceled'::text]))),
+    CONSTRAINT request_telemetry_guest_outcome_check CHECK ((guest_outcome = ANY (ARRAY['ok'::text, 'http_error'::text, 'handler_error'::text, 'timeout'::text, 'canceled'::text, 'missing'::text]))),
+    CONSTRAINT request_telemetry_guest_peak_rss_mb_check CHECK (((guest_peak_rss_mb >= 0) AND (guest_peak_rss_mb <= 65536))),
+    CONSTRAINT request_telemetry_guest_runtime_check CHECK ((guest_runtime = ANY (ARRAY['node22'::text, 'node24'::text, 'python312'::text, 'python313'::text, 'go124'::text, 'binary'::text, '__unknown__'::text]))),
+    CONSTRAINT request_telemetry_latency_ms_check CHECK ((latency_ms >= 0)),
+    CONSTRAINT request_telemetry_method_check CHECK ((method = ANY (ARRAY['GET'::text, 'POST'::text, 'PUT'::text, 'PATCH'::text, 'DELETE'::text, 'HEAD'::text, 'OPTIONS'::text]))),
+    CONSTRAINT request_telemetry_referrer_host_check CHECK ((((length(referrer_host) >= 1) AND (length(referrer_host) <= 253)) AND (referrer_host = lower(referrer_host)) AND (referrer_host !~ '[/?#[:space:]]'::text))),
+    CONSTRAINT request_telemetry_route_check CHECK (((length(route) >= 1) AND (length(route) <= 256))),
+    CONSTRAINT request_telemetry_status_check CHECK (((status >= 100) AND (status <= 599))),
+    CONSTRAINT request_telemetry_trace_id_check CHECK (((trace_id IS NULL) OR (trace_id ~ '^[0-9a-f]{32}$'::text))),
+    CONSTRAINT request_telemetry_wake_wait_ms_check CHECK (((wake_wait_ms >= 0) AND (wake_wait_ms <= 86400000)))
 );
 
 
@@ -58382,10 +62448,12 @@ CREATE TABLE public.request_telemetry_app_gaps (
     pending_count integer NOT NULL,
     dropped_total bigint NOT NULL,
     updated_at timestamp with time zone NOT NULL,
+    pending_since timestamp with time zone,
     CONSTRAINT request_telemetry_app_gaps_check CHECK ((last_gap_at <= updated_at)),
     CONSTRAINT request_telemetry_app_gaps_dropped_total_check CHECK ((dropped_total >= 0)),
     CONSTRAINT request_telemetry_app_gaps_node_name_check CHECK ((node_name <> ''::text)),
-    CONSTRAINT request_telemetry_app_gaps_pending_count_check CHECK ((pending_count >= 0))
+    CONSTRAINT request_telemetry_app_gaps_pending_count_check CHECK ((pending_count >= 0)),
+    CONSTRAINT request_telemetry_app_gaps_pending_since_check CHECK (((pending_since IS NULL) OR ((pending_count > 0) AND (pending_since <= updated_at))))
 );
 
 
@@ -58407,8 +62475,10 @@ CREATE TABLE public.request_telemetry_coverage (
     app_scoped boolean DEFAULT false NOT NULL,
     unattributed_dropped_total bigint DEFAULT 0 NOT NULL,
     unattributed_pending_count integer DEFAULT 0 NOT NULL,
+    clean_stop_at timestamp with time zone,
     CONSTRAINT request_telemetry_coverage_boot_id_check CHECK ((boot_id <> '00000000-0000-0000-0000-000000000000'::uuid)),
     CONSTRAINT request_telemetry_coverage_check CHECK (((healthy_since IS NULL) OR (healthy_since <= received_at))),
+    CONSTRAINT request_telemetry_coverage_clean_stop_at_check CHECK (((clean_stop_at IS NULL) OR (clean_stop_at <= received_at))),
     CONSTRAINT request_telemetry_coverage_dropped_total_check CHECK ((dropped_total >= 0)),
     CONSTRAINT request_telemetry_coverage_node_name_check CHECK ((node_name <> ''::text)),
     CONSTRAINT request_telemetry_coverage_pending_count_check CHECK ((pending_count >= 0)),
@@ -58463,9 +62533,15 @@ CREATE TABLE public.request_telemetry_default (
     platform_refusal boolean DEFAULT false NOT NULL,
     deployment_pinned boolean DEFAULT false NOT NULL,
     long_lived boolean DEFAULT false NOT NULL,
+    execution_path text DEFAULT ''::text NOT NULL,
+    execution_wake_id text DEFAULT ''::text NOT NULL,
+    wake_wait_ms integer DEFAULT 0 NOT NULL,
+    CONSTRAINT request_telemetry_client_family_check CHECK ((ua_family = ANY (ARRAY['chrome'::text, 'edge'::text, 'firefox'::text, 'safari'::text, 'opera'::text, 'curl'::text, 'wget'::text, 'python'::text, 'go'::text, 'java'::text, 'bot'::text, 'other'::text, '__unknown__'::text, 'gregale-async_invoke'::text, 'gregale-exclusive_operation'::text, 'gregale-inbound_webhook'::text, 'gregale-queue'::text, 'gregale-delayed_task'::text, 'gregale-cron'::text, 'gregale-replay'::text]))),
     CONSTRAINT request_telemetry_content_outcome_check CHECK ((content_outcome = ANY (ARRAY[''::text, 'uncacheable'::text, 'first'::text, 'same_60'::text, 'same_300'::text, 'same_3600'::text, 'same_long'::text, 'changed_60'::text, 'changed_300'::text, 'changed_3600'::text, 'changed_long'::text, 'stale'::text]))),
     CONSTRAINT request_telemetry_count_check CHECK ((count >= 1)),
     CONSTRAINT request_telemetry_country_check CHECK (((country = '__unknown__'::text) OR (country ~ '^[A-Z]{2}$'::text))),
+    CONSTRAINT request_telemetry_execution_path_check CHECK ((execution_path = ANY (ARRAY[''::text, 'warm'::text, 'snapshot_restore'::text, 'fresh_boot'::text]))),
+    CONSTRAINT request_telemetry_execution_wake_id_check CHECK (((execution_wake_id = ''::text) OR (execution_wake_id ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'::text))),
     CONSTRAINT request_telemetry_flag_evidence_check CHECK ((jsonb_typeof(flag_evidence) = 'array'::text)),
     CONSTRAINT request_telemetry_guest_cpu_time_ms_check CHECK (((guest_cpu_time_ms >= 0) AND (guest_cpu_time_ms <= 86400000))),
     CONSTRAINT request_telemetry_guest_duration_ms_check CHECK (((guest_duration_ms >= 0) AND (guest_duration_ms <= 86400000))),
@@ -58479,7 +62555,7 @@ CREATE TABLE public.request_telemetry_default (
     CONSTRAINT request_telemetry_route_check CHECK (((length(route) >= 1) AND (length(route) <= 256))),
     CONSTRAINT request_telemetry_status_check CHECK (((status >= 100) AND (status <= 599))),
     CONSTRAINT request_telemetry_trace_id_check CHECK (((trace_id IS NULL) OR (trace_id ~ '^[0-9a-f]{32}$'::text))),
-    CONSTRAINT request_telemetry_ua_family_check CHECK ((ua_family = ANY (ARRAY['chrome'::text, 'edge'::text, 'firefox'::text, 'safari'::text, 'opera'::text, 'curl'::text, 'wget'::text, 'python'::text, 'go'::text, 'java'::text, 'bot'::text, 'other'::text, '__unknown__'::text])))
+    CONSTRAINT request_telemetry_wake_wait_ms_check CHECK (((wake_wait_ms >= 0) AND (wake_wait_ms <= 86400000)))
 );
 
 
@@ -58537,6 +62613,157 @@ CREATE TABLE public.resource_namespaces (
 
 
 --
+-- Name: response_cache_check_grants; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.response_cache_check_grants (
+    digest bytea NOT NULL,
+    expires_at timestamp with time zone DEFAULT (clock_timestamp() + '00:00:30'::interval) NOT NULL,
+    CONSTRAINT response_cache_check_grants_digest_check CHECK ((octet_length(digest) = 32))
+);
+
+
+--
+-- Name: response_cache_deploy_plans; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.response_cache_deploy_plans (
+    app_id uuid NOT NULL,
+    host text NOT NULL,
+    routes jsonb NOT NULL,
+    allow_wake boolean NOT NULL,
+    retain_previous boolean NOT NULL,
+    updated_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    notification_channel_ids uuid[] DEFAULT '{}'::uuid[] NOT NULL,
+    canary_preparation_policy text DEFAULT ''::text NOT NULL,
+    refill_after_wake boolean DEFAULT false NOT NULL,
+    wake_refill_controls jsonb DEFAULT '{}'::jsonb NOT NULL,
+    wake_refill_enabled_at timestamp with time zone,
+    CONSTRAINT response_cache_canary_preparation_policy CHECK ((canary_preparation_policy = ANY (ARRAY[''::text, 'hold'::text, 'regular_refresh'::text]))),
+    CONSTRAINT response_cache_deploy_plans_host_check CHECK (((octet_length(host) >= 1) AND (octet_length(host) <= 253))),
+    CONSTRAINT response_cache_deploy_plans_notification_channel_ids_check CHECK ((cardinality(notification_channel_ids) <= 5)),
+    CONSTRAINT response_cache_deploy_plans_routes_check CHECK (((jsonb_typeof(routes) = 'array'::text) AND ((jsonb_array_length(routes) >= 1) AND (jsonb_array_length(routes) <= 5))))
+);
+
+
+--
+-- Name: response_cache_deploy_targets; Type: VIEW; Schema: public; Owner: -
+--
+
+CREATE VIEW public.response_cache_deploy_targets AS
+ SELECT p.app_id,
+    p.updated_at,
+    d.id AS deployment_id,
+    GREATEST(d.rollout_completed_at, d.promoted_at) AS activated_at
+   FROM (((((public.response_cache_deploy_plans p
+     JOIN public.apps a ON ((a.id = p.app_id)))
+     JOIN public.accounts ac ON ((ac.id = a.account_id)))
+     LEFT JOIN public.project_release_sets rs ON (((rs.project_id = a.project_id) AND (rs.account_id = a.account_id) AND (rs.environment_slug = 'production'::text) AND rs.active)))
+     LEFT JOIN public.project_release_members rm ON (((rm.release_id = rs.id) AND (rm.app_id = a.id))))
+     JOIN public.deployments d ON (((d.app_id = a.id) AND (d.status = 'live'::text) AND (d.deleted_at IS NULL) AND (d.traffic_percent = 100) AND (d.rollout_state = 'complete'::text))))
+  WHERE ((a.status <> 'deleted'::text) AND (a.visibility <> 'internal'::text) AND (ac.plan = ANY (ARRAY['hobby'::text, 'pro'::text, 'scale'::text])) AND
+        CASE
+            WHEN (rs.id IS NOT NULL) THEN ((d.id = rm.deployment_id) AND (d.scope = 'production'::text))
+            ELSE ((COALESCE(NULLIF(d.scope, ''::text), 'default'::text) = ANY (ARRAY['default'::text, 'production'::text])) AND (NOT (EXISTS ( SELECT 1
+               FROM public.deployments n
+              WHERE ((n.app_id = a.id) AND (n.id <> d.id) AND (n.status = 'live'::text) AND (n.deleted_at IS NULL) AND (n.traffic_percent > 0) AND ((COALESCE(NULLIF(n.scope, ''::text), 'default'::text) = COALESCE(NULLIF(d.scope, ''::text), 'default'::text)) OR ((COALESCE(NULLIF(d.scope, ''::text), 'default'::text) = 'default'::text) AND (n.scope = 'production'::text))))))))
+        END);
+
+
+--
+-- Name: response_cache_preparations; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.response_cache_preparations (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    app_id uuid NOT NULL,
+    deployment_id uuid NOT NULL,
+    plan_updated_at timestamp with time zone NOT NULL,
+    baseline_revision bigint NOT NULL,
+    prepared_at timestamp with time zone DEFAULT now() NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    payload bytea,
+    publication_id uuid,
+    cutover_at timestamp with time zone,
+    promotion_only boolean DEFAULT false NOT NULL,
+    edge_stage_id uuid,
+    edge_attempt_id uuid,
+    scheduled_release_id uuid,
+    CONSTRAINT response_cache_preparations_check CHECK (((publication_id IS NULL) = (payload IS NOT NULL))),
+    CONSTRAINT response_cache_preparations_check1 CHECK (((publication_id IS NULL) = (cutover_at IS NULL))),
+    CONSTRAINT response_cache_preparations_payload_check CHECK (((octet_length(payload) >= 1) AND (octet_length(payload) <= 991232)))
+);
+
+
+--
+-- Name: response_cache_publications; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.response_cache_publications (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    app_id uuid NOT NULL,
+    rule_id uuid NOT NULL,
+    rule_updated_at timestamp with time zone NOT NULL,
+    host text NOT NULL,
+    request_path text NOT NULL,
+    allow_wake boolean DEFAULT false NOT NULL,
+    woke_app boolean DEFAULT false NOT NULL,
+    state text DEFAULT 'queued'::text NOT NULL,
+    reason text DEFAULT ''::text NOT NULL,
+    baseline_revision bigint NOT NULL,
+    revision bigint,
+    payload bytea,
+    fresh_until timestamp with time zone,
+    retain_until timestamp with time zone,
+    next_attempt_at timestamp with time zone DEFAULT now() NOT NULL,
+    lease_until timestamp with time zone,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    published_at timestamp with time zone,
+    confirmed_at timestamp with time zone,
+    additional_routes jsonb DEFAULT '[]'::jsonb NOT NULL,
+    failed_path text DEFAULT ''::text NOT NULL,
+    expected_release_id text DEFAULT ''::text NOT NULL,
+    observed_release_id text DEFAULT ''::text NOT NULL,
+    undo_of uuid,
+    restored_from uuid,
+    target_deployment_id uuid,
+    deploy_plan_updated_at timestamp with time zone,
+    retry_of uuid,
+    cutover_at timestamp with time zone,
+    rollback_operation_id uuid,
+    CONSTRAINT response_cache_publication_deploy_plan_check CHECK (((target_deployment_id IS NULL) = (deploy_plan_updated_at IS NULL))),
+    CONSTRAINT response_cache_publication_retry_check CHECK (((retry_of IS NULL) OR (target_deployment_id IS NOT NULL))),
+    CONSTRAINT response_cache_publications_additional_routes_check CHECK (((jsonb_typeof(additional_routes) = 'array'::text) AND (jsonb_array_length(additional_routes) <= 4))),
+    CONSTRAINT response_cache_publications_expected_release_id_check CHECK ((octet_length(expected_release_id) <= 128)),
+    CONSTRAINT response_cache_publications_failed_path_check CHECK ((octet_length(failed_path) <= 1024)),
+    CONSTRAINT response_cache_publications_host_check CHECK (((octet_length(host) >= 1) AND (octet_length(host) <= 253))),
+    CONSTRAINT response_cache_publications_observed_release_id_check CHECK ((octet_length(observed_release_id) <= 128)),
+    CONSTRAINT response_cache_publications_payload_check CHECK ((octet_length(payload) <= 991232)),
+    CONSTRAINT response_cache_publications_request_path_check CHECK (((octet_length(request_path) >= 1) AND (octet_length(request_path) <= 1024))),
+    CONSTRAINT response_cache_publications_state_check CHECK ((state = ANY (ARRAY['queued'::text, 'waiting_for_app'::text, 'group_queued'::text, 'group_waiting_for_app'::text, 'verified_queued'::text, 'verified_waiting_for_app'::text, 'deploy_queued'::text, 'deploy_waiting_for_app'::text, 'refreshing'::text, 'publishing'::text, 'active'::text, 'failed'::text])))
+);
+
+
+--
+-- Name: response_cache_publication_members; Type: VIEW; Schema: public; Owner: -
+--
+
+CREATE VIEW public.response_cache_publication_members AS
+ SELECT p.id AS publication_id,
+    p.rule_id,
+    p.rule_updated_at,
+    p.request_path
+   FROM public.response_cache_publications p
+UNION ALL
+ SELECT p.id AS publication_id,
+    r.rule_id,
+    r.rule_updated_at,
+    r.path AS request_path
+   FROM (public.response_cache_publications p
+     CROSS JOIN LATERAL jsonb_to_recordset(p.additional_routes) r(rule_id uuid, rule_updated_at timestamp with time zone, path text));
+
+
+--
 -- Name: response_cache_purge_change_log; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -58546,9 +62773,113 @@ CREATE TABLE public.response_cache_purge_change_log (
     path_glob text DEFAULT ''::text NOT NULL,
     tag text DEFAULT ''::text NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
+    is_publication boolean DEFAULT false NOT NULL,
     CONSTRAINT response_cache_purge_change_log_check CHECK (((path_glob = ''::text) OR (tag = ''::text))),
     CONSTRAINT response_cache_purge_change_log_path_glob_check CHECK ((octet_length(path_glob) <= 1024)),
     CONSTRAINT response_cache_purge_change_log_tag_check CHECK (((tag = ''::text) OR (tag ~ '^[A-Za-z0-9._:/-]{1,128}$'::text)))
+);
+
+
+--
+-- Name: response_cache_publication_current_members; Type: VIEW; Schema: public; Owner: -
+--
+
+CREATE VIEW public.response_cache_publication_current_members AS
+ SELECT p.id AS publication_id,
+    m.rule_id,
+    m.request_path
+   FROM (((public.response_cache_publications p
+     JOIN public.response_cache_publication_members m ON ((m.publication_id = p.id)))
+     JOIN public.edge_rules r ON (((r.id = m.rule_id) AND (r.app_id = p.app_id) AND (r.updated_at = m.rule_updated_at))))
+     LEFT JOIN public.response_cache_publications anchor ON ((anchor.id = p.undo_of)))
+  WHERE ((p.state = ANY (ARRAY['publishing'::text, 'active'::text])) AND ((p.state = 'active'::text) OR (COALESCE(p.target_deployment_id, anchor.target_deployment_id) IS NULL) OR (EXISTS ( SELECT 1
+           FROM public.response_cache_deploy_targets t
+          WHERE ((t.app_id = p.app_id) AND (t.deployment_id = COALESCE(p.target_deployment_id, anchor.target_deployment_id)) AND (t.updated_at = COALESCE(p.deploy_plan_updated_at, anchor.deploy_plan_updated_at)))))) AND (p.payload IS NOT NULL) AND (p.retain_until > now()) AND r.enabled AND (r.mode = 'enforce'::text) AND (r.kind = 'cache'::text) AND ((r.expires_at IS NULL) OR (r.expires_at > now())) AND (NOT (EXISTS ( SELECT 1
+           FROM (public.response_cache_purge_change_log c
+             LEFT JOIN public.response_cache_publications newer ON ((newer.revision = c.id)))
+          WHERE ((c.app_id = p.app_id) AND (c.id > p.revision) AND (((NOT c.is_publication) AND (newer.id IS NULL)) OR ((newer.host = p.host) AND (EXISTS ( SELECT 1
+                   FROM public.response_cache_publication_members n
+                  WHERE ((n.publication_id = newer.id) AND (n.request_path = m.request_path)))))))))));
+
+
+--
+-- Name: response_cache_committed_edge_stages; Type: VIEW; Schema: public; Owner: -
+--
+
+CREATE VIEW public.response_cache_committed_edge_stages AS
+ SELECT p.app_id,
+    p.target_deployment_id AS deployment_id,
+    prep.edge_stage_id,
+    p.revision,
+    p.fresh_until
+   FROM (public.response_cache_preparations prep
+     JOIN public.response_cache_publications p ON ((p.id = prep.publication_id)))
+  WHERE ((prep.edge_stage_id IS NOT NULL) AND (p.state = ANY (ARRAY['publishing'::text, 'active'::text])) AND (p.payload IS NOT NULL) AND (p.fresh_until > now()) AND (NOT (EXISTS ( SELECT 1
+           FROM public.response_cache_publication_members m
+          WHERE ((m.publication_id = p.id) AND (NOT (EXISTS ( SELECT 1
+                   FROM public.response_cache_publication_current_members c
+                  WHERE ((c.publication_id = p.id) AND (c.rule_id = m.rule_id))))))))));
+
+
+--
+-- Name: response_cache_preparation_gateways; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.response_cache_preparation_gateways (
+    preparation_id uuid NOT NULL,
+    node_name text NOT NULL,
+    stage_id uuid NOT NULL,
+    boot_id uuid NOT NULL,
+    generation bigint NOT NULL
+);
+
+
+--
+-- Name: response_cache_publication_undo; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.response_cache_publication_undo (
+    publication_id uuid NOT NULL,
+    source_id uuid NOT NULL,
+    payload bytea NOT NULL,
+    CONSTRAINT response_cache_publication_undo_payload_check CHECK ((octet_length(payload) <= 991232))
+);
+
+
+--
+-- Name: response_cache_publication_available_undo; Type: VIEW; Schema: public; Owner: -
+--
+
+CREATE VIEW public.response_cache_publication_available_undo AS
+ SELECT p.id AS publication_id,
+    s.id AS source_id,
+    s.expected_release_id,
+    s.published_at,
+    LEAST((p.confirmed_at + '00:05:00'::interval), (s.published_at + '00:15:00'::interval)) AS expires_at
+   FROM ((public.response_cache_publication_undo u
+     JOIN public.response_cache_publications p ON ((p.id = u.publication_id)))
+     JOIN public.response_cache_publications s ON ((s.id = u.source_id)))
+  WHERE ((p.state = 'active'::text) AND (p.confirmed_at IS NOT NULL) AND (p.confirmed_at > (now() - '00:05:00'::interval)) AND (s.published_at > (now() - '00:15:00'::interval)) AND (NOT (EXISTS ( SELECT 1
+           FROM (public.response_cache_publication_members m
+             LEFT JOIN public.edge_rules r ON (((r.id = m.rule_id) AND (r.app_id = p.app_id))))
+          WHERE ((m.publication_id = p.id) AND ((r.id IS NULL) OR (r.updated_at <> m.rule_updated_at) OR (NOT r.enabled) OR (r.mode <> 'enforce'::text) OR (r.kind <> 'cache'::text) OR (r.expires_at <= now())))))) AND (NOT (EXISTS ( SELECT 1
+           FROM (public.response_cache_purge_change_log c
+             LEFT JOIN public.response_cache_publications newer ON ((newer.revision = c.id)))
+          WHERE ((c.app_id = p.app_id) AND (c.id > p.revision) AND (((NOT c.is_publication) AND (newer.id IS NULL)) OR ((newer.host = p.host) AND (EXISTS ( SELECT 1
+                   FROM (public.response_cache_publication_members m
+                     JOIN public.response_cache_publication_members n ON ((n.request_path = m.request_path)))
+                  WHERE ((m.publication_id = p.id) AND (n.publication_id = newer.id)))))))))));
+
+
+--
+-- Name: response_cache_publication_gateways; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.response_cache_publication_gateways (
+    publication_id uuid NOT NULL,
+    node_name text NOT NULL,
+    boot_id uuid NOT NULL,
+    generation bigint NOT NULL
 );
 
 
@@ -58563,6 +62894,57 @@ ALTER TABLE public.response_cache_purge_change_log ALTER COLUMN id ADD GENERATED
     NO MINVALUE
     NO MAXVALUE
     CACHE 1
+);
+
+
+--
+-- Name: response_cache_rollback_targets; Type: VIEW; Schema: public; Owner: -
+--
+
+CREATE VIEW public.response_cache_rollback_targets AS
+ SELECT t.app_id,
+    t.deployment_id,
+    t.updated_at,
+    t.activated_at,
+    operation.id AS rollback_operation_id
+   FROM ((public.response_cache_deploy_targets t
+     JOIN public.deployments d ON ((d.id = t.deployment_id)))
+     JOIN LATERAL ( SELECT r.id,
+            r.requested_at
+           FROM public.deployment_rollbacks r
+          WHERE ((r.app_id = t.app_id) AND (r.target_deployment_id = t.deployment_id) AND (r.from_deployment_id IS NOT NULL) AND (r.status = ANY (ARRAY['preparing'::text, 'complete'::text])) AND (r.requested_at <= t.activated_at) AND ((r.finished_at IS NULL) OR (r.finished_at = t.activated_at)))
+        UNION ALL
+         SELECT r.id,
+            ((r.receipt ->> 'created_at'::text))::timestamp with time zone AS timestamptz
+           FROM public.deployment_rollback_operations r
+          WHERE ((r.app_id = t.app_id) AND (r.target_deployment_id = t.deployment_id) AND (r.status = ANY (ARRAY['routing'::text, 'complete'::text])) AND (((r.receipt ->> 'created_at'::text))::timestamp with time zone <= t.activated_at) AND ((r.status = 'routing'::text) OR (t.activated_at <= (((r.receipt ->> 'completed_at'::text))::timestamp with time zone + '00:00:01'::interval))))
+  ORDER BY 2 DESC, 1
+ LIMIT 1) operation ON (true))
+  WHERE ((t.activated_at = d.rollout_completed_at) AND (t.activated_at > t.updated_at));
+
+
+--
+-- Name: response_cache_wake_refill_observations; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.response_cache_wake_refill_observations (
+    rule_id uuid NOT NULL,
+    wake_id uuid NOT NULL,
+    outcome text NOT NULL,
+    observed_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    fresh_until timestamp with time zone,
+    CONSTRAINT response_cache_wake_refill_observations_freshness_check CHECK ((((outcome = 'refilled'::text) AND (fresh_until IS NOT NULL) AND (fresh_until > observed_at)) OR ((outcome <> 'refilled'::text) AND (fresh_until IS NULL)))),
+    CONSTRAINT response_cache_wake_refill_observations_outcome_check CHECK ((outcome = ANY (ARRAY['demand'::text, 'used'::text, 'refilled'::text])))
+);
+
+
+--
+-- Name: response_cache_wake_refills; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.response_cache_wake_refills (
+    instance_id uuid NOT NULL,
+    wake_id uuid NOT NULL
 );
 
 
@@ -58750,12 +63132,14 @@ CREATE TABLE public.route_monitors (
     customer_recovery_state jsonb DEFAULT '{}'::jsonb NOT NULL,
     last_healthy_deployment jsonb DEFAULT '{}'::jsonb NOT NULL,
     on_violation text DEFAULT 'report'::text NOT NULL,
+    regression_shadow jsonb DEFAULT '{}'::jsonb NOT NULL,
     CONSTRAINT route_monitors_check CHECK (((NOT enabled) OR (jsonb_array_length(routes) > 0))),
     CONSTRAINT route_monitors_customer_group_by_check CHECK ((customer_group_by = ANY (ARRAY[''::text, 'tenant'::text, 'consumer'::text]))),
     CONSTRAINT route_monitors_customer_recovery_state_check CHECK (((jsonb_typeof(customer_recovery_state) = 'object'::text) AND (octet_length((customer_recovery_state)::text) <= 262144))),
     CONSTRAINT route_monitors_last_healthy_deployment_check CHECK (((jsonb_typeof(last_healthy_deployment) = 'object'::text) AND (octet_length((last_healthy_deployment)::text) <= 2048))),
     CONSTRAINT route_monitors_next_check_at_check CHECK (isfinite(next_check_at)),
     CONSTRAINT route_monitors_on_violation_check CHECK ((on_violation = ANY (ARRAY['report'::text, 'rollback'::text]))),
+    CONSTRAINT route_monitors_regression_shadow_chk CHECK (((jsonb_typeof(regression_shadow) = 'object'::text) AND (octet_length((regression_shadow)::text) <= 32768))),
     CONSTRAINT route_monitors_revision_check CHECK (((revision >= 1) AND (revision <= '9007199254740991'::bigint))),
     CONSTRAINT route_monitors_routes_check CHECK (((jsonb_typeof(routes) = 'array'::text) AND (jsonb_array_length(routes) <= 20) AND (octet_length((routes)::text) <= 16384))),
     CONSTRAINT route_monitors_updated_at_check CHECK (isfinite(updated_at))
@@ -58818,6 +63202,20 @@ CREATE TABLE public.route_probe_rounds (
 
 
 --
+-- Name: route_regression_evidence; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.route_regression_evidence (
+    id uuid NOT NULL,
+    app_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    saved_at timestamp with time zone NOT NULL,
+    body jsonb NOT NULL,
+    CONSTRAINT route_regression_evidence_body_check CHECK (((jsonb_typeof(body) = 'object'::text) AND (octet_length((body)::text) <= 65536)))
+);
+
+
+--
 -- Name: route_removal_approvals; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -58856,6 +63254,46 @@ CREATE TABLE public.route_removal_policy_history (
     changed_by text NOT NULL,
     changed_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
     policy jsonb NOT NULL
+);
+
+
+--
+-- Name: route_splits; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.route_splits (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    source_app_id uuid NOT NULL,
+    target_slug text NOT NULL,
+    target_app_id uuid,
+    target_deployment_id uuid,
+    kind text NOT NULL,
+    route text NOT NULL,
+    method text DEFAULT ''::text NOT NULL,
+    path_glob text NOT NULL,
+    route_ram_mb integer NOT NULL,
+    main_ram_mb integer NOT NULL,
+    previous_ram_mb integer NOT NULL,
+    main_resized boolean DEFAULT false NOT NULL,
+    edge_rule_ids uuid[] DEFAULT '{}'::uuid[] NOT NULL,
+    phase text DEFAULT 'creating'::text NOT NULL,
+    warning text DEFAULT ''::text NOT NULL,
+    error text DEFAULT ''::text NOT NULL,
+    lease_until timestamp with time zone,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT route_splits_error_check CHECK ((char_length(error) <= 1024)),
+    CONSTRAINT route_splits_kind_check CHECK ((kind = ANY (ARRAY['memory'::text, 'cpu'::text]))),
+    CONSTRAINT route_splits_main_ram_mb_check CHECK ((main_ram_mb > 0)),
+    CONSTRAINT route_splits_method_check CHECK ((char_length(method) <= 16)),
+    CONSTRAINT route_splits_path_glob_check CHECK (((path_glob ~~ '/%'::text) AND (char_length(path_glob) <= 512))),
+    CONSTRAINT route_splits_phase_check CHECK ((phase = ANY (ARRAY['creating'::text, 'deploying'::text, 'rule_live'::text, 'done'::text, 'rolled_back'::text, 'undone'::text]))),
+    CONSTRAINT route_splits_previous_ram_mb_check CHECK ((previous_ram_mb > 0)),
+    CONSTRAINT route_splits_route_check CHECK (((char_length(route) >= 1) AND (char_length(route) <= 512))),
+    CONSTRAINT route_splits_route_ram_mb_check CHECK ((route_ram_mb > 0)),
+    CONSTRAINT route_splits_target_slug_check CHECK ((target_slug ~ '^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$'::text)),
+    CONSTRAINT route_splits_warning_check CHECK ((char_length(warning) <= 1024))
 );
 
 
@@ -59010,7 +63448,7 @@ CASE
     WHEN (environment_id IS NULL) THEN ('scope:'::text || scope)
     ELSE ('environment:'::text || (environment_id)::text)
 END)),
-    CONSTRAINT runtime_environment_scaling_states_scope_check CHECK (((scope ~ '^[a-z0-9]([a-z0-9-]{1,38})[a-z0-9]$'::text) AND (scope <> 'default'::text)))
+    CONSTRAINT runtime_environment_scaling_states_scope_v2_check CHECK (((scope ~ '^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$'::text) AND (scope <> 'default'::text)))
 );
 
 
@@ -59032,7 +63470,7 @@ CREATE TABLE public.runtime_instance_config_proofs (
     CONSTRAINT runtime_instance_config_proofs_environment_id_check CHECK ((environment_id <> '00000000-0000-0000-0000-000000000000'::uuid)),
     CONSTRAINT runtime_instance_config_proofs_node_id_check CHECK ((node_id <> '00000000-0000-0000-0000-000000000000'::uuid)),
     CONSTRAINT runtime_instance_config_proofs_prime_activation_handoff_check CHECK (((prime_activation_handoff IS NULL) OR (jsonb_typeof(prime_activation_handoff) = 'object'::text))),
-    CONSTRAINT runtime_instance_config_proofs_scope_check CHECK (((scope = 'default'::text) OR (scope ~ '^[a-z0-9]([a-z0-9-]{1,38})[a-z0-9]$'::text))),
+    CONSTRAINT runtime_instance_config_proofs_scope_v2_check CHECK (((scope = 'default'::text) OR (scope ~ '^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$'::text))),
     CONSTRAINT runtime_instance_config_proofs_secret_fingerprint_check CHECK ((secret_fingerprint ~ '^[a-f0-9]{64}$'::text)),
     CONSTRAINT runtime_instance_config_proofs_wake_id_check CHECK ((wake_id <> '00000000-0000-0000-0000-000000000000'::uuid))
 );
@@ -59141,11 +63579,13 @@ CREATE TABLE public.runtime_snapshots (
     published_at timestamp with time zone DEFAULT now() NOT NULL,
     retired_at timestamp with time zone,
     profile text DEFAULT 'standard'::text NOT NULL,
+    fc_version text DEFAULT ''::text NOT NULL,
     CONSTRAINT runtime_snapshots_architecture_check CHECK ((architecture = ANY (ARRAY['amd64'::text, 'arm64'::text]))),
     CONSTRAINT runtime_snapshots_base_digest_check CHECK ((base_image_digest ~ '^[0-9a-f]{64}$'::text)),
     CONSTRAINT runtime_snapshots_digest_check CHECK ((snapshot_digest ~ '^[0-9a-f]{64}$'::text)),
     CONSTRAINT runtime_snapshots_disk_check CHECK ((ephemeral_disk_mb = ANY (ARRAY[64, 128, 256, 512, 1024, 2048]))),
     CONSTRAINT runtime_snapshots_executor_digest_check CHECK ((guest_executor_digest ~ '^[0-9a-f]{64}$'::text)),
+    CONSTRAINT runtime_snapshots_fc_version_check CHECK (((format_version = 1) OR (fc_version ~ '^[0-9]+[.][0-9]+[.][0-9]+([-+][0-9A-Za-z.+-]+)?$'::text))),
     CONSTRAINT runtime_snapshots_format_check CHECK ((format_version > 0)),
     CONSTRAINT runtime_snapshots_kernel_digest_check CHECK ((kernel_digest ~ '^[0-9a-f]{64}$'::text)),
     CONSTRAINT runtime_snapshots_memory_check CHECK ((memory_mb = ANY (ARRAY[128, 256, 512, 1024]))),
@@ -59599,6 +64039,55 @@ CREATE TABLE public.sales_activities (
 
 
 --
+-- Name: sales_commission_agreements; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sales_commission_agreements (
+    id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    commission_bps integer NOT NULL,
+    effective_from timestamp with time zone NOT NULL,
+    note text DEFAULT ''::text NOT NULL,
+    created_by uuid,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT sales_commission_agreements_commission_bps_check CHECK (((commission_bps >= 0) AND (commission_bps <= 10000))),
+    CONSTRAINT sales_commission_agreements_created_at_check CHECK (isfinite(created_at)),
+    CONSTRAINT sales_commission_agreements_effective_from_check CHECK (isfinite(effective_from)),
+    CONSTRAINT sales_commission_agreements_note_check CHECK ((octet_length(note) <= 500))
+);
+
+
+--
+-- Name: sales_commission_payouts; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sales_commission_payouts (
+    id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    owner_id uuid NOT NULL,
+    amount_cents bigint NOT NULL,
+    currency text NOT NULL,
+    paid_on date NOT NULL,
+    reference text DEFAULT ''::text NOT NULL,
+    note text DEFAULT ''::text NOT NULL,
+    recorded_by uuid,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    voided_at timestamp with time zone,
+    voided_by uuid,
+    void_reason text DEFAULT ''::text NOT NULL,
+    CONSTRAINT sales_commission_payouts_amount_cents_check CHECK (((amount_cents >= 1) AND (amount_cents <= 100000000))),
+    CONSTRAINT sales_commission_payouts_check CHECK (((voided_at IS NULL) = (void_reason = ''::text))),
+    CONSTRAINT sales_commission_payouts_created_at_check CHECK (isfinite(created_at)),
+    CONSTRAINT sales_commission_payouts_currency_check CHECK ((currency = ANY (ARRAY['usd'::text, 'eur'::text]))),
+    CONSTRAINT sales_commission_payouts_note_check CHECK ((octet_length(note) <= 500)),
+    CONSTRAINT sales_commission_payouts_paid_on_check CHECK (isfinite(paid_on)),
+    CONSTRAINT sales_commission_payouts_reference_check CHECK ((octet_length(reference) <= 200)),
+    CONSTRAINT sales_commission_payouts_void_reason_check CHECK ((octet_length(void_reason) <= 500)),
+    CONSTRAINT sales_commission_payouts_voided_at_check CHECK (((voided_at IS NULL) OR isfinite(voided_at)))
+);
+
+
+--
 -- Name: sales_inquiries; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -59780,9 +64269,9 @@ CREATE VIEW public.sales_referral_overview AS
  SELECT r.account_id,
     l.owner_id,
     l.kind,
-    a.email,
-    a.plan,
-    a.status AS account_status,
+    COALESCE(a.email, buyer.email, ''::public.citext) AS email,
+    COALESCE(a.plan, o.plan, ''::text) AS plan,
+    COALESCE(a.status, o.status, ''::text) AS account_status,
     r.created_at,
     r.stage,
     r.note,
@@ -59790,7 +64279,7 @@ CREATE VIEW public.sales_referral_overview AS
     r.currency,
     ( SELECT count(*) AS count
            FROM public.apps ap
-          WHERE (ap.account_id = a.id)) AS apps,
+          WHERE (ap.account_id = r.account_id)) AS apps,
     COALESCE((i.status = 'paid'::text), false) AS paid,
     COALESCE(i.amount_paid_cents, (0)::bigint) AS paid_cents,
     (r.first_paid_at + make_interval(days => r.hold_days)) AS eligible_at,
@@ -59799,7 +64288,7 @@ CREATE VIEW public.sales_referral_overview AS
             WHEN (i.id IS NULL) THEN 'review'::text
             WHEN ((i.status <> 'paid'::text) OR (i.amount_refunded_cents > 0) OR (i.amount_refund_pending_cents > 0)) THEN 'reversed'::text
             WHEN (i.currency <> r.currency) THEN 'currency_mismatch'::text
-            WHEN ((a.status <> 'active'::text) OR (a.email_verified_at IS NULL) OR (owner.status <> 'active'::text)) THEN 'review'::text
+            WHEN ((owner.status <> 'active'::text) OR ((r.subject_kind = 'account'::text) AND ((a.id IS NULL) OR (a.status <> 'active'::text) OR (a.email_verified_at IS NULL))) OR ((r.subject_kind = 'org'::text) AND ((o.id IS NULL) OR (o.status <> 'active'::text) OR o.deleted_pending))) THEN 'review'::text
             WHEN (((l.kind = 'customer'::text) AND (r.customer_reward_cents = 0) AND (r.referred_reward_cents = 0)) OR ((l.kind = 'sales'::text) AND (r.commission_bps = 0))) THEN 'unconfigured'::text
             WHEN (now() < (r.first_paid_at + make_interval(days => r.hold_days))) THEN 'holding'::text
             ELSE 'eligible'::text
@@ -59811,12 +64300,21 @@ CREATE VIEW public.sales_referral_overview AS
         CASE
             WHEN (l.kind = 'customer'::text) THEN r.referred_reward_cents
             ELSE (0)::bigint
-        END AS referred_reward_cents
-   FROM ((((public.referral_attributions r
+        END AS referred_reward_cents,
+    r.subject_kind,
+    COALESCE(o.name, ''::text) AS org_name,
+    r.commission_bps,
+    p.id AS payout_id,
+    COALESCE(p.amount_cents, (0)::bigint) AS payout_cents,
+    p.paid_on AS payout_paid_on
+   FROM (((((((public.referral_attributions r
      JOIN public.referral_links l ON ((l.code = r.code)))
-     JOIN public.accounts a ON ((a.id = r.account_id)))
+     LEFT JOIN public.accounts a ON (((a.id = r.account_id) AND (r.subject_kind = 'account'::text))))
+     LEFT JOIN public.orgs o ON (((o.id = r.account_id) AND (r.subject_kind = 'org'::text))))
+     LEFT JOIN public.accounts buyer ON ((buyer.id = r.selected_by)))
      JOIN public.accounts owner ON ((owner.id = l.owner_id)))
-     LEFT JOIN public.invoices i ON (((i.id = r.first_paid_invoice_id) AND (i.account_id = r.account_id))));
+     LEFT JOIN public.invoices i ON (((i.id = r.first_paid_invoice_id) AND (i.account_id = r.account_id))))
+     LEFT JOIN public.sales_commission_payouts p ON (((p.account_id = r.account_id) AND (p.voided_at IS NULL))));
 
 
 --
@@ -59845,6 +64343,25 @@ CREATE TABLE public.sales_tasks (
 
 
 --
+-- Name: sales_team_members; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sales_team_members (
+    account_id uuid NOT NULL,
+    role text NOT NULL,
+    active boolean DEFAULT true NOT NULL,
+    updated_by uuid,
+    version bigint DEFAULT 1 NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT sales_team_members_created_at_check CHECK (isfinite(created_at)),
+    CONSTRAINT sales_team_members_role_check CHECK ((role = ANY (ARRAY['manager'::text, 'rep'::text]))),
+    CONSTRAINT sales_team_members_updated_at_check CHECK (isfinite(updated_at)),
+    CONSTRAINT sales_team_members_version_check CHECK ((version > 0))
+);
+
+
+--
 -- Name: sandbox_actions; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -59855,10 +64372,10 @@ CREATE TABLE public.sandbox_actions (
     seq integer NOT NULL,
     kind text NOT NULL,
     args jsonb DEFAULT '{}'::jsonb NOT NULL,
-    endpoint_id uuid NOT NULL,
-    thread_id text NOT NULL,
-    tool_call_id text NOT NULL,
-    issued_at timestamp with time zone NOT NULL,
+    endpoint_id uuid,
+    thread_id text,
+    tool_call_id text,
+    issued_at timestamp with time zone,
     state text DEFAULT 'pending'::text NOT NULL,
     exit_code integer,
     output bytea,
@@ -59868,9 +64385,11 @@ CREATE TABLE public.sandbox_actions (
     delivered_at timestamp with time zone,
     screenshot_key text,
     screenshot_bytes bigint,
+    idempotency_key text,
     CONSTRAINT sandbox_actions_args_check CHECK (((jsonb_typeof(args) = 'object'::text) AND (octet_length((args)::text) <= 8192))),
     CONSTRAINT sandbox_actions_check CHECK (((state = 'done'::text) = (finished_at IS NOT NULL))),
-    CONSTRAINT sandbox_actions_kind_check CHECK ((kind = ANY (ARRAY['navigate'::text, 'click'::text, 'type'::text, 'press'::text, 'scroll'::text, 'back'::text, 'snapshot'::text]))),
+    CONSTRAINT sandbox_actions_kind_v2_check CHECK ((kind = ANY (ARRAY['navigate'::text, 'click'::text, 'type'::text, 'press'::text, 'scroll'::text, 'back'::text, 'snapshot'::text, 'select'::text, 'hover'::text, 'wait'::text, 'upload'::text, 'tab_open'::text, 'tab_switch'::text, 'tab_close'::text]))),
+    CONSTRAINT sandbox_actions_origin_check CHECK ((((endpoint_id IS NOT NULL) AND (thread_id IS NOT NULL) AND (tool_call_id IS NOT NULL) AND (issued_at IS NOT NULL) AND (idempotency_key IS NULL)) OR ((endpoint_id IS NULL) AND (thread_id IS NULL) AND (tool_call_id IS NULL) AND (issued_at IS NULL) AND (idempotency_key IS NOT NULL) AND ((char_length(idempotency_key) >= 1) AND (char_length(idempotency_key) <= 255))))),
     CONSTRAINT sandbox_actions_output_check CHECK (((output IS NULL) OR (octet_length(output) <= 262144))),
     CONSTRAINT sandbox_actions_seq_check CHECK ((seq >= 1)),
     CONSTRAINT sandbox_actions_state_check CHECK ((state = ANY (ARRAY['pending'::text, 'running'::text, 'done'::text]))),
@@ -59884,6 +64403,147 @@ CREATE TABLE public.sandbox_actions (
 --
 
 COMMENT ON TABLE public.sandbox_actions IS 'ADR-20261117065818 gregale_browser actions: written by apid, run and ended by agentd under the session lease.';
+
+
+--
+-- Name: COLUMN sandbox_actions.idempotency_key; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.sandbox_actions.idempotency_key IS 'ADR-20261128180713 §3: an HTTP API action''s Idempotency-Key, unique per session; NULL for a gregale_browser tool call.';
+
+
+--
+-- Name: sandbox_browser_profile_saves; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_browser_profile_saves (
+    id uuid NOT NULL,
+    profile_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    sandbox_id uuid NOT NULL,
+    state text DEFAULT 'pending'::text NOT NULL,
+    storage_key text NOT NULL,
+    reserved_bytes bigint NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT sandbox_browser_profile_saves_reserved_bytes_check CHECK ((reserved_bytes > 0)),
+    CONSTRAINT sandbox_browser_profile_saves_state_check CHECK ((state = ANY (ARRAY['pending'::text, 'old'::text]))),
+    CONSTRAINT sandbox_browser_profile_saves_storage_key_check CHECK (((char_length(storage_key) >= 1) AND (char_length(storage_key) <= 512)))
+);
+
+
+--
+-- Name: TABLE sandbox_browser_profile_saves; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.sandbox_browser_profile_saves IS 'ADR-20261128180713 §2 browser profile saves agentd reserved (pending) or replaced (old); agentd inserts and deletes rows.';
+
+
+--
+-- Name: sandbox_browser_profiles; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_browser_profiles (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    name text NOT NULL,
+    generation integer DEFAULT 0 NOT NULL,
+    storage_key text,
+    sealed_key bytea,
+    bytes bigint DEFAULT 0 NOT NULL,
+    sha256 text,
+    writer_session_id uuid,
+    delete_requested_at timestamp with time zone,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    last_used_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT sandbox_browser_profiles_bytes_check CHECK ((bytes >= 0)),
+    CONSTRAINT sandbox_browser_profiles_generation_check CHECK ((generation >= 0)),
+    CONSTRAINT sandbox_browser_profiles_name_check CHECK ((name ~ '^[a-z0-9][a-z0-9_-]{0,62}$'::text)),
+    CONSTRAINT sandbox_browser_profiles_saved_check CHECK ((((generation = 0) = (storage_key IS NULL)) AND ((storage_key IS NULL) = (sealed_key IS NULL)) AND ((storage_key IS NULL) = (sha256 IS NULL)))),
+    CONSTRAINT sandbox_browser_profiles_sealed_key_check CHECK (((sealed_key IS NULL) OR ((octet_length(sealed_key) >= 1) AND (octet_length(sealed_key) <= 4096)))),
+    CONSTRAINT sandbox_browser_profiles_sha256_check CHECK (((sha256 IS NULL) OR (sha256 ~ '^[0-9a-f]{64}$'::text))),
+    CONSTRAINT sandbox_browser_profiles_storage_key_check CHECK (((storage_key IS NULL) OR ((char_length(storage_key) >= 1) AND (char_length(storage_key) <= 512))))
+);
+
+
+--
+-- Name: TABLE sandbox_browser_profiles; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.sandbox_browser_profiles IS 'ADR-20261128180713 §2 browser profiles; apid inserts rows, sets writer_session_id and delete_requested_at; agentd records saves and deletes rows.';
+
+
+--
+-- Name: sandbox_browser_recording_segments; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_browser_recording_segments (
+    recording_id uuid NOT NULL,
+    n integer NOT NULL,
+    account_id uuid NOT NULL,
+    state text DEFAULT 'pending'::text NOT NULL,
+    storage_key text NOT NULL,
+    reserved_bytes bigint NOT NULL,
+    bytes bigint DEFAULT 0 NOT NULL,
+    sha256 text,
+    start_ms bigint NOT NULL,
+    end_ms bigint NOT NULL,
+    frames integer NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT sandbox_browser_recording_segments_bytes_check CHECK ((bytes >= 0)),
+    CONSTRAINT sandbox_browser_recording_segments_check CHECK ((end_ms >= start_ms)),
+    CONSTRAINT sandbox_browser_recording_segments_frames_check CHECK ((frames >= 0)),
+    CONSTRAINT sandbox_browser_recording_segments_n_check CHECK (((n >= 1) AND (n <= 999999))),
+    CONSTRAINT sandbox_browser_recording_segments_reserved_bytes_check CHECK ((reserved_bytes > 0)),
+    CONSTRAINT sandbox_browser_recording_segments_sha256_check CHECK (((sha256 IS NULL) OR (sha256 ~ '^[0-9a-f]{64}$'::text))),
+    CONSTRAINT sandbox_browser_recording_segments_start_ms_check CHECK ((start_ms >= 0)),
+    CONSTRAINT sandbox_browser_recording_segments_state_check CHECK ((state = ANY (ARRAY['pending'::text, 'stored'::text]))),
+    CONSTRAINT sandbox_browser_recording_segments_storage_key_check CHECK (((char_length(storage_key) >= 1) AND (char_length(storage_key) <= 512))),
+    CONSTRAINT sandbox_browser_recording_segments_stored_check CHECK (((state = 'stored'::text) = (sha256 IS NOT NULL)))
+);
+
+
+--
+-- Name: TABLE sandbox_browser_recording_segments; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.sandbox_browser_recording_segments IS 'ADR-20261201081510 recording segments agentd reserved (pending) and vmmd stored (stored); agentd inserts, updates and deletes rows.';
+
+
+--
+-- Name: sandbox_browser_recordings; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_browser_recordings (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    sandbox_id uuid NOT NULL,
+    state text DEFAULT 'recording'::text NOT NULL,
+    max_bytes bigint NOT NULL,
+    bytes bigint DEFAULT 0 NOT NULL,
+    frames integer DEFAULT 0 NOT NULL,
+    duration_ms bigint DEFAULT 0 NOT NULL,
+    truncated boolean DEFAULT false NOT NULL,
+    retention_days integer NOT NULL,
+    started_at timestamp with time zone DEFAULT now() NOT NULL,
+    ended_at timestamp with time zone,
+    expires_at timestamp with time zone,
+    delete_requested_at timestamp with time zone,
+    CONSTRAINT sandbox_browser_recordings_bytes_check CHECK ((bytes >= 0)),
+    CONSTRAINT sandbox_browser_recordings_duration_ms_check CHECK ((duration_ms >= 0)),
+    CONSTRAINT sandbox_browser_recordings_ended_check CHECK ((((state = 'finished'::text) = (ended_at IS NOT NULL)) AND ((ended_at IS NULL) = (expires_at IS NULL)))),
+    CONSTRAINT sandbox_browser_recordings_frames_check CHECK ((frames >= 0)),
+    CONSTRAINT sandbox_browser_recordings_max_bytes_check CHECK ((max_bytes >= 0)),
+    CONSTRAINT sandbox_browser_recordings_retention_days_check CHECK (((retention_days >= 1) AND (retention_days <= 3650))),
+    CONSTRAINT sandbox_browser_recordings_state_check CHECK ((state = ANY (ARRAY['recording'::text, 'finished'::text])))
+);
+
+
+--
+-- Name: TABLE sandbox_browser_recordings; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.sandbox_browser_recordings IS 'ADR-20261201081510 browser session recordings; agentd inserts, updates and deletes rows; apid sets delete_requested_at.';
 
 
 --
@@ -59917,6 +64577,7 @@ CREATE TABLE public.sandbox_ports (
     port integer NOT NULL,
     visibility text DEFAULT 'private'::text NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
+    tcp_public_port integer,
     CONSTRAINT sandbox_ports_port_check CHECK (((port >= 1) AND (port <= 65535))),
     CONSTRAINT sandbox_ports_visibility_check CHECK ((visibility = ANY (ARRAY['private'::text, 'public'::text])))
 );
@@ -59927,6 +64588,47 @@ CREATE TABLE public.sandbox_ports (
 --
 
 COMMENT ON TABLE public.sandbox_ports IS 'ADR-20261027090013 §11 exposed sandbox ports; apid inserts and deletes rows; gatewayd-internal caches them to route preview hosts.';
+
+
+--
+-- Name: COLUMN sandbox_ports.tcp_public_port; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.sandbox_ports.tcp_public_port IS 'ADR-20261027090013 item 17: the public TCP port (50000-59999) apid allocated to this public sandbox port; NULL when it has none.';
+
+
+--
+-- Name: sandbox_session_captures; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_session_captures (
+    id uuid NOT NULL,
+    session_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    node_id text NOT NULL,
+    storage_key text NOT NULL,
+    vmstate_storage_key text NOT NULL,
+    fc_version text NOT NULL,
+    mem_bytes bigint NOT NULL,
+    vmstate_bytes bigint DEFAULT 0 NOT NULL,
+    has_backing boolean DEFAULT false NOT NULL,
+    state text DEFAULT 'live'::text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    consumed_at timestamp with time zone,
+    checked_at timestamp with time zone,
+    volume_backup_id uuid,
+    purpose text DEFAULT 'pause'::text NOT NULL,
+    uploaded_at timestamp with time zone,
+    CONSTRAINT sandbox_session_captures_check CHECK (((state = 'consumed'::text) = (consumed_at IS NOT NULL))),
+    CONSTRAINT sandbox_session_captures_check1 CHECK (((state = 'consumed'::text) OR ((fc_version <> ''::text) AND (mem_bytes > 0)))),
+    CONSTRAINT sandbox_session_captures_mem_bytes_check CHECK ((mem_bytes >= 0)),
+    CONSTRAINT sandbox_session_captures_node_id_check CHECK ((node_id <> ''::text)),
+    CONSTRAINT sandbox_session_captures_purpose_check CHECK ((purpose = ANY (ARRAY['pause'::text, 'fork'::text]))),
+    CONSTRAINT sandbox_session_captures_state_check CHECK ((state = ANY (ARRAY['live'::text, 'consumed'::text]))),
+    CONSTRAINT sandbox_session_captures_storage_key_check CHECK ((storage_key ~~ 'snap/sandbox-session-%/captures/%/v2/mem'::text)),
+    CONSTRAINT sandbox_session_captures_vmstate_bytes_check CHECK ((vmstate_bytes >= 0)),
+    CONSTRAINT sandbox_session_captures_vmstate_storage_key_check CHECK ((vmstate_storage_key ~~ 'snap/sandbox-session-%/captures/%/v2/vmstate'::text))
+);
 
 
 --
@@ -59971,6 +64673,16 @@ CREATE TABLE public.sandbox_session_usage (
     final boolean DEFAULT false NOT NULL,
     recorded_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    lease_token text,
+    base_samples integer DEFAULT 0 NOT NULL,
+    base_expected_samples integer DEFAULT 0 NOT NULL,
+    base_measured_ms bigint DEFAULT 0 NOT NULL,
+    base_paused_ms bigint DEFAULT 0 NOT NULL,
+    base_frozen_ms bigint DEFAULT 0 NOT NULL,
+    base_private_mb_ms bigint DEFAULT 0 NOT NULL,
+    base_unpaused_private_mb_ms bigint DEFAULT 0 NOT NULL,
+    base_billable_mb_ms bigint DEFAULT 0 NOT NULL,
+    CONSTRAINT sandbox_session_usage_base_check CHECK (((base_measured_ms >= 0) AND (base_measured_ms <= measured_ms))),
     CONSTRAINT sandbox_session_usage_billable_mb_ms_check CHECK ((billable_mb_ms >= 0)),
     CONSTRAINT sandbox_session_usage_check CHECK ((expected_samples >= samples)),
     CONSTRAINT sandbox_session_usage_check1 CHECK (((paused_ms >= 0) AND (paused_ms <= measured_ms))),
@@ -60032,7 +64744,24 @@ CREATE TABLE public.sandbox_sessions (
     egress_allow text[],
     egress_deny text[],
     placed_node_id text,
+    vcpu smallint,
+    volume_gb integer,
+    pause_requested_at timestamp with time zone,
+    resume_requested_at timestamp with time zone,
+    paused_at timestamp with time zone,
+    durability text,
+    resumed_cold boolean DEFAULT false NOT NULL,
+    forked_from uuid,
+    resume_not_before timestamp with time zone,
+    fork_capture_id uuid,
+    fork_requested_at timestamp with time zone,
+    fork_local_refused_at timestamp with time zone,
+    browser_profile_id uuid,
+    browser_profile_mode text,
+    record boolean DEFAULT false NOT NULL,
+    CONSTRAINT sandbox_sessions_browser_profile_mode_check CHECK (((browser_profile_mode IS NULL) OR (browser_profile_mode = ANY (ARRAY['read_write'::text, 'read_only'::text])))),
     CONSTRAINT sandbox_sessions_closed_check CHECK (((state = ANY (ARRAY['closed'::text, 'expired'::text, 'failed'::text])) = (closed_at IS NOT NULL))),
+    CONSTRAINT sandbox_sessions_durability_check CHECK (((durability IS NULL) OR (durability = ANY (ARRAY['node'::text, 'remote'::text])))),
     CONSTRAINT sandbox_sessions_idle_timeout_sec_check CHECK (((idle_timeout_sec >= 1) AND (idle_timeout_sec <= 86400))),
     CONSTRAINT sandbox_sessions_image_ref_check CHECK (((image_ref IS NULL) OR ((char_length(image_ref) >= 1) AND (char_length(image_ref) <= 512)))),
     CONSTRAINT sandbox_sessions_instance_id_check CHECK (((instance_id IS NULL) OR ((char_length(instance_id) >= 1) AND (char_length(instance_id) <= 128)))),
@@ -60045,9 +64774,12 @@ CREATE TABLE public.sandbox_sessions (
     CONSTRAINT sandbox_sessions_node_id_check CHECK (((node_id IS NULL) OR ((char_length(node_id) >= 1) AND (char_length(node_id) <= 128)))),
     CONSTRAINT sandbox_sessions_outcome_code_check CHECK (((outcome_code IS NULL) OR (outcome_code ~ '^[a-z][a-z0-9_]{0,63}$'::text))),
     CONSTRAINT sandbox_sessions_outcome_message_check CHECK (((outcome_message IS NULL) OR (char_length(outcome_message) <= 2048))),
+    CONSTRAINT sandbox_sessions_paused_check CHECK (((state = 'paused'::text) <= ((paused_at IS NOT NULL) AND (kind = 'persistent'::text)))),
     CONSTRAINT sandbox_sessions_preset_check CHECK (((char_length(preset) >= 1) AND (char_length(preset) <= 64))),
-    CONSTRAINT sandbox_sessions_ram_mb_check CHECK ((((ram_mb >= 512) AND (ram_mb <= 4096)) AND ((ram_mb % 512) = 0))),
-    CONSTRAINT sandbox_sessions_state_check CHECK ((state = ANY (ARRAY['queued'::text, 'starting'::text, 'ready'::text, 'frozen'::text, 'closed'::text, 'expired'::text, 'failed'::text])))
+    CONSTRAINT sandbox_sessions_ram_mb_v2_check CHECK ((((ram_mb >= 512) AND (ram_mb <= 32768)) AND ((ram_mb % 512) = 0))),
+    CONSTRAINT sandbox_sessions_state_v2_check CHECK ((state = ANY (ARRAY['queued'::text, 'starting'::text, 'ready'::text, 'frozen'::text, 'pausing'::text, 'paused'::text, 'resuming'::text, 'closed'::text, 'expired'::text, 'failed'::text]))),
+    CONSTRAINT sandbox_sessions_vcpu_check CHECK (((vcpu IS NULL) OR ((vcpu >= 1) AND (vcpu <= 16)))),
+    CONSTRAINT sandbox_sessions_volume_gb_v2_check CHECK (((volume_gb IS NULL) OR (((kind = 'persistent'::text) OR (forked_from IS NOT NULL)) AND ((volume_gb >= 1) AND (volume_gb <= 1024)))))
 );
 
 
@@ -60094,6 +64826,27 @@ COMMENT ON COLUMN public.sandbox_sessions.task_output IS 'ADR-20261116182615: th
 
 
 --
+-- Name: sandbox_storage_hours; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_storage_hours (
+    account_id uuid NOT NULL,
+    hour timestamp with time zone NOT NULL,
+    paused_sessions integer NOT NULL,
+    capture_bytes bigint NOT NULL,
+    volume_bytes bigint NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    browser_profile_bytes bigint DEFAULT 0 NOT NULL,
+    browser_recording_bytes bigint DEFAULT 0 NOT NULL,
+    CONSTRAINT sandbox_storage_hours_browser_profile_bytes_check CHECK ((browser_profile_bytes >= 0)),
+    CONSTRAINT sandbox_storage_hours_browser_recording_bytes_check CHECK ((browser_recording_bytes >= 0)),
+    CONSTRAINT sandbox_storage_hours_capture_bytes_check CHECK ((capture_bytes >= 0)),
+    CONSTRAINT sandbox_storage_hours_paused_sessions_check CHECK ((paused_sessions >= 0)),
+    CONSTRAINT sandbox_storage_hours_volume_bytes_check CHECK ((volume_bytes >= 0))
+);
+
+
+--
 -- Name: sandbox_templates; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -60119,6 +64872,49 @@ CREATE TABLE public.sandbox_templates (
 --
 
 COMMENT ON TABLE public.sandbox_templates IS 'ADR-20261027090013: named sandbox templates; each owns one apps row with sandbox_template = true that builds its image.';
+
+
+--
+-- Name: sandbox_volume_backups; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_volume_backups (
+    id uuid NOT NULL,
+    session_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    node_id text NOT NULL,
+    reason text NOT NULL,
+    state text NOT NULL,
+    size_bytes bigint DEFAULT 0 NOT NULL,
+    data_chunks integer DEFAULT 0 NOT NULL,
+    uploaded_bytes bigint DEFAULT 0 NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    deleted_at timestamp with time zone,
+    CONSTRAINT sandbox_volume_backups_check CHECK (((state = 'deleted'::text) = (deleted_at IS NOT NULL))),
+    CONSTRAINT sandbox_volume_backups_data_chunks_check CHECK ((data_chunks >= 0)),
+    CONSTRAINT sandbox_volume_backups_node_id_check CHECK ((node_id <> ''::text)),
+    CONSTRAINT sandbox_volume_backups_reason_v2_check CHECK ((reason = ANY (ARRAY['periodic'::text, 'pause'::text, 'fork'::text]))),
+    CONSTRAINT sandbox_volume_backups_size_bytes_check CHECK ((size_bytes >= 0)),
+    CONSTRAINT sandbox_volume_backups_state_check CHECK ((state = ANY (ARRAY['uploading'::text, 'stored'::text, 'deleted'::text]))),
+    CONSTRAINT sandbox_volume_backups_uploaded_bytes_check CHECK ((uploaded_bytes >= 0))
+);
+
+
+--
+-- Name: sandbox_volumes; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_volumes (
+    session_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    node_id text NOT NULL,
+    size_gb integer NOT NULL,
+    latest_backup_id uuid,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT sandbox_volumes_node_id_check CHECK ((node_id <> ''::text)),
+    CONSTRAINT sandbox_volumes_size_gb_check CHECK ((size_gb > 0))
+);
 
 
 --
@@ -60152,6 +64948,44 @@ CREATE TABLE public.sandbox_workspace_snapshots (
 --
 
 COMMENT ON TABLE public.sandbox_workspace_snapshots IS 'ADR-20261027090013 step 7 persisted sandbox workspaces; agentd inserts, completes and deletes rows; apid reads them and sets delete_requested_at.';
+
+
+--
+-- Name: saved_insights; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.saved_insights (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    environment_id uuid NOT NULL,
+    key text NOT NULL,
+    name text NOT NULL,
+    kind text NOT NULL,
+    query jsonb NOT NULL,
+    range_days integer NOT NULL,
+    digest text DEFAULT ''::text NOT NULL,
+    alert_comparison text DEFAULT ''::text NOT NULL,
+    alert_threshold double precision DEFAULT 0 NOT NULL,
+    channel_ids uuid[] DEFAULT '{}'::uuid[] NOT NULL,
+    alert_state text DEFAULT 'ok'::text NOT NULL,
+    last_value double precision,
+    last_run_at timestamp with time zone,
+    last_error text DEFAULT ''::text NOT NULL,
+    next_digest_at timestamp with time zone,
+    next_check_at timestamp with time zone,
+    lease_until timestamp with time zone,
+    created_by text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT saved_insights_chk CHECK (((key ~ '^[a-z][a-z0-9_-]{0,63}$'::text) AND ((length(name) >= 1) AND (length(name) <= 128)) AND (kind = ANY (ARRAY['events'::text, 'funnel'::text, 'retention'::text])) AND (jsonb_typeof(query) = 'object'::text) AND ((range_days >= 1) AND (range_days <= 400)) AND (digest = ANY (ARRAY[''::text, 'daily'::text, 'weekly'::text])) AND (alert_comparison = ANY (ARRAY[''::text, 'gt'::text, 'gte'::text, 'lt'::text, 'lte'::text])) AND (alert_threshold = alert_threshold) AND (cardinality(channel_ids) <= 5) AND (alert_state = ANY (ARRAY['ok'::text, 'firing'::text])) AND (length(last_error) <= 512) AND ((length(created_by) >= 1) AND (length(created_by) <= 256)) AND (((digest = ''::text) AND (alert_comparison = ''::text)) = (next_check_at IS NULL))))
+);
+
+
+--
+-- Name: TABLE saved_insights; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.saved_insights IS 'Named analytics queries per environment; digests and threshold alerts run by meterd (ADR-20261122190000).';
 
 
 --
@@ -60579,6 +65413,23 @@ CREATE TABLE public.scheduled_releases (
     started_at timestamp with time zone,
     scheduled_by_account_id uuid,
     scheduled_by_key_id uuid,
+    cache_plan_version text DEFAULT ''::text NOT NULL,
+    cache_failure_policy text DEFAULT ''::text NOT NULL,
+    cache_outcome text DEFAULT ''::text NOT NULL,
+    cache_detail text DEFAULT ''::text NOT NULL,
+    cache_claim_id uuid,
+    cache_claim_until timestamp with time zone,
+    cache_start_candidate boolean DEFAULT false NOT NULL,
+    cache_candidate_start text DEFAULT ''::text NOT NULL,
+    cache_candidate_start_detail text DEFAULT ''::text NOT NULL,
+    cache_prestage_attempt_id uuid,
+    cache_used_prestage boolean DEFAULT false NOT NULL,
+    cache_cutover_delay_reason text DEFAULT ''::text NOT NULL,
+    CONSTRAINT scheduled_cache_candidate_start_plan CHECK (((NOT cache_start_candidate) OR (cache_plan_version <> ''::text))),
+    CONSTRAINT scheduled_cache_candidate_start_state CHECK ((cache_candidate_start = ANY (ARRAY[''::text, 'starting'::text, 'already_running'::text, 'started'::text, 'failed'::text]))),
+    CONSTRAINT scheduled_cache_cutover_delay_reason CHECK ((cache_cutover_delay_reason = ANY (ARRAY[''::text, 'candidate'::text, 'cache_preparation'::text, 'release_gate'::text]))),
+    CONSTRAINT scheduled_release_cache_outcome CHECK ((cache_outcome = ANY (ARRAY[''::text, 'prepared'::text, 'regular_refresh'::text]))),
+    CONSTRAINT scheduled_release_cache_policy CHECK ((((cache_plan_version = ''::text) AND (cache_failure_policy = ''::text)) OR ((cache_plan_version <> ''::text) AND (cache_failure_policy = ANY (ARRAY['hold'::text, 'regular_refresh'::text]))))),
     CONSTRAINT scheduled_releases_canary_check CHECK (((canary IS NULL) OR ((jsonb_typeof(canary) = 'object'::text) AND (octet_length((canary)::text) <= 4096)))),
     CONSTRAINT scheduled_releases_check CHECK (((state = 'started'::text) = (started_at IS NOT NULL))),
     CONSTRAINT scheduled_releases_notify_channel_ids_check CHECK ((cardinality(notify_channel_ids) <= 5)),
@@ -60611,6 +65462,37 @@ CREATE TABLE public.seal_domain_probe (
 --
 
 COMMENT ON TABLE public.seal_domain_probe IS 'One non-secret secretbox probe per seal domain, sealed to the domain recipient alone (ADR 20261022111812).';
+
+
+--
+-- Name: secret_developer_open_audit; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.secret_developer_open_audit (
+    id bigint NOT NULL,
+    account_id uuid NOT NULL,
+    app_id uuid NOT NULL,
+    scope text NOT NULL,
+    user_id uuid NOT NULL,
+    entries integer NOT NULL,
+    opened_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT secret_developer_open_audit_entries_check CHECK ((entries >= 0)),
+    CONSTRAINT secret_developer_open_audit_scope_check CHECK ((scope ~ '^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$'::text))
+);
+
+
+--
+-- Name: secret_developer_open_audit_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE public.secret_developer_open_audit ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME public.secret_developer_open_audit_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
 
 
 --
@@ -60956,6 +65838,44 @@ CREATE TABLE public.spend_cap_notice_outbox (
 
 
 --
+-- Name: stage_workflow_schedule_cursors; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.stage_workflow_schedule_cursors (
+    environment_id uuid NOT NULL,
+    workflow_name text NOT NULL,
+    app_id uuid NOT NULL,
+    deployment_id uuid,
+    trigger_snapshot jsonb NOT NULL,
+    last_evaluated_at timestamp with time zone NOT NULL,
+    scheduled_for timestamp with time zone,
+    status text NOT NULL,
+    last_run_id uuid,
+    last_admitted_at timestamp with time zone,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT stage_workflow_schedule_cursors_status_check CHECK ((status = ANY (ARRAY['armed'::text, 'started'::text, 'skipped_overlap'::text, 'skipped_quota'::text]))),
+    CONSTRAINT stage_workflow_schedule_cursors_trigger_snapshot_check CHECK ((jsonb_typeof(trigger_snapshot) = 'object'::text)),
+    CONSTRAINT stage_workflow_schedule_cursors_workflow_name_check CHECK (((length(workflow_name) >= 1) AND (length(workflow_name) <= 128)))
+);
+
+
+--
+-- Name: static_egress_addresses; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.static_egress_addresses (
+    ip inet NOT NULL,
+    node_id uuid NOT NULL,
+    account_id uuid,
+    note text DEFAULT ''::text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT static_egress_addresses_ip_check CHECK (((family(ip) = 4) AND (masklen(ip) = 32))),
+    CONSTRAINT static_egress_addresses_note_check CHECK ((length(note) <= 200))
+);
+
+
+--
 -- Name: static_egress_provisioning_grants; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -61079,7 +65999,7 @@ CREATE TABLE public.storage_grant_audit (
     granted_at timestamp with time zone DEFAULT now() NOT NULL,
     CONSTRAINT storage_grant_audit_access_check CHECK ((access = ANY (ARRAY['read'::text, 'write'::text]))),
     CONSTRAINT storage_grant_audit_objects_check CHECK (((objects > 0) AND (objects <= 64))),
-    CONSTRAINT storage_grant_audit_subject_class_check CHECK ((subject_class = ANY (ARRAY['deployment'::text, 'sandbox_account'::text, 'job'::text, 'build'::text])))
+    CONSTRAINT storage_grant_audit_subject_class_v2_check CHECK ((subject_class = ANY (ARRAY['deployment'::text, 'sandbox_account'::text, 'job'::text, 'build'::text, 'build_output'::text, 'platform'::text])))
 );
 
 
@@ -61200,6 +66120,7 @@ CREATE TABLE public.stored_workflow_live_baseline_promotions (
     suite_id uuid NOT NULL,
     receipt jsonb NOT NULL,
     promoted_at timestamp with time zone NOT NULL,
+    environment_key uuid DEFAULT '00000000-0000-0000-0000-000000000000'::uuid NOT NULL,
     CONSTRAINT stored_workflow_live_baseline_promotion_baseline_name_check CHECK ((((octet_length(baseline_name) >= 1) AND (octet_length(baseline_name) <= 63)) AND (baseline_name ~ '^[a-z0-9]([a-z0-9-]*[a-z0-9])?$'::text))),
     CONSTRAINT stored_workflow_live_baseline_promotions_app_id_check CHECK ((app_id <> '00000000-0000-0000-0000-000000000000'::uuid)),
     CONSTRAINT stored_workflow_live_baseline_promotions_name_check CHECK (((octet_length(name) >= 1) AND (octet_length(name) <= 128))),
@@ -61221,6 +66142,7 @@ CREATE TABLE public.stored_workflow_live_baseline_retirements (
     name text NOT NULL,
     baseline_name text NOT NULL,
     receipt jsonb NOT NULL,
+    environment_key uuid DEFAULT '00000000-0000-0000-0000-000000000000'::uuid NOT NULL,
     CONSTRAINT stored_workflow_live_baseline_retiremen_baseline_name_check CHECK ((((octet_length(baseline_name) >= 1) AND (octet_length(baseline_name) <= 63)) AND (baseline_name ~ '^[a-z0-9]([a-z0-9-]*[a-z0-9])?$'::text))),
     CONSTRAINT stored_workflow_live_baseline_retiremen_retirement_id_check CHECK ((retirement_id <> '00000000-0000-0000-0000-000000000000'::uuid)),
     CONSTRAINT stored_workflow_live_baseline_retirements_app_id_check CHECK ((app_id <> '00000000-0000-0000-0000-000000000000'::uuid)),
@@ -61244,6 +66166,7 @@ CREATE TABLE public.stored_workflow_live_suites (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     managed boolean DEFAULT false NOT NULL,
+    environment_key uuid DEFAULT '00000000-0000-0000-0000-000000000000'::uuid NOT NULL,
     CONSTRAINT stored_workflow_live_suites_cases_check CHECK (((jsonb_typeof(cases) = 'array'::text) AND ((jsonb_array_length(cases) >= 1) AND (jsonb_array_length(cases) <= 32)) AND (octet_length((cases)::text) <= 16384))),
     CONSTRAINT stored_workflow_live_suites_check CHECK (((published_version > 0) AND (published_version <= workflow_version))),
     CONSTRAINT stored_workflow_live_suites_deployment_id_check CHECK ((deployment_id <> '00000000-0000-0000-0000-000000000000'::uuid)),
@@ -61271,6 +66194,7 @@ CREATE TABLE public.stored_workflow_live_verifications (
     request_fingerprint bytea NOT NULL,
     report jsonb,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
+    environment_key uuid DEFAULT '00000000-0000-0000-0000-000000000000'::uuid NOT NULL,
     CONSTRAINT stored_workflow_live_verification_request_fingerprint_check CHECK ((octet_length(request_fingerprint) = 32)),
     CONSTRAINT stored_workflow_live_verifications_case_name_check CHECK (((octet_length(case_name) >= 1) AND (octet_length(case_name) <= 128))),
     CONSTRAINT stored_workflow_live_verifications_check CHECK (((published_version > 0) AND (published_version <= workflow_version))),
@@ -61331,6 +66255,8 @@ CREATE TABLE public.stored_workflow_revisions (
     published_by_account_id uuid NOT NULL,
     published_by_api_key_id uuid,
     check_evidence jsonb,
+    environment_id uuid,
+    environment_key uuid DEFAULT '00000000-0000-0000-0000-000000000000'::uuid NOT NULL,
     CONSTRAINT stored_workflow_revisions_check CHECK (((jsonb_typeof(definition) = 'object'::text) AND ((definition ->> 'name'::text) = name))),
     CONSTRAINT stored_workflow_revisions_name_check CHECK ((length(name) > 0)),
     CONSTRAINT stored_workflow_revisions_version_check CHECK ((version > 0))
@@ -61364,6 +66290,8 @@ CREATE TABLE public.stored_workflows (
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     test_suite jsonb,
     test_report jsonb,
+    environment_id uuid,
+    environment_key uuid DEFAULT '00000000-0000-0000-0000-000000000000'::uuid NOT NULL,
     CONSTRAINT stored_workflow_test_report_shape CHECK (((test_report IS NULL) OR (jsonb_typeof(test_report) = 'object'::text))),
     CONSTRAINT stored_workflow_test_suite_shape CHECK (((test_suite IS NULL) OR (jsonb_typeof(test_suite) = 'object'::text))),
     CONSTRAINT stored_workflows_check CHECK (((jsonb_typeof(draft) = 'object'::text) AND ((draft ->> 'name'::text) = name))),
@@ -62129,6 +67057,33 @@ CREATE TABLE public.triggers (
 
 
 --
+-- Name: unclaimed_accounts; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.unclaimed_accounts (
+    account_id uuid NOT NULL,
+    claim_token_sha256 bytea NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    claimed_at timestamp with time zone,
+    expired_at timestamp with time zone,
+    created_ip inet,
+    user_agent text DEFAULT ''::text NOT NULL,
+    CONSTRAINT unclaimed_accounts_check CHECK ((expires_at > created_at)),
+    CONSTRAINT unclaimed_accounts_check1 CHECK (((claimed_at IS NULL) OR (expired_at IS NULL))),
+    CONSTRAINT unclaimed_accounts_claim_token_sha256_check CHECK ((octet_length(claim_token_sha256) = 32)),
+    CONSTRAINT unclaimed_accounts_user_agent_check CHECK ((char_length(user_agent) <= 512))
+);
+
+
+--
+-- Name: TABLE unclaimed_accounts; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.unclaimed_accounts IS 'Accounts created by an anonymous agent deploy, until a human claims them or they expire; written by apid (ADR-20261124080000).';
+
+
+--
 -- Name: upload_commit_outcomes; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -62410,6 +67365,7 @@ CREATE TABLE public.usage_statement_invoice_exports (
     claim_token uuid,
     claimed_until timestamp with time zone,
     handoff_reserved boolean DEFAULT false NOT NULL,
+    stripe_issue jsonb,
     CONSTRAINT usage_statement_invoice_exports_attempt_chk CHECK ((attempt >= 0)),
     CONSTRAINT usage_statement_invoice_exports_automatic_tax_chk CHECK (((NOT automatic_tax) OR (provider = 'stripe'::text))),
     CONSTRAINT usage_statement_invoice_exports_claim_chk CHECK (((claim_token IS NULL) = (claimed_until IS NULL))),
@@ -63096,13 +68052,6 @@ ALTER TABLE ONLY public.data_upstream_probes ATTACH PARTITION public.data_upstre
 
 
 --
--- Name: log_events_202611; Type: TABLE ATTACH; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.log_events ATTACH PARTITION public.log_events_202611 FOR VALUES FROM ('2026-11-01 00:00:00+00') TO ('2026-12-01 00:00:00+00');
-
-
---
 -- Name: log_events_202612; Type: TABLE ATTACH; Schema: public; Owner: -
 --
 
@@ -63110,17 +68059,17 @@ ALTER TABLE ONLY public.log_events ATTACH PARTITION public.log_events_202612 FOR
 
 
 --
+-- Name: log_events_202701; Type: TABLE ATTACH; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.log_events ATTACH PARTITION public.log_events_202701 FOR VALUES FROM ('2027-01-01 00:00:00+00') TO ('2027-02-01 00:00:00+00');
+
+
+--
 -- Name: log_events_default; Type: TABLE ATTACH; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.log_events ATTACH PARTITION public.log_events_default DEFAULT;
-
-
---
--- Name: request_telemetry_202611; Type: TABLE ATTACH; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.request_telemetry ATTACH PARTITION public.request_telemetry_202611 FOR VALUES FROM ('2026-11-01 00:00:00+00') TO ('2026-12-01 00:00:00+00');
 
 
 --
@@ -63135,6 +68084,13 @@ ALTER TABLE ONLY public.request_telemetry ATTACH PARTITION public.request_teleme
 --
 
 ALTER TABLE ONLY public.request_telemetry ATTACH PARTITION public.request_telemetry_202701 FOR VALUES FROM ('2027-01-01 00:00:00+00') TO ('2027-02-01 00:00:00+00');
+
+
+--
+-- Name: request_telemetry_202702; Type: TABLE ATTACH; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.request_telemetry ATTACH PARTITION public.request_telemetry_202702 FOR VALUES FROM ('2027-02-01 00:00:00+00') TO ('2027-03-01 00:00:00+00');
 
 
 --
@@ -63430,6 +68386,14 @@ ALTER TABLE ONLY public.agent_budget_spend
 
 
 --
+-- Name: agent_budget_standing agent_budget_standing_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_budget_standing
+    ADD CONSTRAINT agent_budget_standing_pkey PRIMARY KEY (key_id);
+
+
+--
 -- Name: agent_callback_revocations agent_callback_revocations_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -63502,11 +68466,43 @@ ALTER TABLE ONLY public.agent_run_ai_spend
 
 
 --
+-- Name: agent_run_approval_decisions agent_run_approval_decisions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_approval_decisions
+    ADD CONSTRAINT agent_run_approval_decisions_pkey PRIMARY KEY (approval_id);
+
+
+--
+-- Name: agent_run_approvals agent_run_approvals_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_approvals
+    ADD CONSTRAINT agent_run_approvals_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: agent_run_callbacks agent_run_callbacks_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.agent_run_callbacks
     ADD CONSTRAINT agent_run_callbacks_pkey PRIMARY KEY (run_id);
+
+
+--
+-- Name: agent_run_capability_decisions agent_run_capability_decisions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_capability_decisions
+    ADD CONSTRAINT agent_run_capability_decisions_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: agent_run_capability_summaries agent_run_capability_summaries_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_capability_summaries
+    ADD CONSTRAINT agent_run_capability_summaries_pkey PRIMARY KEY (run_id);
 
 
 --
@@ -63523,6 +68519,14 @@ ALTER TABLE ONLY public.agent_run_outputs
 
 ALTER TABLE ONLY public.agent_run_usage
     ADD CONSTRAINT agent_run_usage_pkey PRIMARY KEY (run_id);
+
+
+--
+-- Name: agent_runs agent_runs_deadline_credit_max_sec_check; Type: CHECK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.agent_runs
+    ADD CONSTRAINT agent_runs_deadline_credit_max_sec_check CHECK (((deadline_credit_max_sec >= 0) AND (deadline_credit_max_sec <= 3600))) NOT VALID;
 
 
 --
@@ -63555,6 +68559,14 @@ ALTER TABLE ONLY public.agent_sandbox_task_calls
 
 ALTER TABLE ONLY public.agent_undo_records
     ADD CONSTRAINT agent_undo_records_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: agent_versions agent_versions_capability_policy_check; Type: CHECK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.agent_versions
+    ADD CONSTRAINT agent_versions_capability_policy_check CHECK (((capability_policy IS NULL) OR (jsonb_typeof(capability_policy) = 'object'::text))) NOT VALID;
 
 
 --
@@ -63598,6 +68610,14 @@ ALTER TABLE ONLY public.alert_channel_stand_downs
 
 
 --
+-- Name: alert_deferred_fires alert_deferred_fires_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.alert_deferred_fires
+    ADD CONSTRAINT alert_deferred_fires_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: alert_deliveries alert_deliveries_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -63619,6 +68639,14 @@ ALTER TABLE ONLY public.alert_episodes
 
 ALTER TABLE ONLY public.alert_historical_rollback_claims
     ADD CONSTRAINT alert_historical_rollback_claims_pkey PRIMARY KEY (deployment_id);
+
+
+--
+-- Name: alert_observation_checks alert_observation_checks_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.alert_observation_checks
+    ADD CONSTRAINT alert_observation_checks_pkey PRIMARY KEY (rule_id, evaluated_at);
 
 
 --
@@ -63654,6 +68682,14 @@ ALTER TABLE ONLY public.alert_rule_channels
 
 
 --
+-- Name: alert_rules alert_rules_environment_enabled_chk; Type: CHECK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.alert_rules
+    ADD CONSTRAINT alert_rules_environment_enabled_chk CHECK (((environment_id IS NULL) OR (NOT enabled) OR ((metric = ANY (ARRAY['request_count'::text, 'error_rate_pct'::text, 'latency_p50_ms'::text, 'latency_p95_ms'::text, 'latency_p99_ms'::text, 'cold_start_pct'::text, 'failed_invocations'::text])) AND (comparison = ANY (ARRAY['gt'::text, 'gte'::text, 'lt'::text, 'lte'::text])) AND (action = 'webhook'::text)))) NOT VALID;
+
+
+--
 -- Name: alert_rules alert_rules_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -63667,6 +68703,38 @@ ALTER TABLE ONLY public.alert_rules
 
 ALTER TABLE ONLY public.alert_test_sends
     ADD CONSTRAINT alert_test_sends_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: alert_webhook_stand_downs alert_webhook_stand_downs_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.alert_webhook_stand_downs
+    ADD CONSTRAINT alert_webhook_stand_downs_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: analytics_cohort_members analytics_cohort_members_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.analytics_cohort_members
+    ADD CONSTRAINT analytics_cohort_members_pkey PRIMARY KEY (cohort_id, customer_id);
+
+
+--
+-- Name: analytics_cohorts analytics_cohorts_env_key_uniq; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.analytics_cohorts
+    ADD CONSTRAINT analytics_cohorts_env_key_uniq UNIQUE (environment_id, key);
+
+
+--
+-- Name: analytics_cohorts analytics_cohorts_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.analytics_cohorts
+    ADD CONSTRAINT analytics_cohorts_pkey PRIMARY KEY (id);
 
 
 --
@@ -63710,6 +68778,38 @@ ALTER TABLE ONLY public.api_consumer_credit_grants
 
 
 --
+-- Name: api_consumer_credit_pack_settings api_consumer_credit_pack_settings_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.api_consumer_credit_pack_settings
+    ADD CONSTRAINT api_consumer_credit_pack_settings_pkey PRIMARY KEY (app_id);
+
+
+--
+-- Name: api_consumer_credit_purchases api_consumer_credit_purchases_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.api_consumer_credit_purchases
+    ADD CONSTRAINT api_consumer_credit_purchases_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: api_consumer_credit_purchases api_consumer_credit_purchases_stripe_session_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.api_consumer_credit_purchases
+    ADD CONSTRAINT api_consumer_credit_purchases_stripe_session_key UNIQUE (stripe_session);
+
+
+--
+-- Name: api_consumer_identities api_consumer_identities_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.api_consumer_identities
+    ADD CONSTRAINT api_consumer_identities_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: api_consumer_meter_usage_minutes api_consumer_meter_usage_minutes_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -63750,6 +68850,14 @@ ALTER TABLE ONLY public.api_consumer_plan_assignments
 
 
 --
+-- Name: api_consumer_plan_route_admissions api_consumer_plan_route_admissions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.api_consumer_plan_route_admissions
+    ADD CONSTRAINT api_consumer_plan_route_admissions_pkey PRIMARY KEY (consumer_id, route);
+
+
+--
 -- Name: api_consumer_plans api_consumer_plans_app_id_uniq; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -63774,6 +68882,14 @@ ALTER TABLE ONLY public.api_consumer_plans
 
 
 --
+-- Name: api_consumer_plans api_consumer_plans_route_limits_chk; Type: CHECK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.api_consumer_plans
+    ADD CONSTRAINT api_consumer_plans_route_limits_chk CHECK ((jsonb_typeof(route_limits) = 'object'::text)) NOT VALID;
+
+
+--
 -- Name: api_consumer_rate_cards api_consumer_rate_cards_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -63787,6 +68903,22 @@ ALTER TABLE ONLY public.api_consumer_rate_cards
 
 ALTER TABLE ONLY public.api_consumer_route_usage_minutes
     ADD CONSTRAINT api_consumer_route_usage_minutes_pkey PRIMARY KEY (account_id, app_id, consumer_key, window_start, route);
+
+
+--
+-- Name: api_consumer_signup_settings api_consumer_signup_settings_account_tools_chk; Type: CHECK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.api_consumer_signup_settings
+    ADD CONSTRAINT api_consumer_signup_settings_account_tools_chk CHECK (((NOT account_tools) OR oauth_consumers)) NOT VALID;
+
+
+--
+-- Name: api_consumer_signup_settings api_consumer_signup_settings_oauth_free_chk; Type: CHECK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.api_consumer_signup_settings
+    ADD CONSTRAINT api_consumer_signup_settings_oauth_free_chk CHECK (((NOT oauth_consumers) OR (free_plan_id IS NOT NULL))) NOT VALID;
 
 
 --
@@ -63811,6 +68943,14 @@ ALTER TABLE ONLY public.api_consumer_signups
 
 ALTER TABLE ONLY public.api_consumer_spend_caps
     ADD CONSTRAINT api_consumer_spend_caps_pkey PRIMARY KEY (consumer_id);
+
+
+--
+-- Name: api_consumer_stripe_links api_consumer_stripe_links_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.api_consumer_stripe_links
+    ADD CONSTRAINT api_consumer_stripe_links_pkey PRIMARY KEY (consumer_id, stripe_account_id, livemode);
 
 
 --
@@ -63926,6 +69066,14 @@ ALTER TABLE ONLY public.api_key_approval_categories
 
 
 --
+-- Name: api_key_connect_grants api_key_connect_grants_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.api_key_connect_grants
+    ADD CONSTRAINT api_key_connect_grants_pkey PRIMARY KEY (key_id);
+
+
+--
 -- Name: api_key_project_limits api_key_project_limits_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -63950,11 +69098,195 @@ ALTER TABLE ONLY public.api_keys
 
 
 --
+-- Name: api_sandbox_approval_checks api_sandbox_approval_checks_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.api_sandbox_approval_checks
+    ADD CONSTRAINT api_sandbox_approval_checks_pkey PRIMARY KEY (comparison_id);
+
+
+--
+-- Name: api_sandbox_comparisons api_sandbox_comparisons_baseline_run_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.api_sandbox_comparisons
+    ADD CONSTRAINT api_sandbox_comparisons_baseline_run_id_key UNIQUE (baseline_run_id);
+
+
+--
+-- Name: api_sandbox_comparisons api_sandbox_comparisons_candidate_run_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.api_sandbox_comparisons
+    ADD CONSTRAINT api_sandbox_comparisons_candidate_run_id_key UNIQUE (candidate_run_id);
+
+
+--
+-- Name: api_sandbox_comparisons api_sandbox_comparisons_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.api_sandbox_comparisons
+    ADD CONSTRAINT api_sandbox_comparisons_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: apps api_sandbox_fixed_egress; Type: CHECK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.apps
+    ADD CONSTRAINT api_sandbox_fixed_egress CHECK (((COALESCE(preview_of_slug, ''::text) !~~ 'api-sandbox:%'::text) OR ((egress_allowlist = ARRAY['127.0.0.1/32'::cidr]) AND (cardinality(egress_ports) = 0)))) NOT VALID;
+
+
+--
+-- Name: api_sandbox_partners api_sandbox_partners_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.api_sandbox_partners
+    ADD CONSTRAINT api_sandbox_partners_pkey PRIMARY KEY (app_id);
+
+
+--
+-- Name: api_sandbox_provisioning api_sandbox_provisioning_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.api_sandbox_provisioning
+    ADD CONSTRAINT api_sandbox_provisioning_pkey PRIMARY KEY (app_id);
+
+
+--
+-- Name: api_sandbox_release_admissions api_sandbox_release_admissions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.api_sandbox_release_admissions
+    ADD CONSTRAINT api_sandbox_release_admissions_pkey PRIMARY KEY (deployment_id);
+
+
+--
+-- Name: api_sandbox_release_admissions api_sandbox_release_admissions_task_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.api_sandbox_release_admissions
+    ADD CONSTRAINT api_sandbox_release_admissions_task_id_key UNIQUE (task_id);
+
+
+--
+-- Name: api_sandbox_runs api_sandbox_runs_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.api_sandbox_runs
+    ADD CONSTRAINT api_sandbox_runs_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: api_sandbox_runs api_sandbox_runs_sandbox_app_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.api_sandbox_runs
+    ADD CONSTRAINT api_sandbox_runs_sandbox_app_id_key UNIQUE (sandbox_app_id);
+
+
+--
+-- Name: api_sandbox_scenarios api_sandbox_scenarios_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.api_sandbox_scenarios
+    ADD CONSTRAINT api_sandbox_scenarios_pkey PRIMARY KEY (deployment_id);
+
+
+--
+-- Name: api_sandbox_suite_auto_requests api_sandbox_suite_auto_requests_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.api_sandbox_suite_auto_requests
+    ADD CONSTRAINT api_sandbox_suite_auto_requests_pkey PRIMARY KEY (deployment_id);
+
+
+--
+-- Name: api_sandbox_suite_auto_requests api_sandbox_suite_auto_requests_run_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.api_sandbox_suite_auto_requests
+    ADD CONSTRAINT api_sandbox_suite_auto_requests_run_id_key UNIQUE (run_id);
+
+
+--
+-- Name: api_sandbox_suite_runs api_sandbox_suite_runs_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.api_sandbox_suite_runs
+    ADD CONSTRAINT api_sandbox_suite_runs_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: api_sandbox_suite_scenarios api_sandbox_suite_scenarios_comparison_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.api_sandbox_suite_scenarios
+    ADD CONSTRAINT api_sandbox_suite_scenarios_comparison_id_key UNIQUE (comparison_id);
+
+
+--
+-- Name: api_sandbox_suite_scenarios api_sandbox_suite_scenarios_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.api_sandbox_suite_scenarios
+    ADD CONSTRAINT api_sandbox_suite_scenarios_pkey PRIMARY KEY (suite_run_id, "position");
+
+
+--
+-- Name: api_sandbox_suite_scenarios api_sandbox_suite_scenarios_suite_run_id_scenario_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.api_sandbox_suite_scenarios
+    ADD CONSTRAINT api_sandbox_suite_scenarios_suite_run_id_scenario_id_key UNIQUE (suite_run_id, scenario_id);
+
+
+--
+-- Name: api_sandbox_suites api_sandbox_suites_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.api_sandbox_suites
+    ADD CONSTRAINT api_sandbox_suites_pkey PRIMARY KEY (app_id);
+
+
+--
+-- Name: api_sandbox_webhook_partners api_sandbox_webhook_partners_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.api_sandbox_webhook_partners
+    ADD CONSTRAINT api_sandbox_webhook_partners_pkey PRIMARY KEY (run_id);
+
+
+--
 -- Name: app_api_routes app_api_routes_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.app_api_routes
     ADD CONSTRAINT app_api_routes_pkey PRIMARY KEY (account_id, app_id, route_template);
+
+
+--
+-- Name: app_api_sandbox_scenarios app_api_sandbox_scenarios_app_id_name_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.app_api_sandbox_scenarios
+    ADD CONSTRAINT app_api_sandbox_scenarios_app_id_name_key UNIQUE (app_id, name);
+
+
+--
+-- Name: app_api_sandbox_scenarios app_api_sandbox_scenarios_app_id_revision_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.app_api_sandbox_scenarios
+    ADD CONSTRAINT app_api_sandbox_scenarios_app_id_revision_key UNIQUE (app_id, revision);
+
+
+--
+-- Name: app_api_sandbox_scenarios app_api_sandbox_scenarios_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.app_api_sandbox_scenarios
+    ADD CONSTRAINT app_api_sandbox_scenarios_pkey PRIMARY KEY (app_id, id);
 
 
 --
@@ -64534,6 +69866,14 @@ ALTER TABLE ONLY public.app_secret_runtime_reload_observations
 
 
 --
+-- Name: app_secret_versions app_secret_versions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.app_secret_versions
+    ADD CONSTRAINT app_secret_versions_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: app_secrets app_secrets_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -64614,6 +69954,14 @@ ALTER TABLE ONLY public.app_tasks
 
 
 --
+-- Name: app_tasks app_tasks_run_limit_chk; Type: CHECK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.app_tasks
+    ADD CONSTRAINT app_tasks_run_limit_chk CHECK (((run_limit IS NULL) OR ((run_limit > 0) AND (kind = 'manual'::text)))) NOT VALID;
+
+
+--
 -- Name: app_tcp_listener_tls_observations app_tcp_listener_tls_observations_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -64643,6 +69991,14 @@ ALTER TABLE ONLY public.app_trusted_signers
 
 ALTER TABLE ONLY public.app_udp_listeners
     ADD CONSTRAINT app_udp_listeners_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: app_verification_contracts app_verification_contracts_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.app_verification_contracts
+    ADD CONSTRAINT app_verification_contracts_pkey PRIMARY KEY (app_id);
 
 
 --
@@ -64691,6 +70047,22 @@ ALTER TABLE ONLY public.app_webhook_event_outbox
 
 ALTER TABLE ONLY public.app_webhook_event_outbox
     ADD CONSTRAINT app_webhook_event_outbox_source_uniq UNIQUE (event, source_id);
+
+
+--
+-- Name: app_webhooks app_webhooks_data_change_event_chk; Type: CHECK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.app_webhooks
+    ADD CONSTRAINT app_webhooks_data_change_event_chk CHECK (((NOT ('data_api.change'::text = ANY (event_filter))) OR (data_change_filter IS NOT NULL))) NOT VALID;
+
+
+--
+-- Name: app_webhooks app_webhooks_data_change_filter_chk; Type: CHECK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.app_webhooks
+    ADD CONSTRAINT app_webhooks_data_change_filter_chk CHECK (((data_change_filter IS NULL) OR ((scope = 'app'::text) AND (jsonb_typeof(data_change_filter) = 'object'::text) AND (jsonb_typeof((data_change_filter -> 'rules'::text)) = 'array'::text) AND ((jsonb_array_length((data_change_filter -> 'rules'::text)) >= 1) AND (jsonb_array_length((data_change_filter -> 'rules'::text)) <= 16)) AND (octet_length((data_change_filter)::text) <= 16384) AND ('data_api.change'::text = ANY (event_filter))))) NOT VALID;
 
 
 --
@@ -65366,6 +70738,22 @@ ALTER TABLE public.builds
 
 
 --
+-- Name: canary_cache_preflights canary_cache_preflights_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.canary_cache_preflights
+    ADD CONSTRAINT canary_cache_preflights_pkey PRIMARY KEY (deployment_id);
+
+
+--
+-- Name: canary_cache_preparations canary_cache_preparations_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.canary_cache_preparations
+    ADD CONSTRAINT canary_cache_preparations_pkey PRIMARY KEY (deployment_id);
+
+
+--
 -- Name: canary_route_gates canary_route_gates_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -65835,6 +71223,14 @@ ALTER TABLE ONLY public.cluster_signing_keys
 
 ALTER TABLE ONLY public.commit_blocked_events
     ADD CONSTRAINT commit_blocked_events_pkey PRIMARY KEY (source_id, event_id);
+
+
+--
+-- Name: commit_receipt_usage commit_receipt_usage_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.commit_receipt_usage
+    ADD CONSTRAINT commit_receipt_usage_pkey PRIMARY KEY (shard);
 
 
 --
@@ -66494,6 +71890,38 @@ ALTER TABLE ONLY public.data_api_change_hook_reports
 
 
 --
+-- Name: data_api_embedding_reports data_api_embedding_reports_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.data_api_embedding_reports
+    ADD CONSTRAINT data_api_embedding_reports_pkey PRIMARY KEY (app_id);
+
+
+--
+-- Name: data_api_inspection_admissions data_api_inspection_admissions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.data_api_inspection_admissions
+    ADD CONSTRAINT data_api_inspection_admissions_pkey PRIMARY KEY (task_id);
+
+
+--
+-- Name: data_api_inspection_executions data_api_inspection_executions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.data_api_inspection_executions
+    ADD CONSTRAINT data_api_inspection_executions_pkey PRIMARY KEY (task_id);
+
+
+--
+-- Name: data_api_mcp_keys data_api_mcp_keys_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.data_api_mcp_keys
+    ADD CONSTRAINT data_api_mcp_keys_pkey PRIMARY KEY (app_id);
+
+
+--
 -- Name: data_api_runtime_connection_observations data_api_runtime_connection_observations_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -66707,6 +72135,14 @@ ALTER TABLE ONLY public.database_restore_drills
 
 ALTER TABLE ONLY public.database_role_verifiers
     ADD CONSTRAINT database_role_verifiers_pkey PRIMARY KEY (database_id, role_name);
+
+
+--
+-- Name: database_upgrade_rehearsals database_upgrade_rehearsals_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.database_upgrade_rehearsals
+    ADD CONSTRAINT database_upgrade_rehearsals_pkey PRIMARY KEY (drill_id);
 
 
 --
@@ -67150,6 +72586,22 @@ ALTER TABLE ONLY public.deployment_submission_receipts
 
 
 --
+-- Name: deployment_verification_leases deployment_verification_leases_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.deployment_verification_leases
+    ADD CONSTRAINT deployment_verification_leases_pkey PRIMARY KEY (deployment_id);
+
+
+--
+-- Name: deployment_verification_queries deployment_verification_queries_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.deployment_verification_queries
+    ADD CONSTRAINT deployment_verification_queries_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: deployments deployments_build_registry_scope_check; Type: CHECK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -67355,6 +72807,22 @@ ALTER TABLE ONLY public.edge_tls_certificates
 
 ALTER TABLE ONLY public.egress_flow_log
     ADD CONSTRAINT egress_flow_log_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: egress_flow_log egress_flow_log_protocol_check; Type: CHECK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.egress_flow_log
+    ADD CONSTRAINT egress_flow_log_protocol_check CHECK ((protocol = ANY (ARRAY['tcp'::text, 'udp'::text]))) NOT VALID;
+
+
+--
+-- Name: egress_flow_log egress_flow_log_source_ip_check; Type: CHECK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.egress_flow_log
+    ADD CONSTRAINT egress_flow_log_source_ip_check CHECK (((source_ip IS NULL) OR ((family(source_ip) = 4) AND (masklen(source_ip) = 32)))) NOT VALID;
 
 
 --
@@ -68374,6 +73842,14 @@ ALTER TABLE ONLY public.exclusive_work_trigger_bindings
 
 
 --
+-- Name: execution_admissions execution_admissions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.execution_admissions
+    ADD CONSTRAINT execution_admissions_pkey PRIMARY KEY (account_id, scope_hash, key_hash);
+
+
+--
 -- Name: execution_artifact_grants execution_artifact_grants_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -68387,6 +73863,22 @@ ALTER TABLE ONLY public.execution_artifact_grants
 
 ALTER TABLE ONLY public.execution_artifact_grants
     ADD CONSTRAINT execution_artifact_grants_token_hash_key UNIQUE (token_hash);
+
+
+--
+-- Name: execution_environment_diagnostics execution_environment_diagnostics_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.execution_environment_diagnostics
+    ADD CONSTRAINT execution_environment_diagnostics_pkey PRIMARY KEY (environment_id);
+
+
+--
+-- Name: execution_environments execution_environments_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.execution_environments
+    ADD CONSTRAINT execution_environments_pkey PRIMARY KEY (id);
 
 
 --
@@ -68406,6 +73898,22 @@ ALTER TABLE ONLY public.execution_events
 
 
 --
+-- Name: execution_file_links execution_file_links_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.execution_file_links
+    ADD CONSTRAINT execution_file_links_pkey PRIMARY KEY (execution_id, file_id);
+
+
+--
+-- Name: execution_files execution_files_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.execution_files
+    ADD CONSTRAINT execution_files_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: execution_outbound_integrations execution_outbound_integrations_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -68422,11 +73930,91 @@ ALTER TABLE ONLY public.execution_payloads
 
 
 --
+-- Name: execution_run_bindings execution_run_bindings_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.execution_run_bindings
+    ADD CONSTRAINT execution_run_bindings_pkey PRIMARY KEY (account_id, subject_kind, subject_id);
+
+
+--
+-- Name: execution_run_budget_alerts execution_run_budget_alerts_account_id_kind_ref_day_metric__key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.execution_run_budget_alerts
+    ADD CONSTRAINT execution_run_budget_alerts_account_id_kind_ref_day_metric__key UNIQUE (account_id, kind, ref, day, metric, threshold_percent);
+
+
+--
+-- Name: execution_run_budget_alerts execution_run_budget_alerts_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.execution_run_budget_alerts
+    ADD CONSTRAINT execution_run_budget_alerts_pkey PRIMARY KEY (event_id);
+
+
+--
+-- Name: execution_run_budgets execution_run_budgets_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.execution_run_budgets
+    ADD CONSTRAINT execution_run_budgets_pkey PRIMARY KEY (account_id, kind, ref);
+
+
+--
+-- Name: execution_run_reservations execution_run_reservations_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.execution_run_reservations
+    ADD CONSTRAINT execution_run_reservations_pkey PRIMARY KEY (execution_id);
+
+
+--
+-- Name: execution_task_invocations execution_task_invocations_account_id_callback_key_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.execution_task_invocations
+    ADD CONSTRAINT execution_task_invocations_account_id_callback_key_key UNIQUE (account_id, callback_key);
+
+
+--
+-- Name: execution_task_invocations execution_task_invocations_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.execution_task_invocations
+    ADD CONSTRAINT execution_task_invocations_pkey PRIMARY KEY (execution_id);
+
+
+--
+-- Name: execution_task_versions execution_task_version_identity; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.execution_task_versions
+    ADD CONSTRAINT execution_task_version_identity UNIQUE (account_id, name, version);
+
+
+--
+-- Name: execution_task_versions execution_task_versions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.execution_task_versions
+    ADD CONSTRAINT execution_task_versions_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: execution_usage_ledger execution_usage_ledger_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.execution_usage_ledger
     ADD CONSTRAINT execution_usage_ledger_pkey PRIMARY KEY (execution_id);
+
+
+--
+-- Name: execution_workflow_pipelines execution_workflow_pipelines_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.execution_workflow_pipelines
+    ADD CONSTRAINT execution_workflow_pipelines_pkey PRIMARY KEY (job_id);
 
 
 --
@@ -68750,6 +74338,38 @@ ALTER TABLE ONLY public.flag_experiments
 
 
 --
+-- Name: flag_notification_keys flag_notification_keys_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.flag_notification_keys
+    ADD CONSTRAINT flag_notification_keys_pkey PRIMARY KEY (key);
+
+
+--
+-- Name: flag_notification_settings flag_notification_settings_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.flag_notification_settings
+    ADD CONSTRAINT flag_notification_settings_pkey PRIMARY KEY (environment_id);
+
+
+--
+-- Name: flag_notifications flag_notifications_key_uniq; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.flag_notifications
+    ADD CONSTRAINT flag_notifications_key_uniq UNIQUE (key);
+
+
+--
+-- Name: flag_notifications flag_notifications_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.flag_notifications
+    ADD CONSTRAINT flag_notifications_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: fleet_seal_domain_probe fleet_seal_domain_probe_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -69038,6 +74658,22 @@ ALTER TABLE ONLY public.hosted_task_rehearsal_plans
 
 
 --
+-- Name: hosted_task_rehearsal_runs hosted_task_rehearsal_runs_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hosted_task_rehearsal_runs
+    ADD CONSTRAINT hosted_task_rehearsal_runs_pkey PRIMARY KEY (account_id, id);
+
+
+--
+-- Name: hosted_task_rehearsal_runs hosted_task_rehearsal_runs_run_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hosted_task_rehearsal_runs
+    ADD CONSTRAINT hosted_task_rehearsal_runs_run_id_key UNIQUE (run_id);
+
+
+--
 -- Name: hosted_task_source_intents hosted_task_source_intents_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -69315,6 +74951,30 @@ ALTER TABLE ONLY public.instance_billing_intervals
 
 ALTER TABLE ONLY public.instance_quiet_pauses
     ADD CONSTRAINT instance_quiet_pauses_pkey PRIMARY KEY (instance_id, started_at);
+
+
+--
+-- Name: instance_resource_minutes instance_resource_minutes_awake_reason_check; Type: CHECK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.instance_resource_minutes
+    ADD CONSTRAINT instance_resource_minutes_awake_reason_check CHECK ((awake_reason = ANY (ARRAY[''::text, 'requests'::text, 'cpu'::text, 'net'::text, 'pausable'::text, 'not_paused'::text]))) NOT VALID;
+
+
+--
+-- Name: instance_resource_minutes instance_resource_minutes_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.instance_resource_minutes
+    ADD CONSTRAINT instance_resource_minutes_pkey PRIMARY KEY (app_id, minute, instance_id);
+
+
+--
+-- Name: instance_route_minutes instance_route_minutes_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.instance_route_minutes
+    ADD CONSTRAINT instance_route_minutes_pkey PRIMARY KEY (app_id, minute, instance_id, route, method);
 
 
 --
@@ -70454,19 +76114,19 @@ ALTER TABLE ONLY public.log_events
 
 
 --
--- Name: log_events_202611 log_events_202611_pkey; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.log_events_202611
-    ADD CONSTRAINT log_events_202611_pkey PRIMARY KEY (id, occurred_at);
-
-
---
 -- Name: log_events_202612 log_events_202612_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.log_events_202612
     ADD CONSTRAINT log_events_202612_pkey PRIMARY KEY (id, occurred_at);
+
+
+--
+-- Name: log_events_202701 log_events_202701_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.log_events_202701
+    ADD CONSTRAINT log_events_202701_pkey PRIMARY KEY (id, occurred_at);
 
 
 --
@@ -70558,6 +76218,22 @@ ALTER TABLE ONLY public.managed_postgres_accounting_reconciliations
 
 
 --
+-- Name: managed_postgres_app_wake_starts managed_postgres_app_wake_starts_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.managed_postgres_app_wake_starts
+    ADD CONSTRAINT managed_postgres_app_wake_starts_pkey PRIMARY KEY (database_id, claimed_at);
+
+
+--
+-- Name: managed_postgres_awake_notices managed_postgres_awake_notices_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.managed_postgres_awake_notices
+    ADD CONSTRAINT managed_postgres_awake_notices_pkey PRIMARY KEY (database_id, week_start);
+
+
+--
 -- Name: managed_postgres_bindings managed_postgres_bindings_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -70598,6 +76274,14 @@ ALTER TABLE ONLY public.managed_postgres_checkpoint_maintenance
 
 
 --
+-- Name: managed_postgres_compute_starts managed_postgres_compute_starts_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.managed_postgres_compute_starts
+    ADD CONSTRAINT managed_postgres_compute_starts_pkey PRIMARY KEY (database_id, provider_operation_id);
+
+
+--
 -- Name: managed_postgres_connection_capacity managed_postgres_connection_capacity_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -70619,6 +76303,14 @@ ALTER TABLE ONLY public.managed_postgres_creation_receipts
 
 ALTER TABLE ONLY public.managed_postgres_creation_receipts
     ADD CONSTRAINT managed_postgres_creation_receipts_pkey PRIMARY KEY (kind, backend_id, resource_id);
+
+
+--
+-- Name: managed_postgres_custom_roles managed_postgres_custom_roles_default_for_check; Type: CHECK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.managed_postgres_custom_roles
+    ADD CONSTRAINT managed_postgres_custom_roles_default_for_check CHECK (((default_for <@ ARRAY['read_only'::text, 'read_write'::text]) AND (default_for <@ granted_to))) NOT VALID;
 
 
 --
@@ -70782,11 +76474,35 @@ ALTER TABLE ONLY public.managed_postgres_live_logins
 
 
 --
+-- Name: managed_postgres_migration_rehearsals managed_postgres_migration_rehearsals_database_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.managed_postgres_migration_rehearsals
+    ADD CONSTRAINT managed_postgres_migration_rehearsals_database_id_key UNIQUE (database_id);
+
+
+--
+-- Name: managed_postgres_migration_rehearsals managed_postgres_migration_rehearsals_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.managed_postgres_migration_rehearsals
+    ADD CONSTRAINT managed_postgres_migration_rehearsals_pkey PRIMARY KEY (app_id, run_id);
+
+
+--
 -- Name: managed_postgres_overage_deliveries managed_postgres_overage_deliveries_billed_egress_check; Type: CHECK CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE public.managed_postgres_overage_deliveries
     ADD CONSTRAINT managed_postgres_overage_deliveries_billed_egress_check CHECK ((billed_egress_bytes >= 0)) NOT VALID;
+
+
+--
+-- Name: managed_postgres_overage_deliveries managed_postgres_overage_deliveries_billed_history_check; Type: CHECK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.managed_postgres_overage_deliveries
+    ADD CONSTRAINT managed_postgres_overage_deliveries_billed_history_check CHECK (((billed_history_byte_seconds >= 0) AND (billed_snapshot_byte_seconds >= 0))) NOT VALID;
 
 
 --
@@ -70814,6 +76530,14 @@ ALTER TABLE public.managed_postgres_overage_pending
 
 
 --
+-- Name: managed_postgres_overage_pending managed_postgres_overage_pending_history_check; Type: CHECK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.managed_postgres_overage_pending
+    ADD CONSTRAINT managed_postgres_overage_pending_history_check CHECK (((used_history_byte_seconds >= 0) AND (used_snapshot_byte_seconds >= 0) AND (included_history_bytes >= 0) AND (billed_history_byte_seconds >= 0) AND (billed_snapshot_byte_seconds >= 0))) NOT VALID;
+
+
+--
 -- Name: managed_postgres_overage_pending managed_postgres_overage_pending_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -70838,6 +76562,14 @@ ALTER TABLE ONLY public.managed_postgres_plan_excess_notices
 
 
 --
+-- Name: managed_postgres_rehearsal_pull_requests managed_postgres_rehearsal_pull_requests_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.managed_postgres_rehearsal_pull_requests
+    ADD CONSTRAINT managed_postgres_rehearsal_pull_requests_pkey PRIMARY KEY (app_id, binding_id, pr_number);
+
+
+--
 -- Name: managed_postgres_resizes managed_postgres_resizes_database_id_generation_key; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -70854,11 +76586,35 @@ ALTER TABLE ONLY public.managed_postgres_resizes
 
 
 --
+-- Name: managed_postgres_restore_drills managed_postgres_restore_drills_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.managed_postgres_restore_drills
+    ADD CONSTRAINT managed_postgres_restore_drills_pkey PRIMARY KEY (source_database_id, run_id);
+
+
+--
+-- Name: managed_postgres_restore_drills managed_postgres_restore_drills_target_database_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.managed_postgres_restore_drills
+    ADD CONSTRAINT managed_postgres_restore_drills_target_database_id_key UNIQUE (target_database_id);
+
+
+--
 -- Name: managed_postgres_restore_proofs managed_postgres_restore_proofs_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.managed_postgres_restore_proofs
     ADD CONSTRAINT managed_postgres_restore_proofs_pkey PRIMARY KEY (database_id);
+
+
+--
+-- Name: managed_postgres_databases managed_postgres_restore_recovery_timeline_check; Type: CHECK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.managed_postgres_databases
+    ADD CONSTRAINT managed_postgres_restore_recovery_timeline_check CHECK (((restore_recovery_timeline = 0) OR (restore_from_recovery AND ((restore_recovery_timeline >= 1) AND (restore_recovery_timeline <= '4294967295'::bigint))))) NOT VALID;
 
 
 --
@@ -70883,6 +76639,14 @@ ALTER TABLE ONLY public.managed_postgres_restore_verifications
 
 ALTER TABLE ONLY public.managed_postgres_restore_verifications
     ADD CONSTRAINT managed_postgres_restore_verifications_pkey PRIMARY KEY (database_id);
+
+
+--
+-- Name: managed_postgres_suspend_timeouts managed_postgres_suspend_timeouts_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.managed_postgres_suspend_timeouts
+    ADD CONSTRAINT managed_postgres_suspend_timeouts_pkey PRIMARY KEY (database_id);
 
 
 --
@@ -70915,6 +76679,14 @@ ALTER TABLE ONLY public.managed_postgres_usage
 
 ALTER TABLE ONLY public.managed_postgres_usage_waivers
     ADD CONSTRAINT managed_postgres_usage_waivers_pkey PRIMARY KEY (database_id, waived_from);
+
+
+--
+-- Name: managed_postgres_wake_with_app managed_postgres_wake_with_app_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.managed_postgres_wake_with_app
+    ADD CONSTRAINT managed_postgres_wake_with_app_pkey PRIMARY KEY (database_id);
 
 
 --
@@ -71358,6 +77130,30 @@ ALTER TABLE ONLY public.managed_realtime_worker_heartbeats
 
 
 --
+-- Name: managed_valkey_cache_grants managed_valkey_cache_grants_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.managed_valkey_cache_grants
+    ADD CONSTRAINT managed_valkey_cache_grants_pkey PRIMARY KEY (cache_app_id, app_id);
+
+
+--
+-- Name: managed_valkey_cache_samples managed_valkey_cache_samples_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.managed_valkey_cache_samples
+    ADD CONSTRAINT managed_valkey_cache_samples_pkey PRIMARY KEY (app_id, sampled_at);
+
+
+--
+-- Name: managed_valkey_caches managed_valkey_caches_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.managed_valkey_caches
+    ADD CONSTRAINT managed_valkey_caches_pkey PRIMARY KEY (app_id);
+
+
+--
 -- Name: mcp_bridge_leases mcp_bridge_leases_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -71379,6 +77175,78 @@ ALTER TABLE ONLY public.mcp_bridge_state
 
 ALTER TABLE ONLY public.mcp_catalog_monitors
     ADD CONSTRAINT mcp_catalog_monitors_pkey PRIMARY KEY (app_id);
+
+
+--
+-- Name: mcp_contract_checks mcp_contract_checks_behavior_chk; Type: CHECK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.mcp_contract_checks
+    ADD CONSTRAINT mcp_contract_checks_behavior_chk CHECK ((((behavior IS NULL) OR ((jsonb_typeof(behavior) = 'object'::text) AND (octet_length((behavior)::text) <= 65536))) AND (behavior_failed >= 0) AND ((behavior IS NOT NULL) OR (behavior_failed = 0)))) NOT VALID;
+
+
+--
+-- Name: mcp_contract_checks mcp_contract_checks_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.mcp_contract_checks
+    ADD CONSTRAINT mcp_contract_checks_pkey PRIMARY KEY (deployment_id);
+
+
+--
+-- Name: mcp_contract_checks mcp_contract_checks_tool_scan_chk; Type: CHECK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.mcp_contract_checks
+    ADD CONSTRAINT mcp_contract_checks_tool_scan_chk CHECK ((((tool_scan IS NULL) OR ((jsonb_typeof(tool_scan) = 'object'::text) AND (octet_length((tool_scan)::text) <= 262144))) AND (tool_scan_high >= 0) AND ((tool_scan_new_high >= 0) AND (tool_scan_new_high <= tool_scan_high)) AND ((tool_scan IS NOT NULL) OR (tool_scan_high = 0)) AND ((NOT tool_scan_reviewed) OR (tool_scan_high > 0)))) NOT VALID;
+
+
+--
+-- Name: mcp_contract_overrides mcp_contract_overrides_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.mcp_contract_overrides
+    ADD CONSTRAINT mcp_contract_overrides_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: mcp_listings mcp_listings_behavior_checks_chk; Type: CHECK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.mcp_listings
+    ADD CONSTRAINT mcp_listings_behavior_checks_chk CHECK ((((behavior_checks IS NULL) = (behavior_checks_sha256 = ''::text)) AND ((behavior_checks IS NULL) OR ((jsonb_typeof(behavior_checks) = 'object'::text) AND (octet_length((behavior_checks)::text) <= 131072))) AND ((behavior_checks_sha256 = ''::text) OR (behavior_checks_sha256 ~ '^[0-9a-f]{64}$'::text)) AND ((behavior_checks IS NULL) OR (contract IS NOT NULL)))) NOT VALID;
+
+
+--
+-- Name: mcp_listings mcp_listings_contract_chk; Type: CHECK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.mcp_listings
+    ADD CONSTRAINT mcp_listings_contract_chk CHECK ((((contract IS NULL) AND (contract_sha256 IS NULL)) OR ((jsonb_typeof(contract) = 'object'::text) AND (octet_length((contract)::text) <= 2097152) AND (contract_sha256 ~ '^[0-9a-f]{64}$'::text)))) NOT VALID;
+
+
+--
+-- Name: mcp_listings mcp_listings_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.mcp_listings
+    ADD CONSTRAINT mcp_listings_pkey PRIMARY KEY (app_id);
+
+
+--
+-- Name: mcp_listings mcp_listings_probe_secret_chk; Type: CHECK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.mcp_listings
+    ADD CONSTRAINT mcp_listings_probe_secret_chk CHECK (((probe_secret = ''::text) OR (probe_secret ~ '^[A-Za-z][A-Za-z0-9_]{0,127}$'::text))) NOT VALID;
+
+
+--
+-- Name: mcp_listings mcp_listings_tool_scan_chk; Type: CHECK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.mcp_listings
+    ADD CONSTRAINT mcp_listings_tool_scan_chk CHECK ((((tool_scan IS NULL) = (tool_scan_at IS NULL)) AND ((tool_scan IS NULL) OR ((jsonb_typeof(tool_scan) = 'object'::text) AND (octet_length((tool_scan)::text) <= 262144))) AND (tool_scan_high >= 0) AND (octet_length(tool_scan_review) <= 512) AND (char_length(tool_scan_reviewed_by) <= 200) AND ((tool_scan_review = ''::text) = (tool_scan_reviewed_by = ''::text)))) NOT VALID;
 
 
 --
@@ -71686,6 +77554,190 @@ ALTER TABLE ONLY public.native_issue_ticket_receipts
 
 
 --
+-- Name: native_postgres_auto_grow native_postgres_auto_grow_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.native_postgres_auto_grow
+    ADD CONSTRAINT native_postgres_auto_grow_pkey PRIMARY KEY (database_id);
+
+
+--
+-- Name: native_postgres_autovacuum_settings native_postgres_autovacuum_settings_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.native_postgres_autovacuum_settings
+    ADD CONSTRAINT native_postgres_autovacuum_settings_pkey PRIMARY KEY (database_id);
+
+
+--
+-- Name: native_postgres_backup_schedules native_postgres_backup_schedules_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.native_postgres_backup_schedules
+    ADD CONSTRAINT native_postgres_backup_schedules_pkey PRIMARY KEY (database_id);
+
+
+--
+-- Name: native_postgres_base_refreshes native_postgres_base_refreshes_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.native_postgres_base_refreshes
+    ADD CONSTRAINT native_postgres_base_refreshes_pkey PRIMARY KEY (database_id, window_start);
+
+
+--
+-- Name: native_postgres_base_refreshes native_postgres_base_refreshes_resize_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.native_postgres_base_refreshes
+    ADD CONSTRAINT native_postgres_base_refreshes_resize_id_key UNIQUE (resize_id);
+
+
+--
+-- Name: native_postgres_binding_timeouts native_postgres_binding_timeouts_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.native_postgres_binding_timeouts
+    ADD CONSTRAINT native_postgres_binding_timeouts_pkey PRIMARY KEY (binding_id);
+
+
+--
+-- Name: native_postgres_error_events native_postgres_error_events_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.native_postgres_error_events
+    ADD CONSTRAINT native_postgres_error_events_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: native_postgres_error_history_settings native_postgres_error_history_settings_epoch_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.native_postgres_error_history_settings
+    ADD CONSTRAINT native_postgres_error_history_settings_epoch_key UNIQUE (epoch);
+
+
+--
+-- Name: native_postgres_error_history_settings native_postgres_error_history_settings_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.native_postgres_error_history_settings
+    ADD CONSTRAINT native_postgres_error_history_settings_pkey PRIMARY KEY (database_id);
+
+
+--
+-- Name: native_postgres_export_objects native_postgres_export_objects_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.native_postgres_export_objects
+    ADD CONSTRAINT native_postgres_export_objects_pkey PRIMARY KEY (token);
+
+
+--
+-- Name: native_postgres_exports native_postgres_exports_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.native_postgres_exports
+    ADD CONSTRAINT native_postgres_exports_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: native_postgres_maintenance_windows native_postgres_maintenance_windows_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.native_postgres_maintenance_windows
+    ADD CONSTRAINT native_postgres_maintenance_windows_pkey PRIMARY KEY (database_id);
+
+
+--
+-- Name: native_postgres_masked_branches native_postgres_masked_branches_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.native_postgres_masked_branches
+    ADD CONSTRAINT native_postgres_masked_branches_pkey PRIMARY KEY (database_id);
+
+
+--
+-- Name: native_postgres_preview_masking_policies native_postgres_preview_masking_policies_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.native_postgres_preview_masking_policies
+    ADD CONSTRAINT native_postgres_preview_masking_policies_pkey PRIMARY KEY (database_id);
+
+
+--
+-- Name: native_postgres_query_cancels native_postgres_query_cancels_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.native_postgres_query_cancels
+    ADD CONSTRAINT native_postgres_query_cancels_pkey PRIMARY KEY (target_id);
+
+
+--
+-- Name: native_postgres_query_intervals native_postgres_query_intervals_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.native_postgres_query_intervals
+    ADD CONSTRAINT native_postgres_query_intervals_pkey PRIMARY KEY (database_id, ended_at);
+
+
+--
+-- Name: native_postgres_query_settings native_postgres_query_settings_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.native_postgres_query_settings
+    ADD CONSTRAINT native_postgres_query_settings_pkey PRIMARY KEY (database_id);
+
+
+--
+-- Name: native_postgres_query_snapshots native_postgres_query_snapshots_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.native_postgres_query_snapshots
+    ADD CONSTRAINT native_postgres_query_snapshots_pkey PRIMARY KEY (owner_id);
+
+
+--
+-- Name: native_postgres_scheduled_growth native_postgres_scheduled_growth_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.native_postgres_scheduled_growth
+    ADD CONSTRAINT native_postgres_scheduled_growth_pkey PRIMARY KEY (resize_id);
+
+
+--
+-- Name: native_postgres_storage_alerts native_postgres_storage_alerts_database_id_sampled_at_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.native_postgres_storage_alerts
+    ADD CONSTRAINT native_postgres_storage_alerts_database_id_sampled_at_key UNIQUE (database_id, sampled_at);
+
+
+--
+-- Name: native_postgres_storage_alerts native_postgres_storage_alerts_incident_id_state_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.native_postgres_storage_alerts
+    ADD CONSTRAINT native_postgres_storage_alerts_incident_id_state_key UNIQUE (incident_id, state);
+
+
+--
+-- Name: native_postgres_storage_alerts native_postgres_storage_alerts_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.native_postgres_storage_alerts
+    ADD CONSTRAINT native_postgres_storage_alerts_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: native_postgres_storage_samples native_postgres_storage_samples_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.native_postgres_storage_samples
+    ADD CONSTRAINT native_postgres_storage_samples_pkey PRIMARY KEY (database_id, role);
+
+
+--
 -- Name: neon_project_keys neon_project_keys_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -71910,6 +77962,22 @@ ALTER TABLE ONLY public.object_inventory_schedule
 
 
 --
+-- Name: object_lifecycle_multipart_releases object_lifecycle_multipart_releases_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.object_lifecycle_multipart_releases
+    ADD CONSTRAINT object_lifecycle_multipart_releases_pkey PRIMARY KEY (upload_id);
+
+
+--
+-- Name: object_lifecycle_protection_deferrals object_lifecycle_protection_deferrals_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.object_lifecycle_protection_deferrals
+    ADD CONSTRAINT object_lifecycle_protection_deferrals_pkey PRIMARY KEY (deletion_id);
+
+
+--
 -- Name: object_lifecycle_scans object_lifecycle_scans_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -71971,6 +78039,14 @@ ALTER TABLE ONLY public.object_s3_copy_source_grants
 
 ALTER TABLE ONLY public.object_s3_copy_source_grants
     ADD CONSTRAINT object_s3_copy_source_grants_pkey PRIMARY KEY (credential_id, source_bucket_id);
+
+
+--
+-- Name: object_upload_completions object_signed_put_checksum_phase; Type: CHECK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.object_upload_completions
+    ADD CONSTRAINT object_signed_put_checksum_phase CHECK ((((checksum_sha256 = ''::text) AND (NOT checksum_verified)) OR ((origin = 'gateway'::text) AND (checksum_sha256 ~ '^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$'::text) AND ((status = 'completed'::text) = checksum_verified) AND ((NOT checksum_verified) OR (write_phase = 'settled'::text))))) NOT VALID;
 
 
 --
@@ -72211,6 +78287,22 @@ ALTER TABLE ONLY public.object_storage_version_inventory_cursors
 
 ALTER TABLE ONLY public.object_storage_version_inventory_entries
     ADD CONSTRAINT object_storage_version_inventory_entries_pkey PRIMARY KEY (job_id, identity_hash);
+
+
+--
+-- Name: object_storage_workload_credentials object_storage_workload_credentials_access_key_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.object_storage_workload_credentials
+    ADD CONSTRAINT object_storage_workload_credentials_access_key_id_key UNIQUE (access_key_id);
+
+
+--
+-- Name: object_storage_workload_credentials object_storage_workload_credentials_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.object_storage_workload_credentials
+    ADD CONSTRAINT object_storage_workload_credentials_pkey PRIMARY KEY (id);
 
 
 --
@@ -73358,6 +79450,14 @@ ALTER TABLE ONLY public.project_environment_clone_postgres_verifications
 
 
 --
+-- Name: pr_preview_sets pr_preview_sets_branch_fallback_check; Type: CHECK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.pr_preview_sets
+    ADD CONSTRAINT pr_preview_sets_branch_fallback_check CHECK (((branch_fallback IS NULL) OR ((length(branch_fallback) >= 1) AND (length(branch_fallback) <= 1000)))) NOT VALID;
+
+
+--
 -- Name: pr_preview_sets pr_preview_sets_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -73678,6 +79778,14 @@ ALTER TABLE ONLY public.product_control_revisions
 
 
 --
+-- Name: product_control_stripe_invoice_sends product_control_stripe_invoice_sends_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.product_control_stripe_invoice_sends
+    ADD CONSTRAINT product_control_stripe_invoice_sends_pkey PRIMARY KEY (export_id);
+
+
+--
 -- Name: product_control_waivers product_control_waivers_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -73779,6 +79887,14 @@ ALTER TABLE ONLY public.project_app_stage_admissions
 
 ALTER TABLE ONLY public.project_binding_verification_runs
     ADD CONSTRAINT project_binding_verification_runs_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: project_deploy_rollback_members project_deploy_rollback_members_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.project_deploy_rollback_members
+    ADD CONSTRAINT project_deploy_rollback_members_pkey PRIMARY KEY (deployment_id);
 
 
 --
@@ -74886,6 +81002,14 @@ ALTER TABLE ONLY public.project_environment_route_policies
 
 
 --
+-- Name: project_environment_secret_versions project_environment_secret_versions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.project_environment_secret_versions
+    ADD CONSTRAINT project_environment_secret_versions_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: project_environment_secrets project_environment_secrets_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -75062,6 +81186,46 @@ ALTER TABLE ONLY public.project_release_worker_drains
 
 
 --
+-- Name: project_rollback_deploy_protections project_rollback_deploy_protections_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.project_rollback_deploy_protections
+    ADD CONSTRAINT project_rollback_deploy_protections_pkey PRIMARY KEY (project_id, deploy_group_id, manifest_hash);
+
+
+--
+-- Name: project_rollback_http_recovery project_rollback_http_recovery_generation_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.project_rollback_http_recovery
+    ADD CONSTRAINT project_rollback_http_recovery_generation_key UNIQUE (generation);
+
+
+--
+-- Name: project_rollback_http_recovery project_rollback_http_recovery_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.project_rollback_http_recovery
+    ADD CONSTRAINT project_rollback_http_recovery_pkey PRIMARY KEY (rollback_id);
+
+
+--
+-- Name: project_rollback_operations project_rollback_operations_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.project_rollback_operations
+    ADD CONSTRAINT project_rollback_operations_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: project_rollback_undo_artifact_holds project_rollback_undo_artifact_holds_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.project_rollback_undo_artifact_holds
+    ADD CONSTRAINT project_rollback_undo_artifact_holds_pkey PRIMARY KEY (operation_id, deployment_id);
+
+
+--
 -- Name: project_submissions project_submissions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -75182,6 +81346,14 @@ ALTER TABLE ONLY public.referral_attributions
 
 
 --
+-- Name: referral_credit_changes referral_credit_changes_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.referral_credit_changes
+    ADD CONSTRAINT referral_credit_changes_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: referral_links referral_links_owner_id_kind_key; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -75219,6 +81391,14 @@ ALTER TABLE ONLY public.release_approval_events
 
 ALTER TABLE ONLY public.release_bundles
     ADD CONSTRAINT release_bundles_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: release_database_switches release_database_switches_migration_lease_check; Type: CHECK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.release_database_switches
+    ADD CONSTRAINT release_database_switches_migration_lease_check CHECK ((((migration_operation_id IS NULL) AND (migration_lease_token IS NULL) AND (migration_lease_until IS NULL)) OR ((migration_operation_id IS NOT NULL) AND (NOT (lease_token IS DISTINCT FROM 'migration-worker'::text)) AND (NOT (lease_until IS DISTINCT FROM 'infinity'::timestamp with time zone)) AND ((migration_lease_token IS NULL) = (migration_lease_until IS NULL))))) NOT VALID;
 
 
 --
@@ -75390,14 +81570,6 @@ ALTER TABLE ONLY public.request_telemetry
 
 
 --
--- Name: request_telemetry_202611 request_telemetry_202611_pkey; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.request_telemetry_202611
-    ADD CONSTRAINT request_telemetry_202611_pkey PRIMARY KEY (id, received_at);
-
-
---
 -- Name: request_telemetry_202612 request_telemetry_202612_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -75411,6 +81583,14 @@ ALTER TABLE ONLY public.request_telemetry_202612
 
 ALTER TABLE ONLY public.request_telemetry_202701
     ADD CONSTRAINT request_telemetry_202701_pkey PRIMARY KEY (id, received_at);
+
+
+--
+-- Name: request_telemetry_202702 request_telemetry_202702_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.request_telemetry_202702
+    ADD CONSTRAINT request_telemetry_202702_pkey PRIMARY KEY (id, received_at);
 
 
 --
@@ -75478,11 +81658,107 @@ ALTER TABLE ONLY public.resource_namespaces
 
 
 --
+-- Name: response_cache_check_grants response_cache_check_grants_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.response_cache_check_grants
+    ADD CONSTRAINT response_cache_check_grants_pkey PRIMARY KEY (digest);
+
+
+--
+-- Name: response_cache_deploy_plans response_cache_deploy_plans_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.response_cache_deploy_plans
+    ADD CONSTRAINT response_cache_deploy_plans_pkey PRIMARY KEY (app_id);
+
+
+--
+-- Name: response_cache_preparation_gateways response_cache_preparation_gateways_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.response_cache_preparation_gateways
+    ADD CONSTRAINT response_cache_preparation_gateways_pkey PRIMARY KEY (preparation_id, node_name);
+
+
+--
+-- Name: response_cache_preparations response_cache_preparations_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.response_cache_preparations
+    ADD CONSTRAINT response_cache_preparations_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: response_cache_preparations response_cache_preparations_publication_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.response_cache_preparations
+    ADD CONSTRAINT response_cache_preparations_publication_id_key UNIQUE (publication_id);
+
+
+--
+-- Name: response_cache_publication_gateways response_cache_publication_gateways_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.response_cache_publication_gateways
+    ADD CONSTRAINT response_cache_publication_gateways_pkey PRIMARY KEY (publication_id, node_name);
+
+
+--
+-- Name: response_cache_publication_undo response_cache_publication_undo_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.response_cache_publication_undo
+    ADD CONSTRAINT response_cache_publication_undo_pkey PRIMARY KEY (publication_id);
+
+
+--
+-- Name: response_cache_publications response_cache_publications_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.response_cache_publications
+    ADD CONSTRAINT response_cache_publications_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: response_cache_publications response_cache_publications_retry_of_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.response_cache_publications
+    ADD CONSTRAINT response_cache_publications_retry_of_key UNIQUE (retry_of);
+
+
+--
+-- Name: response_cache_publications response_cache_publications_undo_of_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.response_cache_publications
+    ADD CONSTRAINT response_cache_publications_undo_of_key UNIQUE (undo_of);
+
+
+--
 -- Name: response_cache_purge_change_log response_cache_purge_change_log_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.response_cache_purge_change_log
     ADD CONSTRAINT response_cache_purge_change_log_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: response_cache_wake_refill_observations response_cache_wake_refill_observations_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.response_cache_wake_refill_observations
+    ADD CONSTRAINT response_cache_wake_refill_observations_pkey PRIMARY KEY (rule_id, wake_id, outcome);
+
+
+--
+-- Name: response_cache_wake_refills response_cache_wake_refills_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.response_cache_wake_refills
+    ADD CONSTRAINT response_cache_wake_refills_pkey PRIMARY KEY (instance_id);
 
 
 --
@@ -75606,6 +81882,14 @@ ALTER TABLE ONLY public.route_probe_rounds
 
 
 --
+-- Name: route_regression_evidence route_regression_evidence_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.route_regression_evidence
+    ADD CONSTRAINT route_regression_evidence_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: route_removal_approvals route_removal_approvals_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -75619,6 +81903,14 @@ ALTER TABLE ONLY public.route_removal_approvals
 
 ALTER TABLE ONLY public.route_removal_policy_history
     ADD CONSTRAINT route_removal_policy_history_pkey PRIMARY KEY (app_id, revision);
+
+
+--
+-- Name: route_splits route_splits_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.route_splits
+    ADD CONSTRAINT route_splits_pkey PRIMARY KEY (id);
 
 
 --
@@ -75942,6 +82234,22 @@ ALTER TABLE ONLY public.sales_activities
 
 
 --
+-- Name: sales_commission_agreements sales_commission_agreements_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sales_commission_agreements
+    ADD CONSTRAINT sales_commission_agreements_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: sales_commission_payouts sales_commission_payouts_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sales_commission_payouts
+    ADD CONSTRAINT sales_commission_payouts_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: sales_inquiries sales_inquiries_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -76022,6 +82330,14 @@ ALTER TABLE ONLY public.sales_tasks
 
 
 --
+-- Name: sales_team_members sales_team_members_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sales_team_members
+    ADD CONSTRAINT sales_team_members_pkey PRIMARY KEY (account_id);
+
+
+--
 -- Name: sandbox_actions sandbox_actions_endpoint_id_thread_id_tool_call_id_key; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -76062,6 +82378,70 @@ ALTER TABLE ONLY public.sandbox_actions
 
 
 --
+-- Name: sandbox_browser_profile_saves sandbox_browser_profile_saves_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_browser_profile_saves
+    ADD CONSTRAINT sandbox_browser_profile_saves_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: sandbox_browser_profile_saves sandbox_browser_profile_saves_storage_key_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_browser_profile_saves
+    ADD CONSTRAINT sandbox_browser_profile_saves_storage_key_key UNIQUE (storage_key);
+
+
+--
+-- Name: sandbox_browser_profiles sandbox_browser_profiles_name_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_browser_profiles
+    ADD CONSTRAINT sandbox_browser_profiles_name_key UNIQUE (account_id, name);
+
+
+--
+-- Name: sandbox_browser_profiles sandbox_browser_profiles_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_browser_profiles
+    ADD CONSTRAINT sandbox_browser_profiles_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: sandbox_browser_recording_segments sandbox_browser_recording_segments_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_browser_recording_segments
+    ADD CONSTRAINT sandbox_browser_recording_segments_pkey PRIMARY KEY (recording_id, n);
+
+
+--
+-- Name: sandbox_browser_recording_segments sandbox_browser_recording_segments_storage_key_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_browser_recording_segments
+    ADD CONSTRAINT sandbox_browser_recording_segments_storage_key_key UNIQUE (storage_key);
+
+
+--
+-- Name: sandbox_browser_recordings sandbox_browser_recordings_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_browser_recordings
+    ADD CONSTRAINT sandbox_browser_recordings_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: sandbox_browser_recordings sandbox_browser_recordings_sandbox_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_browser_recordings
+    ADD CONSTRAINT sandbox_browser_recordings_sandbox_key UNIQUE (sandbox_id);
+
+
+--
 -- Name: sandbox_egress_policies sandbox_egress_policies_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -76075,6 +82455,22 @@ ALTER TABLE ONLY public.sandbox_egress_policies
 
 ALTER TABLE ONLY public.sandbox_ports
     ADD CONSTRAINT sandbox_ports_pkey PRIMARY KEY (sandbox_id, port);
+
+
+--
+-- Name: sandbox_ports sandbox_ports_tcp_public_port_check; Type: CHECK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.sandbox_ports
+    ADD CONSTRAINT sandbox_ports_tcp_public_port_check CHECK (((tcp_public_port IS NULL) OR ((tcp_public_port >= 50000) AND (tcp_public_port <= 59999)))) NOT VALID;
+
+
+--
+-- Name: sandbox_session_captures sandbox_session_captures_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_session_captures
+    ADD CONSTRAINT sandbox_session_captures_pkey PRIMARY KEY (id);
 
 
 --
@@ -76166,6 +82562,14 @@ ALTER TABLE public.sandbox_sessions
 
 
 --
+-- Name: sandbox_storage_hours sandbox_storage_hours_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_storage_hours
+    ADD CONSTRAINT sandbox_storage_hours_pkey PRIMARY KEY (account_id, hour);
+
+
+--
 -- Name: sandbox_templates sandbox_templates_account_id_name_key; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -76190,6 +82594,22 @@ ALTER TABLE ONLY public.sandbox_templates
 
 
 --
+-- Name: sandbox_volume_backups sandbox_volume_backups_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_volume_backups
+    ADD CONSTRAINT sandbox_volume_backups_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: sandbox_volumes sandbox_volumes_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_volumes
+    ADD CONSTRAINT sandbox_volumes_pkey PRIMARY KEY (session_id);
+
+
+--
 -- Name: sandbox_workspace_snapshots sandbox_workspace_snapshots_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -76203,6 +82623,22 @@ ALTER TABLE ONLY public.sandbox_workspace_snapshots
 
 ALTER TABLE ONLY public.sandbox_workspace_snapshots
     ADD CONSTRAINT sandbox_workspace_snapshots_storage_key_key UNIQUE (storage_key);
+
+
+--
+-- Name: saved_insights saved_insights_env_key_uniq; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.saved_insights
+    ADD CONSTRAINT saved_insights_env_key_uniq UNIQUE (environment_id, key);
+
+
+--
+-- Name: saved_insights saved_insights_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.saved_insights
+    ADD CONSTRAINT saved_insights_pkey PRIMARY KEY (id);
 
 
 --
@@ -76478,6 +82914,14 @@ ALTER TABLE ONLY public.seal_domain_probe
 
 
 --
+-- Name: secret_developer_open_audit secret_developer_open_audit_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.secret_developer_open_audit
+    ADD CONSTRAINT secret_developer_open_audit_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: secret_grants secret_grants_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -76670,6 +83114,22 @@ ALTER TABLE ONLY public.spend_cap_notice_outbox
 
 
 --
+-- Name: stage_workflow_schedule_cursors stage_workflow_schedule_cursors_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.stage_workflow_schedule_cursors
+    ADD CONSTRAINT stage_workflow_schedule_cursors_pkey PRIMARY KEY (environment_id, workflow_name);
+
+
+--
+-- Name: static_egress_addresses static_egress_addresses_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.static_egress_addresses
+    ADD CONSTRAINT static_egress_addresses_pkey PRIMARY KEY (ip);
+
+
+--
 -- Name: static_egress_provisioning_grants static_egress_provisioning_grants_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -76850,7 +83310,15 @@ ALTER TABLE ONLY public.stored_workflow_publish_receipts
 --
 
 ALTER TABLE ONLY public.stored_workflow_revisions
-    ADD CONSTRAINT stored_workflow_revisions_pkey PRIMARY KEY (app_id, name, version);
+    ADD CONSTRAINT stored_workflow_revisions_pkey PRIMARY KEY (app_id, name, environment_key, version);
+
+
+--
+-- Name: stored_workflows stored_workflows_environment_enabled_chk; Type: CHECK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.stored_workflows
+    ADD CONSTRAINT stored_workflows_environment_enabled_chk CHECK (((environment_id IS NULL) OR (NOT enabled) OR ((published IS NOT NULL) AND (COALESCE(((published -> 'trigger'::text) ->> 'type'::text), 'manual'::text) = ANY (ARRAY['manual'::text, 'schedule'::text]))))) NOT VALID;
 
 
 --
@@ -76858,7 +83326,7 @@ ALTER TABLE ONLY public.stored_workflow_revisions
 --
 
 ALTER TABLE ONLY public.stored_workflows
-    ADD CONSTRAINT stored_workflows_pkey PRIMARY KEY (app_id, name);
+    ADD CONSTRAINT stored_workflows_pkey PRIMARY KEY (app_id, name, environment_key);
 
 
 --
@@ -77219,6 +83687,22 @@ ALTER TABLE ONLY public.triggers
 
 ALTER TABLE ONLY public.triggers
     ADD CONSTRAINT triggers_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: unclaimed_accounts unclaimed_accounts_claim_token_sha256_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.unclaimed_accounts
+    ADD CONSTRAINT unclaimed_accounts_claim_token_sha256_key UNIQUE (claim_token_sha256);
+
+
+--
+-- Name: unclaimed_accounts unclaimed_accounts_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.unclaimed_accounts
+    ADD CONSTRAINT unclaimed_accounts_pkey PRIMARY KEY (account_id);
 
 
 --
@@ -77884,6 +84368,13 @@ CREATE INDEX agent_run_ai_reservations_run_idx ON public.agent_run_ai_reservatio
 
 
 --
+-- Name: agent_run_approvals_run_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_run_approvals_run_idx ON public.agent_run_approvals USING btree (run_id, created_at);
+
+
+--
 -- Name: agent_run_callbacks_account_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -77902,6 +84393,13 @@ CREATE INDEX agent_run_callbacks_endpoint_idx ON public.agent_run_callbacks USIN
 --
 
 CREATE INDEX agent_run_callbacks_undelivered_idx ON public.agent_run_callbacks USING btree (created_at) WHERE (delivered_at IS NULL);
+
+
+--
+-- Name: agent_run_capability_decisions_run_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_run_capability_decisions_run_idx ON public.agent_run_capability_decisions USING btree (run_id, created_at);
 
 
 --
@@ -78031,6 +84529,20 @@ CREATE INDEX alert_channel_stand_downs_due_idx ON public.alert_channel_stand_dow
 
 
 --
+-- Name: alert_deferred_fires_delivery_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX alert_deferred_fires_delivery_idx ON public.alert_deferred_fires USING btree (delivery_id);
+
+
+--
+-- Name: alert_deferred_fires_due_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX alert_deferred_fires_due_idx ON public.alert_deferred_fires USING btree (next_attempt_at);
+
+
+--
 -- Name: alert_deliveries_fired_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -78129,10 +84641,10 @@ CREATE UNIQUE INDEX alert_rules_account_wide_name_uniq ON public.alert_rules USI
 
 
 --
--- Name: alert_rules_app_name_uniq; Type: INDEX; Schema: public; Owner: -
+-- Name: alert_rules_app_environment_name_uniq; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE UNIQUE INDEX alert_rules_app_name_uniq ON public.alert_rules USING btree (app_id, name) WHERE (app_id IS NOT NULL);
+CREATE UNIQUE INDEX alert_rules_app_environment_name_uniq ON public.alert_rules USING btree (app_id, name, COALESCE(environment_id, '00000000-0000-0000-0000-000000000000'::uuid)) WHERE (app_id IS NOT NULL);
 
 
 --
@@ -78147,6 +84659,13 @@ CREATE INDEX alert_rules_edge_rule_idx ON public.alert_rules USING btree (edge_r
 --
 
 CREATE INDEX alert_rules_enabled_idx ON public.alert_rules USING btree (account_id) WHERE (enabled = true);
+
+
+--
+-- Name: alert_rules_environment_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX alert_rules_environment_idx ON public.alert_rules USING btree (environment_id) WHERE (environment_id IS NOT NULL);
 
 
 --
@@ -78175,6 +84694,34 @@ CREATE INDEX alert_rules_synthetic_check_id_idx ON public.alert_rules USING btre
 --
 
 CREATE INDEX alert_test_sends_open ON public.alert_test_sends USING btree (created_at) WHERE (state <> 'done'::text);
+
+
+--
+-- Name: alert_webhook_stand_downs_due_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX alert_webhook_stand_downs_due_idx ON public.alert_webhook_stand_downs USING btree (next_attempt_at);
+
+
+--
+-- Name: alert_webhook_stand_downs_rule_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX alert_webhook_stand_downs_rule_idx ON public.alert_webhook_stand_downs USING btree (rule_id);
+
+
+--
+-- Name: analytics_cohort_members_customer_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX analytics_cohort_members_customer_idx ON public.analytics_cohort_members USING btree (customer_id);
+
+
+--
+-- Name: analytics_cohorts_refresh_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX analytics_cohorts_refresh_idx ON public.analytics_cohorts USING btree (refresh_requested_at);
 
 
 --
@@ -78220,6 +84767,48 @@ CREATE INDEX api_consumer_credit_grants_consumer_idx ON public.api_consumer_cred
 
 
 --
+-- Name: api_consumer_credit_purchases_due; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX api_consumer_credit_purchases_due ON public.api_consumer_credit_purchases USING btree (next_check_at, id) WHERE (status = 'pending'::text);
+
+
+--
+-- Name: api_consumer_credit_purchases_pending_consumer; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX api_consumer_credit_purchases_pending_consumer ON public.api_consumer_credit_purchases USING btree (consumer_id) WHERE (status = 'pending'::text);
+
+
+--
+-- Name: api_consumer_credit_purchases_pending_live_account; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX api_consumer_credit_purchases_pending_live_account ON public.api_consumer_credit_purchases USING btree (account_id) WHERE ((status = 'pending'::text) AND livemode);
+
+
+--
+-- Name: api_consumer_identities_app_created_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX api_consumer_identities_app_created_idx ON public.api_consumer_identities USING btree (app_id, created_at);
+
+
+--
+-- Name: api_consumer_identities_app_subject_uniq; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX api_consumer_identities_app_subject_uniq ON public.api_consumer_identities USING btree (app_id, issuer, subject);
+
+
+--
+-- Name: api_consumer_identities_consumer_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX api_consumer_identities_consumer_idx ON public.api_consumer_identities USING btree (consumer_id);
+
+
+--
 -- Name: api_consumer_overdue_holds_app_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -78231,6 +84820,13 @@ CREATE INDEX api_consumer_overdue_holds_app_idx ON public.api_consumer_overdue_h
 --
 
 CREATE INDEX api_consumer_plan_assignments_lookup_idx ON public.api_consumer_plan_assignments USING btree (account_id, app_id, consumer_id, effective_from DESC);
+
+
+--
+-- Name: api_consumer_plan_route_admissions_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX api_consumer_plan_route_admissions_account_idx ON public.api_consumer_plan_route_admissions USING btree (account_id);
 
 
 --
@@ -78318,10 +84914,17 @@ CREATE INDEX api_consumers_account_app_idx ON public.api_consumers USING btree (
 
 
 --
--- Name: api_consumers_app_external_ref_uniq; Type: INDEX; Schema: public; Owner: -
+-- Name: api_consumers_app_environment_external_ref_uniq; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE UNIQUE INDEX api_consumers_app_external_ref_uniq ON public.api_consumers USING btree (app_id, external_ref);
+CREATE UNIQUE INDEX api_consumers_app_environment_external_ref_uniq ON public.api_consumers USING btree (app_id, COALESCE(environment_id, '00000000-0000-0000-0000-000000000000'::uuid), external_ref);
+
+
+--
+-- Name: api_consumers_environment_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX api_consumers_environment_idx ON public.api_consumers USING btree (environment_id) WHERE (environment_id IS NOT NULL);
 
 
 --
@@ -78329,6 +84932,13 @@ CREATE UNIQUE INDEX api_consumers_app_external_ref_uniq ON public.api_consumers 
 --
 
 CREATE INDEX api_consumers_platform_tenant_idx ON public.api_consumers USING btree (platform_tenant_id) WHERE (platform_tenant_id IS NOT NULL);
+
+
+--
+-- Name: api_consumers_source_consumer_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX api_consumers_source_consumer_idx ON public.api_consumers USING btree (source_consumer_id) WHERE (source_consumer_id IS NOT NULL);
 
 
 --
@@ -78371,6 +84981,69 @@ CREATE INDEX api_keys_org_id_idx ON public.api_keys USING btree (org_id) WHERE (
 --
 
 CREATE INDEX api_keys_rotated_from_idx ON public.api_keys USING btree (rotated_from_id) WHERE (rotated_from_id IS NOT NULL);
+
+
+--
+-- Name: api_sandbox_provisioning_pending_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX api_sandbox_provisioning_pending_idx ON public.api_sandbox_provisioning USING btree (next_attempt_at, app_id) WHERE (next_attempt_at IS NOT NULL);
+
+
+--
+-- Name: api_sandbox_runs_source_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX api_sandbox_runs_source_idx ON public.api_sandbox_runs USING btree (source_deployment_id, created_at DESC, id DESC);
+
+
+--
+-- Name: api_sandbox_runs_work_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX api_sandbox_runs_work_idx ON public.api_sandbox_runs USING btree (created_at, id) WHERE (status = ANY (ARRAY['queued'::text, 'running'::text]));
+
+
+--
+-- Name: api_sandbox_suite_auto_requests_due; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX api_sandbox_suite_auto_requests_due ON public.api_sandbox_suite_auto_requests USING btree (next_attempt_at, deployment_id) WHERE (next_attempt_at IS NOT NULL);
+
+
+--
+-- Name: api_sandbox_suite_runs_active_app; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX api_sandbox_suite_runs_active_app ON public.api_sandbox_suite_runs USING btree (app_id) WHERE (finished_at IS NULL);
+
+
+--
+-- Name: api_sandbox_suite_runs_candidate; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX api_sandbox_suite_runs_candidate ON public.api_sandbox_suite_runs USING btree (candidate_deployment_id, created_at DESC, id DESC);
+
+
+--
+-- Name: api_sandbox_suite_runs_due; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX api_sandbox_suite_runs_due ON public.api_sandbox_suite_runs USING btree (next_attempt_at, id) WHERE (finished_at IS NULL);
+
+
+--
+-- Name: api_sandbox_webhook_partners_expiry; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX api_sandbox_webhook_partners_expiry ON public.api_sandbox_webhook_partners USING btree (expires_at);
+
+
+--
+-- Name: api_sandbox_webhook_partners_source; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX api_sandbox_webhook_partners_source ON public.api_sandbox_webhook_partners USING btree (source_deployment_id);
 
 
 --
@@ -78731,6 +85404,20 @@ CREATE INDEX app_secret_runtime_reload_observations_instance_idx ON public.app_s
 
 
 --
+-- Name: app_secret_versions_key_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX app_secret_versions_key_idx ON public.app_secret_versions USING btree (app_id, scope, key, id DESC);
+
+
+--
+-- Name: app_secret_versions_replaced_at_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX app_secret_versions_replaced_at_idx ON public.app_secret_versions USING btree (replaced_at);
+
+
+--
 -- Name: app_secrets_account_app_scope_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -78808,10 +85495,24 @@ CREATE INDEX app_task_network_address ON public.app_task_networks USING btree (n
 
 
 --
+-- Name: app_tasks_account_active_manual_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX app_tasks_account_active_manual_idx ON public.app_tasks USING btree (account_id) WHERE ((kind = 'manual'::text) AND (status = ANY (ARRAY['queued'::text, 'restoring'::text, 'running'::text])));
+
+
+--
 -- Name: app_tasks_account_app_created_idx; Type: INDEX; Schema: public; Owner: -
 --
 
 CREATE INDEX app_tasks_account_app_created_idx ON public.app_tasks USING btree (account_id, app_id, created_at DESC, id DESC);
+
+
+--
+-- Name: app_tasks_billing_window_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX app_tasks_billing_window_idx ON public.app_tasks USING btree (started_at) WHERE (started_at IS NOT NULL);
 
 
 --
@@ -78868,6 +85569,13 @@ CREATE INDEX app_tasks_lease_expiry_idx ON public.app_tasks USING btree (lease_e
 --
 
 CREATE UNIQUE INDEX app_tasks_one_release_per_deployment_uniq ON public.app_tasks USING btree (deployment_id) WHERE (kind = 'release'::text);
+
+
+--
+-- Name: app_tasks_prunable_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX app_tasks_prunable_idx ON public.app_tasks USING btree (finished_at) WHERE ((kind = ANY (ARRAY['manual'::text, 'cron'::text])) AND (binding_verification IS NULL) AND (finished_at IS NOT NULL));
 
 
 --
@@ -78945,6 +85653,13 @@ CREATE INDEX app_udp_listeners_enabled_port_idx ON public.app_udp_listeners USIN
 --
 
 CREATE UNIQUE INDEX app_udp_listeners_public_port_uniq ON public.app_udp_listeners USING btree (public_port);
+
+
+--
+-- Name: app_verification_contracts_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX app_verification_contracts_account_idx ON public.app_verification_contracts USING btree (account_id);
 
 
 --
@@ -79610,6 +86325,20 @@ CREATE INDEX builds_running_started_idx ON public.builds USING btree (started_at
 
 
 --
+-- Name: canary_cache_preparations_checks_passed_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX canary_cache_preparations_checks_passed_idx ON public.canary_cache_preparations USING btree (checks_passed_at) WHERE (checks_passed_at IS NOT NULL);
+
+
+--
+-- Name: canary_cache_preparations_due_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX canary_cache_preparations_due_idx ON public.canary_cache_preparations USING btree (requested_at, deployment_id) WHERE (state = ANY (ARRAY['queued'::text, 'preparing'::text]));
+
+
+--
 -- Name: ci_automation_events_due_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -79820,10 +86549,24 @@ CREATE INDEX commit_receipts_source_history ON public.commit_receipts USING btre
 
 
 --
+-- Name: commit_replay_requests_due; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX commit_replay_requests_due ON public.commit_replay_requests USING btree (source_id, next_attempt_at, requested_at, event_id) WHERE (state = 'pending'::text);
+
+
+--
 -- Name: commit_sources_changes_app; Type: INDEX; Schema: public; Owner: -
 --
 
 CREATE UNIQUE INDEX commit_sources_changes_app ON public.commit_sources USING btree (app_id) WHERE (queue_name IS NOT NULL);
+
+
+--
+-- Name: commit_sources_relay_due; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX commit_sources_relay_due ON public.commit_sources USING btree (relay_next_poll_at, id) WHERE (enabled AND (sealed_connection IS NOT NULL));
 
 
 --
@@ -79911,17 +86654,24 @@ CREATE INDEX compute_nodes_region_zone_idx ON public.compute_nodes USING btree (
 
 
 --
+-- Name: consumer_keys_app_environment_name_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX consumer_keys_app_environment_name_idx ON public.consumer_keys USING btree (account_id, app_id, COALESCE(environment_id, '00000000-0000-0000-0000-000000000000'::uuid), name);
+
+
+--
+-- Name: consumer_keys_app_environment_prefix_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX consumer_keys_app_environment_prefix_idx ON public.consumer_keys USING btree (app_id, COALESCE(environment_id, '00000000-0000-0000-0000-000000000000'::uuid), prefix);
+
+
+--
 -- Name: consumer_keys_app_idx; Type: INDEX; Schema: public; Owner: -
 --
 
 CREATE INDEX consumer_keys_app_idx ON public.consumer_keys USING btree (app_id);
-
-
---
--- Name: consumer_keys_app_prefix_idx; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE UNIQUE INDEX consumer_keys_app_prefix_idx ON public.consumer_keys USING btree (app_id, prefix);
 
 
 --
@@ -79932,10 +86682,10 @@ CREATE INDEX consumer_keys_consumer_id_idx ON public.consumer_keys USING btree (
 
 
 --
--- Name: consumer_keys_unique_name; Type: INDEX; Schema: public; Owner: -
+-- Name: consumer_keys_source_key_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE UNIQUE INDEX consumer_keys_unique_name ON public.consumer_keys USING btree (account_id, app_id, name);
+CREATE INDEX consumer_keys_source_key_idx ON public.consumer_keys USING btree (source_key_id) WHERE (source_key_id IS NOT NULL);
 
 
 --
@@ -80702,10 +87452,52 @@ CREATE INDEX data_upstreams_host_redacted_idx ON public.data_upstreams USING btr
 
 
 --
+-- Name: database_nodes_archive_fleet_key; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX database_nodes_archive_fleet_key ON public.database_nodes USING btree (id, recovery_region);
+
+
+--
 -- Name: database_restore_drills_node_started; Type: INDEX; Schema: public; Owner: -
 --
 
 CREATE INDEX database_restore_drills_node_started ON public.database_restore_drills USING btree (node_id, started_at DESC);
+
+
+--
+-- Name: database_restore_drills_requested_node; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX database_restore_drills_requested_node ON public.database_restore_drills USING btree (node_id) WHERE ((request_id IS NOT NULL) AND (result = ANY (ARRAY['queued'::text, 'running'::text])));
+
+
+--
+-- Name: database_restore_drills_requested_source; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX database_restore_drills_requested_source ON public.database_restore_drills USING btree (source_id) WHERE ((request_id IS NOT NULL) AND (result = ANY (ARRAY['queued'::text, 'running'::text])));
+
+
+--
+-- Name: database_restore_drills_source_started; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX database_restore_drills_source_started ON public.database_restore_drills USING btree (source_id, started_at DESC, drill_id DESC);
+
+
+--
+-- Name: database_restore_drills_work_node; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX database_restore_drills_work_node ON public.database_restore_drills USING btree (node_id) WHERE ((result = 'queued'::text) OR ((request_id IS NOT NULL) AND (result = 'running'::text)));
+
+
+--
+-- Name: database_restore_drills_work_source; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX database_restore_drills_work_source ON public.database_restore_drills USING btree (source_id) WHERE ((result = 'queued'::text) OR ((request_id IS NOT NULL) AND (result = 'running'::text)));
 
 
 --
@@ -81045,6 +87837,27 @@ CREATE INDEX deployment_submission_receipts_deployment_idx ON public.deployment_
 
 
 --
+-- Name: deployment_verification_leases_expires_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX deployment_verification_leases_expires_idx ON public.deployment_verification_leases USING btree (expires_at);
+
+
+--
+-- Name: deployment_verification_queries_expires_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX deployment_verification_queries_expires_idx ON public.deployment_verification_queries USING btree (expires_at);
+
+
+--
+-- Name: deployment_verification_queries_pending_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX deployment_verification_queries_pending_idx ON public.deployment_verification_queries USING btree (created_at) WHERE (status = 'pending'::text);
+
+
+--
 -- Name: deployments_app_created_id_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -81353,6 +88166,13 @@ CREATE INDEX egress_flow_log_account_idx ON public.egress_flow_log USING btree (
 
 
 --
+-- Name: egress_flow_log_app_blocked_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX egress_flow_log_app_blocked_idx ON public.egress_flow_log USING btree (account_id, app_id, observed_at DESC) WHERE blocked;
+
+
+--
 -- Name: egress_flow_log_observed_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -81364,6 +88184,13 @@ CREATE INDEX egress_flow_log_observed_idx ON public.egress_flow_log USING btree 
 --
 
 CREATE INDEX egress_flow_log_remote_ip_idx ON public.egress_flow_log USING gist (remote_ip inet_ops);
+
+
+--
+-- Name: egress_flow_log_source_ip_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX egress_flow_log_source_ip_idx ON public.egress_flow_log USING btree (source_ip, observed_at DESC) WHERE (source_ip IS NOT NULL);
 
 
 --
@@ -82067,6 +88894,13 @@ CREATE INDEX events_at_id_idx ON public.events USING btree (at DESC, id DESC);
 
 
 --
+-- Name: events_boot_failed_app_at_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX events_boot_failed_app_at_idx ON public.events USING btree (((data ->> 'app_id'::text)), at DESC) WHERE (kind = 'wake.boot_failed'::text);
+
+
+--
 -- Name: events_data_app_id_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -82228,10 +89062,38 @@ CREATE INDEX exclusive_work_trigger_bindings_policy_idx ON public.exclusive_work
 
 
 --
+-- Name: execution_admissions_execution_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX execution_admissions_execution_idx ON public.execution_admissions USING btree (execution_id);
+
+
+--
+-- Name: execution_admissions_expiry_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX execution_admissions_expiry_idx ON public.execution_admissions USING btree (expires_at);
+
+
+--
 -- Name: execution_artifact_grants_account_source_idx; Type: INDEX; Schema: public; Owner: -
 --
 
 CREATE INDEX execution_artifact_grants_account_source_idx ON public.execution_artifact_grants USING btree (account_id, source_execution_id, created_at DESC);
+
+
+--
+-- Name: execution_environments_pending; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX execution_environments_pending ON public.execution_environments USING btree (status, created_at);
+
+
+--
+-- Name: execution_environments_recipe_unique; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX execution_environments_recipe_unique ON public.execution_environments USING btree (account_id, principal_id, recipe_digest) WHERE (status <> 'deleted'::text);
 
 
 --
@@ -82253,6 +89115,69 @@ CREATE INDEX execution_events_created_at_idx ON public.execution_events USING bt
 --
 
 CREATE INDEX execution_events_execution_id_idx ON public.execution_events USING btree (execution_id, id);
+
+
+--
+-- Name: execution_file_links_file_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX execution_file_links_file_idx ON public.execution_file_links USING btree (file_id);
+
+
+--
+-- Name: execution_files_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX execution_files_account_idx ON public.execution_files USING btree (account_id);
+
+
+--
+-- Name: execution_files_execution_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX execution_files_execution_idx ON public.execution_files USING btree (execution_id);
+
+
+--
+-- Name: execution_files_expiry_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX execution_files_expiry_idx ON public.execution_files USING btree (expires_at);
+
+
+--
+-- Name: execution_pipeline_callbacks_pending; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX execution_pipeline_callbacks_pending ON public.execution_workflow_pipelines USING btree (job_id) WHERE ((policy ? 'callback'::text) AND (completion IS NOT NULL) AND (delivered_at IS NULL));
+
+
+--
+-- Name: execution_pipeline_due_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX execution_pipeline_due_idx ON public.execution_workflow_pipelines USING btree (due_at, job_id);
+
+
+--
+-- Name: execution_run_customer_usage; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX execution_run_customer_usage ON public.execution_run_reservations USING btree (account_id, customer_ref, admitted_at);
+
+
+--
+-- Name: execution_run_task_usage; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX execution_run_task_usage ON public.execution_run_reservations USING btree (account_id, task_name, admitted_at);
+
+
+--
+-- Name: execution_task_pending_callbacks; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX execution_task_pending_callbacks ON public.execution_task_invocations USING btree (created_at) WHERE ((callback_key IS NOT NULL) AND (delivered_at IS NULL));
 
 
 --
@@ -82463,6 +89388,34 @@ CREATE UNIQUE INDEX flag_experiments_one_running_per_rule ON public.flag_experim
 --
 
 CREATE INDEX flag_experiments_running_idx ON public.flag_experiments USING btree (id) WHERE (status = 'running'::text);
+
+
+--
+-- Name: flag_notification_keys_digest_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX flag_notification_keys_digest_idx ON public.flag_notification_keys USING btree (created_at) WHERE (kind = 'lifecycle_digest'::text);
+
+
+--
+-- Name: flag_notification_keys_environment_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX flag_notification_keys_environment_idx ON public.flag_notification_keys USING btree (environment_id);
+
+
+--
+-- Name: flag_notifications_due_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX flag_notifications_due_idx ON public.flag_notifications USING btree (next_attempt_at) WHERE (status = 'pending'::text);
+
+
+--
+-- Name: flag_notifications_settled_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX flag_notifications_settled_idx ON public.flag_notifications USING btree (settled_at) WHERE (status <> 'pending'::text);
 
 
 --
@@ -82792,6 +89745,20 @@ CREATE INDEX instance_quiet_pauses_open ON public.instance_quiet_pauses USING bt
 --
 
 CREATE INDEX instance_quiet_pauses_started_at ON public.instance_quiet_pauses USING btree (started_at);
+
+
+--
+-- Name: instance_resource_minutes_minute_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX instance_resource_minutes_minute_idx ON public.instance_resource_minutes USING btree (minute);
+
+
+--
+-- Name: instance_route_minutes_minute_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX instance_route_minutes_minute_idx ON public.instance_route_minutes USING btree (minute);
 
 
 --
@@ -83586,6 +90553,13 @@ CREATE UNIQUE INDEX job_runs_exclusive_generation_idx ON public.job_runs USING b
 
 
 --
+-- Name: job_runs_failed_finished_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX job_runs_failed_finished_idx ON public.job_runs USING btree (account_id, finished_at DESC) WHERE (aggregate_status = ANY (ARRAY['failed'::text, 'dead_letter'::text]));
+
+
+--
 -- Name: job_runs_flexible_expiry_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -83712,10 +90686,10 @@ CREATE INDEX log_events_app_deployment_time_idx ON ONLY public.log_events USING 
 
 
 --
--- Name: log_events_202611_account_id_app_id_deployment_id_occurred__idx; Type: INDEX; Schema: public; Owner: -
+-- Name: log_events_202612_account_id_app_id_deployment_id_occurred__idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX log_events_202611_account_id_app_id_deployment_id_occurred__idx ON public.log_events_202611 USING btree (account_id, app_id, deployment_id, occurred_at DESC, id DESC) WHERE (deployment_id IS NOT NULL);
+CREATE INDEX log_events_202612_account_id_app_id_deployment_id_occurred__idx ON public.log_events_202612 USING btree (account_id, app_id, deployment_id, occurred_at DESC, id DESC) WHERE (deployment_id IS NOT NULL);
 
 
 --
@@ -83726,10 +90700,10 @@ CREATE INDEX log_events_app_time_idx ON ONLY public.log_events USING btree (acco
 
 
 --
--- Name: log_events_202611_account_id_app_id_occurred_at_id_idx; Type: INDEX; Schema: public; Owner: -
+-- Name: log_events_202612_account_id_app_id_occurred_at_id_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX log_events_202611_account_id_app_id_occurred_at_id_idx ON public.log_events_202611 USING btree (account_id, app_id, occurred_at DESC, id DESC);
+CREATE INDEX log_events_202612_account_id_app_id_occurred_at_id_idx ON public.log_events_202612 USING btree (account_id, app_id, occurred_at DESC, id DESC);
 
 
 --
@@ -83740,10 +90714,10 @@ CREATE INDEX log_events_app_request_time_idx ON ONLY public.log_events USING btr
 
 
 --
--- Name: log_events_202611_account_id_app_id_request_id_occurred_at__idx; Type: INDEX; Schema: public; Owner: -
+-- Name: log_events_202612_account_id_app_id_request_id_occurred_at__idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX log_events_202611_account_id_app_id_request_id_occurred_at__idx ON public.log_events_202611 USING btree (account_id, app_id, request_id, occurred_at DESC, id DESC) WHERE (request_id IS NOT NULL);
+CREATE INDEX log_events_202612_account_id_app_id_request_id_occurred_at__idx ON public.log_events_202612 USING btree (account_id, app_id, request_id, occurred_at DESC, id DESC) WHERE (request_id IS NOT NULL);
 
 
 --
@@ -83754,10 +90728,10 @@ CREATE INDEX log_events_app_route_time_idx ON ONLY public.log_events USING btree
 
 
 --
--- Name: log_events_202611_account_id_app_id_route_occurred_at_id_idx; Type: INDEX; Schema: public; Owner: -
+-- Name: log_events_202612_account_id_app_id_route_occurred_at_id_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX log_events_202611_account_id_app_id_route_occurred_at_id_idx ON public.log_events_202611 USING btree (account_id, app_id, route, occurred_at DESC, id DESC) WHERE (route IS NOT NULL);
+CREATE INDEX log_events_202612_account_id_app_id_route_occurred_at_id_idx ON public.log_events_202612 USING btree (account_id, app_id, route, occurred_at DESC, id DESC) WHERE (route IS NOT NULL);
 
 
 --
@@ -83768,10 +90742,10 @@ CREATE INDEX log_events_app_source_time_idx ON ONLY public.log_events USING btre
 
 
 --
--- Name: log_events_202611_account_id_app_id_source_occurred_at_id_idx; Type: INDEX; Schema: public; Owner: -
+-- Name: log_events_202612_account_id_app_id_source_occurred_at_id_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX log_events_202611_account_id_app_id_source_occurred_at_id_idx ON public.log_events_202611 USING btree (account_id, app_id, source, occurred_at DESC, id DESC);
+CREATE INDEX log_events_202612_account_id_app_id_source_occurred_at_id_idx ON public.log_events_202612 USING btree (account_id, app_id, source, occurred_at DESC, id DESC);
 
 
 --
@@ -83782,10 +90756,10 @@ CREATE UNIQUE INDEX log_events_source_dedupe_idx ON ONLY public.log_events USING
 
 
 --
--- Name: log_events_202611_account_id_app_id_source_source_event_id__idx; Type: INDEX; Schema: public; Owner: -
+-- Name: log_events_202612_account_id_app_id_source_source_event_id__idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE UNIQUE INDEX log_events_202611_account_id_app_id_source_source_event_id__idx ON public.log_events_202611 USING btree (account_id, app_id, source, source_event_id, occurred_at) WHERE (source_event_id IS NOT NULL);
+CREATE UNIQUE INDEX log_events_202612_account_id_app_id_source_source_event_id__idx ON public.log_events_202612 USING btree (account_id, app_id, source, source_event_id, occurred_at) WHERE (source_event_id IS NOT NULL);
 
 
 --
@@ -83796,10 +90770,10 @@ CREATE INDEX log_events_app_status_time_idx ON ONLY public.log_events USING btre
 
 
 --
--- Name: log_events_202611_account_id_app_id_status_occurred_at_id_idx; Type: INDEX; Schema: public; Owner: -
+-- Name: log_events_202612_account_id_app_id_status_occurred_at_id_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX log_events_202611_account_id_app_id_status_occurred_at_id_idx ON public.log_events_202611 USING btree (account_id, app_id, status, occurred_at DESC, id DESC) WHERE (status IS NOT NULL);
+CREATE INDEX log_events_202612_account_id_app_id_status_occurred_at_id_idx ON public.log_events_202612 USING btree (account_id, app_id, status, occurred_at DESC, id DESC) WHERE (status IS NOT NULL);
 
 
 --
@@ -83810,10 +90784,10 @@ CREATE INDEX log_events_app_trace_time_idx ON ONLY public.log_events USING btree
 
 
 --
--- Name: log_events_202611_account_id_app_id_trace_id_occurred_at_id_idx; Type: INDEX; Schema: public; Owner: -
+-- Name: log_events_202612_account_id_app_id_trace_id_occurred_at_id_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX log_events_202611_account_id_app_id_trace_id_occurred_at_id_idx ON public.log_events_202611 USING btree (account_id, app_id, trace_id, occurred_at DESC, id DESC) WHERE (trace_id IS NOT NULL);
+CREATE INDEX log_events_202612_account_id_app_id_trace_id_occurred_at_id_idx ON public.log_events_202612 USING btree (account_id, app_id, trace_id, occurred_at DESC, id DESC) WHERE (trace_id IS NOT NULL);
 
 
 --
@@ -83824,73 +90798,73 @@ CREATE INDEX log_events_retention_time_idx ON ONLY public.log_events USING btree
 
 
 --
--- Name: log_events_202611_occurred_at_id_idx; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX log_events_202611_occurred_at_id_idx ON public.log_events_202611 USING btree (occurred_at, id);
-
-
---
--- Name: log_events_202612_account_id_app_id_deployment_id_occurred__idx; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX log_events_202612_account_id_app_id_deployment_id_occurred__idx ON public.log_events_202612 USING btree (account_id, app_id, deployment_id, occurred_at DESC, id DESC) WHERE (deployment_id IS NOT NULL);
-
-
---
--- Name: log_events_202612_account_id_app_id_occurred_at_id_idx; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX log_events_202612_account_id_app_id_occurred_at_id_idx ON public.log_events_202612 USING btree (account_id, app_id, occurred_at DESC, id DESC);
-
-
---
--- Name: log_events_202612_account_id_app_id_request_id_occurred_at__idx; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX log_events_202612_account_id_app_id_request_id_occurred_at__idx ON public.log_events_202612 USING btree (account_id, app_id, request_id, occurred_at DESC, id DESC) WHERE (request_id IS NOT NULL);
-
-
---
--- Name: log_events_202612_account_id_app_id_route_occurred_at_id_idx; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX log_events_202612_account_id_app_id_route_occurred_at_id_idx ON public.log_events_202612 USING btree (account_id, app_id, route, occurred_at DESC, id DESC) WHERE (route IS NOT NULL);
-
-
---
--- Name: log_events_202612_account_id_app_id_source_occurred_at_id_idx; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX log_events_202612_account_id_app_id_source_occurred_at_id_idx ON public.log_events_202612 USING btree (account_id, app_id, source, occurred_at DESC, id DESC);
-
-
---
--- Name: log_events_202612_account_id_app_id_source_source_event_id__idx; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE UNIQUE INDEX log_events_202612_account_id_app_id_source_source_event_id__idx ON public.log_events_202612 USING btree (account_id, app_id, source, source_event_id, occurred_at) WHERE (source_event_id IS NOT NULL);
-
-
---
--- Name: log_events_202612_account_id_app_id_status_occurred_at_id_idx; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX log_events_202612_account_id_app_id_status_occurred_at_id_idx ON public.log_events_202612 USING btree (account_id, app_id, status, occurred_at DESC, id DESC) WHERE (status IS NOT NULL);
-
-
---
--- Name: log_events_202612_account_id_app_id_trace_id_occurred_at_id_idx; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX log_events_202612_account_id_app_id_trace_id_occurred_at_id_idx ON public.log_events_202612 USING btree (account_id, app_id, trace_id, occurred_at DESC, id DESC) WHERE (trace_id IS NOT NULL);
-
-
---
 -- Name: log_events_202612_occurred_at_id_idx; Type: INDEX; Schema: public; Owner: -
 --
 
 CREATE INDEX log_events_202612_occurred_at_id_idx ON public.log_events_202612 USING btree (occurred_at, id);
+
+
+--
+-- Name: log_events_202701_account_id_app_id_deployment_id_occurred__idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX log_events_202701_account_id_app_id_deployment_id_occurred__idx ON public.log_events_202701 USING btree (account_id, app_id, deployment_id, occurred_at DESC, id DESC) WHERE (deployment_id IS NOT NULL);
+
+
+--
+-- Name: log_events_202701_account_id_app_id_occurred_at_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX log_events_202701_account_id_app_id_occurred_at_id_idx ON public.log_events_202701 USING btree (account_id, app_id, occurred_at DESC, id DESC);
+
+
+--
+-- Name: log_events_202701_account_id_app_id_request_id_occurred_at__idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX log_events_202701_account_id_app_id_request_id_occurred_at__idx ON public.log_events_202701 USING btree (account_id, app_id, request_id, occurred_at DESC, id DESC) WHERE (request_id IS NOT NULL);
+
+
+--
+-- Name: log_events_202701_account_id_app_id_route_occurred_at_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX log_events_202701_account_id_app_id_route_occurred_at_id_idx ON public.log_events_202701 USING btree (account_id, app_id, route, occurred_at DESC, id DESC) WHERE (route IS NOT NULL);
+
+
+--
+-- Name: log_events_202701_account_id_app_id_source_occurred_at_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX log_events_202701_account_id_app_id_source_occurred_at_id_idx ON public.log_events_202701 USING btree (account_id, app_id, source, occurred_at DESC, id DESC);
+
+
+--
+-- Name: log_events_202701_account_id_app_id_source_source_event_id__idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX log_events_202701_account_id_app_id_source_source_event_id__idx ON public.log_events_202701 USING btree (account_id, app_id, source, source_event_id, occurred_at) WHERE (source_event_id IS NOT NULL);
+
+
+--
+-- Name: log_events_202701_account_id_app_id_status_occurred_at_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX log_events_202701_account_id_app_id_status_occurred_at_id_idx ON public.log_events_202701 USING btree (account_id, app_id, status, occurred_at DESC, id DESC) WHERE (status IS NOT NULL);
+
+
+--
+-- Name: log_events_202701_account_id_app_id_trace_id_occurred_at_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX log_events_202701_account_id_app_id_trace_id_occurred_at_id_idx ON public.log_events_202701 USING btree (account_id, app_id, trace_id, occurred_at DESC, id DESC) WHERE (trace_id IS NOT NULL);
+
+
+--
+-- Name: log_events_202701_occurred_at_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX log_events_202701_occurred_at_id_idx ON public.log_events_202701 USING btree (occurred_at, id);
 
 
 --
@@ -83992,6 +90966,13 @@ CREATE UNIQUE INDEX mail_suppressions_event_id_key ON public.mail_suppressions U
 
 
 --
+-- Name: managed_postgres_app_wake_starts_prune_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX managed_postgres_app_wake_starts_prune_idx ON public.managed_postgres_app_wake_starts USING btree (claimed_at);
+
+
+--
 -- Name: managed_postgres_bindings_account_app_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -84045,6 +91026,27 @@ CREATE INDEX managed_postgres_clone_owner_idx ON public.managed_postgres_databas
 --
 
 CREATE UNIQUE INDEX managed_postgres_clone_reservation_key ON public.managed_postgres_databases USING btree (environment_clone_operation_id, restore_source_database_id) WHERE ((environment_clone_operation_id IS NOT NULL) AND (clone_resource_role = 'target'::text));
+
+
+--
+-- Name: managed_postgres_compute_starts_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX managed_postgres_compute_starts_account_idx ON public.managed_postgres_compute_starts USING btree (account_id, started_at DESC);
+
+
+--
+-- Name: managed_postgres_compute_starts_prune_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX managed_postgres_compute_starts_prune_idx ON public.managed_postgres_compute_starts USING btree (started_at);
+
+
+--
+-- Name: managed_postgres_compute_starts_started_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX managed_postgres_compute_starts_started_idx ON public.managed_postgres_compute_starts USING btree (database_id, started_at DESC);
 
 
 --
@@ -84188,6 +91190,20 @@ CREATE INDEX managed_postgres_live_keys_database_idx ON public.managed_postgres_
 
 
 --
+-- Name: managed_postgres_migration_rehearsals_active; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX managed_postgres_migration_rehearsals_active ON public.managed_postgres_migration_rehearsals USING btree (account_id) WHERE (status = ANY (ARRAY['queued'::text, 'running'::text]));
+
+
+--
+-- Name: managed_postgres_migration_rehearsals_cleanup; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX managed_postgres_migration_rehearsals_cleanup ON public.managed_postgres_migration_rehearsals USING btree (cleanup_after) WHERE (cleaned_at IS NULL);
+
+
+--
 -- Name: managed_postgres_overage_pending_recovery_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -84202,10 +91218,38 @@ CREATE UNIQUE INDEX managed_postgres_preview_key ON public.managed_postgres_data
 
 
 --
+-- Name: managed_postgres_rehearsal_pr_due; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX managed_postgres_rehearsal_pr_due ON public.managed_postgres_rehearsal_pull_requests USING btree (next_poll_at) WHERE (next_poll_at IS NOT NULL);
+
+
+--
 -- Name: managed_postgres_resizes_active_idx; Type: INDEX; Schema: public; Owner: -
 --
 
 CREATE UNIQUE INDEX managed_postgres_resizes_active_idx ON public.managed_postgres_resizes USING btree (database_id) WHERE (state = 'pending'::text);
+
+
+--
+-- Name: managed_postgres_restore_drills_due; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX managed_postgres_restore_drills_due ON public.managed_postgres_restore_drills USING btree (retry_at, source_database_id, run_id) WHERE (step <> 'complete'::text);
+
+
+--
+-- Name: managed_postgres_restore_drills_latest; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX managed_postgres_restore_drills_latest ON public.managed_postgres_restore_drills USING btree (source_database_id, checked_at DESC, run_id DESC) WHERE (status = 'passed'::text);
+
+
+--
+-- Name: managed_postgres_restore_drills_outstanding; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX managed_postgres_restore_drills_outstanding ON public.managed_postgres_restore_drills USING btree (policy_subject_id) WHERE (step <> 'complete'::text);
 
 
 --
@@ -84531,6 +91575,55 @@ CREATE INDEX managed_realtime_subscription_tickets_principal ON public.managed_r
 
 
 --
+-- Name: managed_valkey_cache_grants_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX managed_valkey_cache_grants_account_idx ON public.managed_valkey_cache_grants USING btree (account_id);
+
+
+--
+-- Name: managed_valkey_cache_grants_app_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX managed_valkey_cache_grants_app_idx ON public.managed_valkey_cache_grants USING btree (app_id);
+
+
+--
+-- Name: managed_valkey_cache_samples_run_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX managed_valkey_cache_samples_run_idx ON public.managed_valkey_cache_samples USING btree (app_id, run_id, sampled_at DESC);
+
+
+--
+-- Name: managed_valkey_cache_samples_sampled_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX managed_valkey_cache_samples_sampled_idx ON public.managed_valkey_cache_samples USING btree (sampled_at);
+
+
+--
+-- Name: managed_valkey_caches_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX managed_valkey_caches_account_idx ON public.managed_valkey_caches USING btree (account_id);
+
+
+--
+-- Name: mcp_contract_checks_live_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX mcp_contract_checks_live_idx ON public.mcp_contract_checks USING btree (app_id, live_at DESC) WHERE (live_at IS NOT NULL);
+
+
+--
+-- Name: mcp_contract_overrides_open_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX mcp_contract_overrides_open_idx ON public.mcp_contract_overrides USING btree (app_id, created_at) WHERE (used_at IS NULL);
+
+
+--
 -- Name: mcp_oauth_retirements_account_history; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -84853,6 +91946,125 @@ CREATE INDEX native_issue_ticket_receipts_issue_idx ON public.native_issue_ticke
 
 
 --
+-- Name: native_postgres_backup_schedules_due_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX native_postgres_backup_schedules_due_idx ON public.native_postgres_backup_schedules USING btree (retry_at, database_id);
+
+
+--
+-- Name: native_postgres_base_refreshes_active; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX native_postgres_base_refreshes_active ON public.native_postgres_base_refreshes USING btree (database_id) WHERE (finished_at IS NULL);
+
+
+--
+-- Name: native_postgres_binding_timeouts_pending; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX native_postgres_binding_timeouts_pending ON public.native_postgres_binding_timeouts USING btree (retry_at) WHERE (applied_at IS NULL);
+
+
+--
+-- Name: native_postgres_error_bindings_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX native_postgres_error_bindings_idx ON public.managed_postgres_bindings USING btree (database_id, provider_identity_id) WHERE (state = ANY (ARRAY['ready'::text, 'provisioning'::text, 'retiring'::text]));
+
+
+--
+-- Name: native_postgres_error_events_expiry; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX native_postgres_error_events_expiry ON public.native_postgres_error_events USING btree (observed_at);
+
+
+--
+-- Name: native_postgres_error_events_history; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX native_postgres_error_events_history ON public.native_postgres_error_events USING btree (database_id, observed_at DESC, id DESC);
+
+
+--
+-- Name: native_postgres_error_placements_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX native_postgres_error_placements_idx ON public.managed_postgres_databases USING btree (COALESCE(NULLIF(data_resource_id, ''::text), provider_resource_id)) WHERE (state = 'ready'::text);
+
+
+--
+-- Name: native_postgres_export_objects_expiry_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX native_postgres_export_objects_expiry_idx ON public.native_postgres_export_objects USING btree (expires_at);
+
+
+--
+-- Name: native_postgres_exports_active_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX native_postgres_exports_active_idx ON public.native_postgres_exports USING btree (database_id) WHERE (state = ANY (ARRAY['queued'::text, 'running'::text]));
+
+
+--
+-- Name: native_postgres_exports_expires_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX native_postgres_exports_expires_idx ON public.native_postgres_exports USING btree (expires_at);
+
+
+--
+-- Name: native_postgres_exports_queued_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX native_postgres_exports_queued_idx ON public.native_postgres_exports USING btree (created_at) WHERE (state = ANY (ARRAY['queued'::text, 'running'::text]));
+
+
+--
+-- Name: native_postgres_exports_scope_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX native_postgres_exports_scope_idx ON public.native_postgres_exports USING btree (owner_id, org_id, expires_at);
+
+
+--
+-- Name: native_postgres_query_cancels_expiry; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX native_postgres_query_cancels_expiry ON public.native_postgres_query_cancels USING btree (requested_at);
+
+
+--
+-- Name: native_postgres_query_cancels_owner_pending; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX native_postgres_query_cancels_owner_pending ON public.native_postgres_query_cancels USING btree (owner_id, requested_at) WHERE ((dispatched_at IS NULL) AND (outcome IS NULL));
+
+
+--
+-- Name: native_postgres_query_intervals_expiry_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX native_postgres_query_intervals_expiry_idx ON public.native_postgres_query_intervals USING btree (ended_at);
+
+
+--
+-- Name: native_postgres_storage_alerts_finished_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX native_postgres_storage_alerts_finished_idx ON public.native_postgres_storage_alerts USING btree (sampled_at) WHERE (finished_at IS NOT NULL);
+
+
+--
+-- Name: native_postgres_storage_alerts_pending_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX native_postgres_storage_alerts_pending_idx ON public.native_postgres_storage_alerts USING btree (available_at, sampled_at) WHERE (finished_at IS NULL);
+
+
+--
 -- Name: neon_project_keys_live; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -85063,10 +92275,24 @@ CREATE INDEX object_lifecycle_multipart_discovery ON public.object_storage_multi
 
 
 --
+-- Name: object_lifecycle_multipart_scan; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX object_lifecycle_multipart_scan ON public.object_storage_multipart_uploads USING btree (lifecycle_scan_id) WHERE (lifecycle_scan_id IS NOT NULL);
+
+
+--
 -- Name: object_lifecycle_scan_due; Type: INDEX; Schema: public; Owner: -
 --
 
 CREATE INDEX object_lifecycle_scan_due ON public.object_lifecycle_scans USING btree (retry_at, bucket_id) WHERE (state = 'scanning'::text);
+
+
+--
+-- Name: object_lifecycle_scan_history; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX object_lifecycle_scan_history ON public.object_lifecycle_scans USING btree (bucket_id, created_at DESC, id DESC);
 
 
 --
@@ -85147,6 +92373,13 @@ CREATE INDEX object_storage_inventory_scans_open ON public.object_storage_invent
 
 
 --
+-- Name: object_storage_multipart_completion_versions_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX object_storage_multipart_completion_versions_idx ON public.object_storage_multipart_uploads USING btree (bucket_id) WHERE completion_versions_observed;
+
+
+--
 -- Name: object_storage_multipart_expiry_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -85214,6 +92447,27 @@ CREATE UNIQUE INDEX object_storage_s3_credentials_rotation_parent_idx ON public.
 --
 
 CREATE INDEX object_storage_upload_grants_expiry_idx ON public.object_storage_upload_grants USING btree (expires_at, id);
+
+
+--
+-- Name: object_storage_workload_credentials_caller_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX object_storage_workload_credentials_caller_idx ON public.object_storage_workload_credentials USING btree (caller_app_id);
+
+
+--
+-- Name: object_storage_workload_credentials_expires_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX object_storage_workload_credentials_expires_idx ON public.object_storage_workload_credentials USING btree (expires_at);
+
+
+--
+-- Name: object_storage_workload_credentials_instance_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX object_storage_workload_credentials_instance_idx ON public.object_storage_workload_credentials USING btree (instance_id, bucket_id);
 
 
 --
@@ -85528,7 +92782,7 @@ CREATE INDEX outbound_ai_batches_reserved_idx ON public.outbound_ai_batches USIN
 -- Name: outbound_ai_budget_alerts_once_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE UNIQUE INDEX outbound_ai_budget_alerts_once_idx ON public.outbound_ai_budget_alerts USING btree (integration_id, budget, COALESCE(app_id, '00000000-0000-0000-0000-000000000000'::uuid), COALESCE(end_user, ''::text), COALESCE(tag, ''::text), period_start, threshold_percent);
+CREATE UNIQUE INDEX outbound_ai_budget_alerts_once_idx ON public.outbound_ai_budget_alerts USING btree (integration_id, budget, COALESCE(app_id, '00000000-0000-0000-0000-000000000000'::uuid), COALESCE(end_user, ''::text), COALESCE(tag, ''::text), period_start, threshold_percent, limit_value);
 
 
 --
@@ -86449,6 +93703,27 @@ CREATE INDEX product_email_recovery_recent ON public.product_control_email_recov
 
 
 --
+-- Name: product_plan_schedule_customer_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX product_plan_schedule_customer_idx ON public.product_control_customer_changes USING btree (account_id, app_id, tenant_id, created_at DESC, id DESC) WHERE (scheduled_for IS NOT NULL);
+
+
+--
+-- Name: product_plan_schedule_due_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX product_plan_schedule_due_idx ON public.product_control_customer_changes USING btree (scheduled_for, id) WHERE (schedule_status = 'pending'::text);
+
+
+--
+-- Name: product_plan_schedule_pending_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX product_plan_schedule_pending_idx ON public.product_control_customer_changes USING btree (account_id, app_id, tenant_id) WHERE (schedule_status = 'pending'::text);
+
+
+--
 -- Name: production_lifecycle_reviews_app; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -86579,6 +93854,13 @@ CREATE INDEX project_binding_verification_runs_listing_idx ON public.project_bin
 --
 
 CREATE INDEX project_binding_verification_runs_project_time_idx ON public.project_binding_verification_runs USING btree (project_id, created_at DESC);
+
+
+--
+-- Name: project_deploy_rollback_members_group_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX project_deploy_rollback_members_group_idx ON public.project_deploy_rollback_members USING btree (project_id, deploy_group_id);
 
 
 --
@@ -86799,6 +94081,20 @@ CREATE INDEX project_environment_route_policies_project_idx ON public.project_en
 
 
 --
+-- Name: project_environment_secret_versions_key_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX project_environment_secret_versions_key_idx ON public.project_environment_secret_versions USING btree (project_id, environment_slug, key, id DESC);
+
+
+--
+-- Name: project_environment_secret_versions_replaced_at_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX project_environment_secret_versions_replaced_at_idx ON public.project_environment_secret_versions USING btree (replaced_at);
+
+
+--
 -- Name: project_environment_secrets_account_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -86901,6 +94197,62 @@ CREATE INDEX project_release_sets_history_idx ON public.project_release_sets USI
 --
 
 CREATE INDEX project_release_stages_scope ON public.project_release_stages USING btree (project_id, environment_slug, expires_at);
+
+
+--
+-- Name: project_rollback_due; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX project_rollback_due ON public.project_rollback_operations USING btree (next_run_at, id) WHERE (status = 'running'::text);
+
+
+--
+-- Name: project_rollback_history_by_project; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX project_rollback_history_by_project ON public.project_rollback_operations USING btree (project_id);
+
+
+--
+-- Name: project_rollback_http_recovery_operation; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX project_rollback_http_recovery_operation ON public.project_rollback_http_recovery USING btree (operation_id);
+
+
+--
+-- Name: project_rollback_http_recovery_pending; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX project_rollback_http_recovery_pending ON public.project_rollback_http_recovery USING btree (next_notify_at, generation) WHERE (next_notify_at IS NOT NULL);
+
+
+--
+-- Name: project_rollback_one_running; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX project_rollback_one_running ON public.project_rollback_operations USING btree (project_id) WHERE (status = 'running'::text);
+
+
+--
+-- Name: project_rollback_protection_keys_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX project_rollback_protection_keys_idx ON public.project_rollback_deploy_protections USING gin (storage_keys);
+
+
+--
+-- Name: project_rollback_start_request_once; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX project_rollback_start_request_once ON public.project_rollback_operations USING btree (project_id, start_request_id) WHERE (start_request_id IS NOT NULL);
+
+
+--
+-- Name: project_rollback_undo_artifact_keys_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX project_rollback_undo_artifact_keys_idx ON public.project_rollback_undo_artifact_holds USING gin (storage_keys);
 
 
 --
@@ -87205,10 +94557,31 @@ CREATE INDEX referral_attributions_link ON public.referral_attributions USING bt
 
 
 --
+-- Name: referral_credit_changes_account; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX referral_credit_changes_account ON public.referral_credit_changes USING btree (account_id, created_at);
+
+
+--
 -- Name: referral_links_share_code_unique; Type: INDEX; Schema: public; Owner: -
 --
 
 CREATE UNIQUE INDEX referral_links_share_code_unique ON public.referral_links USING btree (share_code) WHERE (share_code IS NOT NULL);
+
+
+--
+-- Name: release_approval_events_cache_created_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX release_approval_events_cache_created_idx ON public.release_approval_events USING btree (created_at) WHERE (event ~~ 'cache_refresh_failed:%'::text);
+
+
+--
+-- Name: release_approval_events_cache_due_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX release_approval_events_cache_due_idx ON public.release_approval_events USING btree (next_attempt_at) WHERE (state = 'cache_pending'::text);
 
 
 --
@@ -87422,10 +94795,10 @@ CREATE INDEX request_telemetry_platform_tenant_received_idx ON ONLY public.reque
 
 
 --
--- Name: request_telemetry_202611_account_id_platform_tenant_id_rece_idx; Type: INDEX; Schema: public; Owner: -
+-- Name: request_telemetry_202612_account_id_platform_tenant_id_rece_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX request_telemetry_202611_account_id_platform_tenant_id_rece_idx ON public.request_telemetry_202611 USING btree (account_id, platform_tenant_id, received_at DESC, id DESC) WHERE (platform_tenant_id IS NOT NULL);
+CREATE INDEX request_telemetry_202612_account_id_platform_tenant_id_rece_idx ON public.request_telemetry_202612 USING btree (account_id, platform_tenant_id, received_at DESC, id DESC) WHERE (platform_tenant_id IS NOT NULL);
 
 
 --
@@ -87436,10 +94809,10 @@ CREATE INDEX request_telemetry_app_consumer_received_idx ON ONLY public.request_
 
 
 --
--- Name: request_telemetry_202611_app_id_consumer_id_received_at_idx; Type: INDEX; Schema: public; Owner: -
+-- Name: request_telemetry_202612_app_id_consumer_id_received_at_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX request_telemetry_202611_app_id_consumer_id_received_at_idx ON public.request_telemetry_202611 USING btree (app_id, consumer_id, received_at DESC) WHERE (consumer_id IS NOT NULL);
+CREATE INDEX request_telemetry_202612_app_id_consumer_id_received_at_idx ON public.request_telemetry_202612 USING btree (app_id, consumer_id, received_at DESC) WHERE (consumer_id IS NOT NULL);
 
 
 --
@@ -87450,10 +94823,10 @@ CREATE INDEX request_telemetry_app_dep_received_idx ON ONLY public.request_telem
 
 
 --
--- Name: request_telemetry_202611_app_id_deployment_id_received_at_idx; Type: INDEX; Schema: public; Owner: -
+-- Name: request_telemetry_202612_app_id_deployment_id_received_at_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX request_telemetry_202611_app_id_deployment_id_received_at_idx ON public.request_telemetry_202611 USING btree (app_id, deployment_id, received_at DESC);
+CREATE INDEX request_telemetry_202612_app_id_deployment_id_received_at_idx ON public.request_telemetry_202612 USING btree (app_id, deployment_id, received_at DESC);
 
 
 --
@@ -87464,10 +94837,10 @@ CREATE INDEX request_telemetry_app_received_idx ON ONLY public.request_telemetry
 
 
 --
--- Name: request_telemetry_202611_app_id_received_at_idx; Type: INDEX; Schema: public; Owner: -
+-- Name: request_telemetry_202612_app_id_received_at_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX request_telemetry_202611_app_id_received_at_idx ON public.request_telemetry_202611 USING btree (app_id, received_at DESC);
+CREATE INDEX request_telemetry_202612_app_id_received_at_idx ON public.request_telemetry_202612 USING btree (app_id, received_at DESC);
 
 
 --
@@ -87478,10 +94851,10 @@ CREATE INDEX request_telemetry_app_wake_received_idx ON ONLY public.request_tele
 
 
 --
--- Name: request_telemetry_202611_app_id_wake_id_received_at_idx; Type: INDEX; Schema: public; Owner: -
+-- Name: request_telemetry_202612_app_id_wake_id_received_at_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX request_telemetry_202611_app_id_wake_id_received_at_idx ON public.request_telemetry_202611 USING btree (app_id, wake_id, received_at DESC) WHERE (wake_id IS NOT NULL);
+CREATE INDEX request_telemetry_202612_app_id_wake_id_received_at_idx ON public.request_telemetry_202612 USING btree (app_id, wake_id, received_at DESC) WHERE (wake_id IS NOT NULL);
 
 
 --
@@ -87489,48 +94862,6 @@ CREATE INDEX request_telemetry_202611_app_id_wake_id_received_at_idx ON public.r
 --
 
 CREATE INDEX request_telemetry_trace_idx ON ONLY public.request_telemetry USING btree (trace_id) WHERE (trace_id IS NOT NULL);
-
-
---
--- Name: request_telemetry_202611_trace_id_idx; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX request_telemetry_202611_trace_id_idx ON public.request_telemetry_202611 USING btree (trace_id) WHERE (trace_id IS NOT NULL);
-
-
---
--- Name: request_telemetry_202612_account_id_platform_tenant_id_rece_idx; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX request_telemetry_202612_account_id_platform_tenant_id_rece_idx ON public.request_telemetry_202612 USING btree (account_id, platform_tenant_id, received_at DESC, id DESC) WHERE (platform_tenant_id IS NOT NULL);
-
-
---
--- Name: request_telemetry_202612_app_id_consumer_id_received_at_idx; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX request_telemetry_202612_app_id_consumer_id_received_at_idx ON public.request_telemetry_202612 USING btree (app_id, consumer_id, received_at DESC) WHERE (consumer_id IS NOT NULL);
-
-
---
--- Name: request_telemetry_202612_app_id_deployment_id_received_at_idx; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX request_telemetry_202612_app_id_deployment_id_received_at_idx ON public.request_telemetry_202612 USING btree (app_id, deployment_id, received_at DESC);
-
-
---
--- Name: request_telemetry_202612_app_id_received_at_idx; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX request_telemetry_202612_app_id_received_at_idx ON public.request_telemetry_202612 USING btree (app_id, received_at DESC);
-
-
---
--- Name: request_telemetry_202612_app_id_wake_id_received_at_idx; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX request_telemetry_202612_app_id_wake_id_received_at_idx ON public.request_telemetry_202612 USING btree (app_id, wake_id, received_at DESC) WHERE (wake_id IS NOT NULL);
 
 
 --
@@ -87580,6 +94911,48 @@ CREATE INDEX request_telemetry_202701_app_id_wake_id_received_at_idx ON public.r
 --
 
 CREATE INDEX request_telemetry_202701_trace_id_idx ON public.request_telemetry_202701 USING btree (trace_id) WHERE (trace_id IS NOT NULL);
+
+
+--
+-- Name: request_telemetry_202702_account_id_platform_tenant_id_rece_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX request_telemetry_202702_account_id_platform_tenant_id_rece_idx ON public.request_telemetry_202702 USING btree (account_id, platform_tenant_id, received_at DESC, id DESC) WHERE (platform_tenant_id IS NOT NULL);
+
+
+--
+-- Name: request_telemetry_202702_app_id_consumer_id_received_at_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX request_telemetry_202702_app_id_consumer_id_received_at_idx ON public.request_telemetry_202702 USING btree (app_id, consumer_id, received_at DESC) WHERE (consumer_id IS NOT NULL);
+
+
+--
+-- Name: request_telemetry_202702_app_id_deployment_id_received_at_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX request_telemetry_202702_app_id_deployment_id_received_at_idx ON public.request_telemetry_202702 USING btree (app_id, deployment_id, received_at DESC);
+
+
+--
+-- Name: request_telemetry_202702_app_id_received_at_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX request_telemetry_202702_app_id_received_at_idx ON public.request_telemetry_202702 USING btree (app_id, received_at DESC);
+
+
+--
+-- Name: request_telemetry_202702_app_id_wake_id_received_at_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX request_telemetry_202702_app_id_wake_id_received_at_idx ON public.request_telemetry_202702 USING btree (app_id, wake_id, received_at DESC) WHERE (wake_id IS NOT NULL);
+
+
+--
+-- Name: request_telemetry_202702_trace_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX request_telemetry_202702_trace_id_idx ON public.request_telemetry_202702 USING btree (trace_id) WHERE (trace_id IS NOT NULL);
 
 
 --
@@ -87667,6 +95040,97 @@ CREATE UNIQUE INDEX reserved_ip_leases_app_key ON public.reserved_ip_leases USIN
 
 
 --
+-- Name: response_cache_check_grants_expiry_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX response_cache_check_grants_expiry_idx ON public.response_cache_check_grants USING btree (expires_at);
+
+
+--
+-- Name: response_cache_preparation_edge_stage_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX response_cache_preparation_edge_stage_idx ON public.response_cache_preparations USING btree (app_id, edge_stage_id) WHERE (edge_stage_id IS NOT NULL);
+
+
+--
+-- Name: response_cache_preparation_pending_edge_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX response_cache_preparation_pending_edge_idx ON public.response_cache_preparations USING btree (prepared_at, id) WHERE ((edge_stage_id IS NOT NULL) AND (publication_id IS NULL));
+
+
+--
+-- Name: response_cache_preparation_schedule_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX response_cache_preparation_schedule_idx ON public.response_cache_preparations USING btree (scheduled_release_id) WHERE (scheduled_release_id IS NOT NULL);
+
+
+--
+-- Name: response_cache_preparations_expiry_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX response_cache_preparations_expiry_idx ON public.response_cache_preparations USING btree (expires_at) WHERE (publication_id IS NULL);
+
+
+--
+-- Name: response_cache_preparations_pending_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX response_cache_preparations_pending_idx ON public.response_cache_preparations USING btree (app_id) WHERE (publication_id IS NULL);
+
+
+--
+-- Name: response_cache_publication_deployment_attempts_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX response_cache_publication_deployment_attempts_idx ON public.response_cache_publications USING btree (app_id, target_deployment_id, created_at DESC, id DESC) WHERE (target_deployment_id IS NOT NULL);
+
+
+--
+-- Name: response_cache_publication_deployment_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX response_cache_publication_deployment_idx ON public.response_cache_publications USING btree (app_id, target_deployment_id) WHERE ((target_deployment_id IS NOT NULL) AND (retry_of IS NULL) AND (rollback_operation_id IS NULL));
+
+
+--
+-- Name: response_cache_publication_rollback_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX response_cache_publication_rollback_idx ON public.response_cache_publications USING btree (rollback_operation_id) WHERE ((rollback_operation_id IS NOT NULL) AND (retry_of IS NULL));
+
+
+--
+-- Name: response_cache_publications_inflight_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX response_cache_publications_inflight_idx ON public.response_cache_publications USING btree (app_id, rule_id) WHERE (state = ANY (ARRAY['queued'::text, 'waiting_for_app'::text, 'group_queued'::text, 'group_waiting_for_app'::text, 'verified_queued'::text, 'verified_waiting_for_app'::text, 'deploy_queued'::text, 'deploy_waiting_for_app'::text, 'refreshing'::text]));
+
+
+--
+-- Name: response_cache_publications_ready_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX response_cache_publications_ready_idx ON public.response_cache_publications USING btree (next_attempt_at) WHERE (state = ANY (ARRAY['queued'::text, 'waiting_for_app'::text, 'group_queued'::text, 'group_waiting_for_app'::text, 'verified_queued'::text, 'verified_waiting_for_app'::text, 'deploy_queued'::text, 'deploy_waiting_for_app'::text]));
+
+
+--
+-- Name: response_cache_publications_recent_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX response_cache_publications_recent_idx ON public.response_cache_publications USING btree (app_id, rule_id, created_at DESC);
+
+
+--
+-- Name: response_cache_publications_revision_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX response_cache_publications_revision_idx ON public.response_cache_publications USING btree (revision) WHERE (revision IS NOT NULL);
+
+
+--
 -- Name: response_cache_purge_change_log_app_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -87678,6 +95142,27 @@ CREATE INDEX response_cache_purge_change_log_app_idx ON public.response_cache_pu
 --
 
 CREATE INDEX response_cache_purge_change_log_created_idx ON public.response_cache_purge_change_log USING btree (created_at, id);
+
+
+--
+-- Name: response_cache_wake_refill_observations_age_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX response_cache_wake_refill_observations_age_idx ON public.response_cache_wake_refill_observations USING btree (observed_at);
+
+
+--
+-- Name: response_cache_wake_refill_observations_completed_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX response_cache_wake_refill_observations_completed_idx ON public.response_cache_wake_refill_observations USING btree (rule_id, fresh_until) WHERE (outcome = 'refilled'::text);
+
+
+--
+-- Name: response_cache_wake_refill_observations_demand_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX response_cache_wake_refill_observations_demand_idx ON public.response_cache_wake_refill_observations USING btree (rule_id, observed_at) WHERE (outcome = 'demand'::text);
 
 
 --
@@ -87744,10 +95229,38 @@ CREATE INDEX route_probe_rounds_window_idx ON public.route_probe_rounds USING bt
 
 
 --
+-- Name: route_regression_evidence_app_saved; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX route_regression_evidence_app_saved ON public.route_regression_evidence USING btree (app_id, saved_at DESC, id);
+
+
+--
 -- Name: route_removal_approval_lookup; Type: INDEX; Schema: public; Owner: -
 --
 
 CREATE INDEX route_removal_approval_lookup ON public.route_removal_approvals USING btree (app_id, candidate_deployment_id, valid_until);
+
+
+--
+-- Name: route_splits_by_source; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX route_splits_by_source ON public.route_splits USING btree (source_app_id, created_at DESC);
+
+
+--
+-- Name: route_splits_in_flight; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX route_splits_in_flight ON public.route_splits USING btree (updated_at) WHERE (phase = ANY (ARRAY['creating'::text, 'deploying'::text, 'rule_live'::text]));
+
+
+--
+-- Name: route_splits_one_active; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX route_splits_one_active ON public.route_splits USING btree (source_app_id) WHERE (phase = ANY (ARRAY['creating'::text, 'deploying'::text, 'rule_live'::text]));
 
 
 --
@@ -87849,6 +95362,27 @@ CREATE INDEX sales_activities_page ON public.sales_activities USING btree (lead_
 
 
 --
+-- Name: sales_commission_agreements_current; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sales_commission_agreements_current ON public.sales_commission_agreements USING btree (account_id, effective_from DESC, created_at DESC);
+
+
+--
+-- Name: sales_commission_payouts_live; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX sales_commission_payouts_live ON public.sales_commission_payouts USING btree (account_id) WHERE (voided_at IS NULL);
+
+
+--
+-- Name: sales_commission_payouts_owner; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sales_commission_payouts_owner ON public.sales_commission_payouts USING btree (owner_id, paid_on);
+
+
+--
 -- Name: sales_inquiries_active_email; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -87919,6 +95453,13 @@ CREATE INDEX sandbox_actions_account_idx ON public.sandbox_actions USING btree (
 
 
 --
+-- Name: sandbox_actions_idempotency_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX sandbox_actions_idempotency_idx ON public.sandbox_actions USING btree (session_id, idempotency_key) WHERE (idempotency_key IS NOT NULL);
+
+
+--
 -- Name: sandbox_actions_open_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -87940,6 +95481,90 @@ CREATE INDEX sandbox_actions_undelivered_idx ON public.sandbox_actions USING btr
 
 
 --
+-- Name: sandbox_browser_profile_saves_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_browser_profile_saves_account_idx ON public.sandbox_browser_profile_saves USING btree (account_id);
+
+
+--
+-- Name: sandbox_browser_profile_saves_sweep_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_browser_profile_saves_sweep_idx ON public.sandbox_browser_profile_saves USING btree (state, created_at);
+
+
+--
+-- Name: sandbox_browser_profiles_delete_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_browser_profiles_delete_idx ON public.sandbox_browser_profiles USING btree (delete_requested_at) WHERE (delete_requested_at IS NOT NULL);
+
+
+--
+-- Name: sandbox_browser_profiles_used_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_browser_profiles_used_idx ON public.sandbox_browser_profiles USING btree (last_used_at);
+
+
+--
+-- Name: sandbox_browser_recording_segments_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_browser_recording_segments_account_idx ON public.sandbox_browser_recording_segments USING btree (account_id);
+
+
+--
+-- Name: sandbox_browser_recording_segments_sweep_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_browser_recording_segments_sweep_idx ON public.sandbox_browser_recording_segments USING btree (state, created_at);
+
+
+--
+-- Name: sandbox_browser_recordings_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_browser_recordings_account_idx ON public.sandbox_browser_recordings USING btree (account_id, started_at DESC);
+
+
+--
+-- Name: sandbox_browser_recordings_delete_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_browser_recordings_delete_idx ON public.sandbox_browser_recordings USING btree (delete_requested_at) WHERE (delete_requested_at IS NOT NULL);
+
+
+--
+-- Name: sandbox_browser_recordings_expires_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_browser_recordings_expires_idx ON public.sandbox_browser_recordings USING btree (expires_at) WHERE (expires_at IS NOT NULL);
+
+
+--
+-- Name: sandbox_ports_tcp_public_port_uniq; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX sandbox_ports_tcp_public_port_uniq ON public.sandbox_ports USING btree (tcp_public_port) WHERE (tcp_public_port IS NOT NULL);
+
+
+--
+-- Name: sandbox_session_captures_consumed; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_session_captures_consumed ON public.sandbox_session_captures USING btree (consumed_at) WHERE (state = 'consumed'::text);
+
+
+--
+-- Name: sandbox_session_captures_live_pause; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX sandbox_session_captures_live_pause ON public.sandbox_session_captures USING btree (session_id) WHERE ((state = 'live'::text) AND (purpose = 'pause'::text));
+
+
+--
 -- Name: sandbox_session_usage_account_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -87951,6 +95576,20 @@ CREATE INDEX sandbox_session_usage_account_idx ON public.sandbox_session_usage U
 --
 
 CREATE INDEX sandbox_sessions_account_created_idx ON public.sandbox_sessions USING btree (account_id, created_at DESC, id DESC);
+
+
+--
+-- Name: sandbox_sessions_browser_profile_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_sessions_browser_profile_idx ON public.sandbox_sessions USING btree (browser_profile_id) WHERE (browser_profile_id IS NOT NULL);
+
+
+--
+-- Name: sandbox_sessions_forked_from_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_sessions_forked_from_idx ON public.sandbox_sessions USING btree (forked_from) WHERE (forked_from IS NOT NULL);
 
 
 --
@@ -87968,10 +95607,31 @@ CREATE INDEX sandbox_sessions_live_idx ON public.sandbox_sessions USING btree (a
 
 
 --
+-- Name: sandbox_sessions_paused_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_sessions_paused_idx ON public.sandbox_sessions USING btree (paused_at, id) WHERE (state = 'paused'::text);
+
+
+--
+-- Name: sandbox_sessions_persistent_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_sessions_persistent_idx ON public.sandbox_sessions USING btree (account_id) WHERE ((kind = 'persistent'::text) AND (state = ANY (ARRAY['queued'::text, 'starting'::text, 'ready'::text, 'frozen'::text, 'pausing'::text, 'paused'::text, 'resuming'::text])));
+
+
+--
 -- Name: sandbox_sessions_queue_idx; Type: INDEX; Schema: public; Owner: -
 --
 
 CREATE INDEX sandbox_sessions_queue_idx ON public.sandbox_sessions USING btree (created_at, id) WHERE (state = 'queued'::text);
+
+
+--
+-- Name: sandbox_volume_backups_session; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_volume_backups_session ON public.sandbox_volume_backups USING btree (session_id, created_at) WHERE (state <> 'deleted'::text);
 
 
 --
@@ -88000,6 +95660,13 @@ CREATE INDEX sandbox_workspace_snapshots_expiry_idx ON public.sandbox_workspace_
 --
 
 CREATE INDEX sandbox_workspace_snapshots_pending_idx ON public.sandbox_workspace_snapshots USING btree (created_at) WHERE (state = 'pending'::text);
+
+
+--
+-- Name: saved_insights_due_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX saved_insights_due_idx ON public.saved_insights USING btree (next_check_at) WHERE (next_check_at IS NOT NULL);
 
 
 --
@@ -88136,6 +95803,20 @@ CREATE INDEX schedule_occurrences_succeeded_job_release_proof ON public.schedule
 
 
 --
+-- Name: scheduled_cache_candidate_start_due_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX scheduled_cache_candidate_start_due_idx ON public.scheduled_releases USING btree (release_at, id) WHERE ((state = 'scheduled'::text) AND cache_start_candidate AND (cache_candidate_start = ''::text));
+
+
+--
+-- Name: scheduled_cache_prestage_due_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX scheduled_cache_prestage_due_idx ON public.scheduled_releases USING btree (release_at, id) WHERE ((state = 'scheduled'::text) AND (cache_plan_version <> ''::text) AND (cache_prestage_attempt_id IS NULL));
+
+
+--
 -- Name: scheduled_releases_account; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -88161,6 +95842,13 @@ CREATE INDEX scheduled_releases_due ON public.scheduled_releases USING btree (re
 --
 
 CREATE UNIQUE INDEX scheduled_releases_one_pending ON public.scheduled_releases USING btree (app_id) WHERE (state = 'scheduled'::text);
+
+
+--
+-- Name: secret_developer_open_audit_user_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX secret_developer_open_audit_user_idx ON public.secret_developer_open_audit USING btree (user_id, opened_at);
 
 
 --
@@ -88350,6 +96038,27 @@ CREATE INDEX spend_cap_notice_pending_idx ON public.spend_cap_notice_outbox USIN
 
 
 --
+-- Name: stage_workflow_schedule_cursors_app_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX stage_workflow_schedule_cursors_app_idx ON public.stage_workflow_schedule_cursors USING btree (app_id, workflow_name);
+
+
+--
+-- Name: static_egress_addresses_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX static_egress_addresses_account_idx ON public.static_egress_addresses USING btree (account_id) WHERE (account_id IS NOT NULL);
+
+
+--
+-- Name: static_egress_addresses_node_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX static_egress_addresses_node_idx ON public.static_egress_addresses USING btree (node_id);
+
+
+--
 -- Name: static_egress_provisioning_account_ip_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -88438,6 +96147,20 @@ CREATE INDEX stored_workflow_live_history ON public.stored_workflow_live_verific
 --
 
 CREATE INDEX stored_workflow_live_suite_history ON public.stored_workflow_live_suites USING btree (app_id, name, created_at DESC, id DESC);
+
+
+--
+-- Name: stored_workflows_app_environment_name_uniq; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX stored_workflows_app_environment_name_uniq ON public.stored_workflows USING btree (app_id, name, COALESCE(environment_id, '00000000-0000-0000-0000-000000000000'::uuid));
+
+
+--
+-- Name: stored_workflows_environment_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX stored_workflows_environment_idx ON public.stored_workflows USING btree (environment_id) WHERE (environment_id IS NOT NULL);
 
 
 --
@@ -88795,6 +96518,13 @@ CREATE UNIQUE INDEX triggers_one_enabled_queue_source ON public.triggers USING b
 --
 
 CREATE UNIQUE INDEX triggers_queue_binding_identity_unique ON public.triggers USING btree (queue_binding_id) WHERE (queue_binding_id IS NOT NULL);
+
+
+--
+-- Name: unclaimed_accounts_open_expires_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX unclaimed_accounts_open_expires_idx ON public.unclaimed_accounts USING btree (expires_at) WHERE ((claimed_at IS NULL) AND (expired_at IS NULL));
 
 
 --
@@ -89260,76 +96990,6 @@ ALTER INDEX public.data_upstream_probes_pkey ATTACH PARTITION public.data_upstre
 
 
 --
--- Name: log_events_202611_account_id_app_id_deployment_id_occurred__idx; Type: INDEX ATTACH; Schema: public; Owner: -
---
-
-ALTER INDEX public.log_events_app_deployment_time_idx ATTACH PARTITION public.log_events_202611_account_id_app_id_deployment_id_occurred__idx;
-
-
---
--- Name: log_events_202611_account_id_app_id_occurred_at_id_idx; Type: INDEX ATTACH; Schema: public; Owner: -
---
-
-ALTER INDEX public.log_events_app_time_idx ATTACH PARTITION public.log_events_202611_account_id_app_id_occurred_at_id_idx;
-
-
---
--- Name: log_events_202611_account_id_app_id_request_id_occurred_at__idx; Type: INDEX ATTACH; Schema: public; Owner: -
---
-
-ALTER INDEX public.log_events_app_request_time_idx ATTACH PARTITION public.log_events_202611_account_id_app_id_request_id_occurred_at__idx;
-
-
---
--- Name: log_events_202611_account_id_app_id_route_occurred_at_id_idx; Type: INDEX ATTACH; Schema: public; Owner: -
---
-
-ALTER INDEX public.log_events_app_route_time_idx ATTACH PARTITION public.log_events_202611_account_id_app_id_route_occurred_at_id_idx;
-
-
---
--- Name: log_events_202611_account_id_app_id_source_occurred_at_id_idx; Type: INDEX ATTACH; Schema: public; Owner: -
---
-
-ALTER INDEX public.log_events_app_source_time_idx ATTACH PARTITION public.log_events_202611_account_id_app_id_source_occurred_at_id_idx;
-
-
---
--- Name: log_events_202611_account_id_app_id_source_source_event_id__idx; Type: INDEX ATTACH; Schema: public; Owner: -
---
-
-ALTER INDEX public.log_events_source_dedupe_idx ATTACH PARTITION public.log_events_202611_account_id_app_id_source_source_event_id__idx;
-
-
---
--- Name: log_events_202611_account_id_app_id_status_occurred_at_id_idx; Type: INDEX ATTACH; Schema: public; Owner: -
---
-
-ALTER INDEX public.log_events_app_status_time_idx ATTACH PARTITION public.log_events_202611_account_id_app_id_status_occurred_at_id_idx;
-
-
---
--- Name: log_events_202611_account_id_app_id_trace_id_occurred_at_id_idx; Type: INDEX ATTACH; Schema: public; Owner: -
---
-
-ALTER INDEX public.log_events_app_trace_time_idx ATTACH PARTITION public.log_events_202611_account_id_app_id_trace_id_occurred_at_id_idx;
-
-
---
--- Name: log_events_202611_occurred_at_id_idx; Type: INDEX ATTACH; Schema: public; Owner: -
---
-
-ALTER INDEX public.log_events_retention_time_idx ATTACH PARTITION public.log_events_202611_occurred_at_id_idx;
-
-
---
--- Name: log_events_202611_pkey; Type: INDEX ATTACH; Schema: public; Owner: -
---
-
-ALTER INDEX public.log_events_pkey ATTACH PARTITION public.log_events_202611_pkey;
-
-
---
 -- Name: log_events_202612_account_id_app_id_deployment_id_occurred__idx; Type: INDEX ATTACH; Schema: public; Owner: -
 --
 
@@ -89400,6 +97060,76 @@ ALTER INDEX public.log_events_pkey ATTACH PARTITION public.log_events_202612_pke
 
 
 --
+-- Name: log_events_202701_account_id_app_id_deployment_id_occurred__idx; Type: INDEX ATTACH; Schema: public; Owner: -
+--
+
+ALTER INDEX public.log_events_app_deployment_time_idx ATTACH PARTITION public.log_events_202701_account_id_app_id_deployment_id_occurred__idx;
+
+
+--
+-- Name: log_events_202701_account_id_app_id_occurred_at_id_idx; Type: INDEX ATTACH; Schema: public; Owner: -
+--
+
+ALTER INDEX public.log_events_app_time_idx ATTACH PARTITION public.log_events_202701_account_id_app_id_occurred_at_id_idx;
+
+
+--
+-- Name: log_events_202701_account_id_app_id_request_id_occurred_at__idx; Type: INDEX ATTACH; Schema: public; Owner: -
+--
+
+ALTER INDEX public.log_events_app_request_time_idx ATTACH PARTITION public.log_events_202701_account_id_app_id_request_id_occurred_at__idx;
+
+
+--
+-- Name: log_events_202701_account_id_app_id_route_occurred_at_id_idx; Type: INDEX ATTACH; Schema: public; Owner: -
+--
+
+ALTER INDEX public.log_events_app_route_time_idx ATTACH PARTITION public.log_events_202701_account_id_app_id_route_occurred_at_id_idx;
+
+
+--
+-- Name: log_events_202701_account_id_app_id_source_occurred_at_id_idx; Type: INDEX ATTACH; Schema: public; Owner: -
+--
+
+ALTER INDEX public.log_events_app_source_time_idx ATTACH PARTITION public.log_events_202701_account_id_app_id_source_occurred_at_id_idx;
+
+
+--
+-- Name: log_events_202701_account_id_app_id_source_source_event_id__idx; Type: INDEX ATTACH; Schema: public; Owner: -
+--
+
+ALTER INDEX public.log_events_source_dedupe_idx ATTACH PARTITION public.log_events_202701_account_id_app_id_source_source_event_id__idx;
+
+
+--
+-- Name: log_events_202701_account_id_app_id_status_occurred_at_id_idx; Type: INDEX ATTACH; Schema: public; Owner: -
+--
+
+ALTER INDEX public.log_events_app_status_time_idx ATTACH PARTITION public.log_events_202701_account_id_app_id_status_occurred_at_id_idx;
+
+
+--
+-- Name: log_events_202701_account_id_app_id_trace_id_occurred_at_id_idx; Type: INDEX ATTACH; Schema: public; Owner: -
+--
+
+ALTER INDEX public.log_events_app_trace_time_idx ATTACH PARTITION public.log_events_202701_account_id_app_id_trace_id_occurred_at_id_idx;
+
+
+--
+-- Name: log_events_202701_occurred_at_id_idx; Type: INDEX ATTACH; Schema: public; Owner: -
+--
+
+ALTER INDEX public.log_events_retention_time_idx ATTACH PARTITION public.log_events_202701_occurred_at_id_idx;
+
+
+--
+-- Name: log_events_202701_pkey; Type: INDEX ATTACH; Schema: public; Owner: -
+--
+
+ALTER INDEX public.log_events_pkey ATTACH PARTITION public.log_events_202701_pkey;
+
+
+--
 -- Name: log_events_default_account_id_app_id_deployment_id_occurred_idx; Type: INDEX ATTACH; Schema: public; Owner: -
 --
 
@@ -89467,55 +97197,6 @@ ALTER INDEX public.log_events_retention_time_idx ATTACH PARTITION public.log_eve
 --
 
 ALTER INDEX public.log_events_pkey ATTACH PARTITION public.log_events_default_pkey;
-
-
---
--- Name: request_telemetry_202611_account_id_platform_tenant_id_rece_idx; Type: INDEX ATTACH; Schema: public; Owner: -
---
-
-ALTER INDEX public.request_telemetry_platform_tenant_received_idx ATTACH PARTITION public.request_telemetry_202611_account_id_platform_tenant_id_rece_idx;
-
-
---
--- Name: request_telemetry_202611_app_id_consumer_id_received_at_idx; Type: INDEX ATTACH; Schema: public; Owner: -
---
-
-ALTER INDEX public.request_telemetry_app_consumer_received_idx ATTACH PARTITION public.request_telemetry_202611_app_id_consumer_id_received_at_idx;
-
-
---
--- Name: request_telemetry_202611_app_id_deployment_id_received_at_idx; Type: INDEX ATTACH; Schema: public; Owner: -
---
-
-ALTER INDEX public.request_telemetry_app_dep_received_idx ATTACH PARTITION public.request_telemetry_202611_app_id_deployment_id_received_at_idx;
-
-
---
--- Name: request_telemetry_202611_app_id_received_at_idx; Type: INDEX ATTACH; Schema: public; Owner: -
---
-
-ALTER INDEX public.request_telemetry_app_received_idx ATTACH PARTITION public.request_telemetry_202611_app_id_received_at_idx;
-
-
---
--- Name: request_telemetry_202611_app_id_wake_id_received_at_idx; Type: INDEX ATTACH; Schema: public; Owner: -
---
-
-ALTER INDEX public.request_telemetry_app_wake_received_idx ATTACH PARTITION public.request_telemetry_202611_app_id_wake_id_received_at_idx;
-
-
---
--- Name: request_telemetry_202611_pkey; Type: INDEX ATTACH; Schema: public; Owner: -
---
-
-ALTER INDEX public.request_telemetry_pkey ATTACH PARTITION public.request_telemetry_202611_pkey;
-
-
---
--- Name: request_telemetry_202611_trace_id_idx; Type: INDEX ATTACH; Schema: public; Owner: -
---
-
-ALTER INDEX public.request_telemetry_trace_idx ATTACH PARTITION public.request_telemetry_202611_trace_id_idx;
 
 
 --
@@ -89614,6 +97295,55 @@ ALTER INDEX public.request_telemetry_pkey ATTACH PARTITION public.request_teleme
 --
 
 ALTER INDEX public.request_telemetry_trace_idx ATTACH PARTITION public.request_telemetry_202701_trace_id_idx;
+
+
+--
+-- Name: request_telemetry_202702_account_id_platform_tenant_id_rece_idx; Type: INDEX ATTACH; Schema: public; Owner: -
+--
+
+ALTER INDEX public.request_telemetry_platform_tenant_received_idx ATTACH PARTITION public.request_telemetry_202702_account_id_platform_tenant_id_rece_idx;
+
+
+--
+-- Name: request_telemetry_202702_app_id_consumer_id_received_at_idx; Type: INDEX ATTACH; Schema: public; Owner: -
+--
+
+ALTER INDEX public.request_telemetry_app_consumer_received_idx ATTACH PARTITION public.request_telemetry_202702_app_id_consumer_id_received_at_idx;
+
+
+--
+-- Name: request_telemetry_202702_app_id_deployment_id_received_at_idx; Type: INDEX ATTACH; Schema: public; Owner: -
+--
+
+ALTER INDEX public.request_telemetry_app_dep_received_idx ATTACH PARTITION public.request_telemetry_202702_app_id_deployment_id_received_at_idx;
+
+
+--
+-- Name: request_telemetry_202702_app_id_received_at_idx; Type: INDEX ATTACH; Schema: public; Owner: -
+--
+
+ALTER INDEX public.request_telemetry_app_received_idx ATTACH PARTITION public.request_telemetry_202702_app_id_received_at_idx;
+
+
+--
+-- Name: request_telemetry_202702_app_id_wake_id_received_at_idx; Type: INDEX ATTACH; Schema: public; Owner: -
+--
+
+ALTER INDEX public.request_telemetry_app_wake_received_idx ATTACH PARTITION public.request_telemetry_202702_app_id_wake_id_received_at_idx;
+
+
+--
+-- Name: request_telemetry_202702_pkey; Type: INDEX ATTACH; Schema: public; Owner: -
+--
+
+ALTER INDEX public.request_telemetry_pkey ATTACH PARTITION public.request_telemetry_202702_pkey;
+
+
+--
+-- Name: request_telemetry_202702_trace_id_idx; Type: INDEX ATTACH; Schema: public; Owner: -
+--
+
+ALTER INDEX public.request_telemetry_trace_idx ATTACH PARTITION public.request_telemetry_202702_trace_id_idx;
 
 
 --
@@ -89722,6 +97452,13 @@ CREATE TRIGGER accounts_deployment_mail_revision_guard BEFORE UPDATE OF email, s
 
 
 --
+-- Name: accounts accounts_erase_referral_subject; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER accounts_erase_referral_subject AFTER DELETE ON public.accounts FOR EACH ROW EXECUTE FUNCTION public.erase_referral_subject();
+
+
+--
 -- Name: accounts accounts_plan_changed_at; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -89764,10 +97501,24 @@ CREATE TRIGGER accounts_traffic_security_epoch AFTER INSERT OR DELETE OR UPDATE 
 
 
 --
+-- Name: alert_deliveries alert_deliveries_live_scope; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER alert_deliveries_live_scope BEFORE INSERT ON public.alert_deliveries FOR EACH ROW EXECUTE FUNCTION public.guard_live_alert_delivery_scope();
+
+
+--
 -- Name: alert_presets alert_presets_set_updated_at_trg; Type: TRIGGER; Schema: public; Owner: -
 --
 
 CREATE TRIGGER alert_presets_set_updated_at_trg BEFORE UPDATE ON public.alert_presets FOR EACH ROW EXECUTE FUNCTION public.alert_presets_set_updated_at();
+
+
+--
+-- Name: alert_rules alert_rule_environment_guard; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER alert_rule_environment_guard BEFORE INSERT OR UPDATE OF environment_id, app_id, account_id ON public.alert_rules FOR EACH ROW EXECUTE FUNCTION public.guard_alert_rule_environment();
 
 
 --
@@ -89785,6 +97536,27 @@ CREATE TRIGGER alert_rules_keep_episodes BEFORE DELETE ON public.alert_rules FOR
 
 
 --
+-- Name: alert_rules alert_rules_scoped_state; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER alert_rules_scoped_state BEFORE UPDATE OF state ON public.alert_rules FOR EACH ROW EXECUTE FUNCTION public.guard_scoped_alert_rule_state();
+
+
+--
+-- Name: api_consumers api_consumer_environment_guard; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER api_consumer_environment_guard BEFORE INSERT OR UPDATE ON public.api_consumers FOR EACH ROW EXECUTE FUNCTION public.guard_api_consumer_environment();
+
+
+--
+-- Name: api_consumers api_consumer_revocation_cascade; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER api_consumer_revocation_cascade AFTER UPDATE OF revoked_at ON public.api_consumers FOR EACH ROW WHEN (((old.revoked_at IS NULL) AND (new.revoked_at IS NOT NULL))) EXECUTE FUNCTION public.cascade_api_consumer_revocation();
+
+
+--
 -- Name: api_consumers api_consumers_set_updated_at_trg; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -89799,10 +97571,24 @@ CREATE TRIGGER api_key_rotation_copy_object_storage_grants AFTER INSERT ON publi
 
 
 --
+-- Name: api_keys api_keys_default_org_role; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER api_keys_default_org_role BEFORE INSERT ON public.api_keys FOR EACH ROW EXECUTE FUNCTION public.default_api_key_org_role();
+
+
+--
 -- Name: api_keys api_keys_preserve_runs_principal; Type: TRIGGER; Schema: public; Owner: -
 --
 
 CREATE TRIGGER api_keys_preserve_runs_principal BEFORE INSERT ON public.api_keys FOR EACH ROW EXECUTE FUNCTION public.preserve_api_key_runs_principal();
+
+
+--
+-- Name: app_tasks api_sandbox_release_command_requires_admission; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE CONSTRAINT TRIGGER api_sandbox_release_command_requires_admission AFTER INSERT ON public.app_tasks DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN ((new.kind = 'release'::text)) EXECUTE FUNCTION public.require_api_sandbox_release_admission();
 
 
 --
@@ -90083,6 +97869,20 @@ CREATE TRIGGER app_runtime_generation_workload_specs AFTER INSERT OR DELETE OR U
 --
 
 CREATE TRIGGER app_secret_managed_postgres_owner_guard BEFORE INSERT OR UPDATE OF account_id, app_id, scope, key, managed_postgres_binding_id, managed_credential_generation ON public.app_secrets FOR EACH ROW EXECUTE FUNCTION public.guard_managed_postgres_secret_owner();
+
+
+--
+-- Name: app_secrets app_secret_version_on_delete; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER app_secret_version_on_delete AFTER DELETE ON public.app_secrets FOR EACH ROW EXECUTE FUNCTION public.record_app_secret_version();
+
+
+--
+-- Name: app_secrets app_secret_version_on_update; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER app_secret_version_on_update AFTER UPDATE OF ciphertext ON public.app_secrets FOR EACH ROW WHEN (((old.ciphertext IS DISTINCT FROM new.ciphertext) AND ((old.value_hash IS DISTINCT FROM new.value_hash) OR ((old.value_hash IS NULL) AND (NOT (old.kid IS DISTINCT FROM new.kid)))))) EXECUTE FUNCTION public.record_app_secret_version();
 
 
 --
@@ -90814,6 +98614,13 @@ CREATE TRIGGER apps_reserved_slug_allocation_guard BEFORE INSERT OR UPDATE OF sl
 
 
 --
+-- Name: apps apps_route_of_app_notify_trg; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER apps_route_of_app_notify_trg AFTER UPDATE OF route_of_app_id ON public.apps FOR EACH ROW EXECUTE FUNCTION public.apps_route_of_app_notify();
+
+
+--
 -- Name: apps apps_scaling_revision; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -91308,6 +99115,13 @@ CREATE TRIGGER build_export_publication_immutable BEFORE INSERT OR DELETE OR UPD
 --
 
 CREATE TRIGGER builds_builder_node_scope BEFORE INSERT OR UPDATE ON public.builds FOR EACH ROW EXECUTE FUNCTION public.builds_builder_node_scope();
+
+
+--
+-- Name: canary_cache_preparations canary_cache_hold_notice; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER canary_cache_hold_notice AFTER UPDATE OF state ON public.canary_cache_preparations FOR EACH ROW WHEN (((new.state = 'failed'::text) AND (old.state <> 'failed'::text) AND (new.policy = 'hold'::text) AND (new.checks_passed_at IS NOT NULL) AND (NOT new.prestaged))) EXECUTE FUNCTION public.enqueue_canary_cache_hold_notice();
 
 
 --
@@ -91839,6 +99653,27 @@ CREATE TRIGGER commit_operation_state AFTER UPDATE OF state, completed_at ON pub
 
 
 --
+-- Name: commit_receipts commit_receipt_usage_delete; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER commit_receipt_usage_delete AFTER DELETE ON public.commit_receipts REFERENCING OLD TABLE AS old_receipts FOR EACH STATEMENT EXECUTE FUNCTION public.commit_receipt_usage_delete();
+
+
+--
+-- Name: commit_receipts commit_receipt_usage_insert; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER commit_receipt_usage_insert AFTER INSERT ON public.commit_receipts REFERENCING NEW TABLE AS new_receipts FOR EACH STATEMENT EXECUTE FUNCTION public.commit_receipt_usage_insert();
+
+
+--
+-- Name: commit_receipts commit_receipt_usage_update; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER commit_receipt_usage_update AFTER UPDATE OF id, payload ON public.commit_receipts FOR EACH ROW EXECUTE FUNCTION public.commit_receipt_usage_update();
+
+
+--
 -- Name: compute_nodes compute_node_changed_trg; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -91899,6 +99734,20 @@ CREATE TRIGGER compute_nodes_release_activation_insert AFTER INSERT ON public.co
 --
 
 CREATE TRIGGER compute_nodes_release_activation_update AFTER UPDATE OF release_id ON public.compute_nodes FOR EACH ROW WHEN (((new.release_id IS NOT NULL) AND (new.release_id <> ''::text) AND (old.release_id IS DISTINCT FROM new.release_id))) EXECUTE FUNCTION public.record_compute_release_activation();
+
+
+--
+-- Name: consumer_keys consumer_key_environment; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER consumer_key_environment BEFORE INSERT OR UPDATE OF consumer_id, environment_id ON public.consumer_keys FOR EACH ROW EXECUTE FUNCTION public.assign_consumer_key_environment();
+
+
+--
+-- Name: consumer_keys consumer_key_revocation_cascade; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER consumer_key_revocation_cascade AFTER UPDATE OF revoked_at ON public.consumer_keys FOR EACH ROW WHEN (((old.revoked_at IS NULL) AND (new.revoked_at IS NOT NULL))) EXECUTE FUNCTION public.cascade_consumer_key_revocation();
 
 
 --
@@ -91976,6 +99825,20 @@ CREATE TRIGGER customer_operation_subject_immutable BEFORE UPDATE OF record ON p
 --
 
 CREATE TRIGGER customer_operation_webhook_routing_guard BEFORE INSERT OR UPDATE ON public.customer_operation_webhook_bindings FOR EACH ROW EXECUTE FUNCTION public.guard_customer_operation_webhook_routing();
+
+
+--
+-- Name: data_api_inspection_admissions data_api_inspection_admission_immutable; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER data_api_inspection_admission_immutable BEFORE UPDATE ON public.data_api_inspection_admissions FOR EACH ROW EXECUTE FUNCTION public.reject_data_api_inspection_evidence_update();
+
+
+--
+-- Name: data_api_inspection_executions data_api_inspection_execution_immutable; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER data_api_inspection_execution_immutable BEFORE UPDATE ON public.data_api_inspection_executions FOR EACH ROW EXECUTE FUNCTION public.reject_data_api_inspection_evidence_update();
 
 
 --
@@ -92074,6 +99937,13 @@ CREATE TRIGGER data_repair_rehearsals_require_cleanup BEFORE DELETE ON public.da
 --
 
 CREATE TRIGGER data_upstreams_notify_trg AFTER INSERT OR DELETE OR UPDATE ON public.data_upstreams FOR EACH ROW EXECUTE FUNCTION public.data_upstreams_notify();
+
+
+--
+-- Name: database_nodes database_node_handoff_admission; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER database_node_handoff_admission BEFORE UPDATE OF admission_ceiling_mb ON public.database_nodes FOR EACH ROW EXECUTE FUNCTION public.project_database_handoff_admission();
 
 
 --
@@ -92224,6 +100094,13 @@ CREATE TRIGGER deployment_sidecar_layers_cap_trg BEFORE INSERT OR UPDATE ON publ
 
 
 --
+-- Name: deployments deployments_accept_mcp_contract_check; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER deployments_accept_mcp_contract_check AFTER INSERT OR UPDATE OF status ON public.deployments FOR EACH ROW EXECUTE FUNCTION public.accept_mcp_contract_check();
+
+
+--
 -- Name: deployments deployments_build_registry_scope_guard; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -92326,6 +100203,13 @@ CREATE TRIGGER deployments_service_readiness_clock BEFORE UPDATE OF status ON pu
 --
 
 CREATE TRIGGER deployments_traffic_security_epoch AFTER INSERT OR DELETE OR UPDATE OF parked_reason ON public.deployments FOR EACH ROW EXECUTE FUNCTION public.deployment_traffic_security_epoch_trigger();
+
+
+--
+-- Name: scheduled_releases discard_unused_scheduled_cache; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER discard_unused_scheduled_cache AFTER UPDATE OF state ON public.scheduled_releases FOR EACH ROW WHEN (((old.state = 'scheduled'::text) AND (new.state <> 'scheduled'::text) AND ((new.state <> 'started'::text) OR (new.cache_outcome = 'regular_refresh'::text)) AND (old.cache_plan_version <> ''::text))) EXECUTE FUNCTION public.discard_unused_scheduled_cache();
 
 
 --
@@ -92812,6 +100696,13 @@ CREATE TRIGGER environment_workload_serving_traffic_guard BEFORE UPDATE OF traff
 
 
 --
+-- Name: execution_environments erase_retired_environment_diagnostics; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER erase_retired_environment_diagnostics AFTER UPDATE OF status ON public.execution_environments FOR EACH ROW EXECUTE FUNCTION public.erase_retired_environment_diagnostics();
+
+
+--
 -- Name: event_subscription_work_bindings event_delivery_age_binding_ordering; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -93022,6 +100913,48 @@ CREATE TRIGGER exclusive_work_release_quota BEFORE UPDATE ON public.exclusive_wo
 
 
 --
+-- Name: executions execution_finished_webhooks; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER execution_finished_webhooks AFTER UPDATE OF status ON public.executions FOR EACH ROW EXECUTE FUNCTION public.enqueue_execution_finished_webhooks();
+
+
+--
+-- Name: agent_execution_workflows execution_pipeline_completion_fence; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER execution_pipeline_completion_fence BEFORE UPDATE OF status ON public.agent_execution_workflows FOR EACH ROW EXECUTE FUNCTION public.execution_pipeline_completion_fence();
+
+
+--
+-- Name: agent_execution_workflows execution_pipeline_progress_claim_fence; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER execution_pipeline_progress_claim_fence BEFORE UPDATE ON public.agent_execution_workflows FOR EACH ROW EXECUTE FUNCTION public.execution_pipeline_progress_claim_fence();
+
+
+--
+-- Name: agent_execution_workflows execution_pipeline_scoped_file_claim_fence; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER execution_pipeline_scoped_file_claim_fence BEFORE UPDATE ON public.agent_execution_workflows FOR EACH ROW EXECUTE FUNCTION public.execution_pipeline_scoped_file_claim_fence();
+
+
+--
+-- Name: executions execution_pipeline_writer_fence; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER execution_pipeline_writer_fence BEFORE INSERT ON public.executions FOR EACH ROW EXECUTE FUNCTION public.execution_pipeline_writer_fence();
+
+
+--
+-- Name: executions execution_run_controls_writer_fence; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER execution_run_controls_writer_fence BEFORE INSERT ON public.executions FOR EACH ROW EXECUTE FUNCTION public.execution_run_controls_writer_fence();
+
+
+--
 -- Name: executions executions_profile_identity; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -93124,6 +101057,13 @@ CREATE TRIGGER financial_price_immutable BEFORE DELETE OR UPDATE ON public.finan
 --
 
 CREATE TRIGGER financial_usage_retention AFTER INSERT OR UPDATE ON public.usage_minutes FOR EACH ROW EXECUTE FUNCTION public.retain_financial_usage_evidence();
+
+
+--
+-- Name: project_rollback_operations finish_project_rollback_undo_artifact_holds; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER finish_project_rollback_undo_artifact_holds AFTER UPDATE OF status ON public.project_rollback_operations FOR EACH ROW WHEN ((old.status IS DISTINCT FROM new.status)) EXECUTE FUNCTION public.finish_project_rollback_undo_artifact_holds();
 
 
 --
@@ -93337,10 +101277,52 @@ CREATE TRIGGER guard_event_subscription_environment_scope BEFORE INSERT OR UPDAT
 
 
 --
+-- Name: deployments guard_legacy_project_rollback_pause; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER guard_legacy_project_rollback_pause BEFORE UPDATE OF status, traffic_percent ON public.deployments FOR EACH ROW EXECUTE FUNCTION public.guard_legacy_project_rollback_pause();
+
+
+--
 -- Name: managed_postgres_databases guard_managed_postgres_accounting_intent; Type: TRIGGER; Schema: public; Owner: -
 --
 
 CREATE TRIGGER guard_managed_postgres_accounting_intent BEFORE UPDATE OF accounting_required ON public.managed_postgres_databases FOR EACH ROW EXECUTE FUNCTION public.guard_managed_postgres_accounting_intent();
+
+
+--
+-- Name: layer_artifact_retention guard_project_rollback_artifact_deletion; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER guard_project_rollback_artifact_deletion BEFORE UPDATE OF state ON public.layer_artifact_retention FOR EACH ROW WHEN (((old.state = 'retained'::text) AND (new.state = 'deleting'::text))) EXECUTE FUNCTION public.guard_project_rollback_artifact_deletion();
+
+
+--
+-- Name: deployments guard_project_rollback_preparation; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER guard_project_rollback_preparation BEFORE UPDATE OF status, traffic_percent ON public.deployments FOR EACH ROW EXECUTE FUNCTION public.guard_project_rollback_preparation();
+
+
+--
+-- Name: deployments guard_verified_project_rollback; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER guard_verified_project_rollback BEFORE UPDATE OF status, traffic_percent ON public.deployments FOR EACH ROW EXECUTE FUNCTION public.guard_verified_project_rollback();
+
+
+--
+-- Name: deployments guard_verified_project_rollback_pre_cutover_health; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER guard_verified_project_rollback_pre_cutover_health BEFORE UPDATE OF status, traffic_percent ON public.deployments FOR EACH ROW EXECUTE FUNCTION public.guard_project_rollback_pre_cutover_health();
+
+
+--
+-- Name: deployments guard_verified_project_rollback_traffic; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER guard_verified_project_rollback_traffic BEFORE UPDATE OF status, traffic_percent ON public.deployments FOR EACH ROW EXECUTE FUNCTION public.guard_project_rollback_live_traffic();
 
 
 --
@@ -94079,6 +102061,13 @@ CREATE TRIGGER managed_postgres_restore_sources_guard BEFORE UPDATE OF state ON 
 
 
 --
+-- Name: managed_postgres_bindings managed_postgres_sandbox_binding_guard; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER managed_postgres_sandbox_binding_guard BEFORE INSERT OR UPDATE OF app_id, database_id, scope, environment_key, access ON public.managed_postgres_bindings FOR EACH ROW EXECUTE FUNCTION public.guard_api_sandbox_postgres_binding();
+
+
+--
 -- Name: managed_postgres_cutovers managed_postgres_source_fence_cancellation; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -94300,6 +102289,34 @@ CREATE TRIGGER migration_source_guard BEFORE INSERT OR DELETE OR UPDATE ON publi
 --
 
 CREATE TRIGGER mirror_rules_set_updated_at_trg BEFORE UPDATE ON public.mirror_rules FOR EACH ROW EXECUTE FUNCTION public.mirror_rules_set_updated_at();
+
+
+--
+-- Name: database_vms native_postgres_auto_grow_guard; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER native_postgres_auto_grow_guard BEFORE UPDATE OF volume_bytes, state ON public.database_vms FOR EACH ROW EXECUTE FUNCTION public.native_postgres_auto_grow_guard();
+
+
+--
+-- Name: managed_postgres_databases native_postgres_masked_branch_ready; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER native_postgres_masked_branch_ready BEFORE INSERT OR UPDATE OF state ON public.managed_postgres_databases FOR EACH ROW EXECUTE FUNCTION public.guard_native_postgres_masked_branch_ready();
+
+
+--
+-- Name: managed_postgres_databases native_postgres_masked_preview_owner; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER native_postgres_masked_preview_owner BEFORE INSERT OR UPDATE OF preview_source_database_id ON public.managed_postgres_databases FOR EACH ROW WHEN ((new.preview_source_database_id IS NOT NULL)) EXECUTE FUNCTION public.guard_native_postgres_masked_preview_owner();
+
+
+--
+-- Name: native_postgres_storage_samples native_postgres_storage_alert_from_sample; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER native_postgres_storage_alert_from_sample AFTER INSERT OR UPDATE ON public.native_postgres_storage_samples FOR EACH ROW WHEN ((new.role = 'primary'::text)) EXECUTE FUNCTION public.capture_native_postgres_storage_alert();
 
 
 --
@@ -94912,6 +102929,13 @@ CREATE TRIGGER object_route_encryption_receipt_bound BEFORE INSERT ON public.obj
 
 
 --
+-- Name: object_upload_completions object_signed_put_checksum_guard; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER object_signed_put_checksum_guard BEFORE INSERT OR UPDATE ON public.object_upload_completions FOR EACH ROW EXECUTE FUNCTION public.protect_signed_put_checksum();
+
+
+--
 -- Name: orgs object_storage_billing_origin; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -95115,6 +103139,13 @@ CREATE TRIGGER org_member_credentials_revoked AFTER UPDATE OF removed_at ON publ
 
 
 --
+-- Name: org_memberships org_member_keys_narrowed; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER org_member_keys_narrowed AFTER UPDATE OF role ON public.org_memberships FOR EACH ROW EXECUTE FUNCTION public.narrow_org_member_keys();
+
+
+--
 -- Name: org_memberships org_membership_access_revision; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -95175,6 +103206,13 @@ CREATE TRIGGER org_streaming_plan BEFORE UPDATE OF plan ON public.orgs FOR EACH 
 --
 
 CREATE TRIGGER orgs_deletion_requested_at BEFORE INSERT OR UPDATE OF deleted_pending, deletion_requested_at ON public.orgs FOR EACH ROW EXECUTE FUNCTION public.stamp_org_deletion_requested_at();
+
+
+--
+-- Name: orgs orgs_erase_referral_subject; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER orgs_erase_referral_subject AFTER DELETE ON public.orgs FOR EACH ROW EXECUTE FUNCTION public.erase_referral_subject();
 
 
 --
@@ -95325,6 +103363,55 @@ CREATE TRIGGER pr_preview_set_account_trg BEFORE INSERT OR UPDATE OF root_app_id
 
 
 --
+-- Name: project_rollback_operations preserve_project_rollback_health_policy; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER preserve_project_rollback_health_policy BEFORE UPDATE OF receipt ON public.project_rollback_operations FOR EACH ROW EXECUTE FUNCTION public.preserve_project_rollback_health_policy();
+
+
+--
+-- Name: project_rollback_operations preserve_project_rollback_live_traffic_policy; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER preserve_project_rollback_live_traffic_policy BEFORE UPDATE OF receipt ON public.project_rollback_operations FOR EACH ROW EXECUTE FUNCTION public.preserve_project_rollback_live_traffic_policy();
+
+
+--
+-- Name: project_rollback_operations preserve_project_rollback_live_traffic_undo; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER preserve_project_rollback_live_traffic_undo BEFORE UPDATE OF receipt ON public.project_rollback_operations FOR EACH ROW EXECUTE FUNCTION public.preserve_project_rollback_live_traffic_undo();
+
+
+--
+-- Name: project_rollback_operations preserve_project_rollback_pause; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER preserve_project_rollback_pause BEFORE UPDATE OF status, receipt ON public.project_rollback_operations FOR EACH ROW EXECUTE FUNCTION public.preserve_project_rollback_pause();
+
+
+--
+-- Name: project_rollback_operations preserve_project_rollback_pre_cutover_policy; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER preserve_project_rollback_pre_cutover_policy BEFORE UPDATE OF receipt ON public.project_rollback_operations FOR EACH ROW EXECUTE FUNCTION public.preserve_project_rollback_pre_cutover_policy();
+
+
+--
+-- Name: project_rollback_operations preserve_project_rollback_stabilization; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER preserve_project_rollback_stabilization BEFORE UPDATE OF receipt ON public.project_rollback_operations FOR EACH ROW EXECUTE FUNCTION public.preserve_project_rollback_stabilization();
+
+
+--
+-- Name: project_rollback_operations preserve_project_rollback_undo_link; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER preserve_project_rollback_undo_link BEFORE UPDATE OF status, receipt ON public.project_rollback_operations FOR EACH ROW EXECUTE FUNCTION public.preserve_project_rollback_undo_link();
+
+
+--
 -- Name: private_network_peerings private_network_peering_set_updated_at_trg; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -95336,6 +103423,13 @@ CREATE TRIGGER private_network_peering_set_updated_at_trg BEFORE UPDATE ON publi
 --
 
 CREATE TRIGGER private_network_set_updated_at_trg BEFORE UPDATE ON public.private_networks FOR EACH ROW EXECUTE FUNCTION public.private_network_set_updated_at();
+
+
+--
+-- Name: product_control_customers product_plan_schedule_on_customer_change; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER product_plan_schedule_on_customer_change AFTER UPDATE OF plan, revision, suspended, auth_organization_id ON public.product_control_customers FOR EACH ROW WHEN (((((old.plan IS DISTINCT FROM new.plan) OR (old.revision IS DISTINCT FROM new.revision)) OR (old.suspended IS DISTINCT FROM new.suspended)) OR (old.auth_organization_id IS DISTINCT FROM new.auth_organization_id))) EXECUTE FUNCTION public.invalidate_product_plan_schedule();
 
 
 --
@@ -95371,6 +103465,20 @@ CREATE TRIGGER project_environment_secret_runtime_change AFTER INSERT OR DELETE 
 --
 
 CREATE TRIGGER project_environment_secret_value_change AFTER UPDATE ON public.project_environment_secrets FOR EACH ROW WHEN (((old.secret_version IS DISTINCT FROM new.secret_version) OR (old.value_hash IS DISTINCT FROM new.value_hash))) EXECUTE FUNCTION public.project_environment_secret_runtime_change();
+
+
+--
+-- Name: project_environment_secrets project_environment_secret_version_on_delete; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER project_environment_secret_version_on_delete AFTER DELETE ON public.project_environment_secrets FOR EACH ROW EXECUTE FUNCTION public.record_project_environment_secret_version();
+
+
+--
+-- Name: project_environment_secrets project_environment_secret_version_on_update; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER project_environment_secret_version_on_update AFTER UPDATE OF ciphertext ON public.project_environment_secrets FOR EACH ROW WHEN (((old.ciphertext IS DISTINCT FROM new.ciphertext) AND (old.value_hash IS DISTINCT FROM new.value_hash))) EXECUTE FUNCTION public.record_project_environment_secret_version();
 
 
 --
@@ -95784,6 +103892,41 @@ CREATE TRIGGER reserved_ip_inventory_set_updated_at_trg BEFORE UPDATE ON public.
 --
 
 CREATE TRIGGER reserved_ip_leases_set_updated_at_trg BEFORE UPDATE ON public.reserved_ip_leases FOR EACH ROW EXECUTE FUNCTION public.reserved_ip_leases_set_updated_at();
+
+
+--
+-- Name: response_cache_publications response_cache_deploy_failure_notice; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER response_cache_deploy_failure_notice AFTER UPDATE OF state ON public.response_cache_publications FOR EACH ROW WHEN (((new.state = 'failed'::text) AND (old.state <> 'failed'::text) AND (new.target_deployment_id IS NOT NULL) AND (new.reason <> ALL (ARRAY[''::text, 'deployment_superseded'::text, 'preparation_expired'::text])))) EXECUTE FUNCTION public.enqueue_response_cache_deploy_failure();
+
+
+--
+-- Name: project_rollback_operations retain_project_rollback_phase; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER retain_project_rollback_phase BEFORE UPDATE ON public.project_rollback_operations FOR EACH ROW EXECUTE FUNCTION public.retain_project_rollback_phase();
+
+
+--
+-- Name: project_rollback_operations retain_project_rollback_plan_hash; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER retain_project_rollback_plan_hash BEFORE UPDATE OF receipt ON public.project_rollback_operations FOR EACH ROW EXECUTE FUNCTION public.retain_project_rollback_plan_hash();
+
+
+--
+-- Name: deployment_rollback_operations retain_project_rollback_preparation; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER retain_project_rollback_preparation BEFORE INSERT OR UPDATE ON public.deployment_rollback_operations FOR EACH ROW EXECUTE FUNCTION public.retain_project_rollback_preparation();
+
+
+--
+-- Name: project_rollback_operations retain_project_rollback_start_request; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER retain_project_rollback_start_request BEFORE INSERT OR UPDATE OF receipt ON public.project_rollback_operations FOR EACH ROW EXECUTE FUNCTION public.retain_project_rollback_start_request();
 
 
 --
@@ -96641,6 +104784,34 @@ CREATE TRIGGER storage_object_deletions_scope BEFORE INSERT OR DELETE OR UPDATE 
 
 
 --
+-- Name: stored_workflows stored_workflow_environment_guard; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER stored_workflow_environment_guard BEFORE INSERT OR UPDATE OF environment_id, app_id ON public.stored_workflows FOR EACH ROW EXECUTE FUNCTION public.guard_stored_workflow_environment();
+
+
+--
+-- Name: stored_workflow_revisions stored_workflow_revision_environment; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER stored_workflow_revision_environment BEFORE INSERT OR UPDATE OF environment_id, app_id, name ON public.stored_workflow_revisions FOR EACH ROW EXECUTE FUNCTION public.stored_workflow_revision_environment();
+
+
+--
+-- Name: stored_workflow_revisions stored_workflow_revisions_environment_key; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER stored_workflow_revisions_environment_key BEFORE INSERT OR UPDATE OF environment_id, environment_key ON public.stored_workflow_revisions FOR EACH ROW EXECUTE FUNCTION public.stored_workflow_environment_key();
+
+
+--
+-- Name: stored_workflows stored_workflows_environment_key; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER stored_workflows_environment_key BEFORE INSERT OR UPDATE OF environment_id, environment_key ON public.stored_workflows FOR EACH ROW EXECUTE FUNCTION public.stored_workflow_environment_key();
+
+
+--
 -- Name: tenant_hostnames tenant_hostnames_emit_change; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -96956,6 +105127,20 @@ CREATE TRIGGER workflow_webhook_routing_guard BEFORE INSERT OR UPDATE ON public.
 
 
 --
+-- Name: managed_postgres_bindings zz_data_api_binding_inspection_revision; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER zz_data_api_binding_inspection_revision BEFORE UPDATE ON public.managed_postgres_bindings FOR EACH ROW EXECUTE FUNCTION public.bump_data_api_binding_inspection_revision();
+
+
+--
+-- Name: managed_postgres_databases zz_data_api_database_inspection_revision; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER zz_data_api_database_inspection_revision BEFORE UPDATE ON public.managed_postgres_databases FOR EACH ROW EXECUTE FUNCTION public.bump_data_api_database_inspection_revision();
+
+
+--
 -- Name: queue_bindings zz_environment_gitops_guard_queue_binding; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -97185,6 +105370,14 @@ ALTER TABLE ONLY public.agent_budget_spend
 
 
 --
+-- Name: agent_budget_standing agent_budget_standing_key_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_budget_standing
+    ADD CONSTRAINT agent_budget_standing_key_id_fkey FOREIGN KEY (key_id) REFERENCES public.api_keys(id) ON DELETE CASCADE;
+
+
+--
 -- Name: agent_callback_revocations agent_callback_revocations_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -97265,6 +105458,38 @@ ALTER TABLE ONLY public.agent_run_ai_spend
 
 
 --
+-- Name: agent_run_approval_decisions agent_run_approval_decisions_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_approval_decisions
+    ADD CONSTRAINT agent_run_approval_decisions_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_run_approval_decisions agent_run_approval_decisions_approval_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_approval_decisions
+    ADD CONSTRAINT agent_run_approval_decisions_approval_id_fkey FOREIGN KEY (approval_id) REFERENCES public.agent_run_approvals(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_run_approvals agent_run_approvals_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_approvals
+    ADD CONSTRAINT agent_run_approvals_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_run_approvals agent_run_approvals_run_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_approvals
+    ADD CONSTRAINT agent_run_approvals_run_id_fkey FOREIGN KEY (run_id) REFERENCES public.agent_runs(id) ON DELETE CASCADE;
+
+
+--
 -- Name: agent_run_callbacks agent_run_callbacks_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -97286,6 +105511,38 @@ ALTER TABLE ONLY public.agent_run_callbacks
 
 ALTER TABLE ONLY public.agent_run_callbacks
     ADD CONSTRAINT agent_run_callbacks_run_id_fkey FOREIGN KEY (run_id) REFERENCES public.agent_runs(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_run_capability_decisions agent_run_capability_decisions_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_capability_decisions
+    ADD CONSTRAINT agent_run_capability_decisions_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_run_capability_decisions agent_run_capability_decisions_run_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_capability_decisions
+    ADD CONSTRAINT agent_run_capability_decisions_run_id_fkey FOREIGN KEY (run_id) REFERENCES public.agent_runs(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_run_capability_summaries agent_run_capability_summaries_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_capability_summaries
+    ADD CONSTRAINT agent_run_capability_summaries_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_run_capability_summaries agent_run_capability_summaries_run_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_capability_summaries
+    ADD CONSTRAINT agent_run_capability_summaries_run_id_fkey FOREIGN KEY (run_id) REFERENCES public.agent_runs(id) ON DELETE CASCADE;
 
 
 --
@@ -97425,6 +105682,14 @@ ALTER TABLE ONLY public.alert_channel_stand_downs
 
 
 --
+-- Name: alert_deferred_fires alert_deferred_fires_delivery_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.alert_deferred_fires
+    ADD CONSTRAINT alert_deferred_fires_delivery_id_fkey FOREIGN KEY (delivery_id) REFERENCES public.alert_deliveries(id) ON DELETE CASCADE;
+
+
+--
 -- Name: alert_deliveries alert_deliveries_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -97454,6 +105719,14 @@ ALTER TABLE ONLY public.alert_episodes
 
 ALTER TABLE ONLY public.alert_historical_rollback_claims
     ADD CONSTRAINT alert_historical_rollback_claims_deployment_id_fkey FOREIGN KEY (deployment_id) REFERENCES public.deployments(id) ON DELETE CASCADE;
+
+
+--
+-- Name: alert_observation_checks alert_observation_checks_rule_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.alert_observation_checks
+    ADD CONSTRAINT alert_observation_checks_rule_id_fkey FOREIGN KEY (rule_id) REFERENCES public.alert_rules(id) ON DELETE CASCADE;
 
 
 --
@@ -97513,6 +105786,14 @@ ALTER TABLE ONLY public.alert_rules
 
 
 --
+-- Name: alert_rules alert_rules_environment_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.alert_rules
+    ADD CONSTRAINT alert_rules_environment_fkey FOREIGN KEY (environment_id) REFERENCES public.project_environments(id) ON DELETE CASCADE NOT VALID;
+
+
+--
 -- Name: alert_rules alert_rules_org_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -97542,6 +105823,46 @@ ALTER TABLE ONLY public.alert_rules
 
 ALTER TABLE ONLY public.alert_test_sends
     ADD CONSTRAINT alert_test_sends_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: alert_webhook_stand_downs alert_webhook_stand_downs_rule_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.alert_webhook_stand_downs
+    ADD CONSTRAINT alert_webhook_stand_downs_rule_id_fkey FOREIGN KEY (rule_id) REFERENCES public.alert_rules(id) ON DELETE CASCADE;
+
+
+--
+-- Name: analytics_cohort_members analytics_cohort_members_cohort_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.analytics_cohort_members
+    ADD CONSTRAINT analytics_cohort_members_cohort_id_fkey FOREIGN KEY (cohort_id) REFERENCES public.analytics_cohorts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: analytics_cohort_members analytics_cohort_members_customer_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.analytics_cohort_members
+    ADD CONSTRAINT analytics_cohort_members_customer_id_fkey FOREIGN KEY (customer_id) REFERENCES public.platform_tenants(id) ON DELETE CASCADE;
+
+
+--
+-- Name: analytics_cohorts analytics_cohorts_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.analytics_cohorts
+    ADD CONSTRAINT analytics_cohorts_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: analytics_cohorts analytics_cohorts_environment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.analytics_cohorts
+    ADD CONSTRAINT analytics_cohorts_environment_id_fkey FOREIGN KEY (environment_id) REFERENCES public.project_environments(id) ON DELETE CASCADE;
 
 
 --
@@ -97633,6 +105954,70 @@ ALTER TABLE ONLY public.api_consumer_credit_grants
 
 
 --
+-- Name: api_consumer_credit_pack_settings api_consumer_credit_pack_settings_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.api_consumer_credit_pack_settings
+    ADD CONSTRAINT api_consumer_credit_pack_settings_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: api_consumer_credit_pack_settings api_consumer_credit_pack_settings_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.api_consumer_credit_pack_settings
+    ADD CONSTRAINT api_consumer_credit_pack_settings_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: api_consumer_credit_purchases api_consumer_credit_purchases_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.api_consumer_credit_purchases
+    ADD CONSTRAINT api_consumer_credit_purchases_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: api_consumer_credit_purchases api_consumer_credit_purchases_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.api_consumer_credit_purchases
+    ADD CONSTRAINT api_consumer_credit_purchases_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: api_consumer_credit_purchases api_consumer_credit_purchases_consumer_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.api_consumer_credit_purchases
+    ADD CONSTRAINT api_consumer_credit_purchases_consumer_id_fkey FOREIGN KEY (consumer_id) REFERENCES public.api_consumers(id) ON DELETE CASCADE;
+
+
+--
+-- Name: api_consumer_identities api_consumer_identities_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.api_consumer_identities
+    ADD CONSTRAINT api_consumer_identities_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: api_consumer_identities api_consumer_identities_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.api_consumer_identities
+    ADD CONSTRAINT api_consumer_identities_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: api_consumer_identities api_consumer_identities_consumer_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.api_consumer_identities
+    ADD CONSTRAINT api_consumer_identities_consumer_id_fkey FOREIGN KEY (consumer_id) REFERENCES public.api_consumers(id) ON DELETE CASCADE;
+
+
+--
 -- Name: api_consumer_meter_usage_minutes api_consumer_meter_usage_minutes_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -97710,6 +106095,22 @@ ALTER TABLE ONLY public.api_consumer_plan_assignments
 
 ALTER TABLE ONLY public.api_consumer_plan_assignments
     ADD CONSTRAINT api_consumer_plan_assignments_plan_fkey FOREIGN KEY (app_id, plan_id) REFERENCES public.api_consumer_plans(app_id, id) ON DELETE CASCADE;
+
+
+--
+-- Name: api_consumer_plan_route_admissions api_consumer_plan_route_admissions_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.api_consumer_plan_route_admissions
+    ADD CONSTRAINT api_consumer_plan_route_admissions_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: api_consumer_plan_route_admissions api_consumer_plan_route_admissions_consumer_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.api_consumer_plan_route_admissions
+    ADD CONSTRAINT api_consumer_plan_route_admissions_consumer_id_fkey FOREIGN KEY (consumer_id) REFERENCES public.api_consumers(id) ON DELETE CASCADE;
 
 
 --
@@ -97822,6 +106223,14 @@ ALTER TABLE ONLY public.api_consumer_spend_caps
 
 ALTER TABLE ONLY public.api_consumer_spend_caps
     ADD CONSTRAINT api_consumer_spend_caps_consumer_id_fkey FOREIGN KEY (consumer_id) REFERENCES public.api_consumers(id) ON DELETE CASCADE;
+
+
+--
+-- Name: api_consumer_stripe_links api_consumer_stripe_links_consumer_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.api_consumer_stripe_links
+    ADD CONSTRAINT api_consumer_stripe_links_consumer_id_fkey FOREIGN KEY (consumer_id) REFERENCES public.api_consumers(id) ON DELETE CASCADE;
 
 
 --
@@ -97977,11 +106386,27 @@ ALTER TABLE ONLY public.api_consumers
 
 
 --
+-- Name: api_consumers api_consumers_environment_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.api_consumers
+    ADD CONSTRAINT api_consumers_environment_fkey FOREIGN KEY (environment_id) REFERENCES public.project_environments(id) ON DELETE CASCADE NOT VALID;
+
+
+--
 -- Name: api_consumers api_consumers_platform_tenant_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.api_consumers
     ADD CONSTRAINT api_consumers_platform_tenant_fkey FOREIGN KEY (account_id, platform_tenant_id) REFERENCES public.platform_tenants(account_id, id) ON DELETE SET NULL (platform_tenant_id);
+
+
+--
+-- Name: api_consumers api_consumers_source_consumer_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.api_consumers
+    ADD CONSTRAINT api_consumers_source_consumer_id_fkey FOREIGN KEY (source_consumer_id) REFERENCES public.api_consumers(id) ON DELETE SET NULL;
 
 
 --
@@ -97998,6 +106423,14 @@ ALTER TABLE ONLY public.api_key_agent_clients
 
 ALTER TABLE ONLY public.api_key_approval_categories
     ADD CONSTRAINT api_key_approval_categories_key_id_fkey FOREIGN KEY (key_id) REFERENCES public.api_keys(id) ON DELETE CASCADE;
+
+
+--
+-- Name: api_key_connect_grants api_key_connect_grants_key_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.api_key_connect_grants
+    ADD CONSTRAINT api_key_connect_grants_key_id_fkey FOREIGN KEY (key_id) REFERENCES public.api_keys(id) ON DELETE CASCADE;
 
 
 --
@@ -98041,6 +106474,134 @@ ALTER TABLE ONLY public.api_keys
 
 
 --
+-- Name: api_sandbox_approval_checks api_sandbox_approval_checks_comparison_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.api_sandbox_approval_checks
+    ADD CONSTRAINT api_sandbox_approval_checks_comparison_id_fkey FOREIGN KEY (comparison_id) REFERENCES public.api_sandbox_comparisons(id) ON DELETE CASCADE;
+
+
+--
+-- Name: api_sandbox_comparisons api_sandbox_comparisons_baseline_run_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.api_sandbox_comparisons
+    ADD CONSTRAINT api_sandbox_comparisons_baseline_run_id_fkey FOREIGN KEY (baseline_run_id) REFERENCES public.api_sandbox_runs(id) ON DELETE CASCADE;
+
+
+--
+-- Name: api_sandbox_comparisons api_sandbox_comparisons_candidate_run_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.api_sandbox_comparisons
+    ADD CONSTRAINT api_sandbox_comparisons_candidate_run_id_fkey FOREIGN KEY (candidate_run_id) REFERENCES public.api_sandbox_runs(id) ON DELETE CASCADE;
+
+
+--
+-- Name: api_sandbox_partners api_sandbox_partners_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.api_sandbox_partners
+    ADD CONSTRAINT api_sandbox_partners_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: api_sandbox_provisioning api_sandbox_provisioning_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.api_sandbox_provisioning
+    ADD CONSTRAINT api_sandbox_provisioning_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: api_sandbox_release_admissions api_sandbox_release_admissions_deployment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.api_sandbox_release_admissions
+    ADD CONSTRAINT api_sandbox_release_admissions_deployment_id_fkey FOREIGN KEY (deployment_id) REFERENCES public.deployments(id) ON DELETE CASCADE;
+
+
+--
+-- Name: api_sandbox_release_admissions api_sandbox_release_admissions_task_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.api_sandbox_release_admissions
+    ADD CONSTRAINT api_sandbox_release_admissions_task_id_fkey FOREIGN KEY (task_id) REFERENCES public.app_tasks(id) ON DELETE CASCADE;
+
+
+--
+-- Name: api_sandbox_runs api_sandbox_runs_sandbox_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.api_sandbox_runs
+    ADD CONSTRAINT api_sandbox_runs_sandbox_app_id_fkey FOREIGN KEY (sandbox_app_id) REFERENCES public.apps(id) ON DELETE SET NULL;
+
+
+--
+-- Name: api_sandbox_runs api_sandbox_runs_source_deployment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.api_sandbox_runs
+    ADD CONSTRAINT api_sandbox_runs_source_deployment_id_fkey FOREIGN KEY (source_deployment_id) REFERENCES public.deployments(id) ON DELETE CASCADE;
+
+
+--
+-- Name: api_sandbox_scenarios api_sandbox_scenarios_deployment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.api_sandbox_scenarios
+    ADD CONSTRAINT api_sandbox_scenarios_deployment_id_fkey FOREIGN KEY (deployment_id) REFERENCES public.deployments(id) ON DELETE CASCADE;
+
+
+--
+-- Name: api_sandbox_suite_auto_requests api_sandbox_suite_auto_requests_deployment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.api_sandbox_suite_auto_requests
+    ADD CONSTRAINT api_sandbox_suite_auto_requests_deployment_id_fkey FOREIGN KEY (deployment_id) REFERENCES public.deployments(id) ON DELETE CASCADE;
+
+
+--
+-- Name: api_sandbox_suite_runs api_sandbox_suite_runs_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.api_sandbox_suite_runs
+    ADD CONSTRAINT api_sandbox_suite_runs_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: api_sandbox_suite_runs api_sandbox_suite_runs_candidate_deployment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.api_sandbox_suite_runs
+    ADD CONSTRAINT api_sandbox_suite_runs_candidate_deployment_id_fkey FOREIGN KEY (candidate_deployment_id) REFERENCES public.deployments(id) ON DELETE CASCADE;
+
+
+--
+-- Name: api_sandbox_suite_scenarios api_sandbox_suite_scenarios_suite_run_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.api_sandbox_suite_scenarios
+    ADD CONSTRAINT api_sandbox_suite_scenarios_suite_run_id_fkey FOREIGN KEY (suite_run_id) REFERENCES public.api_sandbox_suite_runs(id) ON DELETE CASCADE;
+
+
+--
+-- Name: api_sandbox_suites api_sandbox_suites_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.api_sandbox_suites
+    ADD CONSTRAINT api_sandbox_suites_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: api_sandbox_webhook_partners api_sandbox_webhook_partners_source_deployment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.api_sandbox_webhook_partners
+    ADD CONSTRAINT api_sandbox_webhook_partners_source_deployment_id_fkey FOREIGN KEY (source_deployment_id) REFERENCES public.deployments(id) ON DELETE CASCADE;
+
+
+--
 -- Name: app_api_routes app_api_routes_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -98054,6 +106615,14 @@ ALTER TABLE ONLY public.app_api_routes
 
 ALTER TABLE ONLY public.app_api_routes
     ADD CONSTRAINT app_api_routes_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: app_api_sandbox_scenarios app_api_sandbox_scenarios_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.app_api_sandbox_scenarios
+    ADD CONSTRAINT app_api_sandbox_scenarios_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
 
 
 --
@@ -99025,6 +107594,22 @@ ALTER TABLE ONLY public.app_secret_runtime_reload_observations
 
 
 --
+-- Name: app_secret_versions app_secret_versions_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.app_secret_versions
+    ADD CONSTRAINT app_secret_versions_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.resource_namespaces(id) ON DELETE CASCADE;
+
+
+--
+-- Name: app_secret_versions app_secret_versions_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.app_secret_versions
+    ADD CONSTRAINT app_secret_versions_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
 -- Name: app_secrets app_secrets_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -99206,6 +107791,14 @@ ALTER TABLE ONLY public.app_udp_listeners
 
 ALTER TABLE ONLY public.app_udp_listeners
     ADD CONSTRAINT app_udp_listeners_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: app_verification_contracts app_verification_contracts_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.app_verification_contracts
+    ADD CONSTRAINT app_verification_contracts_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
 
 
 --
@@ -99649,6 +108242,14 @@ ALTER TABLE ONLY public.apps
 
 
 --
+-- Name: apps apps_owner_home_node_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.apps
+    ADD CONSTRAINT apps_owner_home_node_id_fkey FOREIGN KEY (owner_home_node_id) REFERENCES public.compute_nodes(id) ON DELETE SET NULL;
+
+
+--
 -- Name: apps apps_project_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -99958,6 +108559,30 @@ ALTER TABLE ONLY public.builder_vm_cleanup
 
 ALTER TABLE ONLY public.builds
     ADD CONSTRAINT builds_deployment_id_fkey FOREIGN KEY (deployment_id) REFERENCES public.deployments(id);
+
+
+--
+-- Name: canary_cache_preflights canary_cache_preflights_deployment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.canary_cache_preflights
+    ADD CONSTRAINT canary_cache_preflights_deployment_id_fkey FOREIGN KEY (deployment_id) REFERENCES public.deployments(id) ON DELETE CASCADE;
+
+
+--
+-- Name: canary_cache_preparations canary_cache_preparations_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.canary_cache_preparations
+    ADD CONSTRAINT canary_cache_preparations_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: canary_cache_preparations canary_cache_preparations_deployment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.canary_cache_preparations
+    ADD CONSTRAINT canary_cache_preparations_deployment_id_fkey FOREIGN KEY (deployment_id) REFERENCES public.deployments(id) ON DELETE CASCADE;
 
 
 --
@@ -100438,6 +109063,22 @@ ALTER TABLE ONLY public.consumer_keys
 
 ALTER TABLE ONLY public.consumer_keys
     ADD CONSTRAINT consumer_keys_consumer_id_fkey FOREIGN KEY (consumer_id) REFERENCES public.api_consumers(id) ON DELETE CASCADE;
+
+
+--
+-- Name: consumer_keys consumer_keys_environment_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.consumer_keys
+    ADD CONSTRAINT consumer_keys_environment_fkey FOREIGN KEY (environment_id) REFERENCES public.project_environments(id) ON DELETE CASCADE NOT VALID;
+
+
+--
+-- Name: consumer_keys consumer_keys_source_key_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.consumer_keys
+    ADD CONSTRAINT consumer_keys_source_key_id_fkey FOREIGN KEY (source_key_id) REFERENCES public.consumer_keys(id) ON DELETE SET NULL;
 
 
 --
@@ -101241,6 +109882,54 @@ ALTER TABLE ONLY public.data_api_change_hook_reports
 
 
 --
+-- Name: data_api_embedding_reports data_api_embedding_reports_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.data_api_embedding_reports
+    ADD CONSTRAINT data_api_embedding_reports_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: data_api_inspection_admissions data_api_inspection_admissions_binding_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.data_api_inspection_admissions
+    ADD CONSTRAINT data_api_inspection_admissions_binding_id_fkey FOREIGN KEY (binding_id) REFERENCES public.managed_postgres_bindings(id) ON DELETE CASCADE;
+
+
+--
+-- Name: data_api_inspection_admissions data_api_inspection_admissions_database_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.data_api_inspection_admissions
+    ADD CONSTRAINT data_api_inspection_admissions_database_id_fkey FOREIGN KEY (database_id) REFERENCES public.managed_postgres_databases(id) ON DELETE CASCADE;
+
+
+--
+-- Name: data_api_inspection_admissions data_api_inspection_admissions_task_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.data_api_inspection_admissions
+    ADD CONSTRAINT data_api_inspection_admissions_task_id_fkey FOREIGN KEY (task_id) REFERENCES public.app_tasks(id) ON DELETE CASCADE;
+
+
+--
+-- Name: data_api_inspection_executions data_api_inspection_executions_task_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.data_api_inspection_executions
+    ADD CONSTRAINT data_api_inspection_executions_task_id_fkey FOREIGN KEY (task_id) REFERENCES public.app_tasks(id) ON DELETE CASCADE;
+
+
+--
+-- Name: data_api_mcp_keys data_api_mcp_keys_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.data_api_mcp_keys
+    ADD CONSTRAINT data_api_mcp_keys_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
 -- Name: data_api_runtime_connection_observations data_api_runtime_connection_observations_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -101433,6 +110122,22 @@ ALTER TABLE ONLY public.data_upstreams
 
 
 --
+-- Name: database_upgrade_rehearsals database_upgrade_rehearsals_drill_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.database_upgrade_rehearsals
+    ADD CONSTRAINT database_upgrade_rehearsals_drill_id_fkey FOREIGN KEY (drill_id) REFERENCES public.database_restore_drills(drill_id) ON DELETE CASCADE;
+
+
+--
+-- Name: database_vms database_vms_move_archive_fleet_fk; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.database_vms
+    ADD CONSTRAINT database_vms_move_archive_fleet_fk FOREIGN KEY (move_node, recovery_region) REFERENCES public.database_nodes(id, recovery_region);
+
+
+--
 -- Name: database_vms database_vms_move_node_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -101446,6 +110151,22 @@ ALTER TABLE ONLY public.database_vms
 
 ALTER TABLE ONLY public.database_vms
     ADD CONSTRAINT database_vms_node_id_fkey FOREIGN KEY (node_id) REFERENCES public.database_nodes(id);
+
+
+--
+-- Name: database_vms database_vms_primary_archive_fleet_fk; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.database_vms
+    ADD CONSTRAINT database_vms_primary_archive_fleet_fk FOREIGN KEY (node_id, recovery_region) REFERENCES public.database_nodes(id, recovery_region);
+
+
+--
+-- Name: database_vms database_vms_standby_archive_fleet_fk; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.database_vms
+    ADD CONSTRAINT database_vms_standby_archive_fleet_fk FOREIGN KEY (standby_node, recovery_region) REFERENCES public.database_nodes(id, recovery_region);
 
 
 --
@@ -102150,6 +110871,30 @@ ALTER TABLE ONLY public.deployment_submission_receipts
 
 ALTER TABLE ONLY public.deployment_submission_receipts
     ADD CONSTRAINT deployment_submission_receipts_deployment_id_fkey FOREIGN KEY (deployment_id) REFERENCES public.deployments(id) ON DELETE CASCADE;
+
+
+--
+-- Name: deployment_verification_leases deployment_verification_leases_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.deployment_verification_leases
+    ADD CONSTRAINT deployment_verification_leases_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: deployment_verification_leases deployment_verification_leases_deployment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.deployment_verification_leases
+    ADD CONSTRAINT deployment_verification_leases_deployment_id_fkey FOREIGN KEY (deployment_id) REFERENCES public.deployments(id) ON DELETE CASCADE;
+
+
+--
+-- Name: deployment_verification_queries deployment_verification_queries_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.deployment_verification_queries
+    ADD CONSTRAINT deployment_verification_queries_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
 
 
 --
@@ -103593,6 +112338,22 @@ ALTER TABLE ONLY public.exclusive_work_trigger_bindings
 
 
 --
+-- Name: execution_admissions execution_admissions_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.execution_admissions
+    ADD CONSTRAINT execution_admissions_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: execution_admissions execution_admissions_execution_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.execution_admissions
+    ADD CONSTRAINT execution_admissions_execution_id_fkey FOREIGN KEY (execution_id) REFERENCES public.executions(id) ON DELETE CASCADE;
+
+
+--
 -- Name: execution_artifact_grants execution_artifact_grants_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -103606,6 +112367,14 @@ ALTER TABLE ONLY public.execution_artifact_grants
 
 ALTER TABLE ONLY public.execution_artifact_grants
     ADD CONSTRAINT execution_artifact_grants_source_execution_id_fkey FOREIGN KEY (source_execution_id) REFERENCES public.executions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: execution_environment_diagnostics execution_environment_diagnostics_environment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.execution_environment_diagnostics
+    ADD CONSTRAINT execution_environment_diagnostics_environment_id_fkey FOREIGN KEY (environment_id) REFERENCES public.execution_environments(id) ON DELETE CASCADE;
 
 
 --
@@ -103633,6 +112402,22 @@ ALTER TABLE ONLY public.execution_events
 
 
 --
+-- Name: execution_file_links execution_file_links_execution_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.execution_file_links
+    ADD CONSTRAINT execution_file_links_execution_id_fkey FOREIGN KEY (execution_id) REFERENCES public.executions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: execution_file_links execution_file_links_file_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.execution_file_links
+    ADD CONSTRAINT execution_file_links_file_id_fkey FOREIGN KEY (file_id) REFERENCES public.execution_files(id);
+
+
+--
 -- Name: execution_outbound_integrations execution_outbound_integrations_execution_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -103646,6 +112431,78 @@ ALTER TABLE ONLY public.execution_outbound_integrations
 
 ALTER TABLE ONLY public.execution_payloads
     ADD CONSTRAINT execution_payloads_execution_id_fkey FOREIGN KEY (execution_id) REFERENCES public.executions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: execution_run_bindings execution_run_bindings_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.execution_run_bindings
+    ADD CONSTRAINT execution_run_bindings_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: execution_run_budget_alerts execution_run_budget_alerts_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.execution_run_budget_alerts
+    ADD CONSTRAINT execution_run_budget_alerts_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: execution_run_budgets execution_run_budgets_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.execution_run_budgets
+    ADD CONSTRAINT execution_run_budgets_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: execution_run_reservations execution_run_reservations_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.execution_run_reservations
+    ADD CONSTRAINT execution_run_reservations_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: execution_run_reservations execution_run_reservations_execution_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.execution_run_reservations
+    ADD CONSTRAINT execution_run_reservations_execution_id_fkey FOREIGN KEY (execution_id) REFERENCES public.executions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: execution_task_invocations execution_task_invocations_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.execution_task_invocations
+    ADD CONSTRAINT execution_task_invocations_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: execution_task_invocations execution_task_invocations_execution_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.execution_task_invocations
+    ADD CONSTRAINT execution_task_invocations_execution_id_fkey FOREIGN KEY (execution_id) REFERENCES public.executions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: execution_task_invocations execution_task_invocations_version_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.execution_task_invocations
+    ADD CONSTRAINT execution_task_invocations_version_id_fkey FOREIGN KEY (version_id) REFERENCES public.execution_task_versions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: execution_task_versions execution_task_versions_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.execution_task_versions
+    ADD CONSTRAINT execution_task_versions_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
 
 
 --
@@ -103665,11 +112522,27 @@ ALTER TABLE ONLY public.execution_usage_ledger
 
 
 --
+-- Name: execution_workflow_pipelines execution_workflow_pipelines_job_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.execution_workflow_pipelines
+    ADD CONSTRAINT execution_workflow_pipelines_job_id_fkey FOREIGN KEY (job_id) REFERENCES public.agent_execution_workflows(id) ON DELETE CASCADE;
+
+
+--
 -- Name: executions executions_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.executions
     ADD CONSTRAINT executions_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: executions executions_environment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.executions
+    ADD CONSTRAINT executions_environment_id_fkey FOREIGN KEY (environment_id) REFERENCES public.execution_environments(id);
 
 
 --
@@ -103993,6 +112866,46 @@ ALTER TABLE ONLY public.flag_experiments
 
 
 --
+-- Name: flag_notification_keys flag_notification_keys_environment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.flag_notification_keys
+    ADD CONSTRAINT flag_notification_keys_environment_id_fkey FOREIGN KEY (environment_id) REFERENCES public.project_environments(id) ON DELETE CASCADE;
+
+
+--
+-- Name: flag_notification_settings flag_notification_settings_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.flag_notification_settings
+    ADD CONSTRAINT flag_notification_settings_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: flag_notification_settings flag_notification_settings_environment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.flag_notification_settings
+    ADD CONSTRAINT flag_notification_settings_environment_id_fkey FOREIGN KEY (environment_id) REFERENCES public.project_environments(id) ON DELETE CASCADE;
+
+
+--
+-- Name: flag_notifications flag_notifications_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.flag_notifications
+    ADD CONSTRAINT flag_notifications_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: flag_notifications flag_notifications_environment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.flag_notifications
+    ADD CONSTRAINT flag_notifications_environment_id_fkey FOREIGN KEY (environment_id) REFERENCES public.project_environments(id) ON DELETE CASCADE;
+
+
+--
 -- Name: function_migration_destinations function_migration_destinations_instance_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -104158,6 +113071,14 @@ ALTER TABLE ONLY public.hosted_task_binding_qualifications
 
 ALTER TABLE ONLY public.hosted_task_rehearsal_plans
     ADD CONSTRAINT hosted_task_rehearsal_plans_account_id_id_fkey FOREIGN KEY (account_id, id) REFERENCES public.hosted_task_binding_qualifications(account_id, id) ON DELETE CASCADE;
+
+
+--
+-- Name: hosted_task_rehearsal_runs hosted_task_rehearsal_runs_account_id_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hosted_task_rehearsal_runs
+    ADD CONSTRAINT hosted_task_rehearsal_runs_account_id_id_fkey FOREIGN KEY (account_id, id) REFERENCES public.hosted_task_rehearsal_plans(account_id, id) ON DELETE CASCADE;
 
 
 --
@@ -105857,6 +114778,22 @@ ALTER TABLE ONLY public.managed_postgres_accounting_reconciliations
 
 
 --
+-- Name: managed_postgres_app_wake_starts managed_postgres_app_wake_starts_database_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.managed_postgres_app_wake_starts
+    ADD CONSTRAINT managed_postgres_app_wake_starts_database_id_fkey FOREIGN KEY (database_id) REFERENCES public.managed_postgres_databases(id) ON DELETE CASCADE;
+
+
+--
+-- Name: managed_postgres_awake_notices managed_postgres_awake_notices_database_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.managed_postgres_awake_notices
+    ADD CONSTRAINT managed_postgres_awake_notices_database_id_fkey FOREIGN KEY (database_id) REFERENCES public.managed_postgres_databases(id) ON DELETE CASCADE;
+
+
+--
 -- Name: managed_postgres_bindings managed_postgres_bindings_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -105926,6 +114863,14 @@ ALTER TABLE ONLY public.managed_postgres_checkpoint_maintenance
 
 ALTER TABLE ONLY public.managed_postgres_checkpoint_maintenance
     ADD CONSTRAINT managed_postgres_checkpoint_maintenance_source_database_id_fkey FOREIGN KEY (source_database_id) REFERENCES public.managed_postgres_databases(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: managed_postgres_compute_starts managed_postgres_compute_starts_database_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.managed_postgres_compute_starts
+    ADD CONSTRAINT managed_postgres_compute_starts_database_id_fkey FOREIGN KEY (database_id) REFERENCES public.managed_postgres_databases(id) ON DELETE CASCADE;
 
 
 --
@@ -106177,6 +115122,14 @@ ALTER TABLE ONLY public.managed_postgres_plan_excess_notices
 
 
 --
+-- Name: managed_postgres_rehearsal_pull_requests managed_postgres_rehearsal_pull_requests_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.managed_postgres_rehearsal_pull_requests
+    ADD CONSTRAINT managed_postgres_rehearsal_pull_requests_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
 -- Name: managed_postgres_resizes managed_postgres_resizes_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -106190,6 +115143,14 @@ ALTER TABLE ONLY public.managed_postgres_resizes
 
 ALTER TABLE ONLY public.managed_postgres_resizes
     ADD CONSTRAINT managed_postgres_resizes_database_id_fkey FOREIGN KEY (database_id) REFERENCES public.managed_postgres_databases(id) ON DELETE CASCADE;
+
+
+--
+-- Name: managed_postgres_restore_drills managed_postgres_restore_drills_source_database_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.managed_postgres_restore_drills
+    ADD CONSTRAINT managed_postgres_restore_drills_source_database_id_fkey FOREIGN KEY (source_database_id) REFERENCES public.managed_postgres_databases(id) ON DELETE CASCADE;
 
 
 --
@@ -106230,6 +115191,14 @@ ALTER TABLE ONLY public.managed_postgres_restore_verifications
 
 ALTER TABLE ONLY public.managed_postgres_restore_verifications
     ADD CONSTRAINT managed_postgres_restore_verifications_database_id_fkey FOREIGN KEY (database_id) REFERENCES public.managed_postgres_databases(id) ON DELETE CASCADE;
+
+
+--
+-- Name: managed_postgres_suspend_timeouts managed_postgres_suspend_timeouts_database_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.managed_postgres_suspend_timeouts
+    ADD CONSTRAINT managed_postgres_suspend_timeouts_database_id_fkey FOREIGN KEY (database_id) REFERENCES public.managed_postgres_databases(id) ON DELETE CASCADE;
 
 
 --
@@ -106286,6 +115255,14 @@ ALTER TABLE ONLY public.managed_postgres_usage_imports
 
 ALTER TABLE ONLY public.managed_postgres_usage_waivers
     ADD CONSTRAINT managed_postgres_usage_waivers_database_id_fkey FOREIGN KEY (database_id) REFERENCES public.managed_postgres_databases(id) ON DELETE CASCADE;
+
+
+--
+-- Name: managed_postgres_wake_with_app managed_postgres_wake_with_app_database_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.managed_postgres_wake_with_app
+    ADD CONSTRAINT managed_postgres_wake_with_app_database_id_fkey FOREIGN KEY (database_id) REFERENCES public.managed_postgres_databases(id) ON DELETE CASCADE;
 
 
 --
@@ -106745,6 +115722,38 @@ ALTER TABLE ONLY public.managed_realtime_worker_heartbeats
 
 
 --
+-- Name: managed_valkey_cache_grants managed_valkey_cache_grants_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.managed_valkey_cache_grants
+    ADD CONSTRAINT managed_valkey_cache_grants_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: managed_valkey_cache_grants managed_valkey_cache_grants_cache_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.managed_valkey_cache_grants
+    ADD CONSTRAINT managed_valkey_cache_grants_cache_app_id_fkey FOREIGN KEY (cache_app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: managed_valkey_cache_samples managed_valkey_cache_samples_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.managed_valkey_cache_samples
+    ADD CONSTRAINT managed_valkey_cache_samples_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: managed_valkey_caches managed_valkey_caches_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.managed_valkey_caches
+    ADD CONSTRAINT managed_valkey_caches_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
 -- Name: mcp_bridge_state mcp_bridge_state_bridge_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -106766,6 +115775,94 @@ ALTER TABLE ONLY public.mcp_catalog_monitors
 
 ALTER TABLE ONLY public.mcp_catalog_monitors
     ADD CONSTRAINT mcp_catalog_monitors_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: mcp_contract_checks mcp_contract_checks_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.mcp_contract_checks
+    ADD CONSTRAINT mcp_contract_checks_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: mcp_contract_checks mcp_contract_checks_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.mcp_contract_checks
+    ADD CONSTRAINT mcp_contract_checks_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: mcp_contract_checks mcp_contract_checks_behavior_override_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.mcp_contract_checks
+    ADD CONSTRAINT mcp_contract_checks_behavior_override_id_fkey FOREIGN KEY (behavior_override_id) REFERENCES public.mcp_contract_overrides(id) ON DELETE SET NULL;
+
+
+--
+-- Name: mcp_contract_checks mcp_contract_checks_deployment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.mcp_contract_checks
+    ADD CONSTRAINT mcp_contract_checks_deployment_id_fkey FOREIGN KEY (deployment_id) REFERENCES public.deployments(id) ON DELETE CASCADE;
+
+
+--
+-- Name: mcp_contract_checks mcp_contract_checks_override_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.mcp_contract_checks
+    ADD CONSTRAINT mcp_contract_checks_override_id_fkey FOREIGN KEY (override_id) REFERENCES public.mcp_contract_overrides(id) ON DELETE SET NULL;
+
+
+--
+-- Name: mcp_contract_checks mcp_contract_checks_tool_scan_override_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.mcp_contract_checks
+    ADD CONSTRAINT mcp_contract_checks_tool_scan_override_id_fkey FOREIGN KEY (tool_scan_override_id) REFERENCES public.mcp_contract_overrides(id) ON DELETE SET NULL;
+
+
+--
+-- Name: mcp_contract_overrides mcp_contract_overrides_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.mcp_contract_overrides
+    ADD CONSTRAINT mcp_contract_overrides_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: mcp_contract_overrides mcp_contract_overrides_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.mcp_contract_overrides
+    ADD CONSTRAINT mcp_contract_overrides_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: mcp_contract_overrides mcp_contract_overrides_deployment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.mcp_contract_overrides
+    ADD CONSTRAINT mcp_contract_overrides_deployment_id_fkey FOREIGN KEY (deployment_id) REFERENCES public.deployments(id) ON DELETE CASCADE;
+
+
+--
+-- Name: mcp_listings mcp_listings_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.mcp_listings
+    ADD CONSTRAINT mcp_listings_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: mcp_listings mcp_listings_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.mcp_listings
+    ADD CONSTRAINT mcp_listings_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
 
 
 --
@@ -107129,6 +116226,134 @@ ALTER TABLE ONLY public.native_issue_ticket_receipts
 
 
 --
+-- Name: native_postgres_auto_grow native_postgres_auto_grow_database_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.native_postgres_auto_grow
+    ADD CONSTRAINT native_postgres_auto_grow_database_id_fkey FOREIGN KEY (database_id) REFERENCES public.managed_postgres_databases(id) ON DELETE CASCADE;
+
+
+--
+-- Name: native_postgres_autovacuum_settings native_postgres_autovacuum_settings_database_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.native_postgres_autovacuum_settings
+    ADD CONSTRAINT native_postgres_autovacuum_settings_database_id_fkey FOREIGN KEY (database_id) REFERENCES public.database_vms(database_id) ON DELETE CASCADE;
+
+
+--
+-- Name: native_postgres_backup_schedules native_postgres_backup_schedules_database_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.native_postgres_backup_schedules
+    ADD CONSTRAINT native_postgres_backup_schedules_database_id_fkey FOREIGN KEY (database_id) REFERENCES public.managed_postgres_databases(id) ON DELETE CASCADE;
+
+
+--
+-- Name: native_postgres_base_refreshes native_postgres_base_refreshes_database_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.native_postgres_base_refreshes
+    ADD CONSTRAINT native_postgres_base_refreshes_database_id_fkey FOREIGN KEY (database_id) REFERENCES public.database_vms(database_id) ON DELETE CASCADE;
+
+
+--
+-- Name: native_postgres_base_refreshes native_postgres_base_refreshes_resize_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.native_postgres_base_refreshes
+    ADD CONSTRAINT native_postgres_base_refreshes_resize_id_fkey FOREIGN KEY (resize_id) REFERENCES public.native_postgres_scheduled_growth(resize_id) ON DELETE CASCADE;
+
+
+--
+-- Name: native_postgres_binding_timeouts native_postgres_binding_timeouts_binding_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.native_postgres_binding_timeouts
+    ADD CONSTRAINT native_postgres_binding_timeouts_binding_id_fkey FOREIGN KEY (binding_id) REFERENCES public.managed_postgres_bindings(id) ON DELETE CASCADE;
+
+
+--
+-- Name: native_postgres_error_events native_postgres_error_events_database_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.native_postgres_error_events
+    ADD CONSTRAINT native_postgres_error_events_database_id_fkey FOREIGN KEY (database_id) REFERENCES public.managed_postgres_databases(id) ON DELETE CASCADE;
+
+
+--
+-- Name: native_postgres_error_history_settings native_postgres_error_history_settings_database_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.native_postgres_error_history_settings
+    ADD CONSTRAINT native_postgres_error_history_settings_database_id_fkey FOREIGN KEY (database_id) REFERENCES public.managed_postgres_databases(id) ON DELETE CASCADE;
+
+
+--
+-- Name: native_postgres_maintenance_windows native_postgres_maintenance_windows_database_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.native_postgres_maintenance_windows
+    ADD CONSTRAINT native_postgres_maintenance_windows_database_id_fkey FOREIGN KEY (database_id) REFERENCES public.database_vms(database_id) ON DELETE CASCADE;
+
+
+--
+-- Name: native_postgres_masked_branches native_postgres_masked_branches_database_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.native_postgres_masked_branches
+    ADD CONSTRAINT native_postgres_masked_branches_database_id_fkey FOREIGN KEY (database_id) REFERENCES public.managed_postgres_databases(id) ON DELETE CASCADE;
+
+
+--
+-- Name: native_postgres_preview_masking_policies native_postgres_preview_masking_policies_database_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.native_postgres_preview_masking_policies
+    ADD CONSTRAINT native_postgres_preview_masking_policies_database_id_fkey FOREIGN KEY (database_id) REFERENCES public.managed_postgres_databases(id) ON DELETE CASCADE;
+
+
+--
+-- Name: native_postgres_query_intervals native_postgres_query_intervals_database_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.native_postgres_query_intervals
+    ADD CONSTRAINT native_postgres_query_intervals_database_id_fkey FOREIGN KEY (database_id) REFERENCES public.native_postgres_query_settings(database_id) ON DELETE CASCADE;
+
+
+--
+-- Name: native_postgres_query_settings native_postgres_query_settings_database_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.native_postgres_query_settings
+    ADD CONSTRAINT native_postgres_query_settings_database_id_fkey FOREIGN KEY (database_id) REFERENCES public.database_vms(database_id) ON DELETE CASCADE;
+
+
+--
+-- Name: native_postgres_scheduled_growth native_postgres_scheduled_growth_resize_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.native_postgres_scheduled_growth
+    ADD CONSTRAINT native_postgres_scheduled_growth_resize_id_fkey FOREIGN KEY (resize_id) REFERENCES public.managed_postgres_resizes(id) ON DELETE CASCADE;
+
+
+--
+-- Name: native_postgres_storage_alerts native_postgres_storage_alerts_database_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.native_postgres_storage_alerts
+    ADD CONSTRAINT native_postgres_storage_alerts_database_id_fkey FOREIGN KEY (database_id) REFERENCES public.database_vms(database_id) ON DELETE CASCADE;
+
+
+--
+-- Name: native_postgres_storage_samples native_postgres_storage_samples_database_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.native_postgres_storage_samples
+    ADD CONSTRAINT native_postgres_storage_samples_database_id_fkey FOREIGN KEY (database_id) REFERENCES public.database_vms(database_id) ON DELETE CASCADE;
+
+
+--
 -- Name: node_leases node_leases_node_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -107334,6 +116559,22 @@ ALTER TABLE ONLY public.object_deletions
 
 ALTER TABLE ONLY public.object_inventory_schedule
     ADD CONSTRAINT object_inventory_schedule_bucket_id_fkey FOREIGN KEY (bucket_id) REFERENCES public.object_buckets(id) ON DELETE CASCADE;
+
+
+--
+-- Name: object_lifecycle_multipart_releases object_lifecycle_multipart_releases_upload_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.object_lifecycle_multipart_releases
+    ADD CONSTRAINT object_lifecycle_multipart_releases_upload_id_fkey FOREIGN KEY (upload_id) REFERENCES public.object_storage_multipart_uploads(id) ON DELETE CASCADE;
+
+
+--
+-- Name: object_lifecycle_protection_deferrals object_lifecycle_protection_deferrals_deletion_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.object_lifecycle_protection_deferrals
+    ADD CONSTRAINT object_lifecycle_protection_deferrals_deletion_id_fkey FOREIGN KEY (deletion_id) REFERENCES public.object_deletions(id) ON DELETE CASCADE;
 
 
 --
@@ -109361,6 +118602,14 @@ ALTER TABLE ONLY public.product_control_revisions
 
 
 --
+-- Name: product_control_stripe_invoice_sends product_control_stripe_invoice_sends_export_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.product_control_stripe_invoice_sends
+    ADD CONSTRAINT product_control_stripe_invoice_sends_export_id_fkey FOREIGN KEY (export_id) REFERENCES public.usage_statement_invoice_exports(id) ON DELETE CASCADE;
+
+
+--
 -- Name: product_control_waivers product_control_waivers_operation_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -109574,6 +118823,22 @@ ALTER TABLE ONLY public.project_binding_verification_runs
 
 ALTER TABLE ONLY public.project_binding_verification_runs
     ADD CONSTRAINT project_binding_verification_runs_project_id_fkey FOREIGN KEY (project_id) REFERENCES public.projects(id);
+
+
+--
+-- Name: project_deploy_rollback_members project_deploy_rollback_members_deployment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.project_deploy_rollback_members
+    ADD CONSTRAINT project_deploy_rollback_members_deployment_id_fkey FOREIGN KEY (deployment_id) REFERENCES public.deployments(id) ON DELETE CASCADE;
+
+
+--
+-- Name: project_deploy_rollback_members project_deploy_rollback_members_project_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.project_deploy_rollback_members
+    ADD CONSTRAINT project_deploy_rollback_members_project_id_fkey FOREIGN KEY (project_id) REFERENCES public.projects(id) ON DELETE CASCADE;
 
 
 --
@@ -111049,6 +120314,22 @@ ALTER TABLE ONLY public.project_environment_route_policies
 
 
 --
+-- Name: project_environment_secret_versions project_environment_secret_versions_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.project_environment_secret_versions
+    ADD CONSTRAINT project_environment_secret_versions_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.resource_namespaces(id) ON DELETE CASCADE;
+
+
+--
+-- Name: project_environment_secret_versions project_environment_secret_versions_project_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.project_environment_secret_versions
+    ADD CONSTRAINT project_environment_secret_versions_project_id_fkey FOREIGN KEY (project_id) REFERENCES public.projects(id) ON DELETE CASCADE;
+
+
+--
 -- Name: project_environment_secrets project_environment_secrets_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -111337,6 +120618,46 @@ ALTER TABLE ONLY public.project_release_worker_drains
 
 
 --
+-- Name: project_rollback_deploy_protections project_rollback_deploy_protections_project_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.project_rollback_deploy_protections
+    ADD CONSTRAINT project_rollback_deploy_protections_project_id_fkey FOREIGN KEY (project_id) REFERENCES public.projects(id) ON DELETE CASCADE;
+
+
+--
+-- Name: project_rollback_http_recovery project_rollback_http_recovery_operation_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.project_rollback_http_recovery
+    ADD CONSTRAINT project_rollback_http_recovery_operation_id_fkey FOREIGN KEY (operation_id) REFERENCES public.project_rollback_operations(id) ON DELETE CASCADE;
+
+
+--
+-- Name: project_rollback_http_recovery project_rollback_http_recovery_rollback_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.project_rollback_http_recovery
+    ADD CONSTRAINT project_rollback_http_recovery_rollback_id_fkey FOREIGN KEY (rollback_id) REFERENCES public.deployment_rollback_operations(id) ON DELETE CASCADE;
+
+
+--
+-- Name: project_rollback_operations project_rollback_operations_project_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.project_rollback_operations
+    ADD CONSTRAINT project_rollback_operations_project_id_fkey FOREIGN KEY (project_id) REFERENCES public.projects(id) ON DELETE CASCADE;
+
+
+--
+-- Name: project_rollback_undo_artifact_holds project_rollback_undo_artifact_holds_operation_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.project_rollback_undo_artifact_holds
+    ADD CONSTRAINT project_rollback_undo_artifact_holds_operation_id_fkey FOREIGN KEY (operation_id) REFERENCES public.project_rollback_operations(id) ON DELETE CASCADE;
+
+
+--
 -- Name: project_submissions project_submissions_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -111537,14 +120858,6 @@ ALTER TABLE ONLY public.recent_build_claims
 
 
 --
--- Name: referral_attributions referral_attributions_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.referral_attributions
-    ADD CONSTRAINT referral_attributions_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
-
-
---
 -- Name: referral_attributions referral_attributions_code_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -111553,11 +120866,27 @@ ALTER TABLE ONLY public.referral_attributions
 
 
 --
+-- Name: referral_attributions referral_attributions_namespace_fk; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.referral_attributions
+    ADD CONSTRAINT referral_attributions_namespace_fk FOREIGN KEY (account_id) REFERENCES public.resource_namespaces(id) ON DELETE CASCADE;
+
+
+--
 -- Name: referral_attributions referral_attributions_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.referral_attributions
     ADD CONSTRAINT referral_attributions_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public.accounts(id) ON DELETE SET NULL;
+
+
+--
+-- Name: referral_credit_changes referral_credit_changes_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.referral_credit_changes
+    ADD CONSTRAINT referral_credit_changes_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.referral_attributions(account_id) ON DELETE CASCADE;
 
 
 --
@@ -111809,11 +121138,107 @@ ALTER TABLE ONLY public.reserved_ip_leases
 
 
 --
+-- Name: response_cache_deploy_plans response_cache_deploy_plans_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.response_cache_deploy_plans
+    ADD CONSTRAINT response_cache_deploy_plans_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: response_cache_preparation_gateways response_cache_preparation_gateways_preparation_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.response_cache_preparation_gateways
+    ADD CONSTRAINT response_cache_preparation_gateways_preparation_id_fkey FOREIGN KEY (preparation_id) REFERENCES public.response_cache_preparations(id) ON DELETE CASCADE;
+
+
+--
+-- Name: response_cache_preparations response_cache_preparations_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.response_cache_preparations
+    ADD CONSTRAINT response_cache_preparations_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: response_cache_preparations response_cache_preparations_deployment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.response_cache_preparations
+    ADD CONSTRAINT response_cache_preparations_deployment_id_fkey FOREIGN KEY (deployment_id) REFERENCES public.deployments(id) ON DELETE CASCADE;
+
+
+--
+-- Name: response_cache_preparations response_cache_preparations_publication_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.response_cache_preparations
+    ADD CONSTRAINT response_cache_preparations_publication_id_fkey FOREIGN KEY (publication_id) REFERENCES public.response_cache_publications(id) ON DELETE CASCADE;
+
+
+--
+-- Name: response_cache_preparations response_cache_preparations_scheduled_release_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.response_cache_preparations
+    ADD CONSTRAINT response_cache_preparations_scheduled_release_id_fkey FOREIGN KEY (scheduled_release_id) REFERENCES public.scheduled_releases(id) ON DELETE SET NULL;
+
+
+--
+-- Name: response_cache_publication_gateways response_cache_publication_gateways_publication_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.response_cache_publication_gateways
+    ADD CONSTRAINT response_cache_publication_gateways_publication_id_fkey FOREIGN KEY (publication_id) REFERENCES public.response_cache_publications(id) ON DELETE CASCADE;
+
+
+--
+-- Name: response_cache_publication_undo response_cache_publication_undo_publication_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.response_cache_publication_undo
+    ADD CONSTRAINT response_cache_publication_undo_publication_id_fkey FOREIGN KEY (publication_id) REFERENCES public.response_cache_publications(id) ON DELETE CASCADE;
+
+
+--
+-- Name: response_cache_publication_undo response_cache_publication_undo_source_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.response_cache_publication_undo
+    ADD CONSTRAINT response_cache_publication_undo_source_id_fkey FOREIGN KEY (source_id) REFERENCES public.response_cache_publications(id) ON DELETE CASCADE;
+
+
+--
+-- Name: response_cache_publications response_cache_publications_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.response_cache_publications
+    ADD CONSTRAINT response_cache_publications_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
 -- Name: response_cache_purge_change_log response_cache_purge_change_log_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.response_cache_purge_change_log
     ADD CONSTRAINT response_cache_purge_change_log_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: response_cache_wake_refill_observations response_cache_wake_refill_observations_rule_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.response_cache_wake_refill_observations
+    ADD CONSTRAINT response_cache_wake_refill_observations_rule_id_fkey FOREIGN KEY (rule_id) REFERENCES public.edge_rules(id) ON DELETE CASCADE;
+
+
+--
+-- Name: response_cache_wake_refills response_cache_wake_refills_instance_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.response_cache_wake_refills
+    ADD CONSTRAINT response_cache_wake_refills_instance_id_fkey FOREIGN KEY (instance_id) REFERENCES public.instances(id) ON DELETE CASCADE;
 
 
 --
@@ -112057,6 +121482,22 @@ ALTER TABLE ONLY public.route_probe_rounds
 
 
 --
+-- Name: route_regression_evidence route_regression_evidence_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.route_regression_evidence
+    ADD CONSTRAINT route_regression_evidence_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: route_regression_evidence route_regression_evidence_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.route_regression_evidence
+    ADD CONSTRAINT route_regression_evidence_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
 -- Name: route_removal_approvals route_removal_approvals_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -112094,6 +121535,30 @@ ALTER TABLE ONLY public.route_removal_approvals
 
 ALTER TABLE ONLY public.route_removal_policy_history
     ADD CONSTRAINT route_removal_policy_history_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: route_splits route_splits_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.route_splits
+    ADD CONSTRAINT route_splits_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: route_splits route_splits_source_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.route_splits
+    ADD CONSTRAINT route_splits_source_app_id_fkey FOREIGN KEY (source_app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: route_splits route_splits_target_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.route_splits
+    ADD CONSTRAINT route_splits_target_app_id_fkey FOREIGN KEY (target_app_id) REFERENCES public.apps(id) ON DELETE SET NULL;
 
 
 --
@@ -112425,6 +121890,30 @@ ALTER TABLE ONLY public.sales_activities
 
 
 --
+-- Name: sales_commission_agreements sales_commission_agreements_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sales_commission_agreements
+    ADD CONSTRAINT sales_commission_agreements_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sales_commission_agreements sales_commission_agreements_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sales_commission_agreements
+    ADD CONSTRAINT sales_commission_agreements_created_by_fkey FOREIGN KEY (created_by) REFERENCES public.accounts(id) ON DELETE SET NULL;
+
+
+--
+-- Name: sales_commission_payouts sales_commission_payouts_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sales_commission_payouts
+    ADD CONSTRAINT sales_commission_payouts_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.referral_attributions(account_id) ON DELETE CASCADE;
+
+
+--
 -- Name: sales_inquiries sales_inquiries_lead_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -112545,6 +122034,22 @@ ALTER TABLE ONLY public.sales_tasks
 
 
 --
+-- Name: sales_team_members sales_team_members_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sales_team_members
+    ADD CONSTRAINT sales_team_members_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sales_team_members sales_team_members_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sales_team_members
+    ADD CONSTRAINT sales_team_members_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public.accounts(id) ON DELETE SET NULL;
+
+
+--
 -- Name: sandbox_actions sandbox_actions_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -112569,6 +122074,46 @@ ALTER TABLE ONLY public.sandbox_actions
 
 
 --
+-- Name: sandbox_browser_profile_saves sandbox_browser_profile_saves_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_browser_profile_saves
+    ADD CONSTRAINT sandbox_browser_profile_saves_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_browser_profiles sandbox_browser_profiles_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_browser_profiles
+    ADD CONSTRAINT sandbox_browser_profiles_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_browser_recording_segments sandbox_browser_recording_segments_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_browser_recording_segments
+    ADD CONSTRAINT sandbox_browser_recording_segments_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_browser_recording_segments sandbox_browser_recording_segments_recording_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_browser_recording_segments
+    ADD CONSTRAINT sandbox_browser_recording_segments_recording_id_fkey FOREIGN KEY (recording_id) REFERENCES public.sandbox_browser_recordings(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_browser_recordings sandbox_browser_recordings_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_browser_recordings
+    ADD CONSTRAINT sandbox_browser_recordings_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
 -- Name: sandbox_egress_policies sandbox_egress_policies_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -112590,6 +122135,22 @@ ALTER TABLE ONLY public.sandbox_ports
 
 ALTER TABLE ONLY public.sandbox_ports
     ADD CONSTRAINT sandbox_ports_sandbox_id_fkey FOREIGN KEY (sandbox_id) REFERENCES public.sandbox_sessions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_session_captures sandbox_session_captures_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_session_captures
+    ADD CONSTRAINT sandbox_session_captures_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_session_captures sandbox_session_captures_session_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_session_captures
+    ADD CONSTRAINT sandbox_session_captures_session_id_fkey FOREIGN KEY (session_id) REFERENCES public.sandbox_sessions(id) ON DELETE CASCADE;
 
 
 --
@@ -112625,6 +122186,14 @@ ALTER TABLE ONLY public.sandbox_sessions
 
 
 --
+-- Name: sandbox_sessions sandbox_sessions_forked_from_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_sessions
+    ADD CONSTRAINT sandbox_sessions_forked_from_fkey FOREIGN KEY (forked_from) REFERENCES public.sandbox_sessions(id) ON DELETE SET NULL;
+
+
+--
 -- Name: sandbox_sessions sandbox_sessions_image_job_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -112649,6 +122218,14 @@ ALTER TABLE ONLY public.sandbox_sessions
 
 
 --
+-- Name: sandbox_storage_hours sandbox_storage_hours_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_storage_hours
+    ADD CONSTRAINT sandbox_storage_hours_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
 -- Name: sandbox_templates sandbox_templates_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -112665,11 +122242,59 @@ ALTER TABLE ONLY public.sandbox_templates
 
 
 --
+-- Name: sandbox_volume_backups sandbox_volume_backups_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_volume_backups
+    ADD CONSTRAINT sandbox_volume_backups_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_volume_backups sandbox_volume_backups_session_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_volume_backups
+    ADD CONSTRAINT sandbox_volume_backups_session_id_fkey FOREIGN KEY (session_id) REFERENCES public.sandbox_sessions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_volumes sandbox_volumes_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_volumes
+    ADD CONSTRAINT sandbox_volumes_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_volumes sandbox_volumes_session_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_volumes
+    ADD CONSTRAINT sandbox_volumes_session_id_fkey FOREIGN KEY (session_id) REFERENCES public.sandbox_sessions(id) ON DELETE CASCADE;
+
+
+--
 -- Name: sandbox_workspace_snapshots sandbox_workspace_snapshots_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.sandbox_workspace_snapshots
     ADD CONSTRAINT sandbox_workspace_snapshots_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: saved_insights saved_insights_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.saved_insights
+    ADD CONSTRAINT saved_insights_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: saved_insights saved_insights_environment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.saved_insights
+    ADD CONSTRAINT saved_insights_environment_id_fkey FOREIGN KEY (environment_id) REFERENCES public.project_environments(id) ON DELETE CASCADE;
 
 
 --
@@ -113193,6 +122818,38 @@ ALTER TABLE ONLY public.spend_cap_notice_outbox
 
 
 --
+-- Name: stage_workflow_schedule_cursors stage_workflow_schedule_cursors_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.stage_workflow_schedule_cursors
+    ADD CONSTRAINT stage_workflow_schedule_cursors_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: stage_workflow_schedule_cursors stage_workflow_schedule_cursors_environment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.stage_workflow_schedule_cursors
+    ADD CONSTRAINT stage_workflow_schedule_cursors_environment_id_fkey FOREIGN KEY (environment_id) REFERENCES public.project_environments(id) ON DELETE CASCADE;
+
+
+--
+-- Name: static_egress_addresses static_egress_addresses_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.static_egress_addresses
+    ADD CONSTRAINT static_egress_addresses_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE SET NULL;
+
+
+--
+-- Name: static_egress_addresses static_egress_addresses_node_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.static_egress_addresses
+    ADD CONSTRAINT static_egress_addresses_node_id_fkey FOREIGN KEY (node_id) REFERENCES public.compute_nodes(id);
+
+
+--
 -- Name: status_incident_updates status_incident_updates_incident_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -113233,19 +122890,19 @@ ALTER TABLE ONLY public.stored_workflow_failure_policies
 
 
 --
--- Name: stored_workflow_live_baseline_promotions stored_workflow_live_baseline_promotions_app_id_name_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+-- Name: stored_workflow_live_baseline_promotions stored_workflow_live_baseline_promotions_workflow_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.stored_workflow_live_baseline_promotions
-    ADD CONSTRAINT stored_workflow_live_baseline_promotions_app_id_name_fkey FOREIGN KEY (app_id, name) REFERENCES public.stored_workflows(app_id, name) ON DELETE CASCADE;
+    ADD CONSTRAINT stored_workflow_live_baseline_promotions_workflow_fkey FOREIGN KEY (app_id, name, environment_key) REFERENCES public.stored_workflows(app_id, name, environment_key) ON DELETE CASCADE;
 
 
 --
--- Name: stored_workflow_live_baseline_retirements stored_workflow_live_baseline_retirements_app_id_name_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+-- Name: stored_workflow_live_baseline_retirements stored_workflow_live_baseline_retirements_workflow_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.stored_workflow_live_baseline_retirements
-    ADD CONSTRAINT stored_workflow_live_baseline_retirements_app_id_name_fkey FOREIGN KEY (app_id, name) REFERENCES public.stored_workflows(app_id, name) ON DELETE CASCADE;
+    ADD CONSTRAINT stored_workflow_live_baseline_retirements_workflow_fkey FOREIGN KEY (app_id, name, environment_key) REFERENCES public.stored_workflows(app_id, name, environment_key) ON DELETE CASCADE;
 
 
 --
@@ -113257,11 +122914,11 @@ ALTER TABLE ONLY public.stored_workflow_live_suites
 
 
 --
--- Name: stored_workflow_live_suites stored_workflow_live_suites_app_id_name_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+-- Name: stored_workflow_live_suites stored_workflow_live_suites_workflow_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.stored_workflow_live_suites
-    ADD CONSTRAINT stored_workflow_live_suites_app_id_name_fkey FOREIGN KEY (app_id, name) REFERENCES public.stored_workflows(app_id, name) ON DELETE CASCADE;
+    ADD CONSTRAINT stored_workflow_live_suites_workflow_fkey FOREIGN KEY (app_id, name, environment_key) REFERENCES public.stored_workflows(app_id, name, environment_key) ON DELETE CASCADE;
 
 
 --
@@ -113273,19 +122930,19 @@ ALTER TABLE ONLY public.stored_workflow_live_verifications
 
 
 --
--- Name: stored_workflow_live_verifications stored_workflow_live_verifications_app_id_name_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.stored_workflow_live_verifications
-    ADD CONSTRAINT stored_workflow_live_verifications_app_id_name_fkey FOREIGN KEY (app_id, name) REFERENCES public.stored_workflows(app_id, name) ON DELETE CASCADE;
-
-
---
 -- Name: stored_workflow_live_verifications stored_workflow_live_verifications_run_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.stored_workflow_live_verifications
     ADD CONSTRAINT stored_workflow_live_verifications_run_id_fkey FOREIGN KEY (run_id) REFERENCES public.workflow_runs(id) ON DELETE CASCADE;
+
+
+--
+-- Name: stored_workflow_live_verifications stored_workflow_live_verifications_workflow_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.stored_workflow_live_verifications
+    ADD CONSTRAINT stored_workflow_live_verifications_workflow_fkey FOREIGN KEY (app_id, name, environment_key) REFERENCES public.stored_workflows(app_id, name, environment_key) ON DELETE CASCADE;
 
 
 --
@@ -113321,11 +122978,27 @@ ALTER TABLE ONLY public.stored_workflow_revisions
 
 
 --
+-- Name: stored_workflow_revisions stored_workflow_revisions_environment_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.stored_workflow_revisions
+    ADD CONSTRAINT stored_workflow_revisions_environment_fkey FOREIGN KEY (environment_id) REFERENCES public.project_environments(id) ON DELETE CASCADE NOT VALID;
+
+
+--
 -- Name: stored_workflows stored_workflows_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.stored_workflows
     ADD CONSTRAINT stored_workflows_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: stored_workflows stored_workflows_environment_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.stored_workflows
+    ADD CONSTRAINT stored_workflows_environment_fkey FOREIGN KEY (environment_id) REFERENCES public.project_environments(id) ON DELETE CASCADE NOT VALID;
 
 
 --
@@ -113806,6 +123479,14 @@ ALTER TABLE ONLY public.triggers
 
 ALTER TABLE ONLY public.triggers
     ADD CONSTRAINT triggers_queue_binding_identity_fk FOREIGN KEY (queue_binding_id, app_id, account_id) REFERENCES public.queue_bindings(id, app_id, account_id) DEFERRABLE INITIALLY DEFERRED;
+
+
+--
+-- Name: unclaimed_accounts unclaimed_accounts_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.unclaimed_accounts
+    ADD CONSTRAINT unclaimed_accounts_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
 
 
 --

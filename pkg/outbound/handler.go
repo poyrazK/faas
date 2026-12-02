@@ -49,6 +49,9 @@ var hopByHopHeaders = map[string]struct{}{
 type Handler struct {
 	// aiAccountRates bounds each account's AI calls per second.
 	aiAccountRates aiAccountRates
+	// aiDrain ends billable AI calls still running when the daemon stops,
+	// so they settle (DrainAICalls).
+	aiDrain aiDrain
 	// Log, when set, records failures the caller only sees as a generic 503.
 	Log                       *slog.Logger
 	SimulationHandler         http.Handler
@@ -67,6 +70,9 @@ type Handler struct {
 	// §7); without them agent run calls are refused.
 	AgentRunAuthorizer AgentRunAuthorizer
 	AgentRunSpend      AgentRunSpendLedger
+	// Capabilities serves CapabilityMCPPath to agent runs (ADR-20261027090016);
+	// without it the path is not found.
+	Capabilities       http.Handler
 	WorkflowAuthorizer WorkflowAuthorizer
 	workflowClient     *http.Client
 	CredentialResolver ManagedCredentialResolver
@@ -227,6 +233,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Method == http.MethodConnect {
 		writeProblem(w, http.StatusMethodNotAllowed, "outbound_method_not_allowed", "CONNECT is not supported", "")
+		return
+	}
+	if r.URL.EscapedPath() == CapabilityMCPPath && h.Capabilities != nil {
+		h.Capabilities.ServeHTTP(w, r)
 		return
 	}
 	if strings.HasPrefix(r.URL.EscapedPath(), RoutePrefix) {
@@ -525,6 +535,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		GatewayOwn:                     (isInternal || isReplay) && appID == "",
 	}
 	decision, err := h.Backend.Admit(r.Context(), spec)
+	if err == nil && !decision.Granted && batch == nil && realtime == realtimeNone {
+		decision, err = h.admitWithOutputCap(w, r, spec, decision, integration, aiPlan, aiReq)
+	}
 	if err != nil {
 		if h.Log != nil {
 			h.Log.Warn("outbound: admission failed", "integration_id", metricIntegrationID, "principal", principalID, "err", err)
@@ -542,11 +555,13 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		retry := retryAfterSeconds(decision.RetryAfter)
-		if traceRejection(decision.Reason) {
+		if traceRejection(decision.Reason) || strings.HasSuffix(decision.Reason, ReasonReservationSuffix) {
+			// Retrying the same call cannot succeed: a trace cap, or a
+			// reservation larger than the budget left until it resets.
 			retry = ""
 		}
 		w.Header().Set("X-Gregale-Outbound-Rejection", decision.Reason)
-		writeProblem(w, http.StatusTooManyRequests, "outbound_budget_exhausted", "Outbound integration budget is exhausted", retry)
+		writeAdmissionRefusal(w, decision.Reason, retry)
 		return
 	}
 	h.Metrics.ObserveAdmission(metricIntegrationID, "granted")
@@ -572,6 +587,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if aiPlan != nil && aiPlan.endpoint.billable() && batch == nil && realtime == realtimeNone {
 		aiCall = newAICallContext(ctx, requestTimeout, time.Now())
 		defer aiCall.Close()
+		// Deferred before the settlement, so it runs after it.
+		defer h.aiDrain.track(aiCall)()
 		ctx = aiCall //nolint:contextcheck // aiCall is derived from ctx through context.WithDeadline and WithCancelCause.
 		defer h.renewAILease(integration.ID, decision.LeaseID, requestTimeout)()
 	} else if requestTimeout > 0 {
@@ -1206,6 +1223,9 @@ func retryAfterSeconds(d time.Duration) string {
 }
 
 func writeProblem(w http.ResponseWriter, status int, code, title, retryAfter string) {
+	// The gateway's own refusal: no provider answered under a ceiling it
+	// wrote (ADR-20261128190000).
+	w.Header().Del(AIOutputCappedHeader)
 	p := api.NewProblem(status, code, title, title)
 	p.Type = "https://gregale.dev/docs/errors/" + code
 	if retryAfter != "" {
@@ -1237,4 +1257,77 @@ func (h *Handler) aiGatewayAdmitsAccount(integration Integration) bool {
 		})
 	}
 	return h.AIGatewayRollout.Allows(integration.AccountID)
+}
+
+// admitWithOutputCap retries a call its own reservation refused with an
+// output ceiling that fits the budget left, once (ADR-20261128190000). It
+// returns the original refusal when the call cannot take one.
+func (h *Handler) admitWithOutputCap(w http.ResponseWriter, r *http.Request, spec AdmissionSpec, refused Decision,
+	integration Integration, plan *aiCallPlan, ai *aiRequest) (Decision, error) {
+	if refused.AIBudgetLeft == nil {
+		return refused, nil
+	}
+	ceiling, capped := capOutputToBudget(r, integration, plan, ai, *refused.AIBudgetLeft)
+	if !capped {
+		return refused, nil
+	}
+	spec.AIReservedTokens, spec.AIReservedCostMillicents = plan.reserve.tokens, plan.reserve.cost
+	decision, err := h.Backend.Admit(r.Context(), spec)
+	if err == nil && decision.Granted {
+		// writeProblem drops it again if the call ends before the provider
+		// answers.
+		w.Header().Set(AIOutputCappedHeader, strconv.FormatInt(ceiling, 10))
+	}
+	return decision, err
+}
+
+// AIOutputCappedHeader carries the output ceiling the gateway wrote into a
+// call that named none so its reservation fits the budget left
+// (ADR-20261128190000). Each answer stops at it; finish_reason "length"
+// (stop_reason "max_tokens") marks one that reached it.
+const AIOutputCappedHeader = "X-Gregale-AI-Output-Capped"
+
+// admissionRefusalProblem names a refused admission by what refused it
+// (prod hunt 2026-11-28): every refusal used to read "budget is exhausted",
+// including rate limits and a call whose own reservation did not fit an
+// unspent budget. X-Gregale-Outbound-Rejection still carries the reason.
+func admissionRefusalProblem(reason string) (code, title string) {
+	switch {
+	case strings.HasSuffix(reason, ReasonReservationSuffix):
+		return CodeAIReservationExceedsBudget, titleAIReservationExceedsBudget
+	case reason == ReasonRate || reason == ReasonConcurrency || reason == ReasonRequestsPerMinute || reason == ReasonTokensPerMinute:
+		return CodeOutboundRateLimited, titleOutboundRateLimited
+	case reason == ReasonCircuitOpen || reason == ReasonProviderCooldown:
+		// The code the provider-requested cooldown already uses.
+		return CodeOutboundProviderCooldown, titleOutboundProviderCoolingDown
+	}
+	return CodeOutboundBudgetExhausted, titleOutboundBudgetExhausted
+}
+
+// Admission refusal codes and titles. writeAdmissionRefusal passes each as
+// a constant so cmd/errorcodes-md lists it in docs/error-codes.md.
+const (
+	CodeAIReservationExceedsBudget  = "outbound_ai_reservation_exceeds_budget"
+	titleAIReservationExceedsBudget = "The call's reservation does not fit the budget left: set a smaller max_tokens (or the format's output limit), " +
+		"since a call that names none reserves its model's longest response"
+	CodeOutboundRateLimited          = "outbound_rate_limited"
+	titleOutboundRateLimited         = "Outbound integration rate limit reached"
+	CodeOutboundProviderCooldown     = "outbound_provider_cooldown"
+	titleOutboundProviderCoolingDown = "The provider is cooling down after failing calls"
+	CodeOutboundBudgetExhausted      = "outbound_budget_exhausted"
+	titleOutboundBudgetExhausted     = "Outbound integration budget is exhausted"
+)
+
+// writeAdmissionRefusal writes a refused admission's problem.
+func writeAdmissionRefusal(w http.ResponseWriter, reason, retry string) {
+	switch code, _ := admissionRefusalProblem(reason); code {
+	case CodeAIReservationExceedsBudget:
+		writeProblem(w, http.StatusTooManyRequests, CodeAIReservationExceedsBudget, titleAIReservationExceedsBudget, retry)
+	case CodeOutboundRateLimited:
+		writeProblem(w, http.StatusTooManyRequests, CodeOutboundRateLimited, titleOutboundRateLimited, retry)
+	case CodeOutboundProviderCooldown:
+		writeProblem(w, http.StatusTooManyRequests, CodeOutboundProviderCooldown, titleOutboundProviderCoolingDown, retry)
+	default:
+		writeProblem(w, http.StatusTooManyRequests, CodeOutboundBudgetExhausted, titleOutboundBudgetExhausted, retry)
+	}
 }

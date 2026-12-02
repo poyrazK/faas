@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"sort"
 	"strings"
 	"time"
@@ -21,7 +22,6 @@ type managedPostgresCatalogClient interface {
 
 type manifestPostgresClient interface {
 	managedPostgresCatalogClient
-	postgresEgressClient
 	GetApp(context.Context, string) (api.AppResponse, error)
 	CreateManagedPostgresBinding(context.Context, string, api.CreateManagedPostgresBindingRequest) (api.ManagedPostgresBinding, error)
 }
@@ -50,7 +50,12 @@ func resolveManagedPostgresDatabase(ctx context.Context, client managedPostgresC
 		match = candidate
 	}
 	if match.ID == "" {
-		return api.ManagedPostgresDatabase{}, fmt.Errorf("no managed database named or identified %q", reference)
+		// A missing database is not_found (exit 4), like the API's 404 for an
+		// unknown ID. It answered invalid_request (exit 1), so callers waiting
+		// for a purged database to disappear never saw it go (production
+		// TestManagedPostgres/purge_restored 2026-11-19).
+		return api.ManagedPostgresDatabase{}, &APIError{Problem: *api.NewProblem(http.StatusNotFound, api.CodeNotFound,
+			"Managed PostgreSQL database not found", fmt.Sprintf("no managed database named or identified %q", reference))}
 	}
 	return match, nil
 }
@@ -187,7 +192,8 @@ func deployManifestPostgresBindings(ctx context.Context, client manifestPostgres
 			Access:         dependency.EffectiveAccess(),
 		})
 		if err != nil {
-			return fmt.Errorf("database dependency %d (%q): create binding: %w", i+1, dependency.Database, err)
+			return &postgresDeployBindingError{fmt.Errorf("database dependency %d (%q): create binding: %w", i+1, dependency.Database, err),
+				app.ID, plan.scope, database.ID, dependency.EffectiveEnvironmentKey()}
 		}
 		if binding.State != "ready" {
 			if plan.create != "" && binding.State == "provisioning" {
@@ -196,7 +202,12 @@ func deployManifestPostgresBindings(ctx context.Context, client manifestPostgres
 				PrintWarn(osStderr, "%s: database %s is still provisioning; %s arrives when it is ready and the app reads it on its next start", slug, database.Name, binding.EnvironmentKey)
 				continue
 			}
-			return fmt.Errorf("database dependency %d (%q): binding %s is %s; retry after the database becomes ready", i+1, dependency.Database, binding.ID, binding.State)
+			scope := binding.Scope
+			if scope == "" {
+				scope = plan.scope
+			}
+			return &postgresDeployBindingError{fmt.Errorf("database dependency %d (%q): binding %s is %s; retry after the database becomes ready", i+1, dependency.Database, binding.ID, binding.State),
+				app.ID, scope, database.ID, dependency.EffectiveEnvironmentKey()}
 		}
 		if !jsonOutput {
 			_, _ = fmt.Fprintf(osStdout, "  ✓ %s: database %s attached as %s\n", slug, database.Name, binding.EnvironmentKey)
@@ -207,7 +218,7 @@ func deployManifestPostgresBindings(ctx context.Context, client manifestPostgres
 		declared[plan.scope+"\x00"+plan.dependency.EffectiveEnvironmentKey()] = struct{}{}
 	}
 	warnUndeclaredPostgresBindings(ctx, client, slug, declared)
-	ensurePostgresEgress(ctx, client, app)
+	announcePostgresEgress(app)
 	return nil
 }
 

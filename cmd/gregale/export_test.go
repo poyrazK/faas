@@ -15,6 +15,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -38,6 +39,8 @@ type AppNetworkServiceDiscovery = appNetworkServiceDiscovery
 type AppNetworkSnapshot = appNetworkSnapshot
 type AppNetworkStaticEgress = appNetworkStaticEgress
 type AppNetworkUpstreams = appNetworkUpstreams
+type AppNetworkBlockedEgress = appNetworkBlockedEgress
+type AppNetworkCheck = appNetworkCheck
 type AuthCreateOptions = authCreateOptions
 type AuthKeyRow = authKeyRow
 type AuthPublicSettings = authPublicSettings
@@ -167,6 +170,7 @@ type InspectAppSummary = inspectAppSummary
 type InspectHealthSummary = inspectHealthSummary
 type InspectReleaseSummary = inspectReleaseSummary
 type InspectRuntimeSummary = inspectRuntimeSummary
+type InspectRuntimeWarning = inspectRuntimeWarning
 type InspectSummary = inspectSummary
 type InspectSummaryInputs = inspectSummaryInputs
 type InspectRecommendation = inspectRecommendation
@@ -518,6 +522,13 @@ const UploadSessionOffsetConflictCode = uploadSessionOffsetConflictCode
 
 // Package-level vars
 var TerminalSafe = terminalSafe
+var AppCopyFallbackDest = appCopyFallbackDest
+var PostgresDisplayState = postgresDisplayState
+var ParsePostgresSuspendTimeout = parsePostgresSuspendTimeout
+var RenderPostgresSuspendTimeout = renderPostgresSuspendTimeout
+var RenderPostgresActivity = renderPostgresActivity
+var RenderPostgresDatabaseUsage = renderPostgresDatabaseUsage
+var AgentKeyScopes = agentKeyScopes
 var TerminalSafeLines = terminalSafeLines
 var AuthAdminHTTPClient = &authAdminHTTPClient
 var AuthAdminKeyID = &authAdminKeyID
@@ -529,6 +540,14 @@ var AuthRestartRetryWindow = &authRestartRetryWindow
 var AuthSigningKeyName = &authSigningKeyName
 var BillingRunPollInterval = &billingRunPollInterval
 var SandboxTemplatePoll = &sandboxTemplatePoll
+var SandboxSessionPoll = &sandboxSessionPoll
+
+// SandboxPortForward serves `sandbox session port-forward` on ln until ctx ends.
+func SandboxPortForward(ctx context.Context, apiURL, token, id string, port int, ln net.Listener) error {
+	f := &sandboxForward{client: api.NewClient(apiURL, token), id: id, port: port}
+	return f.serve(ctx, ln)
+}
+
 var CampaignTrendTemplate = &campaignTrendTemplate
 var CliCommands = &cliCommands
 var CorsDefaultMethods = &corsDefaultMethods
@@ -555,6 +574,7 @@ var GitMetadataTimeout = &gitMetadataTimeout
 var GitSlowNoticeAfter = &gitSlowNoticeAfter
 var GitPipeWaitDelay = &gitPipeWaitDelay
 var WithProjectWaitProgress = withProjectWaitProgress
+var ProjectBuildStepInterval = &projectBuildStepInterval
 var WaitForProjectApplyTimeouts = waitForProjectApplyTimeouts
 var OsStdin = &osStdin
 var OsStdout = &osStdout
@@ -591,6 +611,10 @@ var ApplyDeployLifecycleToCreateRequest = applyDeployLifecycleToCreateRequest
 var ApplyDevManifestDefaults = applyDevManifestDefaults
 var ApplyJSONFlag = applyJSONFlag
 var ApplyMCPGatewayPolicy = applyMCPGatewayPolicy
+var SyncExternalOAuthGatewayPolicy = syncExternalOAuthGatewayPolicy
+
+type MCPAccessAuditOptions = mcpAccessAuditOptions
+
 var ApplyMCPTasksStatusChecks = applyMCPTasksStatusChecks
 var ApplyRolloutFlag = applyRolloutFlag
 var SafeFlagName = safeFlagName
@@ -640,7 +664,11 @@ var BridgeLocalProxy = bridgeLocalProxy
 var BridgeLoopbackOnly = bridgeLoopbackOnly
 var BucketUploadCheckpointPath = bucketUploadCheckpointPath
 var BuildAppNetworkDoctorReport = buildAppNetworkDoctorReport
+var RenderAppBlockedEgress = renderAppBlockedEgress
 var BuildAppScalePlanChanges = buildAppScalePlanChanges
+
+// AppScalePlanWarnings returns the checks `app scale --plan` prints.
+var AppScalePlanWarnings = appScalePlanWarnings
 var BuildBaseline = buildBaseline
 var BuildCanarySpec = buildCanarySpec
 var BuildCreateRequest = buildCreateRequest
@@ -718,6 +746,7 @@ var CliRevisionPinTTLSeconds = cliRevisionPinTTLSeconds
 var CliSessionMetadataPath = cliSessionMetadataPath
 var CmdAI = cmdAI
 var CmdReleaseGates = cmdReleaseGates
+var CmdRedis = cmdRedis
 var CmdApprovals = cmdApprovals
 var CmdAITokens = cmdAITokens
 var CmdAccount = cmdAccount
@@ -837,6 +866,7 @@ var CmdDashboard = cmdDashboard
 var CmdDashboards = cmdDashboards
 var CmdIncidents = cmdIncidents
 var CmdDataAPI = cmdDataAPI
+var DefaultDataAPIAuthApp = defaultDataAPIAuthApp
 var CmdDataAPIConfigure = cmdDataAPIConfigure
 var CmdDataAPICreate = cmdDataAPICreate
 var CmdDataAPIDev = cmdDataAPIDev
@@ -1213,6 +1243,15 @@ var CoveragePolicy = coveragePolicy
 var CreateDevSetupManifest = createDevSetupManifest
 var CreateDurableProjectVerification = createDurableProjectVerification
 var CreateOrFetchApp = createOrFetchApp
+
+// DeployAppWithAlternatives runs the deploy's name resolution: slug, or the
+// caller's suffixed alternative when another owner holds slug.
+func DeployAppWithAlternatives(ctx context.Context, client *Client, slug, sourceDir string) (string, error) {
+	req := api.CreateAppRequest{Slug: slug}
+	got, _, err := createOrFetchAppWithAlternatives(ctx, client, req, req, sourceDir, nil, nil, nil, nil, nil)
+	return got, err
+}
+
 var CreateTestAsyncRoutes = createTestAsyncRoutes
 var CurrentUploadOffset = currentUploadOffset
 var CustomerCliCommands = customerCliCommands
@@ -1317,7 +1356,7 @@ var EnableDataAPILive = enableDataAPILive
 var EncodeCustomerOperationRecoveryReceipt = encodeCustomerOperationRecoveryReceipt
 var EndpointRecoveryReport = endpointRecoveryReport
 var EndpointRecoverySpec = endpointRecoverySpec
-var EnsurePostgresEgress = ensurePostgresEgress
+var AnnouncePostgresEgress = announcePostgresEgress
 var EnsureSourceRefApp = ensureSourceRefApp
 var DeployPreviewSource = deployPreviewSource
 var ErrAuth = errAuth
@@ -1419,6 +1458,12 @@ var InspectData = inspectData
 var InspectOpenAPI = inspectOpenAPI
 var InspectProductPilotHelp = inspectProductPilotHelp
 var InspectRecommendations = inspectRecommendations
+var AppParkedLabel = appParkedLabel
+var WriteParkedNotice = writeParkedNotice
+var StartupCrashCauseHint = startupCrashCauseHint
+var WaitAppReadiness = waitAppReadiness
+var PrintSecretDeliveryOverview = printSecretDeliveryOverview
+var SecretDeliveryRowLabel = secretDeliveryRowLabel
 var InspectRuntime = inspectRuntime
 var InspectResources = inspectResources
 var InspectUnavailable = inspectUnavailable
@@ -1479,6 +1524,9 @@ var McpNativeFingerprint = mcpNativeFingerprint
 var McpNativeWorkerLogs = mcpNativeWorkerLogs
 var McpTasksObserverConfigEnvNames = mcpTasksObserverConfigEnvNames
 var McpTasksObserverCredential = mcpTasksObserverCredential
+var McpTasksRuntimeApp = mcpTasksRuntimeApp
+var McpTasksObserverProcessDetected = mcpTasksObserverProcessDetected
+var PrintReleaseTaskOutput = printReleaseTaskOutput
 var McpTasksObserverEntrypointDetected = mcpTasksObserverEntrypointDetected
 var McpTasksObserverHeartbeatIsFresh = mcpTasksObserverHeartbeatIsFresh
 var McpTasksObserverMetricsTargetMatches = mcpTasksObserverMetricsTargetMatches
@@ -1730,6 +1778,8 @@ var ReadRouteMonitorRoutes = readRouteMonitorRoutes
 var ReadRoutePolicyPlan = readRoutePolicyPlan
 var ReadSavedToken = readSavedToken
 var ReadSecretsFile = readSecretsFile
+var ProjectDeployInitialSecrets = projectDeployInitialSecrets
+var ProjectSecretOwnersFor = projectSecretOwnersFor
 var ReadStandardReviewCLI = readStandardReviewCLI
 var ReadTestBaselineReport = readTestBaselineReport
 var ReadScaffoldOpenAPIDocument = readScaffoldOpenAPIDocument
@@ -1790,6 +1840,7 @@ var RenderDeploymentProgress = renderDeploymentProgress
 var RenderDeploymentReleaseSummary = renderDeploymentReleaseSummary
 var RenderDeploymentRow = renderDeploymentRow
 var RenderDeploymentRowWide = renderDeploymentRowWide
+var RenderDeploymentHeader = renderDeploymentHeader
 var RenderDiffPreviewJSON = renderDiffPreviewJSON
 var RenderDoctorHuman = renderDoctorHuman
 var RenderDoctorImage = renderDoctorImage
@@ -1871,6 +1922,13 @@ var ResolveSimpleAppPlan = resolveSimpleAppPlan
 var ResolveTestLoadConfig = resolveTestLoadConfig
 var ResolveTestLoadRecovery = resolveTestLoadRecovery
 var ResolveWorkspaceContext = resolveWorkspaceContext
+
+// ResolveWorkspaceContextReason decides from the tree a deploy would ship:
+// the working tree with worktree, committed HEAD with head.
+func ResolveWorkspaceContextReason(repoRoot, sourceDir string, worktree, head bool) (string, string, bool, string, error) {
+	return resolveWorkspaceContextReason(repoRoot, sourceDir, deployContextTree(repoRoot, sourceDir, worktree, head))
+}
+
 var ResolvedTempDir = resolvedTempDir
 var ResponseActionID = responseActionID
 var RestartAuthApp = restartAuthApp
@@ -2068,7 +2126,7 @@ var UpstreamsNotOffered = upstreamsNotOffered
 var ValidAppWebhookEvent = validAppWebhookEvent
 var ValidBindingPolicyServiceTargets = validBindingPolicyServiceTargets
 var ValidBucketLifecycleArgs = validBucketLifecycleArgs
-var ValidDataAPIConnectionBudget = validDataAPIConnectionBudget
+var ValidDataAPIConnectionBudget = api.ValidManagedPostgresConnectionBudget
 var ValidDeploymentRef = validDeploymentRef
 var ValidDeveloperID = validDeveloperID
 var ValidGithubSetupBranch = validGithubSetupBranch
@@ -2109,6 +2167,7 @@ var ValidateProductCustomerActivity = validateProductCustomerActivity
 var ValidateProductOnboardingPreview = validateProductOnboardingPreview
 var ValidateProjectEnvironmentFlag = validateProjectEnvironmentFlag
 var ValidateProjectManifestConfig = validateProjectManifestConfig
+var ProjectManifestDatabaseWarnings = projectManifestDatabaseWarnings
 var ValidateQueueRetryPolicy = validateQueueRetryPolicy
 var ValidateRepoDeployFlags = validateRepoDeployFlags
 var ValidateRollbackFlags = validateRollbackFlags
@@ -2167,6 +2226,7 @@ var WaitMCPAccessConvergence = waitMCPAccessConvergence
 var WakeRecommendationTier = wakeRecommendationTier
 var WarnClientScopedProtectiveRule = warnClientScopedProtectiveRule
 var WarnRootOnlyProtectiveRule = warnRootOnlyProtectiveRule
+var DefaultEdgeRuleMatchPath = defaultEdgeRuleMatchPath
 var WarnSingleHostProtectiveRule = warnSingleHostProtectiveRule
 var WarnTemplatedEdgeRulePaths = warnTemplatedEdgeRulePaths
 var WatchDevPatch = watchDevPatch
@@ -2202,6 +2262,7 @@ var WriteGitOpsPlanMarkdown = writeGitOpsPlanMarkdown
 var WriteJSON = writeJSON
 var WriteJSONProblem = writeJSONProblem
 var WriteJSONTest = writeJSONTest
+var AuthLegacyDigestError = authLegacyDigestError
 var WriteJSONTestStatus = writeJSONTestStatus
 var WriteLegacyToken = writeLegacyToken
 var WriteMCPAdmissionExplanation = writeMCPAdmissionExplanation
@@ -2634,6 +2695,7 @@ var RoutesAppFlagAsPositional = routesAppFlagAsPositional
 
 var RenderProject = renderProject
 var InspectAttention = inspectAttention
+var SelectInspectDeployments = selectInspectDeployments
 var RemoveCLITestSandbox = removeCLITestSandbox
 var WorkerScalingMetrics = workerScalingMetrics
 var WorkerMetricLabel = workerMetricLabel
@@ -2789,6 +2851,7 @@ var RenderSimpleAppPlanWithWarnings = renderSimpleAppPlanWithWarnings
 
 // Deploy preflights (#6625, #6631).
 var PreflightDeploySessionStorage = preflightDeploySessionStorage
+var GregaleStateHome = gregaleStateHome
 var SourceCapLookupBudgets = &sourceCapLookupBudgets
 var SourceUploadLimitError = sourceUploadLimitError
 
@@ -2980,3 +3043,428 @@ var ExplainPerInstanceConcurrencyRefusal = explainPerInstanceConcurrencyRefusal
 func UncommittedProjectFile(porcelain, repoRoot, sourceDir string) (string, bool) {
 	return uncommittedProjectFile(porcelain, repoRoot, sourceDir)
 }
+
+// BucketUploadContentType returns the content type an upload would store.
+func BucketUploadContentType(args []string) (string, error) {
+	o, err := parseBucketTransfer(args)
+	return o.contentType, err
+}
+
+// RenderInspectFailureDetails renders inspect's failure section for one
+// failed deployment of app slug.
+func RenderInspectFailureDetails(w io.Writer, slug string, failed api.DeploymentResponse) {
+	renderInspectFailureDetails(w, inspectSummary{App: inspectAppSummary{Slug: slug}, Failure: inspectPersistedFailure(&failed, nil)})
+}
+
+// FormatObserved renders a measured alert value.
+var FormatObserved = formatObserved
+
+// PrintAffectedText renders a project plan's affected apps.
+var PrintAffectedText = printAffectedText
+
+// AppGetURL is the url row of `app get`.
+var AppGetURL = appGetURL
+
+// LatestWakeID picks the wake shown by `app wake-timeline APP`.
+var LatestWakeID = latestWakeID
+
+// SplitTargetSlug and RenderRouteSplit expose the route split suggestion
+// (ADR-20261121170000 amendment 1).
+var (
+	SplitTargetSlug  = splitTargetSlug
+	RenderRouteSplit = renderRouteSplit
+)
+
+// WaitForDevPostgres exposes waitForDevPostgres.
+func WaitForDevPostgres(ctx context.Context, session api.DevSessionResponse, timeout, poll time.Duration, get func(context.Context) (api.DevSessionResponse, error), waiting func(string)) (api.DevSessionResponse, error) {
+	return waitForDevPostgres(ctx, session, timeout, poll, get, waiting)
+}
+
+// ADR-20261122194324: gateway-enforced MCP access modes.
+var AuditMCPGatewayRules = auditMCPGatewayRules
+
+// MCPAuthEnableConfig is mcpAuthEnableConfig with a Gregale Auth issuer
+// URL (empty for api-key).
+func MCPAuthEnableConfig(cfg *mcphosting.Config, mode, endpoint, issuer, scopes string) error {
+	return mcpAuthEnableConfig(cfg, mode, endpoint, mcpAuthIssuer{url: issuer}, scopes)
+}
+
+// RealtimePreviewInView is realtimePreviewInView for the tier defaults
+// (tier) or for an account view that hides hidden.
+func RealtimePreviewInView(tier bool, hidden ...string) bool {
+	if tier {
+		return realtimePreviewInView(capabilityView{tier: true})
+	}
+	return realtimePreviewInView(accountCapabilityView(hidden))
+}
+
+// MonetizationInView is monetizationInView for the tier defaults (tier) or
+// for an account view that hides hidden.
+func MonetizationInView(tier bool, hidden ...string) bool {
+	if tier {
+		return monetizationInView(capabilityView{tier: true})
+	}
+	return monetizationInView(accountCapabilityView(hidden))
+}
+
+// VerbsDiscoveredBy lists the verbs of command that discovery shows to an
+// account whose view hides hidden.
+func VerbsDiscoveredBy(command string, hidden ...string) []string {
+	view := accountCapabilityView(hidden)
+	var names []string
+	for _, c := range view.discoverableCommands(visibleCliCommandsWith(realtimePreviewInView(view), monetizationInView(view))) {
+		if c.Name == command {
+			for _, sub := range c.Subcommands {
+				names = append(names, sub.Name)
+			}
+		}
+	}
+	return names
+}
+
+// RealtimeVerbsDiscoveredBy lists the realtime verbs discovery shows to an
+// account whose view hides hidden.
+func RealtimeVerbsDiscoveredBy(hidden ...string) []string {
+	view := accountCapabilityView(hidden)
+	var names []string
+	for _, command := range view.discoverableCommands(visibleCliCommandsWith(realtimePreviewInView(view), monetizationInView(view))) {
+		if command.Name == "realtime" {
+			for _, sub := range command.Subcommands {
+				names = append(names, sub.Name)
+			}
+		}
+	}
+	return names
+}
+
+// Built-in Task release gate (commands_mcp_native_gate.go).
+type (
+	MCPGateReport      = mcpGateReport
+	MCPGateDeployments = mcpGateDeployments
+)
+
+var (
+	MCPNativeWorkerRuntime     = mcpNativeWorkerRuntime
+	RequireMCPNativeNodeWorker = requireMCPNativeNodeWorker
+	RequireMCPWebTaskMigration = requireMCPWebTaskMigration
+	MCPReportReplacementsReady = mcpReportReplacementsReady
+	MCPReportPreviousGone      = mcpReportPreviousGone
+	ErrMCPGateOutsideWorkers   = errMCPGateOutsideWorkers
+)
+
+// RunMCPGate runs the built-in gate against a test compatibility report and
+// hooks.
+func RunMCPGate(ctx context.Context, report func(context.Context) (api.MCPTaskCompatibilityReportResponse, error), deployments func() (MCPGateDeployments, error),
+	namespace, releaseID, checkpointPath string, timeout time.Duration,
+	migrate func(context.Context) error, start func(context.Context, map[string]any) ([]string, error), drain func(context.Context, map[string]any) error) MCPGateReport {
+	g := &mcpGate{view: reportMCPGateView{report: report, deployments: deployments}, namespace: namespace, releaseID: releaseID, timeout: timeout, poll: time.Millisecond,
+		checkpointPath: checkpointPath, migrate: migrate, start: start, drain: drain}
+	return g.run(ctx)
+}
+
+var MCPNativeDeployOrder = mcpNativeDeployOrder
+
+// LeadingDeploymentID exposes the traffic verbs' positional-id fold (prod hunt r32).
+var LeadingDeploymentID = leadingDeploymentID
+
+// adr: 20261123110137
+var WithMCPReplayGate = withMCPReplayGate
+
+// RunMCPReplayGateForTest runs the deploy replay gate and returns its skip
+// reason and verdict.
+func RunMCPReplayGateForTest(ctx context.Context, endpoint, candidate, serving string, gate *mcpSmokeGate) (string, bool) {
+	report, ok := runMCPReplayGate(ctx, endpoint, candidate, serving, "", gate)
+	return report.Skipped, ok
+}
+
+// SaveAnonymousSession and LoadStoredToken expose the anonymous deploy key
+// file and the login store (ADR-20261124080000).
+var SaveAnonymousSession = saveAnonymousSession
+
+func LoadStoredToken() string { return loadStoredToken(io.Discard) }
+
+// UseAnonymousDeploySession makes this invocation's deploy run without an
+// account for accountID until the test ends.
+func UseAnonymousDeploySession(t interface{ Cleanup(func()) }, accountID string) {
+	anonymousDeploySession = &api.AnonymousSessionResponse{AccountID: accountID}
+	t.Cleanup(func() { anonymousDeploySession = nil })
+}
+
+// LoadAnonymousSessionToken exposes the saved anonymous deploy key.
+var LoadAnonymousSessionToken = loadAnonymousSessionToken
+
+// LoadAnonymousSessionURL returns the saved anonymous deploy's claim link.
+func LoadAnonymousSessionURL() string {
+	saved, _ := loadAnonymousSession()
+	return saved.ClaimURL
+}
+
+// AnonymousDeployByDefault exposes the no-credential deploy default (ADR-20261124080000).
+func AnonymousDeployByDefault(getenv func(string) string) bool {
+	return anonymousDeployByDefault(getenv)
+}
+
+// MCPDiscoverJWKS is mcpDiscoverJWKS.
+var MCPDiscoverJWKS = mcpDiscoverJWKS
+
+// MCPToolKeyScopes is mcpToolKeyScopes.
+var MCPToolKeyScopes = mcpToolKeyScopes
+
+// MCPAuthNext is mcpAuthNext.
+var MCPAuthNext = mcpAuthNext
+
+// SetMCPOIDCHTTPClient replaces the issuer-discovery client until the test ends.
+func SetMCPOIDCHTTPClient(t interface{ Cleanup(func()) }, c *http.Client) {
+	previous := mcpOIDCHTTPClient
+	mcpOIDCHTTPClient = c
+	t.Cleanup(func() { mcpOIDCHTTPClient = previous })
+}
+
+// MCPAuthEnableExternalIssuer is mcpAuthEnableConfig with an external issuer.
+func MCPAuthEnableExternalIssuer(cfg *mcphosting.Config, mode, endpoint, issuer, jwksURL, audience, scopes string) error {
+	return mcpAuthEnableConfig(cfg, mode, endpoint, mcpAuthIssuer{url: issuer, jwksURL: jwksURL, audience: audience}, scopes)
+}
+
+// ParseToolWeights is parseToolWeights.
+var ParseToolWeights = parseToolWeights
+
+// ApplyRouteLimitSpecs parses --route-limit and --tool-limit values and
+// applies them to current, as plan-update does.
+func ApplyRouteLimitSpecs(current map[string]api.APIConsumerPlanRouteLimit, routes, tools []string) (map[string]api.APIConsumerPlanRouteLimit, error) {
+	edits, err := parseRouteLimitEdits(routes, tools)
+	if err != nil {
+		return nil, err
+	}
+	return applyRouteLimitEdits(current, edits), nil
+}
+
+var CheckManifestAccessFlags = checkManifestAccessFlags
+
+// WithLinkedApp fills a missing leading <slug> from the linked app.
+var WithLinkedApp = withLinkedApp
+
+// InitDeployArgs is the deploy flag list init --deploy runs.
+var InitDeployArgs = initDeployArgs
+
+// TemplatesPublicOnPurpose lists the templates that deploy public.
+var TemplatesPublicOnPurpose = templatesPublicOnPurpose
+
+// DotenvValue reads one .env value (prod hunt r48).
+var DotenvValue = dotenvValue
+
+// NewIdleWatchdogReader wraps rc in the deploy log stream's idle watchdog.
+func NewIdleWatchdogReader(rc io.ReadCloser, idle time.Duration) io.ReadCloser {
+	return newIdleWatchdogReader(rc, idle)
+}
+
+var ErrDeployStreamIdle = errDeployStreamIdle
+
+// StreamDeployLogsWait follows a deployment's log stream with --wait
+// semantics and the given stream idle bound.
+func StreamDeployLogsWait(ctx context.Context, c *Client, dep api.DeploymentResponse, slug string, wait, idle time.Duration) int {
+	return streamDeployLogsContextWithOptions(ctx, c, dep, slug, streamDeployOptions{waitTimeout: wait, streamIdleTimeout: idle})
+}
+
+// LinkedAppAsArgument exposes linkedAppAsArgument.
+var LinkedAppAsArgument = linkedAppAsArgument
+
+// JobReplayCommandNote exposes jobReplayCommandNote.
+var JobReplayCommandNote = jobReplayCommandNote
+
+// PublicCommandPath exposes publicCommandPath (prod hunt r59).
+var PublicCommandPath = publicCommandPath
+
+var WarnShellLineCommand = warnShellLineCommand
+
+// MCPListingKeep exposes mcpListingKeep.
+var MCPListingKeep = mcpListingKeep
+
+// MCPListingContractCheckable exposes mcpListingContractCheckable.
+var MCPListingContractCheckable = mcpListingContractCheckable
+
+// SetDoctorBootTimings shortens `doctor --boot` waits for the test.
+func SetDoctorBootTimings(cleanup func(func()), startup, stayUp, poll time.Duration) {
+	oldStartup, oldStay, oldPoll := doctorBootStartupTimeout, doctorBootStayUp, doctorBootPoll
+	doctorBootStartupTimeout, doctorBootStayUp, doctorBootPoll = startup, stayUp, poll
+	cleanup(func() { doctorBootStartupTimeout, doctorBootStayUp, doctorBootPoll = oldStartup, oldStay, oldPoll })
+}
+
+// ProcNetListeners renders parseProcNetListeners' result as host:port strings.
+func ProcNetListeners(text string) []string {
+	var out []string
+	for _, l := range parseProcNetListeners(text) {
+		out = append(out, l.String())
+	}
+	return out
+}
+
+// RunDoctorImageChecksWithLocal runs the image checks with a stand-in for the
+// local Docker store: images maps a reference to its `docker image inspect`
+// JSON.
+func RunDoctorImageChecksWithLocal(ctx context.Context, ref string, inspector doctorImageInspector, images map[string]string) doctorReport {
+	return runDoctorImageChecksWithLocal(ctx, ref, nil, inspector, func(_ context.Context, ref string) (doctorLocalImage, bool) {
+		raw, ok := images[ref]
+		if !ok {
+			return doctorLocalImage{}, false
+		}
+		img, err := parseDockerImageInspect([]byte(raw))
+		return img, err == nil
+	})
+}
+
+// SetDoctorBootMemorySources stubs where `doctor --boot` reads the plan, and
+// the --app app's RAM and public host.
+func SetDoctorBootMemorySources(cleanup func(func()), plan func(context.Context) (api.Limits, bool), appInfo func(context.Context, string) (int, string, error)) {
+	oldPlan, oldApp := doctorImagePlanLimits, doctorBootAppInfo
+	doctorImagePlanLimits, doctorBootAppInfo = plan, nil
+	if appInfo != nil {
+		doctorBootAppInfo = func(ctx context.Context, slug string) (doctorBootAppFacts, error) {
+			ram, host, err := appInfo(ctx, slug)
+			return doctorBootAppFacts{ramMB: ram, host: host}, err
+		}
+	}
+	cleanup(func() { doctorImagePlanLimits, doctorBootAppInfo = oldPlan, oldApp })
+}
+
+// SetDoctorBootAppClass stubs the existing app `--boot` reads as one with
+// this workload class.
+func SetDoctorBootAppClass(cleanup func(func()), class string) {
+	old := doctorBootAppInfo
+	doctorBootAppInfo = func(context.Context, string) (doctorBootAppFacts, error) {
+		return doctorBootAppFacts{ramMB: 256, workloadClass: class}, nil
+	}
+	cleanup(func() { doctorBootAppInfo = old })
+}
+
+// RunDeployBootCheck runs `deploy --local-image IMAGE --boot`'s check alone.
+func RunDeployBootCheck(ctx context.Context, image string) int {
+	return runDeployBootCheck(ctx, deployBootFlags{image: image, app: "demo"})
+}
+
+// RetainedLineMatches applies `logs --grep` to an archived log frame.
+var RetainedLineMatches = retainedLineMatches
+
+var CmdAppTasks = cmdAppTasks
+
+// RedisCreatePoll is waitRedisCacheReady's poll interval, shortened by tests.
+var RedisCreatePoll = &redisCreatePoll
+
+// gregale auth init (ADR-1190 amendment "Quickstart").
+type AuthProject = authProject
+type AuthFile = authFile
+type AuthInitResult = authInitResult
+
+var (
+	DetectAuthProject     = detectAuthProject
+	AuthProjectFiles      = authProjectFiles
+	AddPackageDependency  = addPackageDependency
+	AuthDatabaseCost      = authDatabaseCost
+	WireAuthProject       = wireAuthProject
+	DefaultAuthAppName    = defaultAuthAppName
+	AuthAllowsRedirectURL = func(siteURL string, redirects []string, target string) bool {
+		return authAllowsRedirect(authPublicSettings{SiteURL: siteURL, RedirectURLs: redirects}, target)
+	}
+	AuthPathTaken         = authPathTaken
+	OverrideAuthProjectBy = func(project authProject, typescript, src bool, nextMajor int, fastapi, esm bool) authProject {
+		return overrideAuthProject(project, authInitOptions{typescript: typescript, src: src, nextMajor: nextMajor, fastapi: fastapi, esm: esm})
+	}
+)
+
+// Data API search status (ADR-20261129170000).
+type DataAPISearchStatusReceipt = dataAPISearchStatusReceipt
+
+func DataAPISearchStatus(ctx context.Context, client *api.Client, slug string) (DataAPISearchStatusReceipt, error) {
+	return dataAPISearchStatus(ctx, client, slug)
+}
+
+func DataAPISearchStatusText(r DataAPISearchStatusReceipt) string { return dataAPISearchStatusText(r) }
+
+// Data API search drain (ADR-20261129170000 amendment 1).
+type DataAPISearchDrainReceipt = dataAPISearchDrainReceipt
+
+func SetDataAPISearchDrain(ctx context.Context, client *api.Client, slug, every string) (DataAPISearchDrainReceipt, error) {
+	schedule, err := dataAPISearchDrainSchedule(every)
+	if err != nil {
+		return DataAPISearchDrainReceipt{}, err
+	}
+	return setDataAPISearchDrain(ctx, client, slug, schedule, every)
+}
+
+func DataAPISearchDrainText(r DataAPISearchDrainReceipt) string { return dataAPISearchDrainText(r) }
+
+type DataAPIHookActionsReceipt = dataAPIHookActionsReceipt
+
+var (
+	DataAPIHooksOn         = dataAPIHooksOn
+	DataAPIHooksOff        = dataAPIHooksOff
+	DataAPIHookActionsText = dataAPIHookActionsText
+)
+
+type DataAPIHookAction = dataAPIHookAction
+
+var (
+	DataAPIHookWhen       = dataAPIHookWhen
+	DataAPIHooksTest      = dataAPIHooksTest
+	DataAPISearchTest     = dataAPISearchTest
+	DataAPISearchTestText = dataAPISearchTestText
+	DataAPISearchCost     = dataAPISearchCost
+	DataAPISearchCostText = dataAPISearchCostText
+)
+
+// Data API scheduled jobs (ADR-20261130160000).
+type DataAPIJobSpec = dataAPIJobSpec
+
+var (
+	DataAPIJobSpecFromFlags = dataAPIJobSpecFromFlags
+	DataAPICronAdd          = dataAPICronAdd
+	DataAPICronAddText      = dataAPICronAddText
+	DataAPIJobs             = dataAPIJobs
+	DataAPICronListText     = dataAPICronListText
+	DataAPICronRun          = dataAPICronRun
+	DataAPICronRunText      = dataAPICronRunText
+	DataAPICronRuns         = dataAPICronRuns
+	DataAPICronRunsText     = dataAPICronRunsText
+	DataAPICronRemove       = dataAPICronRemove
+)
+
+// Data API row history (ADR-20261130180000).
+var (
+	DataAPIHistoryShow        = dataAPIHistoryShow
+	DataAPIHistoryText        = dataAPIHistoryText
+	DataAPIHistoryRestore     = dataAPIHistoryRestore
+	DataAPIHistoryRestoreText = dataAPIHistoryRestoreText
+	DataAPIHistoryTarget      = parseDataAPIHistoryTarget
+)
+
+type (
+	DataAPIHistoryTargetSpec     = dataAPIHistoryTarget
+	DataAPIHistoryRestoreReceipt = dataAPIHistoryRestoreReceipt
+)
+
+// DataAPIHistoryMigration renders history add's migration from its flags.
+func DataAPIHistoryMigration(relation, exclude, keep string) (string, error) {
+	spec, err := parseDataAPIHistorySpec(relation, exclude, keep)
+	if err != nil {
+		return "", err
+	}
+	return renderDataAPIHistory(spec)
+}
+
+var EmptyBucket = emptyBucket
+var CommittedProjectName = committedProjectName
+
+// MCPListingRunChecks exposes mcpListingRunChecks (ADR-20261129075023).
+var MCPListingRunChecks = mcpListingRunChecks
+
+var DeclaredHealthPath = declaredHealthPath
+
+// MergeEdgeRuleWAFAction exposes mergeEdgeRuleWAFAction with only --waf-mode.
+func MergeEdgeRuleWAFAction(stored json.RawMessage, mode string, visited map[string]bool) (json.RawMessage, error) {
+	return mergeEdgeRuleWAFAction(stored, edgeRuleActionInputs{WAFMode: mode}, visited)
+}
+
+// gregale.yaml caches: (ADR-20261116192126 amendment 3).
+var DeployManifestRedisCaches = deployManifestRedisCaches
+var MergeManifestRedisEntry = mergeManifestRedisEntry
+var ManifestRedisDrift = manifestRedisDrift
+var ManifestRedisPlanLines = manifestRedisPlanLines

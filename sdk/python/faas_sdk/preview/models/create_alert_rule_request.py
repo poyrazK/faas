@@ -54,6 +54,13 @@ class CreateAlertRuleRequest:
     (below_baseline: request_count only)."""
     threshold: float
     window_spec: CreateAlertRuleRequestWindowSpec
+    observe_only: bool | Unset = UNSET
+    """Record baseline breaches as observations. Defaults to false."""
+    recovery_confirmation_checks: int | Unset = 1
+    """Consecutive healthy checks required to recover. Two checks require an app-scoped baseline comparison."""
+    environment_scope: str | Unset = UNSET
+    """Scope a request-count, error-rate, or p95 latency baseline rule to default or a named project environment.
+    Scoped Notify supports channels and webhooks. Omitted or empty uses app-wide telemetry."""
     mcp_readiness_scope: str | Unset = UNSET
     """Readiness environment requested when creating this alert. Immutable readiness environment selector. Omitted
     or empty means every environment; default selects only default. Valid only for mcp_readiness_unhealthy."""
@@ -75,7 +82,8 @@ class CreateAlertRuleRequest:
     7d (hourly hit buckets, kept 14 days)."""
     post_deploy_rollback_window_seconds: int | Unset = UNSET
     """Enable completed-release rollback for this many seconds after cutover; 0 disables it. Requires
-    action=rollback. Only deployment-specific error_rate_pct breaches with gt or gte comparisons can qualify."""
+    action=rollback. Only deployment-specific error_rate_pct or boot_failures breaches with gt or gte comparisons
+    can qualify. A boot_failures rule with action=rollback needs a positive window."""
     notify_resolved: bool | Unset = UNSET
     """Also send the webhook a signed alert.resolved event when the rule recovers. Requires webhook_url;
     notification channels always receive resolves. Defaults to false, because receivers that predate it count every
@@ -93,6 +101,12 @@ class CreateAlertRuleRequest:
     """Required when metric is log_search_matches; omit otherwise. URL query string of log search filters (source,
     level, status, route, deployment_id, request_id, trace_id, q); the rule counts matching log events in its
     window. Webhook action only, windows up to 24h."""
+    job_name: str | Unset = UNSET
+    """job_failures rules only. Count only the failed runs of the account's job with this name; omitted counts
+    every job. The job must exist."""
+    cron_id: UUID | Unset = UNSET
+    """cron_missed_runs rules and failed_invocations rules with failure_source cron only. Watch only this cron;
+    omitted watches every cron of the app. The cron must belong to the app."""
     slo_id: UUID | Unset = UNSET
     """Required for slo_budget_burn (multi-window burn rate; 14.4 is the paging threshold) and
     slo_budget_remaining_pct (percent of the error budget left); names one of this app's SLOs. The rule window_spec
@@ -123,6 +137,12 @@ class CreateAlertRuleRequest:
         threshold = self.threshold
 
         window_spec: str = self.window_spec
+
+        observe_only = self.observe_only
+
+        recovery_confirmation_checks = self.recovery_confirmation_checks
+
+        environment_scope = self.environment_scope
 
         mcp_readiness_scope = self.mcp_readiness_scope
 
@@ -155,6 +175,12 @@ class CreateAlertRuleRequest:
             custom_metric_labels = self.custom_metric_labels.to_dict()
 
         log_query = self.log_query
+
+        job_name = self.job_name
+
+        cron_id: str | Unset = UNSET
+        if not isinstance(self.cron_id, Unset):
+            cron_id = str(self.cron_id)
 
         slo_id: str | Unset = UNSET
         if not isinstance(self.slo_id, Unset):
@@ -192,6 +218,12 @@ class CreateAlertRuleRequest:
                 "window_spec": window_spec,
             }
         )
+        if observe_only is not UNSET:
+            field_dict["observe_only"] = observe_only
+        if recovery_confirmation_checks is not UNSET:
+            field_dict["recovery_confirmation_checks"] = recovery_confirmation_checks
+        if environment_scope is not UNSET:
+            field_dict["environment_scope"] = environment_scope
         if mcp_readiness_scope is not UNSET:
             field_dict["mcp_readiness_scope"] = mcp_readiness_scope
         if mcp_min_calls is not UNSET:
@@ -216,6 +248,10 @@ class CreateAlertRuleRequest:
             field_dict["custom_metric_labels"] = custom_metric_labels
         if log_query is not UNSET:
             field_dict["log_query"] = log_query
+        if job_name is not UNSET:
+            field_dict["job_name"] = job_name
+        if cron_id is not UNSET:
+            field_dict["cron_id"] = cron_id
         if slo_id is not UNSET:
             field_dict["slo_id"] = slo_id
         if synthetic_check_id is not UNSET:
@@ -247,6 +283,12 @@ class CreateAlertRuleRequest:
         threshold = d.pop("threshold")
 
         window_spec = check_create_alert_rule_request_window_spec(d.pop("window_spec"))
+
+        observe_only = d.pop("observe_only", UNSET)
+
+        recovery_confirmation_checks = d.pop("recovery_confirmation_checks", UNSET)
+
+        environment_scope = d.pop("environment_scope", UNSET)
 
         mcp_readiness_scope = d.pop("mcp_readiness_scope", UNSET)
 
@@ -292,6 +334,15 @@ class CreateAlertRuleRequest:
 
         log_query = d.pop("log_query", UNSET)
 
+        job_name = d.pop("job_name", UNSET)
+
+        _cron_id = d.pop("cron_id", UNSET)
+        cron_id: UUID | Unset
+        if isinstance(_cron_id, Unset):
+            cron_id = UNSET
+        else:
+            cron_id = UUID(_cron_id)
+
         _slo_id = d.pop("slo_id", UNSET)
         slo_id: UUID | Unset
         if isinstance(_slo_id, Unset):
@@ -334,6 +385,9 @@ class CreateAlertRuleRequest:
             comparison=comparison,
             threshold=threshold,
             window_spec=window_spec,
+            observe_only=observe_only,
+            recovery_confirmation_checks=recovery_confirmation_checks,
+            environment_scope=environment_scope,
             mcp_readiness_scope=mcp_readiness_scope,
             mcp_min_calls=mcp_min_calls,
             mcp_for_minutes=mcp_for_minutes,
@@ -346,6 +400,8 @@ class CreateAlertRuleRequest:
             custom_metric_name=custom_metric_name,
             custom_metric_labels=custom_metric_labels,
             log_query=log_query,
+            job_name=job_name,
+            cron_id=cron_id,
             slo_id=slo_id,
             synthetic_check_id=synthetic_check_id,
             webhook_url=webhook_url,

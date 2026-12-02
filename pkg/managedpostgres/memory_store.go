@@ -28,7 +28,7 @@ type MemoryStore struct {
 	usage                     map[usageKey]UsageRecord
 	restoreProofs             map[string]RestoreProof
 	creationReceipts          map[string]CreationReceipt
-	restoreVerifications      map[string]RestoreVerification
+	restoreVerifications      map[string]memoryRestoreVerification
 	usageProgress             map[usageProgressKey]UsageProgress
 	usageImports              map[string]usageImportReceipt
 	accountingReconciliations map[string]accountingReconciliationReceipt
@@ -63,7 +63,7 @@ func NewMemoryStore() *MemoryStore {
 		usage:                     map[usageKey]UsageRecord{},
 		restoreProofs:             map[string]RestoreProof{},
 		creationReceipts:          map[string]CreationReceipt{},
-		restoreVerifications:      map[string]RestoreVerification{},
+		restoreVerifications:      map[string]memoryRestoreVerification{},
 		usageProgress:             map[usageProgressKey]UsageProgress{},
 		usageImports:              map[string]usageImportReceipt{},
 		accountingReconciliations: map[string]accountingReconciliationReceipt{},
@@ -119,6 +119,10 @@ func (s *MemoryStore) Reserve(ctx context.Context, database Database, limit int)
 		source, exists := s.databases[database.RestoreSourceDatabaseID]
 		if !exists || source.AccountID != database.AccountID || source.EnvironmentCloneOperationID != "" {
 			return Database{}, false, ErrNotFound
+		}
+		if database.RestoreFromRecovery && (source.RecoveryRegion != database.Spec.Region || source.Spec.Region == database.Spec.Region ||
+			source.Spec.PostgresMajor < database.Spec.PostgresMajor || source.ObservedGeneration != source.DesiredGeneration) {
+			return Database{}, false, ErrConflict
 		}
 		if source.State != StateReady || source.ProviderResourceID == "" ||
 			databaseDataResource(source) != database.RestoreSourceResourceID {
@@ -448,6 +452,10 @@ func (s *MemoryStore) Release(ctx context.Context, databaseID, leaseToken string
 	}
 	database.State = next
 	database.LastErrorCode = errorCode
+	if errorCode == "" {
+		// The provider still working is not a failed attempt (PostgresStore).
+		database.AttemptCount = 0
+	}
 	database.LeaseToken = ""
 	database.LeaseUntil = time.Time{}
 	database.UpdatedAt = now

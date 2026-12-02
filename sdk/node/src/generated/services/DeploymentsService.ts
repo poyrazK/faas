@@ -2,7 +2,40 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { ActivateManagedPostgresMigrationRequest } from '../models/ActivateManagedPostgresMigrationRequest.js';
 import type { AdvanceCanaryRequest } from '../models/AdvanceCanaryRequest.js';
+import type { APISandboxApprovalCheck } from '../models/APISandboxApprovalCheck.js';
+import type { APISandboxApprovalChecksResponse } from '../models/APISandboxApprovalChecksResponse.js';
+import type { APISandboxComparisonReport } from '../models/APISandboxComparisonReport.js';
+import type { APISandboxComparisonRequest } from '../models/APISandboxComparisonRequest.js';
+import type { APISandboxComparisonsResponse } from '../models/APISandboxComparisonsResponse.js';
+import type { APISandboxCreateRequest } from '../models/APISandboxCreateRequest.js';
+import type { APISandboxInviteResponse } from '../models/APISandboxInviteResponse.js';
+import type { APISandboxLibraryScenario } from '../models/APISandboxLibraryScenario.js';
+import type { APISandboxLibraryScenarioSaveRequest } from '../models/APISandboxLibraryScenarioSaveRequest.js';
+import type { APISandboxListResponse } from '../models/APISandboxListResponse.js';
+import type { APISandboxPartnerInviteResponse } from '../models/APISandboxPartnerInviteResponse.js';
+import type { APISandboxReceiverCredentials } from '../models/APISandboxReceiverCredentials.js';
+import type { APISandboxReceiverInvite } from '../models/APISandboxReceiverInvite.js';
+import type { APISandboxReceiverInviteRequest } from '../models/APISandboxReceiverInviteRequest.js';
+import type { APISandboxReceiverOutcome } from '../models/APISandboxReceiverOutcome.js';
+import type { APISandboxReceiverProof } from '../models/APISandboxReceiverProof.js';
+import type { APISandboxReceiverURL } from '../models/APISandboxReceiverURL.js';
+import type { APISandboxResponse } from '../models/APISandboxResponse.js';
+import type { APISandboxRunReport } from '../models/APISandboxRunReport.js';
+import type { APISandboxRunRequest } from '../models/APISandboxRunRequest.js';
+import type { APISandboxRunShareResponse } from '../models/APISandboxRunShareResponse.js';
+import type { APISandboxRunsResponse } from '../models/APISandboxRunsResponse.js';
+import type { APISandboxScenarioDraft } from '../models/APISandboxScenarioDraft.js';
+import type { APISandboxScenarioLibraryResponse } from '../models/APISandboxScenarioLibraryResponse.js';
+import type { APISandboxScenarioResponse } from '../models/APISandboxScenarioResponse.js';
+import type { APISandboxScenarioSaveRequest } from '../models/APISandboxScenarioSaveRequest.js';
+import type { APISandboxSuiteResponse } from '../models/APISandboxSuiteResponse.js';
+import type { APISandboxSuiteRunReport } from '../models/APISandboxSuiteRunReport.js';
+import type { APISandboxSuiteRunRequest } from '../models/APISandboxSuiteRunRequest.js';
+import type { APISandboxSuiteRunsResponse } from '../models/APISandboxSuiteRunsResponse.js';
+import type { APISandboxSuiteSaveRequest } from '../models/APISandboxSuiteSaveRequest.js';
+import type { BindingCheckFinding } from '../models/BindingCheckFinding.js';
 import type { BindingPromotionRequest } from '../models/BindingPromotionRequest.js';
 import type { BindingPromotionResponse } from '../models/BindingPromotionResponse.js';
 import type { BuildListResponse } from '../models/BuildListResponse.js';
@@ -36,11 +69,15 @@ import type { DeploymentStagingRequest } from '../models/DeploymentStagingReques
 import type { DeploymentStagingSnapshot } from '../models/DeploymentStagingSnapshot.js';
 import type { DeploymentSubmissionReceipt } from '../models/DeploymentSubmissionReceipt.js';
 import type { DeploymentSummaryResponse } from '../models/DeploymentSummaryResponse.js';
+import type { ImageBase } from '../models/ImageBase.js';
 import type { LatestDeploymentsByAppResponse } from '../models/LatestDeploymentsByAppResponse.js';
 import type { ListDeploymentAuditResponse } from '../models/ListDeploymentAuditResponse.js';
 import type { ListReleaseApprovalsResponse } from '../models/ListReleaseApprovalsResponse.js';
 import type { ListReleaseFreezesResponse } from '../models/ListReleaseFreezesResponse.js';
 import type { ListReleaseGatesResponse } from '../models/ListReleaseGatesResponse.js';
+import type { MigrationDatabaseSwitch } from '../models/MigrationDatabaseSwitch.js';
+import type { MigrationDatabaseSwitchList } from '../models/MigrationDatabaseSwitchList.js';
+import type { PreparedCachePromotionRequest } from '../models/PreparedCachePromotionRequest.js';
 import type { Problem } from '../models/Problem.js';
 import type { ProfileCanaryGateDecision } from '../models/ProfileCanaryGateDecision.js';
 import type { RecordReleaseOutcomeCheckRequest } from '../models/RecordReleaseOutcomeCheckRequest.js';
@@ -48,6 +85,7 @@ import type { RecoverRolloutRequest } from '../models/RecoverRolloutRequest.js';
 import type { ReleaseApprovalPolicy } from '../models/ReleaseApprovalPolicy.js';
 import type { ReleaseApprovalStatus } from '../models/ReleaseApprovalStatus.js';
 import type { ReleaseDiff } from '../models/ReleaseDiff.js';
+import type { ReleaseEfficiencyResponse } from '../models/ReleaseEfficiencyResponse.js';
 import type { ReleaseFreeze } from '../models/ReleaseFreeze.js';
 import type { ReleaseFreezeStatus } from '../models/ReleaseFreezeStatus.js';
 import type { ReleaseGate } from '../models/ReleaseGate.js';
@@ -77,6 +115,50 @@ import { request as __request } from '../core/request.js';
 export class DeploymentsService {
   protected static readonly clientConfig?: typeof OpenAPI;
   /**
+   * Draft an API sandbox scenario from a retained request.
+   * Read-only endpoint for the serving release, method, and any matching declared route. Supply synthetic inputs and the desired expected status before saving.
+   * @returns APISandboxScenarioDraft Starting metadata for a private scenario draft.
+   * @throws ApiError
+   */
+  public static getDebugApiSandboxScenarioDraft({
+    slug,
+    reqId,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * Public request ID or internal telemetry row UUID.
+     */
+    reqId: string,
+  }): CancelablePromise<APISandboxScenarioDraft> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/debug/requests/{req_id}/sandbox-scenario-draft',
+      path: {
+        'slug': slug,
+        'req_id': reqId,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        402: `code: billing_past_due — account is suspended; pay invoice to resume.`,
+        403: `The caller may not access the source app.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `Request evidence or scenario storage is unavailable.`,
+      },
+    });
+  }
+  /**
    * List named deployment aliases for an app.
    * Returns customer-managed names that point to exact immutable deployment rows, with their stable routing hosts. Changing an alias does not alter production traffic.
    * @returns DeploymentAliasListResponse Alias names and their pinned deployment revisions.
@@ -102,7 +184,9 @@ export class DeploymentsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -144,7 +228,9 @@ export class DeploymentsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -182,7 +268,9 @@ export class DeploymentsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -226,7 +314,9 @@ export class DeploymentsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -278,7 +368,9 @@ export class DeploymentsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `Cron staging storage is unavailable; scheduling recovery remains pending.`,
       },
@@ -314,7 +406,9 @@ export class DeploymentsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -361,7 +455,9 @@ export class DeploymentsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `Staging storage is unavailable; the journal remains pending.`,
       },
@@ -410,7 +506,9 @@ export class DeploymentsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `Service-abort receipt storage is unavailable.`,
       },
@@ -455,7 +553,9 @@ export class DeploymentsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `Promotion receipt storage is unavailable.`,
       },
@@ -500,7 +600,9 @@ export class DeploymentsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `Receipt storage is unavailable.`,
       },
@@ -551,7 +653,9 @@ export class DeploymentsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -624,8 +728,42 @@ export class DeploymentsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
+      },
+    });
+  }
+  /**
+   * The layers of the app's latest uploaded local image.
+   * Requires deploy:write or admin. Lists the manifest digest and layers of
+   * the last OCI image archive committed for this app, so a redeploy can
+   * upload only the layers it lacks with reuse_image_base. Only the
+   * latest image is kept. Unavailable while local image deploys are off
+   * for the account.
+   *
+   * @returns ImageBase The app's image base.
+   * @throws ApiError
+   */
+  public static getAppImageBase({
+    slug,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+  }): CancelablePromise<ImageBase> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/image-base',
+      path: {
+        'slug': slug,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        403: `code: image_egress_denied — registry is in RFC1918 / IMDS / link-local, or blocked egress range; or email_verification_required when the account email is unverified.`,
+        404: `code: not_found`,
       },
     });
   }
@@ -687,7 +825,60 @@ export class DeploymentsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Compare measured compute and request outcomes around a production rollout.
+   * Compares a settled 15-minute window before the rollout started with
+   * a 15-minute window after the release took full production traffic.
+   * Requires observed traffic from one release per window, similar HTTP
+   * traffic and complete request and metering coverage. The comparison
+   * is advisory and returns an explicit status when evidence is unavailable.
+   *
+   * @returns ReleaseEfficiencyResponse Window boundaries and the status of the comparison.
+   * @throws ApiError
+   */
+  public static getReleaseEfficiency({
+    slug,
+    id,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * Deployment whose rollout is compared.
+     */
+    id: string,
+  }): CancelablePromise<ReleaseEfficiencyResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/deployments/{id}/efficiency',
+      path: {
+        'slug': slug,
+        'id': id,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        402: `code: billing_past_due — account is suspended; pay invoice to resume.`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `code: capacity_unavailable — no host headroom.
+        Resource increases can return service_recovery_capacity_unavailable
+        when enabled bare-metal service protection needs more recovery headroom.
         `,
       },
     });
@@ -729,7 +920,9 @@ export class DeploymentsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -764,7 +957,9 @@ export class DeploymentsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -865,7 +1060,9 @@ export class DeploymentsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -949,7 +1146,9 @@ export class DeploymentsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `The GitHub integration unreachable or source-ref tarball fetch failed
         (code: source_ref_unavailable). Retry in ~30s. A PR preview whose
@@ -1075,7 +1274,9 @@ export class DeploymentsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -1191,7 +1392,70 @@ export class DeploymentsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Check an exact rollback pair before admission.
+   * Reports known blockers for the current and target revisions. A successful check returns warnings, including any binding verification that requires a prepared target. Admission and routing recheck current conditions.
+   * @returns BindingCheckFinding Preflight passed. Returns warnings, or an empty list when there are none.
+   * @returns Problem A rollback preflight check failed.
+   * @throws ApiError
+   */
+  public static preflightCheckedRollback({
+    slug,
+    expectedCurrentDeploymentId,
+    targetDeploymentId,
+    acknowledgeReleases = false,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * The expected serving deployment ID or exact revision.
+     */
+    expectedCurrentDeploymentId: string,
+    /**
+     * The historical deployment ID or exact revision to restore.
+     */
+    targetDeploymentId: string,
+    /**
+     * Include the effect of proceeding across release commands.
+     */
+    acknowledgeReleases?: boolean,
+  }): CancelablePromise<Array<BindingCheckFinding> | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/rollbacks/preflight',
+      path: {
+        'slug': slug,
+      },
+      query: {
+        'expected_current_deployment_id': expectedCurrentDeploymentId,
+        'target_deployment_id': targetDeploymentId,
+        'acknowledge_releases': acknowledgeReleases,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `A deployment or release policy currently blocks the selected rollback pair.`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `code: capacity_unavailable — no host headroom.
+        Resource increases can return service_recovery_capacity_unavailable
+        when enabled bare-metal service protection needs more recovery headroom.
         `,
       },
     });
@@ -1230,7 +1494,9 @@ export class DeploymentsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `code: capacity_unavailable — no host headroom.
         Resource increases can return service_recovery_capacity_unavailable
@@ -1266,7 +1532,9 @@ export class DeploymentsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `code: capacity_unavailable — no host headroom.
         Resource increases can return service_recovery_capacity_unavailable
@@ -1318,7 +1586,9 @@ export class DeploymentsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `code: capacity_unavailable — no host headroom.
         Resource increases can return service_recovery_capacity_unavailable
@@ -1328,8 +1598,189 @@ export class DeploymentsService {
     });
   }
   /**
-   * Read a rollback that restores the database.
-   * The switch's phase, restore point, databases, drain counts and outcome.
+   * List native PostgreSQL migration switches.
+   * Recorded migration activations for the app, newest first.
+   * @returns MigrationDatabaseSwitchList The app's migration switches.
+   * @throws ApiError
+   */
+  public static listMigrationDatabaseSwitches({
+    slug,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+  }): CancelablePromise<MigrationDatabaseSwitchList> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/database-switches/migration',
+      path: {
+        'slug': slug,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `code: capacity_unavailable — no host headroom.
+        Resource increases can return service_recovery_capacity_unavailable
+        when enabled bare-metal service protection needs more recovery headroom.
+        `,
+      },
+    });
+  }
+  /**
+   * Activate a verified native PostgreSQL migration for one app environment
+   * Starts a durable binding switch for a managed source and a single-zone native target. The operator keeps source writers paused through activation. Follow progress using the migration switch ID.
+   * @returns MigrationDatabaseSwitch The migration activation is queued for the application environment.
+   * @throws ApiError
+   */
+  public static activateManagedPostgresMigration({
+    slug,
+    requestBody,
+    idempotencyKey,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    requestBody: ActivateManagedPostgresMigrationRequest,
+    /**
+     * Idempotency key for the POST. Stored for 24h. On replay the server
+     * returns the original response with `Idempotent-Replayed: true`.
+     *
+     */
+    idempotencyKey?: string,
+  }): CancelablePromise<MigrationDatabaseSwitch> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/apps/{slug}/database-switches/migration',
+      path: {
+        'slug': slug,
+      },
+      headers: {
+        'Idempotency-Key': idempotencyKey,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `code: capacity_unavailable — no host headroom.
+        Resource increases can return service_recovery_capacity_unavailable
+        when enabled bare-metal service protection needs more recovery headroom.
+        `,
+      },
+    });
+  }
+  /**
+   * Read a native PostgreSQL migration switch.
+   * Reports the activation phase, drain counts and outcome for a verified migration.
+   * @returns MigrationDatabaseSwitch The recorded migration activation.
+   * @throws ApiError
+   */
+  public static getMigrationDatabaseSwitch({
+    slug,
+    id,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * Migration activation UUID.
+     */
+    id: string,
+  }): CancelablePromise<MigrationDatabaseSwitch> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/database-switches/migration/{id}',
+      path: {
+        'slug': slug,
+        'id': id,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `code: capacity_unavailable — no host headroom.
+        Resource increases can return service_recovery_capacity_unavailable
+        when enabled bare-metal service protection needs more recovery headroom.
+        `,
+      },
+    });
+  }
+  /**
+   * Cancel a native PostgreSQL migration switch.
+   * The app keeps its current release and database. Once the bindings start switching, this operation returns database_switch_not_cancellable.
+   * @returns MigrationDatabaseSwitch Cancellation recorded for the migration activation.
+   * @throws ApiError
+   */
+  public static cancelMigrationDatabaseSwitch({
+    slug,
+    id,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * UUID of the migration activation to cancel.
+     */
+    id: string,
+  }): CancelablePromise<MigrationDatabaseSwitch> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/apps/{slug}/database-switches/migration/{id}/cancel',
+      path: {
+        'slug': slug,
+        'id': id,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `code: capacity_unavailable — no host headroom.
+        Resource increases can return service_recovery_capacity_unavailable
+        when enabled bare-metal service protection needs more recovery headroom.
+        `,
+      },
+    });
+  }
+  /**
+   * Read a managed PostgreSQL binding switch.
+   * The switch's phase, databases, drain counts and outcome.
    * @returns DatabaseSwitch The switch.
    * @throws ApiError
    */
@@ -1360,7 +1811,9 @@ export class DeploymentsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `code: capacity_unavailable — no host headroom.
         Resource increases can return service_recovery_capacity_unavailable
@@ -1403,7 +1856,9 @@ export class DeploymentsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `code: capacity_unavailable — no host headroom.
         Resource increases can return service_recovery_capacity_unavailable
@@ -1515,7 +1970,9 @@ export class DeploymentsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -1546,7 +2003,9 @@ export class DeploymentsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -1577,7 +2036,9 @@ export class DeploymentsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -1606,7 +2067,9 @@ export class DeploymentsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -1637,7 +2100,9 @@ export class DeploymentsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -1668,7 +2133,9 @@ export class DeploymentsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -1700,7 +2167,9 @@ export class DeploymentsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -1738,7 +2207,9 @@ export class DeploymentsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -1776,7 +2247,9 @@ export class DeploymentsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -1807,7 +2280,9 @@ export class DeploymentsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -1844,7 +2319,9 @@ export class DeploymentsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -1881,7 +2358,9 @@ export class DeploymentsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -1912,7 +2391,9 @@ export class DeploymentsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -1950,7 +2431,9 @@ export class DeploymentsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -1982,7 +2465,9 @@ export class DeploymentsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -2013,7 +2498,9 @@ export class DeploymentsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -2052,7 +2539,9 @@ export class DeploymentsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -2075,7 +2564,9 @@ export class DeploymentsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -2105,7 +2596,9 @@ export class DeploymentsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -2159,7 +2652,9 @@ export class DeploymentsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -2323,7 +2818,9 @@ export class DeploymentsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -2407,7 +2904,9 @@ export class DeploymentsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `MCP traffic admission evidence could not be committed (mcp_admission_evidence_unavailable). Inspect traffic before retrying.`,
       },
@@ -2461,10 +2960,58 @@ export class DeploymentsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         500: `The check or transaction could not complete; traffic is unchanged.`,
         503: `The binding catalogs cannot enforce the promotion fence.`,
+      },
+    });
+  }
+  /**
+   * Prepare saved GET routes and move all production traffic to the candidate.
+   * Requires deployment and cache permissions. After release and binding checks pass, captures the saved routes from the running zero-traffic candidate. Every serving gateway stages the responses before the traffic change and prepared cache publication commit together.
+   * @returns BindingPromotionResponse Promotion committed with the prepared cache publication.
+   * @throws ApiError
+   */
+  public static promoteDeploymentWithPreparedCache({
+    id,
+    requestBody,
+  }: {
+    /**
+     * The deployment ID of the selected production candidate.
+     */
+    id: string,
+    requestBody: PreparedCachePromotionRequest,
+  }): CancelablePromise<BindingPromotionResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/deployments/{id}/promote-with-prepared-cache',
+      path: {
+        'id': id,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `Preparation or a release check blocked promotion. Cache-specific failures have code cache_prepared_promotion_blocked.`,
+        422: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        500: `The release checks or traffic transaction could not complete.`,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
       },
     });
   }
@@ -2514,7 +3061,9 @@ export class DeploymentsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         500: `Application adoption promotion could not finish its observation read or traffic transaction.`,
         503: `Strict promotion cannot share a transaction fence across its binding catalogs and traffic backend.`,
@@ -2547,13 +3096,195 @@ export class DeploymentsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `code: capacity_unavailable — no host headroom.
         Resource increases can return service_recovery_capacity_unavailable
         when enabled bare-metal service protection needs more recovery headroom.
         `,
       },
+    });
+  }
+  /**
+   * List recent regression suite runs for a release.
+   * @returns APISandboxSuiteRunsResponse Recent runs and their progress.
+   * @throws ApiError
+   */
+  public static listApiSandboxSuiteRuns({
+    id,
+  }: {
+    /**
+     * UUID of the candidate deployment held before its release command.
+     */
+    id: string,
+  }): CancelablePromise<APISandboxSuiteRunsResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/deployments/{id}/approvals/sandbox-suite-runs',
+      path: {
+        'id': id,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+      },
+    });
+  }
+  /**
+   * Read one suite run and its scenario results.
+   * @returns APISandboxSuiteRunReport Scenario results and current verdict.
+   * @throws ApiError
+   */
+  public static getApiSandboxSuiteRun({
+    id,
+    run,
+  }: {
+    /**
+     * UUID of the candidate deployment held before its release command.
+     */
+    id: string,
+    /**
+     * Client-generated run UUID.
+     */
+    run: string,
+  }): CancelablePromise<APISandboxSuiteRunReport> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/deployments/{id}/approvals/sandbox-suite-runs/{run}',
+      path: {
+        'id': id,
+        'run': run,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+      },
+    });
+  }
+  /**
+   * Queue the app's regression suite for a held build and live baseline.
+   * Pins the deployment artifacts and current library scenario revisions. Each scenario runs in a fresh pair of sandboxes. Reuse the run UUID and the same inputs to retry.
+   * @returns APISandboxSuiteRunReport Existing run for this UUID.
+   * @throws ApiError
+   */
+  public static createApiSandboxSuiteRun({
+    id,
+    run,
+    requestBody,
+  }: {
+    /**
+     * UUID of the candidate deployment held before its release command.
+     */
+    id: string,
+    /**
+     * Client-generated run UUID.
+     */
+    run: string,
+    requestBody: APISandboxSuiteRunRequest,
+  }): CancelablePromise<APISandboxSuiteRunReport> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'PUT',
+      url: '/v1/deployments/{id}/approvals/sandbox-suite-runs/{run}',
+      path: {
+        'id': id,
+        'run': run,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        402: `code: billing_past_due — account is suspended; pay invoice to resume.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+      },
+    });
+  }
+  /**
+   * List sandbox checks for a release approval.
+   * Lists prior checks and the current availability, serving baseline, and saved scenario. Inspect each check verdict for stale evidence.
+   * @returns APISandboxApprovalChecksResponse Sandbox approval evidence.
+   * @returns Problem The sandbox operation returned an HTTP problem.
+   * @throws ApiError
+   */
+  public static listSandboxApprovalChecks({
+    id,
+  }: {
+    /**
+     * UUID of the candidate deployment held before its release command.
+     */
+    id: string,
+  }): CancelablePromise<APISandboxApprovalChecksResponse | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/deployments/{id}/approvals/sandbox-checks',
+      path: {
+        'id': id,
+      },
+    });
+  }
+  /**
+   * Read a sandbox approval check.
+   * Use the top-level verdict. It becomes stale if the candidate artifact, production baseline, or baseline scenario changes. The nested comparison preserves historical run receipts.
+   * @returns APISandboxApprovalCheck The selected comparison and its current approval verdict.
+   * @returns Problem The sandbox operation returned an HTTP problem.
+   * @throws ApiError
+   */
+  public static getSandboxApprovalCheck({
+    id,
+    check,
+  }: {
+    /**
+     * UUID of the candidate deployment held before its release command.
+     */
+    id: string,
+    /**
+     * Client-generated UUID of the comparison attached to the approval.
+     */
+    check: string,
+  }): CancelablePromise<APISandboxApprovalCheck | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/deployments/{id}/approvals/sandbox-checks/{check}',
+      path: {
+        'id': id,
+        'check': check,
+      },
+    });
+  }
+  /**
+   * Compare the held build with the current serving release in two sandboxes.
+   * Uses the live baseline and scenario revision returned by the list endpoint. The production release must still be waiting before its release command. Reuse the check UUID and original inputs to retry.
+   * @returns APISandboxApprovalCheck The same check already exists.
+   * @returns Problem The sandbox operation returned an HTTP problem.
+   * @throws ApiError
+   */
+  public static createSandboxApprovalCheck({
+    id,
+    check,
+    requestBody,
+  }: {
+    /**
+     * UUID of the candidate deployment held before its release command.
+     */
+    id: string,
+    /**
+     * Client-generated UUID of the comparison attached to the approval.
+     */
+    check: string,
+    requestBody: APISandboxComparisonRequest,
+  }): CancelablePromise<APISandboxApprovalCheck | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'PUT',
+      url: '/v1/deployments/{id}/approvals/sandbox-checks/{check}',
+      path: {
+        'id': id,
+        'check': check,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
     });
   }
   /**
@@ -2582,7 +3313,9 @@ export class DeploymentsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -2620,7 +3353,9 @@ export class DeploymentsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -2658,7 +3393,9 @@ export class DeploymentsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -2698,7 +3435,9 @@ export class DeploymentsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -2729,7 +3468,9 @@ export class DeploymentsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -2760,7 +3501,9 @@ export class DeploymentsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -2797,7 +3540,9 @@ export class DeploymentsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -2828,7 +3573,9 @@ export class DeploymentsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -2852,8 +3599,12 @@ export class DeploymentsService {
    * other rollout gates still apply. Worker-only opt-in profiling rollback
    * atomically aborts the candidate and restores the exact stable predecessor
    * after lease, stage, policy, evidence and binding checks.
+   * A cache recovery choice applies to the exact hold_id from this release.
+   * It returns 202 without moving traffic. Regular refresh is applied only
+   * when Safe Deploy can advance the same release through its usual checks.
    *
    * @returns CanaryAdvanceResponse The atomically advanced deployment and audit row id.
+   * @returns any Cache recovery recorded for this release at its current traffic split.
    * @throws ApiError
    */
   public static advanceDeploymentCanary({
@@ -2865,7 +3616,9 @@ export class DeploymentsService {
      */
     id: string,
     requestBody: AdvanceCanaryRequest,
-  }): CancelablePromise<CanaryAdvanceResponse> {
+  }): CancelablePromise<CanaryAdvanceResponse | {
+    deployment: DeploymentResponse;
+  }> {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/deployments/{id}/canary/advance',
@@ -2879,11 +3632,13 @@ export class DeploymentsService {
         401: `code: unauthorized`,
         403: `Plan tier gate tripped (Hobby / Free).`,
         404: `code: not_found`,
-        409: `Stale canary step, invalid rollout state, traffic sum conflict or enforced route gate blocked.`,
+        409: `Stale canary step, invalid rollout state, changed or pending cache hold, traffic sum conflict or enforced route gate blocked.`,
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -2953,7 +3708,9 @@ export class DeploymentsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -3010,7 +3767,9 @@ export class DeploymentsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -3089,7 +3848,9 @@ export class DeploymentsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -3149,7 +3910,9 @@ export class DeploymentsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -3280,7 +4043,9 @@ export class DeploymentsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -3313,7 +4078,9 @@ export class DeploymentsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         500: `Recovery scheduling or status refresh failed.`,
       },
@@ -3371,7 +4138,9 @@ export class DeploymentsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -3425,7 +4194,9 @@ export class DeploymentsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -3507,7 +4278,9 @@ export class DeploymentsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -3558,7 +4331,9 @@ export class DeploymentsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -3603,7 +4378,9 @@ export class DeploymentsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -3655,7 +4432,9 @@ export class DeploymentsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `The SBOM populator has not produced an artefact for this build (code=build_sbom_unavailable), or the storage backend failed (code=capacity_unavailable).`,
       },
@@ -3687,7 +4466,9 @@ export class DeploymentsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -3744,9 +4525,1169 @@ export class DeploymentsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `The selected deployment could not be reached or evidence was unavailable.`,
+      },
+    });
+  }
+  /**
+   * List recent sandbox release comparisons and previous eligible baselines.
+   * The candidate comes from the deployment path. Baselines are retained releases of the same application, most recent first.
+   * @returns APISandboxComparisonsResponse Comparison data.
+   * @returns Problem The sandbox operation returned an HTTP problem.
+   * @throws ApiError
+   */
+  public static listApiSandboxComparisons({
+    slug,
+    deployment,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * UUID of the release selected as the sandbox source.
+     */
+    deployment: string,
+  }): CancelablePromise<APISandboxComparisonsResponse | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/deployments/{deployment}/api-sandbox-comparisons',
+      path: {
+        'slug': slug,
+        'deployment': deployment,
+      },
+    });
+  }
+  /**
+   * Read the current comparison verdict and its two run receipts.
+   * Poll until verdict is passed, regression, or inconclusive. Both receipts use the same saved scenario revision.
+   * @returns APISandboxComparisonReport The selected comparison and its two run receipts.
+   * @returns Problem The sandbox operation returned an HTTP problem.
+   * @throws ApiError
+   */
+  public static getApiSandboxComparison({
+    slug,
+    deployment,
+    comparison,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * UUID of the release selected as the sandbox source.
+     */
+    deployment: string,
+    /**
+     * UUID of the retained sandbox comparison.
+     */
+    comparison: string,
+  }): CancelablePromise<APISandboxComparisonReport | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/deployments/{deployment}/api-sandbox-comparisons/{comparison}',
+      path: {
+        'slug': slug,
+        'deployment': deployment,
+        'comparison': comparison,
+      },
+    });
+  }
+  /**
+   * Run the same saved sandbox scenario on two retained releases.
+   * The candidate comes from the deployment path. Choose a different retained baseline from the same application and use a current app library or candidate scenario revision. Reuse the comparison UUID with the same inputs to retry.
+   * @returns APISandboxComparisonReport An identical comparison request already exists.
+   * @returns Problem The sandbox operation returned an HTTP problem.
+   * @throws ApiError
+   */
+  public static createApiSandboxComparison({
+    slug,
+    deployment,
+    comparison,
+    requestBody,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * UUID of the release selected as the sandbox source.
+     */
+    deployment: string,
+    /**
+     * UUID of the retained sandbox comparison.
+     */
+    comparison: string,
+    requestBody: APISandboxComparisonRequest,
+  }): CancelablePromise<APISandboxComparisonReport | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'PUT',
+      url: '/v1/apps/{slug}/deployments/{deployment}/api-sandbox-comparisons/{comparison}',
+      path: {
+        'slug': slug,
+        'deployment': deployment,
+        'comparison': comparison,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+    });
+  }
+  /**
+   * List the 25 most recent scenario runs for a release.
+   * @returns APISandboxRunsResponse Scenario runs.
+   * @throws ApiError
+   */
+  public static listApiSandboxRuns({
+    slug,
+    deployment,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * UUID of the release selected as the sandbox source.
+     */
+    deployment: string,
+  }): CancelablePromise<APISandboxRunsResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/deployments/{deployment}/api-sandbox-runs',
+      path: {
+        'slug': slug,
+        'deployment': deployment,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        503: `code: capacity_unavailable — no host headroom.
+        Resource increases can return service_recovery_capacity_unavailable
+        when enabled bare-metal service protection needs more recovery headroom.
+        `,
+      },
+    });
+  }
+  /**
+   * Read progress or the report for a scenario run.
+   * @returns APISandboxRunReport Scenario run.
+   * @throws ApiError
+   */
+  public static getApiSandboxRun({
+    slug,
+    deployment,
+    run,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * UUID of the release selected as the sandbox source.
+     */
+    deployment: string,
+    /**
+     * UUID of the scenario run this request addresses.
+     */
+    run: string,
+  }): CancelablePromise<APISandboxRunReport> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/deployments/{deployment}/api-sandbox-runs/{run}',
+      path: {
+        'slug': slug,
+        'deployment': deployment,
+        'run': run,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        503: `code: capacity_unavailable — no host headroom.
+        Resource increases can return service_recovery_capacity_unavailable
+        when enabled bare-metal service protection needs more recovery headroom.
+        `,
+      },
+    });
+  }
+  /**
+   * Start a scenario run in a fresh copy of the selected release.
+   * Repeat with the same run UUID, scenario revision, and mode to recover the existing run. A partner run waits for the partner's ordered HTTP requests, then runs the final GET with its JSON assertions.
+   *
+   * @returns APISandboxRunReport Existing scenario run.
+   * @throws ApiError
+   */
+  public static createApiSandboxRun({
+    slug,
+    deployment,
+    run,
+    requestBody,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * UUID of the release selected as the sandbox source.
+     */
+    deployment: string,
+    /**
+     * UUID of the scenario run this request addresses.
+     */
+    run: string,
+    requestBody: APISandboxRunRequest,
+  }): CancelablePromise<APISandboxRunReport> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'PUT',
+      url: '/v1/apps/{slug}/deployments/{deployment}/api-sandbox-runs/{run}',
+      path: {
+        'slug': slug,
+        'deployment': deployment,
+        'run': run,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        503: `code: capacity_unavailable — no host headroom.
+        Resource increases can return service_recovery_capacity_unavailable
+        when enabled bare-metal service protection needs more recovery headroom.
+        `,
+      },
+    });
+  }
+  /**
+   * Issue a one-time invitation for a partner scenario run.
+   * An unused link can be replaced. The recipient can redeem it once the pinned sandbox is ready.
+   * @returns APISandboxPartnerInviteResponse Partner invitation token.
+   * @throws ApiError
+   */
+  public static issueApiSandboxRunInvite({
+    slug,
+    deployment,
+    run,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * UUID of the release selected as the sandbox source.
+     */
+    deployment: string,
+    /**
+     * UUID of the scenario run this request addresses.
+     */
+    run: string,
+  }): CancelablePromise<APISandboxPartnerInviteResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/apps/{slug}/deployments/{deployment}/api-sandbox-runs/{run}/invite',
+      path: {
+        'slug': slug,
+        'deployment': deployment,
+        'run': run,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        410: `Sandbox has ended.`,
+        503: `code: capacity_unavailable — no host headroom.
+        Resource increases can return service_recovery_capacity_unavailable
+        when enabled bare-metal service protection needs more recovery headroom.
+        `,
+      },
+    });
+  }
+  /**
+   * Issue a read-only token for a finished scenario run report.
+   * A new link replaces the previous link for this run. The token expires after 24 hours.
+   * @returns APISandboxRunShareResponse Shareable report token.
+   * @throws ApiError
+   */
+  public static shareApiSandboxRun({
+    slug,
+    deployment,
+    run,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * UUID of the release selected as the sandbox source.
+     */
+    deployment: string,
+    /**
+     * UUID of the scenario run this request addresses.
+     */
+    run: string,
+  }): CancelablePromise<APISandboxRunShareResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/apps/{slug}/deployments/{deployment}/api-sandbox-runs/{run}/report-link',
+      path: {
+        'slug': slug,
+        'deployment': deployment,
+        'run': run,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        503: `code: capacity_unavailable — no host headroom.
+        Resource increases can return service_recovery_capacity_unavailable
+        when enabled bare-metal service protection needs more recovery headroom.
+        `,
+      },
+    });
+  }
+  /**
+   * Invite a partner to verify a webhook receiver.
+   * Reserves a one-time invite for a new run ID and an outbound scenario revision. No sandbox is provisioned until the owner starts the run.
+   * @returns Problem The sandbox operation returned an HTTP problem.
+   * @returns APISandboxReceiverInvite Setup status and one-time token.
+   * @throws ApiError
+   */
+  public static createApiSandboxReceiverInvite({
+    slug,
+    deployment,
+    run,
+    requestBody,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * UUID of the release selected as the sandbox source.
+     */
+    deployment: string,
+    /**
+     * UUID of the scenario run this request addresses.
+     */
+    run: string,
+    requestBody: APISandboxReceiverInviteRequest,
+  }): CancelablePromise<Problem | APISandboxReceiverInvite> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/apps/{slug}/deployments/{deployment}/api-sandbox-runs/{run}/receiver-invite',
+      path: {
+        'slug': slug,
+        'deployment': deployment,
+        'run': run,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+    });
+  }
+  /**
+   * Read the receiver setup status.
+   * Read readiness for this release without returning any credentials.
+   * @returns APISandboxReceiverInvite Receiver setup status.
+   * @returns Problem The sandbox operation returned an HTTP problem.
+   * @throws ApiError
+   */
+  public static getApiSandboxReceiverInvite({
+    slug,
+    deployment,
+    run,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * UUID of the release selected as the sandbox source.
+     */
+    deployment: string,
+    /**
+     * UUID of the scenario run this request addresses.
+     */
+    run: string,
+  }): CancelablePromise<APISandboxReceiverInvite | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/deployments/{deployment}/api-sandbox-runs/{run}/receiver-invite',
+      path: {
+        'slug': slug,
+        'deployment': deployment,
+        'run': run,
+      },
+    });
+  }
+  /**
+   * Read the endpoint ownership proof.
+   * Use the one-time receiver invite as the bearer token. Configure the exact HTTPS callback URL to return the proof as the GET response body.
+   * @returns APISandboxReceiverProof Ownership proof.
+   * @returns Problem The sandbox operation returned an HTTP problem.
+   * @throws ApiError
+   */
+  public static getApiSandboxReceiverProof({
+    run,
+  }: {
+    /**
+     * UUID of the scenario run this request addresses.
+     */
+    run: string,
+  }): CancelablePromise<APISandboxReceiverProof | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/api-sandbox-runs/{run}/receiver-invite',
+      path: {
+        'run': run,
+      },
+    });
+  }
+  /**
+   * Verify the partner receiver and redeem the invitation.
+   * Use the one-time invite as the bearer token. The platform makes a redirect-free HTTPS GET to the submitted URL. Successful verification consumes the invite and returns the run-scoped signing secret and outcome token once.
+   * @returns APISandboxReceiverCredentials Run-scoped receiver credentials.
+   * @returns Problem The sandbox operation returned an HTTP problem.
+   * @throws ApiError
+   */
+  public static verifyApiSandboxReceiver({
+    run,
+    requestBody,
+  }: {
+    /**
+     * UUID of the scenario run this request addresses.
+     */
+    run: string,
+    requestBody: APISandboxReceiverURL,
+  }): CancelablePromise<APISandboxReceiverCredentials | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/api-sandbox-runs/{run}/receiver-invite',
+      path: {
+        'run': run,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+    });
+  }
+  /**
+   * Confirm the partner is ready to receive the callback.
+   * Use the outcome token as the bearer token after installing the run signing secret in the test receiver.
+   * @returns Problem The sandbox operation returned an HTTP problem.
+   * @throws ApiError
+   */
+  public static readyApiSandboxReceiver({
+    run,
+  }: {
+    /**
+     * UUID of the scenario run this request addresses.
+     */
+    run: string,
+  }): CancelablePromise<Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/api-sandbox-runs/{run}/receiver-ready',
+      path: {
+        'run': run,
+      },
+    });
+  }
+  /**
+   * Submit the processor outcome for the retried delivery.
+   * Use the outcome token as the bearer token. Submit the count of committed business effects for the stable delivery ID after the second attempt. A 409 can indicate the retry has yet to be recorded or the outcome window has closed. A repeat of the same accepted outcome is idempotent while the token is active.
+   * @returns Problem The sandbox operation returned an HTTP problem.
+   * @throws ApiError
+   */
+  public static recordApiSandboxReceiverOutcome({
+    run,
+    requestBody,
+  }: {
+    /**
+     * UUID of the scenario run this request addresses.
+     */
+    run: string,
+    requestBody: APISandboxReceiverOutcome,
+  }): CancelablePromise<Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/api-sandbox-runs/{run}/receiver-outcome',
+      path: {
+        'run': run,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+    });
+  }
+  /**
+   * Read a finished run using its report token.
+   * @returns APISandboxRunReport Redacted scenario run report.
+   * @throws ApiError
+   */
+  public static readSharedApiSandboxRun({
+    run,
+  }: {
+    /**
+     * UUID of the scenario run this request addresses.
+     */
+    run: string,
+  }): CancelablePromise<APISandboxRunReport> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/api-sandbox-runs/{run}/report',
+      path: {
+        'run': run,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        429: `Too many invalid requests.`,
+      },
+    });
+  }
+  /**
+   * Read the app's saved API regression suite.
+   * @returns APISandboxSuiteResponse Saved suite configuration.
+   * @throws ApiError
+   */
+  public static getApiSandboxSuite({
+    slug,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+  }): CancelablePromise<APISandboxSuiteResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/api-sandbox-suite',
+      path: {
+        'slug': slug,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+      },
+    });
+  }
+  /**
+   * Save the app's API regression suite.
+   * Choose up to five scenarios from this app's library. Their order controls the run order. An empty list clears the selection.
+   * @returns APISandboxSuiteResponse Updated suite configuration.
+   * @throws ApiError
+   */
+  public static putApiSandboxSuite({
+    slug,
+    requestBody,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    requestBody: APISandboxSuiteSaveRequest,
+  }): CancelablePromise<APISandboxSuiteResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'PUT',
+      url: '/v1/apps/{slug}/api-sandbox-suite',
+      path: {
+        'slug': slug,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        402: `code: billing_past_due — account is suspended; pay invoice to resume.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+      },
+    });
+  }
+  /**
+   * List reusable sandbox scenarios for this app.
+   * @returns APISandboxScenarioLibraryResponse Names and current revisions of app library scenarios.
+   * @throws ApiError
+   */
+  public static listApiSandboxLibraryScenarios({
+    slug,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+  }): CancelablePromise<APISandboxScenarioLibraryResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/api-sandbox-scenarios',
+      path: {
+        'slug': slug,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `code: capacity_unavailable — no host headroom.
+        Resource increases can return service_recovery_capacity_unavailable
+        when enabled bare-metal service protection needs more recovery headroom.
+        `,
+      },
+    });
+  }
+  /**
+   * Read a reusable sandbox scenario and its private provenance.
+   * @returns APISandboxLibraryScenario Current scenario definition.
+   * @throws ApiError
+   */
+  public static getApiSandboxLibraryScenario({
+    slug,
+    scenario,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * Stable, app-scoped scenario UUID.
+     */
+    scenario: string,
+  }): CancelablePromise<APISandboxLibraryScenario> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/api-sandbox-scenarios/{scenario}',
+      path: {
+        'slug': slug,
+        'scenario': scenario,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `code: capacity_unavailable — no host headroom.
+        Resource increases can return service_recovery_capacity_unavailable
+        when enabled bare-metal service protection needs more recovery headroom.
+        `,
+      },
+    });
+  }
+  /**
+   * Save a reusable sandbox scenario.
+   * Use a new UUID and an empty expected_revision to create, or the existing UUID and current revision to edit. A Debugger source request can be supplied when creating. Names are unique within the app.
+   * @returns APISandboxLibraryScenario Saved scenario and its current revision.
+   * @throws ApiError
+   */
+  public static putApiSandboxLibraryScenario({
+    slug,
+    scenario,
+    requestBody,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * Stable, app-scoped scenario UUID.
+     */
+    scenario: string,
+    requestBody: APISandboxLibraryScenarioSaveRequest,
+  }): CancelablePromise<APISandboxLibraryScenario> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'PUT',
+      url: '/v1/apps/{slug}/api-sandbox-scenarios/{scenario}',
+      path: {
+        'slug': slug,
+        'scenario': scenario,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        402: `code: billing_past_due — account is suspended; pay invoice to resume.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `code: capacity_unavailable — no host headroom.
+        Resource increases can return service_recovery_capacity_unavailable
+        when enabled bare-metal service protection needs more recovery headroom.
+        `,
+      },
+    });
+  }
+  /**
+   * Remove a scenario from the app's library.
+   * @returns void
+   * @throws ApiError
+   */
+  public static deleteApiSandboxLibraryScenario({
+    slug,
+    scenario,
+    expectedRevision,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * Stable, app-scoped scenario UUID.
+     */
+    scenario: string,
+    /**
+     * Latest scenario revision required to delete the saved scenario.
+     */
+    expectedRevision: string,
+  }): CancelablePromise<void> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'DELETE',
+      url: '/v1/apps/{slug}/api-sandbox-scenarios/{scenario}',
+      path: {
+        'slug': slug,
+        'scenario': scenario,
+      },
+      query: {
+        'expected_revision': expectedRevision,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        402: `code: billing_past_due — account is suspended; pay invoice to resume.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `code: capacity_unavailable — no host headroom.
+        Resource increases can return service_recovery_capacity_unavailable
+        when enabled bare-metal service protection needs more recovery headroom.
+        `,
+      },
+    });
+  }
+  /**
+   * Read the saved API sandbox scenario for a release.
+   * @returns APISandboxScenarioResponse Saved scenario or null when the release has none.
+   * @throws ApiError
+   */
+  public static getReleaseApiSandboxScenario({
+    slug,
+    deployment,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * UUID of the release selected as the sandbox source.
+     */
+    deployment: string,
+  }): CancelablePromise<APISandboxScenarioResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/deployments/{deployment}/api-sandbox-scenario',
+      path: {
+        'slug': slug,
+        'deployment': deployment,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        503: `code: capacity_unavailable — no host headroom.
+        Resource increases can return service_recovery_capacity_unavailable
+        when enabled bare-metal service protection needs more recovery headroom.
+        `,
+      },
+    });
+  }
+  /**
+   * Save the API sandbox scenario for a release.
+   * Changes the scenario used for future copies. Existing sandboxes keep their original scenario.
+   * @returns APISandboxScenarioResponse Saved scenario and its revision.
+   * @throws ApiError
+   */
+  public static putReleaseApiSandboxScenario({
+    slug,
+    deployment,
+    requestBody,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * UUID of the release selected as the sandbox source.
+     */
+    deployment: string,
+    requestBody: APISandboxScenarioSaveRequest,
+  }): CancelablePromise<APISandboxScenarioResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'PUT',
+      url: '/v1/apps/{slug}/deployments/{deployment}/api-sandbox-scenario',
+      path: {
+        'slug': slug,
+        'deployment': deployment,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        503: `code: capacity_unavailable — no host headroom.
+        Resource increases can return service_recovery_capacity_unavailable
+        when enabled bare-metal service protection needs more recovery headroom.
+        `,
+      },
+    });
+  }
+  /**
+   * List shareable API sandboxes for a release.
+   * Returns owner-visible receipts without invitation credentials.
+   * @returns APISandboxListResponse API sandbox receipts.
+   * @throws ApiError
+   */
+  public static listReleaseApiSandboxes({
+    slug,
+    deployment,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * UUID of the release selected as the sandbox source.
+     */
+    deployment: string,
+  }): CancelablePromise<APISandboxListResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/deployments/{deployment}/api-sandboxes',
+      path: {
+        'slug': slug,
+        'deployment': deployment,
+      },
+      errors: {
+        400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        503: `code: capacity_unavailable — no host headroom.
+        Resource increases can return service_recovery_capacity_unavailable
+        when enabled bare-metal service protection needs more recovery headroom.
+        `,
+      },
+    });
+  }
+  /**
+   * Queue or retrieve an API sandbox.
+   * Starts background provisioning of the selected artifact and an isolated PostgreSQL database. Reuse the sandbox UUID to get the existing sandbox after an interrupted response.
+   * @returns APISandboxResponse Existing sandbox provisioning receipt.
+   * @throws ApiError
+   */
+  public static ensureReleaseApiSandbox({
+    slug,
+    deployment,
+    sandbox,
+    requestBody,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * UUID of the release selected as the sandbox source.
+     */
+    deployment: string,
+    /**
+     * UUID of the isolated copy of the release.
+     */
+    sandbox: string,
+    requestBody?: APISandboxCreateRequest,
+  }): CancelablePromise<APISandboxResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'PUT',
+      url: '/v1/apps/{slug}/deployments/{deployment}/api-sandboxes/{sandbox}',
+      path: {
+        'slug': slug,
+        'deployment': deployment,
+        'sandbox': sandbox,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        410: `Sandbox lease has ended.`,
+        503: `code: capacity_unavailable — no host headroom.
+        Resource increases can return service_recovery_capacity_unavailable
+        when enabled bare-metal service protection needs more recovery headroom.
+        `,
+      },
+    });
+  }
+  /**
+   * End an API sandbox.
+   * Revokes sandbox access and removes its workload and fixtures.
+   * @returns void
+   * @throws ApiError
+   */
+  public static endReleaseApiSandbox({
+    slug,
+    deployment,
+    sandbox,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * UUID of the release selected as the sandbox source.
+     */
+    deployment: string,
+    /**
+     * UUID of the isolated copy of the release.
+     */
+    sandbox: string,
+  }): CancelablePromise<void> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'DELETE',
+      url: '/v1/apps/{slug}/deployments/{deployment}/api-sandboxes/{sandbox}',
+      path: {
+        'slug': slug,
+        'deployment': deployment,
+        'sandbox': sandbox,
+      },
+      errors: {
+        400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        503: `code: capacity_unavailable — no host headroom.
+        Resource increases can return service_recovery_capacity_unavailable
+        when enabled bare-metal service protection needs more recovery headroom.
+        `,
+      },
+    });
+  }
+  /**
+   * Issue an API sandbox invitation.
+   * Returns a sandbox-only consumer credential after public verification of the pinned release. The key expires with the sandbox.
+   * @returns APISandboxInviteResponse Sandbox invitation.
+   * @throws ApiError
+   */
+  public static createReleaseApiSandboxInvite({
+    slug,
+    deployment,
+    sandbox,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * UUID of the release selected as the sandbox source.
+     */
+    deployment: string,
+    /**
+     * UUID of the isolated copy of the release.
+     */
+    sandbox: string,
+  }): CancelablePromise<APISandboxInviteResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/apps/{slug}/deployments/{deployment}/api-sandboxes/{sandbox}/invites',
+      path: {
+        'slug': slug,
+        'deployment': deployment,
+        'sandbox': sandbox,
+      },
+      errors: {
+        400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        503: `code: capacity_unavailable — no host headroom.
+        Resource increases can return service_recovery_capacity_unavailable
+        when enabled bare-metal service protection needs more recovery headroom.
+        `,
+      },
+    });
+  }
+  /**
+   * Issue a one-time invite for a private partner copy.
+   * The owner can issue a link during provisioning. A new link invalidates any unredeemed link for the copy.
+   * @returns APISandboxPartnerInviteResponse One-time invite credential.
+   * @throws ApiError
+   */
+  public static issueReleaseApiSandboxPartnerInvite({
+    slug,
+    deployment,
+    sandbox,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * UUID of the release selected as the sandbox source.
+     */
+    deployment: string,
+    /**
+     * UUID of the isolated copy of the release.
+     */
+    sandbox: string,
+  }): CancelablePromise<APISandboxPartnerInviteResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/apps/{slug}/deployments/{deployment}/api-sandboxes/{sandbox}/partner/invite',
+      path: {
+        'slug': slug,
+        'deployment': deployment,
+        'sandbox': sandbox,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        410: `The sandbox lease has ended.`,
+        503: `code: capacity_unavailable — no host headroom.
+        Resource increases can return service_recovery_capacity_unavailable
+        when enabled bare-metal service protection needs more recovery headroom.
+        `,
+      },
+    });
+  }
+  /**
+   * Revoke this partner copy's invite and redeemed key.
+   * @returns void
+   * @throws ApiError
+   */
+  public static revokeReleaseApiSandboxPartner({
+    slug,
+    deployment,
+    sandbox,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * UUID of the release selected as the sandbox source.
+     */
+    deployment: string,
+    /**
+     * UUID of the isolated copy of the release.
+     */
+    sandbox: string,
+  }): CancelablePromise<void> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'DELETE',
+      url: '/v1/apps/{slug}/deployments/{deployment}/api-sandboxes/{sandbox}/partner',
+      path: {
+        'slug': slug,
+        'deployment': deployment,
+        'sandbox': sandbox,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        503: `code: capacity_unavailable — no host headroom.
+        Resource increases can return service_recovery_capacity_unavailable
+        when enabled bare-metal service protection needs more recovery headroom.
+        `,
+      },
+    });
+  }
+  /**
+   * Exchange a one-time partner invite for a sandbox key.
+   * Supply the invite token in the Authorization bearer header. The key and recipient guide are returned once after sandbox verification.
+   * @returns APISandboxInviteResponse Redeemed sandbox key and scenario guide.
+   * @throws ApiError
+   */
+  public static redeemApiSandboxPartnerInvite({
+    sandbox,
+  }: {
+    /**
+     * UUID of the isolated copy of the release.
+     */
+    sandbox: string,
+  }): CancelablePromise<APISandboxInviteResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/api-sandboxes/{sandbox}/redeem',
+      path: {
+        'sandbox': sandbox,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        409: `code: conflict`,
+        429: `Too many invalid redemption attempts.`,
+        503: `code: capacity_unavailable — no host headroom.
+        Resource increases can return service_recovery_capacity_unavailable
+        when enabled bare-metal service protection needs more recovery headroom.
+        `,
+      },
+    });
+  }
+  /**
+   * Read an API sandbox invitation.
+   * Authenticates with the invitation credential and returns the exact sandbox URL and matching OpenAPI URL.
+   * @returns APISandboxResponse Sandbox access and release receipt.
+   * @throws ApiError
+   */
+  public static getApiSandboxInvite({
+    sandbox,
+  }: {
+    /**
+     * UUID of the isolated copy of the release.
+     */
+    sandbox: string,
+  }): CancelablePromise<APISandboxResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/api-sandboxes/{sandbox}/invite',
+      path: {
+        'sandbox': sandbox,
+      },
+      errors: {
+        401: `code: unauthorized`,
       },
     });
   }

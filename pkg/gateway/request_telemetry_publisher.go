@@ -73,6 +73,10 @@ type RequestTelemetryPublisherConfig struct {
 	// They are optional hooks for daemon metrics.
 	OnDropped func(int64)
 	OnShipped func(int64)
+	// OnPlatformDropped receives the part of OnDropped the platform lost
+	// (delivery gave up, backlog or deadline), excluding rows apid refused
+	// for the app (an ingest quota, a row it will never accept).
+	OnPlatformDropped func(int64)
 
 	// OnCoverage runs even when idle, after every delivery attempt.
 	OnCoverage func(context.Context, RequestTelemetryCoverage) error
@@ -128,6 +132,8 @@ type requestTelemetryPublisher struct {
 	// atomic.Int64 — read from /metrics goroutine + write from
 	// publisher goroutine.
 	droppedTotal atomic.Int64
+	// platformDroppedTotal is the part of droppedTotal apid did not refuse.
+	platformDroppedTotal atomic.Int64
 
 	// shippedTotal counts rows successfully shipped. Surfaced
 	// via /metrics + tests.
@@ -209,7 +215,15 @@ func (p *requestTelemetryPublisher) ShippedTotal() int64 {
 // accounts for loss before every Stop caller returns.
 func (p *requestTelemetryPublisher) run(ctx context.Context) {
 	defer func() {
-		p.drainFinal()
+		// A stop is clean only if the final drain delivered every row: a
+		// batch given up on during it is a loss the next boot cannot carry.
+		// Either way the last heartbeat reports what the drain lost.
+		// Rows apid refused for their app (an ingest quota) are that app's
+		// gap, which the next boot's coverage already tolerates.
+		lost := func() int64 { return p.platformDroppedTotal.Load() + p.recorder.OverwrittenTotal() }
+		before := lost()
+		delivered := p.drainFinal()
+		p.reportFinalCoverage(ctx, delivered && lost() == before)
 		p.finalCancel()
 		close(p.doneCh)
 	}()
@@ -391,7 +405,7 @@ func (p *requestTelemetryPublisher) acceptPartialDelivery(partial *RequestTeleme
 	}
 	p.recordShipped(shipped)
 	if len(rejected) != 0 {
-		p.recordDroppedRows(rejected)
+		p.recordDroppedRows(rejected, true)
 	}
 	p.pending = remaining
 }
@@ -408,13 +422,16 @@ type RequestTelemetryDeliveryError struct {
 func (e *RequestTelemetryDeliveryError) Error() string { return e.Cause.Error() }
 func (e *RequestTelemetryDeliveryError) Unwrap() error { return e.Cause }
 
-func (p *requestTelemetryPublisher) recordDroppedRows(rows []RequestTelemetryRow) {
+// recordDroppedRows journals rows lost to their apps. refused says apid
+// refused them for the app (an ingest quota, a row it will never accept);
+// otherwise the platform gave them up (the shutdown deadline).
+func (p *requestTelemetryPublisher) recordDroppedRows(rows []RequestTelemetryRow, refused bool) {
 	p.recorder.ringMu.Lock()
 	for _, row := range rows {
 		p.recorder.recordAppLossLocked(row)
 	}
 	p.recorder.ringMu.Unlock()
-	p.recordDropped(requestTelemetryCount(rows))
+	p.recordDropped(requestTelemetryCount(rows), refused)
 }
 
 // recordPlatformDroppedRows records rows lost because the gateway could not
@@ -432,7 +449,7 @@ func (p *requestTelemetryPublisher) recordPlatformDroppedRows(rows []RequestTele
 	p.recorder.ringMu.Lock()
 	p.recorder.unattributedLosses += count
 	p.recorder.ringMu.Unlock()
-	p.recordDropped(count)
+	p.recordDropped(count, false)
 }
 
 // requestTelemetryCount returns the number of original requests represented
@@ -453,13 +470,20 @@ func normalizedRequestTelemetryCount(count int) int {
 	return count
 }
 
-func (p *requestTelemetryPublisher) recordDropped(n int64) {
+func (p *requestTelemetryPublisher) recordDropped(n int64, refused bool) {
 	if n <= 0 {
 		return
 	}
 	p.droppedTotal.Add(n)
 	if p.cfg.OnDropped != nil {
 		p.cfg.OnDropped(n)
+	}
+	if refused {
+		return
+	}
+	p.platformDroppedTotal.Add(n)
+	if p.cfg.OnPlatformDropped != nil {
+		p.cfg.OnPlatformDropped(n)
 	}
 }
 
@@ -485,6 +509,7 @@ const requestTelemetryExactPerBucket = 5
 func exactTelemetryRow(original, bucketed RequestTelemetryRow) RequestTelemetryRow {
 	original.EventID = bucketed.EventID
 	original.Count = bucketed.Count
+	original.LatencySumMS, original.LatencyMaxMS, original.latencyExact = bucketed.LatencySumMS, bucketed.LatencyMaxMS, bucketed.latencyExact
 	return original
 }
 
@@ -599,10 +624,15 @@ func requestTelemetryBucketed(row RequestTelemetryRow) (RequestTelemetryRow, str
 		row.EventID = uuid.New()
 	}
 	row.Count = normalizedRequestTelemetryCount(row.Count)
+	if !row.latencyExact {
+		latency := max(row.LatencyMS, 0)
+		row.LatencySumMS, row.LatencyMaxMS, row.latencyExact = int64(latency)*int64(row.Count), latency, true
+	}
 	if row.preserveExact {
 		return row, ""
 	}
 	row.LatencyMS = requestTelemetryLatencyBucketUpperBound(row.LatencyMS)
+	row.WakeWaitMS = requestTelemetryLatencyBucketUpperBound(row.WakeWaitMS)
 	row.GuestDurationMS = requestTelemetryLatencyBucketUpperBound(row.GuestDurationMS)
 	row.GuestCPUTimeMS = requestTelemetryCPUTimeBucketUpperBound(row.GuestCPUTimeMS)
 	row.GuestPeakRSSMB = requestTelemetryMemoryBucketUpperBound(row.GuestPeakRSSMB)
@@ -619,6 +649,9 @@ func requestTelemetryBucketed(row RequestTelemetryRow) (RequestTelemetryRow, str
 		ReferrerHost:                         row.ReferrerHost,
 		Country:                              row.Country,
 		WakeID:                               row.WakeID,
+		ExecutionPath:                        row.ExecutionPath,
+		ExecutionWakeID:                      row.ExecutionWakeID,
+		WakeWaitMS:                           row.WakeWaitMS,
 		TraceInferred:                        row.TraceInferred,
 		PlatformRefusal:                      row.PlatformRefusal,
 		DeploymentPinned:                     row.DeploymentPinned,
@@ -654,6 +687,9 @@ func requestTelemetryBucketed(row RequestTelemetryRow) (RequestTelemetryRow, str
 // mergeRequestTelemetry folds row into agg, a row of the same bucket.
 func mergeRequestTelemetry(agg *RequestTelemetryRow, row RequestTelemetryRow) {
 	agg.Count += row.Count
+	agg.LatencySumMS += row.LatencySumMS
+	agg.LatencyMaxMS = max(agg.LatencyMaxMS, row.LatencyMaxMS)
+	agg.latencyExact = agg.latencyExact && row.latencyExact
 	// First non-empty TraceID wins.
 	if agg.TraceID == "" && row.TraceID != "" {
 		agg.TraceID = row.TraceID
@@ -681,6 +717,9 @@ type bucketKey struct {
 	ReferrerHost                         string
 	Country                              string
 	WakeID                               string
+	ExecutionPath                        string
+	ExecutionWakeID                      string
+	WakeWaitMS                           int
 	TraceInferred                        bool
 	PlatformRefusal                      bool
 	DeploymentPinned                     bool
@@ -752,43 +791,8 @@ func requestTelemetryCPUTimeBucketUpperBound(cpuMS int) int {
 	return ((cpuMS + width - 1) / width) * width
 }
 
-// requestTelemetryLatencyBucketUpperBound quantizes a request latency to a
-// bounded histogram representative. The SQL percentile queries treat each
-// stored row as Count requests at this representative value. Narrow buckets
-// cover normal request latencies; wider buckets keep pathological outliers
-// from creating unbounded row cardinality.
-//
-// The function is monotonic and idempotent at bucket boundaries, which is
-// important during rolling upgrades when an already-collapsed row is received
-// by a newer gateway publisher.
 func requestTelemetryLatencyBucketUpperBound(latencyMS int) int {
-	if latencyMS <= 0 {
-		return 0
-	}
-	width := 5_000
-	switch {
-	case latencyMS <= 1_000:
-		width = 10
-	case latencyMS <= 5_000:
-		width = 50
-	case latencyMS <= 10_000:
-		width = 250
-	case latencyMS <= 30_000:
-		width = 1_000
-	}
-	rem := latencyMS % width
-	if rem == 0 {
-		return latencyMS
-	}
-	// Protect the addition for the theoretical int overflow case. The
-	// database/protobuf path already bounds values to int32; returning the
-	// original value is least surprising if an int-sized value reaches this
-	// helper in a unit test.
-	maxInt := int(^uint(0) >> 1)
-	if latencyMS > maxInt-(width-rem) {
-		return latencyMS
-	}
-	return latencyMS + (width - rem)
+	return api.RequestTelemetryLatencyBucketUpperBound(latencyMS)
 }
 
 // RequestTelemetryAppGap is a loss delta plus a complete backlog snapshot.
@@ -823,16 +827,37 @@ type RequestTelemetryCoverage struct {
 	UnattributedDroppedTotal int64
 	AppGaps                  []RequestTelemetryAppGap
 	Analytics                *RequestTelemetryAnalyticsCoverage
+	// CleanStop marks the last heartbeat of a publisher that delivered every
+	// row before stopping: the node's next boot continues its coverage.
+	CleanStop bool
+}
+
+// requestTelemetryCleanStopTimeout bounds the final heartbeat. The node's
+// next boot must heartbeat within the receiver's silence grace of it.
+const requestTelemetryCleanStopTimeout = 2 * time.Second
+
+// reportFinalCoverage sends the stopping publisher's last heartbeat: the
+// rows its final drain gave up on would otherwise never be reported. It runs
+// after the drain, whose budget may be spent, so it has its own.
+// ctx is the actor's, already cancelled when it stops; only its values carry.
+func (p *requestTelemetryPublisher) reportFinalCoverage(ctx context.Context, clean bool) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), requestTelemetryCleanStopTimeout)
+	defer cancel()
+	p.reportCoverageWith(ctx, clean)
 }
 
 func (p *requestTelemetryPublisher) reportCoverage(ctx context.Context) {
+	p.reportCoverageWith(ctx, false)
+}
+
+func (p *requestTelemetryPublisher) reportCoverageWith(ctx context.Context, cleanStop bool) {
 	if p.cfg.OnCoverage == nil {
 		return
 	}
 	p.recorder.ringMu.Lock()
 	coverage := RequestTelemetryCoverage{Enabled: p.recorder.cfg.Enabled, SamplingBasisPoints: 10000,
 		DroppedTotal: p.DroppedTotal() + p.recorder.OverwrittenTotal(), PendingCount: p.recorder.len, SourceAt: p.cfg.Now().UTC(),
-		AppScoped: true, UnattributedDroppedTotal: p.recorder.unattributedLosses}
+		AppScoped: true, UnattributedDroppedTotal: p.recorder.unattributedLosses, CleanStop: cleanStop}
 	gaps := make(map[uuid.UUID]RequestTelemetryAppGap)
 	for app, n := range p.recorder.appLosses {
 		gaps[app] = RequestTelemetryAppGap{AppID: app, DroppedCount: n}

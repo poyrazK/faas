@@ -64,3 +64,28 @@ The built application layer, everything the image adds on top of the
 runtime base, is capped by plan: 256 MB on Free, 512 MB on Hobby, 1 GB on
 Pro and 2 GB on Scale. Use a multi-stage Dockerfile, prune development
 dependencies, or exclude build inputs from the final stage to fit.
+
+A deployment over the cap fails with `app_layer_too_large`. When the
+built image is over, the failure says how much the build needs and lists
+the five largest parts of the layer: dependencies by package name, such as
+`@prisma/engines 112 MB`, and other files by top-level directory, such as
+`app/.next`. It also names the smallest plan that holds the build. An image
+whose layers unpack to far more than the cap stops while unpacking, before
+it can be measured, and gets the general advice only.
+
+A Node app built from source on Node 24 runs on the shared Node runtime,
+and its layer holds only `/app`, when its start command is a plain command
+such as `node server.js`, or npm, pnpm or yarn running one `package.json`
+script: `start`, `run <name>`, or pnpm's and yarn's `<name>`. The script
+runs as written, without the package manager, so it must not:
+
+- have `pre` or `post` scripts, or take extra arguments;
+- call `npm`, `npx`, `pnpm`, `yarn` or `corepack`, or a script runner such
+  as `npm-run-all`, `run-p` or `concurrently`, itself or through a script
+  it runs.
+
+Yarn Plug'n'Play installs need yarn to run; set `nodeLinker: node-modules`
+in `.yarnrc.yml`. Any other app also carries Node and its package manager
+in its layer. Next.js, Nuxt and Bun apps have their own rules: see
+[Deploy Next.js](deploy-nextjs.md), [Deploy Nuxt](deploy-nuxt.md) and
+[Deploy Bun](deploy-bun.md).

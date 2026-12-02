@@ -1,10 +1,13 @@
 package gateway
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"sync"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/platformflags"
@@ -25,6 +28,8 @@ type EdgeRuleWAFResolved struct {
 	AnomalyThreshold int
 	ExcludeRuleIDs   []int
 	InspectBodyBytes int
+	// GraphQLPaths are the rule's graphql_paths (ADR-831 amendment 26).
+	GraphQLPaths []string
 	// Mode is observe, warn or block (api.EdgeWAFMode*).
 	Mode string
 }
@@ -77,9 +82,21 @@ type WAFSample struct {
 	Header           http.Header
 	Body             []byte
 	BodyTruncated    bool
+	// Strict applies ADR-831 amendment 21 (platform flag
+	// edge_waf_strict_inspection): the wider in-path rule set, and a URI
+	// past the inspection bound reported as uninspected. Without it an
+	// in-path check scores the earlier rule set on the URI's first 8 KiB.
+	Strict bool
+	// GraphQL marks a request to a GraphQL endpoint under the platform flag
+	// edge_waf_graphql_values: checks score its values, not its query text
+	// (ADR-831 amendment 26).
+	GraphQL bool
 	// country resolves the client's country on demand for a detection
 	// event (ResolveCountry); nil when the request had no match context.
 	country func() string
+	// penalize counts an off-path detection toward the rule's penalty box
+	// (PenalizeDetection, ADR-831 amendment 24); nil when it would not.
+	penalize func(cookiesOnly, oversized bool)
 }
 
 // WAFInspector evaluates samples off the request path. Submit must never
@@ -110,9 +127,10 @@ type WAFInlineResult struct {
 	// another host of a shared apps domain can plant such a cookie in a
 	// visitor's browser (ADR-831 amendment 18).
 	CookiesOnly bool
-	// Oversized marks a detection for headers past what a check scores
-	// (api.EdgeWAFHeadersExceedInspection, ADR-831 amendment 20). It blocks
-	// but never boxes the client: large cookies and tokens are not attacks.
+	// Oversized marks a detection for headers or a URI past what a check
+	// scores (api.EdgeWAFHeadersExceedInspection, ADR-831 amendment 20;
+	// api.EdgeWAFURIExceedsInspection, amendment 21). It blocks but never
+	// boxes the client: large cookies, tokens and queries are not attacks.
 	Oversized bool
 }
 
@@ -152,17 +170,21 @@ func (h *Handler) WithWAFInlineChecker(checker WAFInlineChecker) *Handler {
 }
 
 // applyEdgeRuleWAF is the kind=waf gate (ADR-831). Warn and block rules first
-// check headers and URI in-path: a detection under block is answered with
-// 403 here (handled=true); under warn the response is tagged and the request
-// passes. Otherwise, and for observe rules, the body prefix is recorded as
-// later stages read it, and the returned func submits the sample off-path
-// once the request is finished (ServeHTTP defers it). Bodies are never
+// check headers, URI and, under edge_waf_strict_inspection and
+// edge_waf_inline_body, the first api.EdgeWAFMaxInlineBodyBytes of the body
+// in-path (amendment 22): a
+// detection under block is answered with 403 here (handled=true); under warn
+// the response is tagged and the request passes. Otherwise, and for observe
+// rules, the body prefix is recorded as later stages read it, and the
+// returned func submits the sample off-path once the request is finished
+// (ServeHTTP defers it). Body bytes past the in-path bound are reported, not
 // blocked. For an account the edge_waf_blocking platform flag leaves out,
 // warn and block rules are inspected as observe (ADR-20261023113721).
 func (h *Handler) applyEdgeRuleWAF(w http.ResponseWriter, r *http.Request, app App, rec *statusRecorder) (handled bool, submit func()) {
 	var submits []func()
+	var body wafInlineBody
 	for _, rule := range h.matchEdgeRuleWAF(r, app) {
-		handled, submit := h.applyEdgeRuleWAFRule(w, r, app, rec, rule)
+		handled, submit := h.applyEdgeRuleWAFRule(w, r, app, rec, rule, &body)
 		if handled {
 			return true, nil
 		}
@@ -184,9 +206,14 @@ func (h *Handler) applyEdgeRuleWAF(w http.ResponseWriter, r *http.Request, app A
 }
 
 // applyEdgeRuleWAFRule applies one matched waf rule.
-func (h *Handler) applyEdgeRuleWAFRule(w http.ResponseWriter, r *http.Request, app App, rec *statusRecorder, rule *EdgeRuleWAFResolved) (handled bool, submit func()) {
+func (h *Handler) applyEdgeRuleWAFRule(w http.ResponseWriter, r *http.Request, app App, rec *statusRecorder, rule *EdgeRuleWAFResolved, body *wafInlineBody) (handled bool, submit func()) {
 	sample := newWAFSample(r, app, rule)
+	sample.Strict = h.edgeFeatureReleased(platformflags.EdgeWAFStrictInspection, app)
+	sample.GraphQL = wafGraphQLRequest(r, rule) && h.edgeFeatureReleased(platformflags.EdgeWAFGraphQLValues, app)
 	if (rule.Mode == api.EdgeWAFModeWarn || rule.Mode == api.EdgeWAFModeBlock) && h.edgeFeatureReleased(platformflags.EdgeWAFBlocking, app) {
+		if sample.Strict && h.wafInline != nil && h.edgeFeatureReleased(platformflags.EdgeWAFInlineBody, app) {
+			sample.Body, sample.BodyTruncated = body.read(w, r, app)
+		}
 		res := h.checkEdgeRuleWAFInline(rule, sample)
 		outcome := res.Outcome
 		if outcome == WAFInlineDetected {
@@ -201,23 +228,139 @@ func (h *Handler) applyEdgeRuleWAFRule(w http.ResponseWriter, r *http.Request, a
 			// The header names the edge rule, not the CRS rule, so the
 			// response does not teach a caller which signature fired.
 			rec.installHeaderOps([]EdgeRuleHeaderOp{{Action: "set", Name: "X-WAF-Warning", Value: rule.ID}})
-			return false, nil
+			if !requestHasBody(r) {
+				return false, nil
+			}
+			// The request still reaches the app: sample its body, so the
+			// rule's whole inspect_body_bytes is scored with every rule
+			// family and reported, past the in-path prefix (amendment 22) or
+			// past an oversized URI or headers that scored nothing
+			// (amendment 21). Without a body there is nothing more to find.
+			return false, h.sampleEdgeRuleWAF(r, rule, sample)
 		}
-		// The in-path check has scored the headers and URI. Without a body,
-		// an off-path sample would only add the rule families the in-path
-		// set leaves out, for a full-rule-set evaluation competing with
-		// in-path checks for the same CPUs (ADR-831 amendment 6). A skipped
-		// or failed check is still sampled.
+		// The in-path check has scored the headers, URI and body prefix.
+		// Without a body, an off-path sample would only add the rule
+		// families the in-path set leaves out, for a full-rule-set
+		// evaluation competing with in-path checks for the same CPUs
+		// (ADR-831 amendment 6). A body is still sampled: the sampled check
+		// scores the rule's whole inspect_body_bytes with every rule family.
+		// A skipped or failed check is still sampled.
 		if outcome == WAFInlineClean && !requestHasBody(r) {
 			return false, nil
+		}
+		// A block rule let this request through, so an attack the sampled
+		// check finds was past the in-path bounds or unchecked: it counts
+		// toward the rule's penalty (amendment 24).
+		if rule.Mode == api.EdgeWAFModeBlock {
+			sample.penalize = h.sampledWAFPenalty(r, app, rule.ID)
 		}
 	}
 	return false, h.sampleEdgeRuleWAF(r, rule, sample)
 }
 
+// wafGraphQLRequest reports whether r reaches a GraphQL endpoint (ADR-831
+// amendment 26): a path in api.EdgeWAFGraphQLDefaultPaths or the rule's
+// graphql_paths. The path decides, never the Content-Type: a client picks
+// its own, and application/graphql on a REST route would stop the check
+// scoring that route's names and comments.
+func wafGraphQLRequest(r *http.Request, rule *EdgeRuleWAFResolved) bool {
+	return api.EdgeWAFGraphQLPath(r.URL.Path, rule.GraphQLPaths)
+}
+
 func requestHasBody(r *http.Request) bool {
 	return r.Body != nil && r.Body != http.NoBody && r.ContentLength != 0
 }
+
+// wafInlineBody is the body prefix warn and block rules score in-path
+// (ADR-831 amendment 22), read at most once per request however many waf
+// rules match.
+type wafInlineBody struct {
+	done      bool
+	prefix    []byte
+	truncated bool
+}
+
+// read returns the first api.EdgeWAFMaxInlineBodyBytes of r's body, and
+// whether the body is longer, and puts the bytes it read back in front of
+// the rest, so the app and the off-path sample receive the body unchanged.
+//
+// It reads only a body that upload admission (admitRequestBody) would read
+// to the end before the app wakes anyway, under the same deadlines: the
+// size-derived total and the sliding idle read deadline. So a client that
+// stalls is held no longer than admission would hold it, and a stream that
+// expects a reply before it ends (native gRPC, an upgrade) is never read.
+// It returns nothing for a body api.EdgeWAFInlineBodyInspectable leaves to
+// the sampled check, when the connection cannot take a read deadline, and
+// for a body whose read failed: the error is put back after the bytes read,
+// for admission to answer.
+func (b *wafInlineBody) read(w http.ResponseWriter, r *http.Request, app App) ([]byte, bool) {
+	if b.done {
+		return b.prefix, b.truncated
+	}
+	b.done = true
+	if !requestHasBody(r) || requestBodyStreams(r, app) || !api.EdgeWAFInlineBodyInspectable(r.Header.Get("Content-Encoding")) {
+		return nil, false
+	}
+	controller := http.NewResponseController(w)
+	total := time.Now().Add(api.RequestUploadTimeoutForBytes(max(r.ContentLength, 0)))
+	if err := controller.SetReadDeadline(wafBodyReadDeadline(total)); err != nil {
+		return nil, false
+	}
+	defer func() { _ = controller.SetReadDeadline(time.Time{}) }()
+
+	size := int64(api.EdgeWAFMaxInlineBodyBytes) + 1
+	if r.ContentLength >= 0 {
+		size = min(r.ContentLength, int64(api.EdgeWAFMaxInlineBodyBytes))
+	}
+	buf := make([]byte, size)
+	n := 0
+	var err error
+	for n < len(buf) && err == nil {
+		var m int
+		m, err = r.Body.Read(buf[n:])
+		n += m
+		if err == nil {
+			_ = controller.SetReadDeadline(wafBodyReadDeadline(total))
+		}
+	}
+	buf = buf[:n]
+	if err != nil && !errors.Is(err, io.EOF) {
+		r.Body = &wafReplayedBody{Reader: io.MultiReader(bytes.NewReader(buf), wafErrReader{err}), Closer: r.Body}
+		return nil, false
+	}
+	r.Body = &wafReplayedBody{Reader: io.MultiReader(bytes.NewReader(buf), r.Body), Closer: r.Body}
+	switch {
+	case r.ContentLength > int64(api.EdgeWAFMaxInlineBodyBytes):
+		b.prefix, b.truncated = buf, true
+	case n > api.EdgeWAFMaxInlineBodyBytes:
+		b.prefix, b.truncated = buf[:api.EdgeWAFMaxInlineBodyBytes], true
+	default:
+		b.prefix = buf
+	}
+	return b.prefix, b.truncated
+}
+
+// wafBodyReadDeadline is the next read's deadline: the idle timeout from
+// now, or the total deadline if that comes first, as admission sets them.
+func wafBodyReadDeadline(total time.Time) time.Time {
+	if idle := time.Now().Add(api.RequestUploadIdleTimeout); idle.Before(total) {
+		return idle
+	}
+	return total
+}
+
+// wafReplayedBody is a request body with the bytes already read put back in
+// front of the rest.
+type wafReplayedBody struct {
+	io.Reader
+	io.Closer
+}
+
+// wafErrReader returns the error the in-path read hit, after the bytes read
+// before it, so admission reports it as it would have.
+type wafErrReader struct{ err error }
+
+func (e wafErrReader) Read([]byte) (int, error) { return 0, e.err }
 
 func (h *Handler) matchEdgeRuleWAF(r *http.Request, app App) []*EdgeRuleWAFResolved {
 	if h.edgeRules == nil || (h.wafInspector == nil && h.wafInline == nil) {
@@ -274,11 +417,17 @@ func (h *Handler) checkEdgeRuleWAFInline(rule *EdgeRuleWAFResolved, sample WAFSa
 		return WAFInlineResult{}
 	}
 	var res WAFInlineResult
-	if api.EdgeWAFHeadersExceedInspection(sample.Header) {
+	switch {
+	case sample.Strict && api.EdgeWAFURIExceedsInspection(sample.URI):
+		// Scoring the whole URI let a few long ones a second empty the
+		// app's check budget; scoring part of it would let a client hide
+		// a payload past the cut (ADR-831 amendment 21).
+		res = WAFInlineResult{Outcome: WAFInlineDetected, Categories: []string{api.EdgeWAFCategoryUninspectedURI}, Oversized: true}
+	case api.EdgeWAFHeadersExceedInspection(sample.Header):
 		// A check would leave part of the headers unscored, which a
 		// client can use to hide a payload (ADR-831 amendment 20).
 		res = WAFInlineResult{Outcome: WAFInlineDetected, Categories: []string{api.EdgeWAFCategoryUninspectedHeaders}, Oversized: true}
-	} else {
+	default:
 		res = h.wafInline.CheckInline(sample)
 	}
 	outcome := res.Outcome

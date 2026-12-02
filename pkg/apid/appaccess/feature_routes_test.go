@@ -24,7 +24,11 @@ func TestFeatureRoutesFollowOrganizationRoles(t *testing.T) {
 		{"POST /v1/apps/{slug}/deployments/dev-source", ok, ok, ok, no}, // deploy
 		{"GET /v1/apps/{slug}/instances", ok, ok, ok, ok},               // read
 		{"GET /v1/apps/{slug}/data-api/status", ok, ok, ok, ok},
+		{"POST /v1/apps/{slug}/data-api/mcp/read", ok, ok, ok, no}, // rows as the owner's key
 		{"GET /v1/apps/{slug}/postgres-bindings", ok, ok, ok, ok},
+		{"GET /v1/apps/{slug}/postgres/rehearsals/{run}", ok, ok, ok, ok},
+		{"GET /v1/apps/{slug}/postgres/rehearsals/pull-requests/{number}", ok, ok, ok, ok},
+		{"POST /v1/apps/{slug}/postgres/rehearsals", ok, ok, no, no},
 		{"GET /v1/apps/{slug}/env/batch/requests/{request_id}", ok, ok, ok, ok},
 		{"GET /v1/apps/{slug}/config/rollback/requests/{request_id}", ok, ok, ok, ok},
 		{"GET /v1/apps/{slug}/debug/requests/{req_id}", ok, ok, ok, ok}, // read logs

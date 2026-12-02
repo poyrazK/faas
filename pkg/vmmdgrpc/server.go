@@ -287,12 +287,27 @@ type Server struct {
 	// keeps (ADR-20261027090013 §5), keyed by instance. The zero value is
 	// ready to use.
 	sandboxRuns sync.Map
+	// sandboxDetached holds the persistent session VMs whose stream ended
+	// without a close or a pause, by instance, until a reattach takes one
+	// over or its grace ends (ADR-20261122132055 §7).
+	sandboxDetached sync.Map
+	// sandboxDetachMu guards sandboxStopping against a detach in flight: a
+	// stopping vmmd keeps no VM for a reattach (ADR-20261122132055 §7).
+	sandboxDetachMu sync.Mutex
+	sandboxStopping bool
+	// sandboxReattachGrace is how long a detached VM waits; zero is
+	// api.SandboxReattachGraceSec. Tests shorten it.
+	sandboxReattachGrace time.Duration
 	// sandboxUsageEvery is how often RunSandbox reports a session's usage;
 	// zero is api.SandboxUsageReportSec. Tests shorten it.
 	sandboxUsageEvery time.Duration
 	// sandboxStorage keeps persisted sandbox workspaces (ADR-20261027090013
 	// step 7); nil persists none. See WithSandboxWorkspaces.
 	sandboxStorage storage.StorageBackend
+	// sandboxVolumes keeps persistent sessions' workspace volumes
+	// (ADR-20261122132055 §4); nil refuses sessions with one.
+	sandboxVolumes       *fcvm.SandboxVolumes
+	executionFileStorage storage.StorageBackend
 
 	vmm VmmdAPI
 	ops *wire.OpsMetrics
@@ -1018,6 +1033,9 @@ func (s *Server) ExecuteExecution(ctx context.Context, req *vmmdpb.ExecuteExecut
 		s.ops.Observe(op, time.Since(start), err)
 		return nil, grpcerr.ToStatus(toProblem(err))
 	}
+	if wireReq.UsesFileTransport() {
+		return nil, status.Error(codes.InvalidArgument, "stored files require ExecuteExecutionFiles or the broker stream")
+	}
 	result, err := executionVMM.ExecuteExecution(ctx, req.GetInstance(), wireReq)
 	if err != nil {
 		s.ops.Observe(op, time.Since(start), err)
@@ -1053,6 +1071,9 @@ func (s *Server) RestoreExecution(ctx context.Context, req *vmmdpb.RestoreExecut
 	inst, err := executionVMM.WakeExecution(ctx, wakeReq)
 	s.ops.Observe(op, time.Since(start), err)
 	if err != nil {
+		// This envelope is payload-free. Keep the operator's preparation cause
+		// before schedd turns it into the bounded public restore_failed result.
+		s.log.Warn("vmmd: execution restore failed", "instance", wakeReq.Instance, "err", err)
 		return nil, grpcerr.ToStatus(toProblem(err))
 	}
 	if inst == nil {
@@ -1705,6 +1726,14 @@ func (s *Server) Stats(ctx context.Context, _ *vmmdpb.StatsRequest) (*vmmdpb.Sta
 			}
 		}
 		row.OpenConns = openConns[inst]
+		if _, measured := openConns[inst]; flowTelemetry.wired && !measured {
+			// conntrack could not be read for this instance: tell schedd the
+			// zero is not real rather than let it look idle.
+			row.OpenConnsUnavailable = true
+		}
+		if inbound, ok := flowTelemetry.inboundConns[inst]; ok {
+			row.OpenInboundConns = wrapperspb.Int64(inbound)
+		}
 		row.EgressCircuitEnforcement = s.egressCircuitEnforcement(inst)
 		row.HttpAdmissionEnforcement = s.httpAdmissionEnforcement(inst)
 		row.FlowSummaries = flowSummariesToProto(flowTelemetry.summaries[inst])
@@ -1727,8 +1756,16 @@ func (s *Server) openConns(ctx context.Context) map[string]int64 {
 }
 
 type flowTelemetrySnapshot struct {
+	// wired reports that this vmmd has a conntrack reader and host IPs, so
+	// an instance missing from openConns was not measured (the read or its
+	// lookup failed, or it has no host IP yet) rather than idle.
+	wired     bool
 	openConns map[string]int64
-	summaries map[string][]flowcount.FlowSummary
+	// inboundConns holds the flows a peer opened toward each instance. An
+	// instance is absent when the reader cannot split directions or its
+	// lookup failed, so Stats leaves open_inbound_conns unset.
+	inboundConns map[string]int64
+	summaries    map[string][]flowcount.FlowSummary
 }
 
 // flowTelemetry performs one conntrack warm and serves both the legacy
@@ -1745,7 +1782,7 @@ func (s *Server) flowTelemetry(ctx context.Context) flowTelemetrySnapshot {
 	}
 	hosts := provider.SnapshotLiveHostIPs()
 	if len(hosts) == 0 {
-		return flowTelemetrySnapshot{openConns: map[string]int64{}, summaries: map[string][]flowcount.FlowSummary{}}
+		return flowTelemetrySnapshot{wired: true, openConns: map[string]int64{}, inboundConns: map[string]int64{}, summaries: map[string][]flowcount.FlowSummary{}}
 	}
 	instances := make([]state.Instance, 0, len(hosts))
 	for id, hostIP := range hosts {
@@ -1753,9 +1790,9 @@ func (s *Server) flowTelemetry(ctx context.Context) flowTelemetrySnapshot {
 	}
 	if err := s.flowCounter.Warm(ctx, instances); err != nil {
 		if s.log != nil {
-			s.log.Warn("vmmd: conntrack snapshot failed; open connections omitted", "err", err)
+			s.log.Warn("vmmd: conntrack snapshot failed; open connections reported unavailable", "err", err)
 		}
-		return flowTelemetrySnapshot{}
+		return flowTelemetrySnapshot{wired: true}
 	}
 	counts := make(map[string]int64, len(hosts))
 	for id := range hosts {
@@ -1767,6 +1804,19 @@ func (s *Server) flowTelemetry(ctx context.Context) flowTelemetrySnapshot {
 			continue
 		}
 		counts[id] = value
+	}
+	inbound := make(map[string]int64)
+	if counter, ok := s.flowCounter.(flowcount.InboundCounter); ok {
+		for id := range counts {
+			value, err := counter.OpenInbound(ctx, id)
+			if err != nil {
+				if s.log != nil {
+					s.log.Warn("vmmd: conntrack inbound lookup failed", "instance", id, "err", err)
+				}
+				continue
+			}
+			inbound[id] = value
+		}
 	}
 
 	summaries := make(map[string][]flowcount.FlowSummary)
@@ -1784,7 +1834,7 @@ func (s *Server) flowTelemetry(ctx context.Context) flowTelemetrySnapshot {
 			}
 		}
 	}
-	return flowTelemetrySnapshot{openConns: counts, summaries: summaries}
+	return flowTelemetrySnapshot{wired: true, openConns: counts, inboundConns: inbound, summaries: summaries}
 }
 
 // buildInstanceStatsRow assembles one wire row from the per-instance
@@ -1905,6 +1955,7 @@ func (s *Server) Ping(ctx context.Context, _ *vmmdpb.PingRequest) (*vmmdpb.PingR
 		SupportsImageHealthcheck:           true,
 		SupportsImageHealthcheckMonitoring: true,
 		SupportsBorrowedBuilders:           s.borrowed.Supported(),
+		SupportsCacheExportStaging:         true,
 	}
 	// ADR-20261022184531: schedd's heartbeat marks a node that cannot adopt
 	// its configured base generation degraded. The report is cached; Ping

@@ -89,7 +89,7 @@ func (q *Queries) DeleteStoredWorkflowLiveVerifications(ctx context.Context, db 
 }
 
 const fenceStoredWorkflowLiveBaselineMutation = `-- name: FenceStoredWorkflowLiveBaselineMutation :exec
-UPDATE stored_workflows SET updated_at=updated_at WHERE app_id=$1 AND name=$2
+UPDATE stored_workflows SET updated_at=updated_at WHERE app_id=$1 AND name=$2 AND environment_id IS NULL
 `
 
 type FenceStoredWorkflowLiveBaselineMutationParams struct {
@@ -105,7 +105,7 @@ func (q *Queries) FenceStoredWorkflowLiveBaselineMutation(ctx context.Context, d
 }
 
 const getStoredWorkflowForLiveVerification = `-- name: GetStoredWorkflowForLiveVerification :one
-SELECT app_id, name, version, draft, published, published_version, enabled, updated_at, test_suite, test_report FROM stored_workflows WHERE app_id=$1 AND name=$2
+SELECT app_id, name, version, draft, published, published_version, enabled, updated_at, test_suite, test_report, environment_id, environment_key FROM stored_workflows WHERE app_id=$1 AND name=$2 AND environment_id IS NULL
 `
 
 type GetStoredWorkflowForLiveVerificationParams struct {
@@ -113,6 +113,7 @@ type GetStoredWorkflowForLiveVerificationParams struct {
 	Name  string
 }
 
+// Live verification is production's (ADR-20261104120000).
 func (q *Queries) GetStoredWorkflowForLiveVerification(ctx context.Context, db DBTX, arg GetStoredWorkflowForLiveVerificationParams) (StoredWorkflow, error) {
 	row := db.QueryRow(ctx, getStoredWorkflowForLiveVerification, arg.AppID, arg.Name)
 	var i StoredWorkflow
@@ -127,12 +128,14 @@ func (q *Queries) GetStoredWorkflowForLiveVerification(ctx context.Context, db D
 		&i.UpdatedAt,
 		&i.TestSuite,
 		&i.TestReport,
+		&i.EnvironmentID,
+		&i.EnvironmentKey,
 	)
 	return i, err
 }
 
 const getStoredWorkflowLiveBaselineHead = `-- name: GetStoredWorkflowLiveBaselineHead :one
-SELECT promotion_id, app_id, name, baseline_name, revision, suite_id, receipt, promoted_at FROM stored_workflow_live_baseline_promotions WHERE app_id=$1 AND name=$2 AND baseline_name=$3 ORDER BY revision DESC LIMIT 1
+SELECT promotion_id, app_id, name, baseline_name, revision, suite_id, receipt, promoted_at, environment_key FROM stored_workflow_live_baseline_promotions WHERE app_id=$1 AND name=$2 AND baseline_name=$3 ORDER BY revision DESC LIMIT 1
 `
 
 type GetStoredWorkflowLiveBaselineHeadParams struct {
@@ -153,12 +156,13 @@ func (q *Queries) GetStoredWorkflowLiveBaselineHead(ctx context.Context, db DBTX
 		&i.SuiteID,
 		&i.Receipt,
 		&i.PromotedAt,
+		&i.EnvironmentKey,
 	)
 	return i, err
 }
 
 const getStoredWorkflowLiveBaselineHistory = `-- name: GetStoredWorkflowLiveBaselineHistory :many
-SELECT promotion_id, app_id, name, baseline_name, revision, suite_id, receipt, promoted_at FROM stored_workflow_live_baseline_promotions WHERE app_id=$1 AND name=$2 AND baseline_name=$3 ORDER BY revision DESC LIMIT $4
+SELECT promotion_id, app_id, name, baseline_name, revision, suite_id, receipt, promoted_at, environment_key FROM stored_workflow_live_baseline_promotions WHERE app_id=$1 AND name=$2 AND baseline_name=$3 ORDER BY revision DESC LIMIT $4
 `
 
 type GetStoredWorkflowLiveBaselineHistoryParams struct {
@@ -191,6 +195,7 @@ func (q *Queries) GetStoredWorkflowLiveBaselineHistory(ctx context.Context, db D
 			&i.SuiteID,
 			&i.Receipt,
 			&i.PromotedAt,
+			&i.EnvironmentKey,
 		); err != nil {
 			return nil, err
 		}
@@ -203,7 +208,7 @@ func (q *Queries) GetStoredWorkflowLiveBaselineHistory(ctx context.Context, db D
 }
 
 const getStoredWorkflowLiveBaselinePromotion = `-- name: GetStoredWorkflowLiveBaselinePromotion :one
-SELECT promotion_id, app_id, name, baseline_name, revision, suite_id, receipt, promoted_at FROM stored_workflow_live_baseline_promotions WHERE promotion_id=$1
+SELECT promotion_id, app_id, name, baseline_name, revision, suite_id, receipt, promoted_at, environment_key FROM stored_workflow_live_baseline_promotions WHERE promotion_id=$1
 `
 
 func (q *Queries) GetStoredWorkflowLiveBaselinePromotion(ctx context.Context, db DBTX, promotionID pgtype.UUID) (StoredWorkflowLiveBaselinePromotion, error) {
@@ -218,12 +223,13 @@ func (q *Queries) GetStoredWorkflowLiveBaselinePromotion(ctx context.Context, db
 		&i.SuiteID,
 		&i.Receipt,
 		&i.PromotedAt,
+		&i.EnvironmentKey,
 	)
 	return i, err
 }
 
 const getStoredWorkflowLiveBaselineRetirement = `-- name: GetStoredWorkflowLiveBaselineRetirement :one
-SELECT retirement_id, app_id, name, baseline_name, receipt FROM stored_workflow_live_baseline_retirements WHERE app_id=$1 AND name=$2 AND baseline_name=$3
+SELECT retirement_id, app_id, name, baseline_name, receipt, environment_key FROM stored_workflow_live_baseline_retirements WHERE app_id=$1 AND name=$2 AND baseline_name=$3
 `
 
 type GetStoredWorkflowLiveBaselineRetirementParams struct {
@@ -241,12 +247,13 @@ func (q *Queries) GetStoredWorkflowLiveBaselineRetirement(ctx context.Context, d
 		&i.Name,
 		&i.BaselineName,
 		&i.Receipt,
+		&i.EnvironmentKey,
 	)
 	return i, err
 }
 
 const getStoredWorkflowLiveBaselineRetirementByID = `-- name: GetStoredWorkflowLiveBaselineRetirementByID :one
-SELECT retirement_id, app_id, name, baseline_name, receipt FROM stored_workflow_live_baseline_retirements WHERE retirement_id=$1
+SELECT retirement_id, app_id, name, baseline_name, receipt, environment_key FROM stored_workflow_live_baseline_retirements WHERE retirement_id=$1
 `
 
 func (q *Queries) GetStoredWorkflowLiveBaselineRetirementByID(ctx context.Context, db DBTX, retirementID pgtype.UUID) (StoredWorkflowLiveBaselineRetirement, error) {
@@ -258,12 +265,13 @@ func (q *Queries) GetStoredWorkflowLiveBaselineRetirementByID(ctx context.Contex
 		&i.Name,
 		&i.BaselineName,
 		&i.Receipt,
+		&i.EnvironmentKey,
 	)
 	return i, err
 }
 
 const getStoredWorkflowLiveSuite = `-- name: GetStoredWorkflowLiveSuite :one
-SELECT id, app_id, name, workflow_version, published_version, deployment_id, cases, created_at, updated_at, managed FROM stored_workflow_live_suites WHERE app_id=$1 AND name=$2 AND id=$3
+SELECT id, app_id, name, workflow_version, published_version, deployment_id, cases, created_at, updated_at, managed, environment_key FROM stored_workflow_live_suites WHERE app_id=$1 AND name=$2 AND id=$3
 `
 
 type GetStoredWorkflowLiveSuiteParams struct {
@@ -286,12 +294,13 @@ func (q *Queries) GetStoredWorkflowLiveSuite(ctx context.Context, db DBTX, arg G
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.Managed,
+		&i.EnvironmentKey,
 	)
 	return i, err
 }
 
 const getStoredWorkflowLiveVerification = `-- name: GetStoredWorkflowLiveVerification :one
-SELECT run_id, app_id, name, case_name, workflow_version, published_version, deployment_id, inputs_hash, live_test, idempotency_key, request_fingerprint, report, created_at FROM stored_workflow_live_verifications WHERE app_id=$1 AND name=$2 AND run_id=$3
+SELECT run_id, app_id, name, case_name, workflow_version, published_version, deployment_id, inputs_hash, live_test, idempotency_key, request_fingerprint, report, created_at, environment_key FROM stored_workflow_live_verifications WHERE app_id=$1 AND name=$2 AND run_id=$3
 `
 
 type GetStoredWorkflowLiveVerificationParams struct {
@@ -317,12 +326,13 @@ func (q *Queries) GetStoredWorkflowLiveVerification(ctx context.Context, db DBTX
 		&i.RequestFingerprint,
 		&i.Report,
 		&i.CreatedAt,
+		&i.EnvironmentKey,
 	)
 	return i, err
 }
 
 const getStoredWorkflowLiveVerificationByKey = `-- name: GetStoredWorkflowLiveVerificationByKey :one
-SELECT run_id, app_id, name, case_name, workflow_version, published_version, deployment_id, inputs_hash, live_test, idempotency_key, request_fingerprint, report, created_at FROM stored_workflow_live_verifications WHERE app_id=$1 AND name=$2 AND idempotency_key=$3
+SELECT run_id, app_id, name, case_name, workflow_version, published_version, deployment_id, inputs_hash, live_test, idempotency_key, request_fingerprint, report, created_at, environment_key FROM stored_workflow_live_verifications WHERE app_id=$1 AND name=$2 AND idempotency_key=$3
 `
 
 type GetStoredWorkflowLiveVerificationByKeyParams struct {
@@ -348,6 +358,7 @@ func (q *Queries) GetStoredWorkflowLiveVerificationByKey(ctx context.Context, db
 		&i.RequestFingerprint,
 		&i.Report,
 		&i.CreatedAt,
+		&i.EnvironmentKey,
 	)
 	return i, err
 }
@@ -406,7 +417,7 @@ func (q *Queries) InsertStoredWorkflowLiveBaselineRetirement(ctx context.Context
 
 const insertStoredWorkflowLiveSuite = `-- name: InsertStoredWorkflowLiveSuite :one
 INSERT INTO stored_workflow_live_suites(id,app_id,name,workflow_version,published_version,deployment_id,cases,managed)
-VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT(id) DO NOTHING RETURNING id, app_id, name, workflow_version, published_version, deployment_id, cases, created_at, updated_at, managed
+VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT(id) DO NOTHING RETURNING id, app_id, name, workflow_version, published_version, deployment_id, cases, created_at, updated_at, managed, environment_key
 `
 
 type InsertStoredWorkflowLiveSuiteParams struct {
@@ -443,6 +454,7 @@ func (q *Queries) InsertStoredWorkflowLiveSuite(ctx context.Context, db DBTX, ar
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.Managed,
+		&i.EnvironmentKey,
 	)
 	return i, err
 }
@@ -450,7 +462,7 @@ func (q *Queries) InsertStoredWorkflowLiveSuite(ctx context.Context, db DBTX, ar
 const insertStoredWorkflowLiveVerification = `-- name: InsertStoredWorkflowLiveVerification :one
 INSERT INTO stored_workflow_live_verifications
 (run_id,app_id,name,case_name,workflow_version,published_version,deployment_id,inputs_hash,live_test,idempotency_key,request_fingerprint)
-VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING run_id, app_id, name, case_name, workflow_version, published_version, deployment_id, inputs_hash, live_test, idempotency_key, request_fingerprint, report, created_at
+VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING run_id, app_id, name, case_name, workflow_version, published_version, deployment_id, inputs_hash, live_test, idempotency_key, request_fingerprint, report, created_at, environment_key
 `
 
 type InsertStoredWorkflowLiveVerificationParams struct {
@@ -496,12 +508,13 @@ func (q *Queries) InsertStoredWorkflowLiveVerification(ctx context.Context, db D
 		&i.RequestFingerprint,
 		&i.Report,
 		&i.CreatedAt,
+		&i.EnvironmentKey,
 	)
 	return i, err
 }
 
 const listStoredWorkflowLiveBaselineHeads = `-- name: ListStoredWorkflowLiveBaselineHeads :many
-SELECT DISTINCT ON (head.baseline_name) head.promotion_id, head.app_id, head.name, head.baseline_name, head.revision, head.suite_id, head.receipt, head.promoted_at FROM stored_workflow_live_baseline_promotions AS head
+SELECT DISTINCT ON (head.baseline_name) head.promotion_id, head.app_id, head.name, head.baseline_name, head.revision, head.suite_id, head.receipt, head.promoted_at, head.environment_key FROM stored_workflow_live_baseline_promotions AS head
 WHERE head.app_id=$1 AND head.name=$2 AND NOT EXISTS (SELECT 1 FROM stored_workflow_live_baseline_retirements AS retired WHERE retired.app_id=head.app_id AND retired.name=head.name AND retired.baseline_name=head.baseline_name) ORDER BY head.baseline_name,head.revision DESC LIMIT $3
 `
 
@@ -529,6 +542,7 @@ func (q *Queries) ListStoredWorkflowLiveBaselineHeads(ctx context.Context, db DB
 			&i.SuiteID,
 			&i.Receipt,
 			&i.PromotedAt,
+			&i.EnvironmentKey,
 		); err != nil {
 			return nil, err
 		}
@@ -541,7 +555,7 @@ func (q *Queries) ListStoredWorkflowLiveBaselineHeads(ctx context.Context, db DB
 }
 
 const listStoredWorkflowLiveSuites = `-- name: ListStoredWorkflowLiveSuites :many
-SELECT id, app_id, name, workflow_version, published_version, deployment_id, cases, created_at, updated_at, managed FROM stored_workflow_live_suites WHERE app_id=$1 AND name=$2 ORDER BY created_at DESC,id DESC LIMIT $3
+SELECT id, app_id, name, workflow_version, published_version, deployment_id, cases, created_at, updated_at, managed, environment_key FROM stored_workflow_live_suites WHERE app_id=$1 AND name=$2 ORDER BY created_at DESC,id DESC LIMIT $3
 `
 
 type ListStoredWorkflowLiveSuitesParams struct {
@@ -570,6 +584,7 @@ func (q *Queries) ListStoredWorkflowLiveSuites(ctx context.Context, db DBTX, arg
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.Managed,
+			&i.EnvironmentKey,
 		); err != nil {
 			return nil, err
 		}
@@ -582,7 +597,7 @@ func (q *Queries) ListStoredWorkflowLiveSuites(ctx context.Context, db DBTX, arg
 }
 
 const listStoredWorkflowLiveVerifications = `-- name: ListStoredWorkflowLiveVerifications :many
-SELECT run_id, app_id, name, case_name, workflow_version, published_version, deployment_id, inputs_hash, live_test, idempotency_key, request_fingerprint, report, created_at FROM stored_workflow_live_verifications WHERE app_id=$1 AND name=$2
+SELECT run_id, app_id, name, case_name, workflow_version, published_version, deployment_id, inputs_hash, live_test, idempotency_key, request_fingerprint, report, created_at, environment_key FROM stored_workflow_live_verifications WHERE app_id=$1 AND name=$2
 ORDER BY created_at DESC,run_id DESC LIMIT $3
 `
 
@@ -615,6 +630,7 @@ func (q *Queries) ListStoredWorkflowLiveVerifications(ctx context.Context, db DB
 			&i.RequestFingerprint,
 			&i.Report,
 			&i.CreatedAt,
+			&i.EnvironmentKey,
 		); err != nil {
 			return nil, err
 		}
@@ -627,7 +643,7 @@ func (q *Queries) ListStoredWorkflowLiveVerifications(ctx context.Context, db DB
 }
 
 const lockStoredWorkflowForLiveSuite = `-- name: LockStoredWorkflowForLiveSuite :one
-SELECT app_id, name, version, draft, published, published_version, enabled, updated_at, test_suite, test_report FROM stored_workflows WHERE app_id=$1 AND name=$2 FOR SHARE
+SELECT app_id, name, version, draft, published, published_version, enabled, updated_at, test_suite, test_report, environment_id, environment_key FROM stored_workflows WHERE app_id=$1 AND name=$2 AND environment_id IS NULL FOR SHARE
 `
 
 type LockStoredWorkflowForLiveSuiteParams struct {
@@ -649,6 +665,8 @@ func (q *Queries) LockStoredWorkflowForLiveSuite(ctx context.Context, db DBTX, a
 		&i.UpdatedAt,
 		&i.TestSuite,
 		&i.TestReport,
+		&i.EnvironmentID,
+		&i.EnvironmentKey,
 	)
 	return i, err
 }
@@ -828,7 +846,7 @@ func (q *Queries) StoredWorkflowLiveStep(ctx context.Context, db DBTX, arg Store
 }
 
 const updateStoredWorkflowLiveSuite = `-- name: UpdateStoredWorkflowLiveSuite :one
-UPDATE stored_workflow_live_suites SET cases=$4,updated_at=now() WHERE app_id=$1 AND name=$2 AND id=$3 RETURNING id, app_id, name, workflow_version, published_version, deployment_id, cases, created_at, updated_at, managed
+UPDATE stored_workflow_live_suites SET cases=$4,updated_at=now() WHERE app_id=$1 AND name=$2 AND id=$3 RETURNING id, app_id, name, workflow_version, published_version, deployment_id, cases, created_at, updated_at, managed, environment_key
 `
 
 type UpdateStoredWorkflowLiveSuiteParams struct {
@@ -857,6 +875,7 @@ func (q *Queries) UpdateStoredWorkflowLiveSuite(ctx context.Context, db DBTX, ar
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.Managed,
+		&i.EnvironmentKey,
 	)
 	return i, err
 }

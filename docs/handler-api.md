@@ -61,9 +61,16 @@ Return any of these:
 | A string or bytes | the body, status 200 |
 | Any other value | JSON |
 
-A `body` that is not a string or bytes is JSON-encoded, and you set
-`content-type` yourself. An object without a `body` key is sent whole as
-JSON. A header value may be a list, one header line per item, so several
+A `body` that is not a string or bytes is JSON-encoded and sent as
+`application/json`, and a string body as `text/plain`, unless you set
+`content-type`; bytes are `application/octet-stream`.
+
+An object's `status` or `statusCode` sets the response status when it is an
+HTTP status (100-599, a number or a three-digit string); any other value is
+data, so `{"status": "ok"}` answers 200. An object without a `body` key is
+sent whole as JSON, so `{"status": 503, "error": "db down"}` answers 503 with
+that JSON. An object holding only a status and `headers`, such as
+`{"status": 204}`, answers with an empty body. A header value may be a list, one header line per item, so several
 `Set-Cookie` headers work.
 
 A thrown exception returns `500` with `{"error": "handler_error", "message",
@@ -87,6 +94,12 @@ be trusted:
 | `x-faas-deadline-ms` | milliseconds left in the request's budget at dispatch |
 | `x-faas-invocation-source` | on platform calls only: what made the call, such as `cron`, `inbound_webhook`, `async_invoke` or `replay` |
 | `x-faas-invocation-attempt` | on platform calls only: which delivery attempt this is |
+| `x-gregale-batch-size` | on batched [broker trigger](broker-triggers.md) deliveries only: how many records the body holds |
+
+Paths under `/_triggers/` are reserved for trigger deliveries: Gregale
+answers `404` to any request there that it did not deliver itself, so a
+request your handler receives on that path, or with `x-gregale-batch-size`,
+came from a trigger.
 
 Async, queue and cron calls are delivered at least once. Make them safe to
 repeat with the invocation ID or a key of your own, not the attempt number.

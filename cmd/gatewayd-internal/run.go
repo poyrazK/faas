@@ -32,9 +32,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"net"
 	"net/http"
-	"net/http/httptest"
 	"net/netip"
 	"net/url"
 	"os"
@@ -54,6 +54,7 @@ import (
 	"github.com/miekg/dns"
 	"github.com/onebox-faas/faas/pkg/logsanitize"
 	"github.com/prometheus/client_golang/prometheus"
+	"google.golang.org/protobuf/proto"
 
 	apidpb "github.com/onebox-faas/faas/api/proto/onebox/faas/apid/v1"
 	"github.com/onebox-faas/faas/pkg/api"
@@ -1075,15 +1076,20 @@ func (a *synthAdapter) forwardInvocationWithStatusAndBody(ctx context.Context, t
 	//nolint:contextcheck // gateway.WithEdgeJWTIdentity inherits req.Context.
 	req = req.WithContext(gateway.WithEdgeJWTIdentity(req.Context(), gateway.EdgeJWTIdentity{Issuer: inv.EdgeJWTIssuer, Subject: inv.EdgeJWTSubject}))
 
-	rec := httptest.NewRecorder()
+	req, span := startInvocationSpan(req, inv, publish)
+	defer span.End()
+	resultLimit := invocationResultLimit(inv)
+	rec := newCappedRecorder(resultLimit)
 	started := time.Now()
 	if err := serveSyntheticForward(ctx, a.forward(target), rec, req); err != nil {
 		inv.Result = nil
+		endInvocationSpan(span, 0, err)
 		return inv, 0, nil, err
 	}
 	if rec.Code == 0 {
 		rec.Code = http.StatusOK
 	}
+	endInvocationSpan(span, rec.Code, nil)
 	if publish {
 		// A debug mirror replay (publish=false) is a copy, not a delivery.
 		a.observeInvocation(req, target, inv, started, rec.Code)
@@ -1115,6 +1121,14 @@ func (a *synthAdapter) forwardInvocationWithStatusAndBody(ctx context.Context, t
 		}
 	} else {
 		inv.Result = nil
+	}
+	if rec.truncated() || len(inv.Result) > resultLimit {
+		observed := max(rec.total, int64(len(inv.Result)))
+		if publish && strictInvocationResult(inv) {
+			inv.Result = nil
+			return inv, 0, nil, errInvocationResultTooLarge(observed, resultLimit)
+		}
+		inv.Result = truncatedInvocationResult(observed, resultLimit)
 	}
 	if (rec.Code >= http.StatusBadRequest && rec.Code < http.StatusInternalServerError) ||
 		(rec.Code == http.StatusInternalServerError && isHandlerErrorResult(body)) {
@@ -1205,6 +1219,15 @@ type runDeps struct {
 	// stored hashes through apid (ADR 20261029202403). Nil compares plain
 	// hashes locally (unit tests).
 	credentialMatcher gateway.CredentialMatcher
+	// oauthConsumers enrolls MCP OAuth callers as API consumers through
+	// apid (ADR-20261124094745); nil leaves them unattributed.
+	oauthConsumers gateway.OAuthConsumerEnroller
+	// oauthLinks links signed-in MCP callers to consumer keys they hold.
+	oauthLinks gateway.OAuthConsumerLinker
+	// accountTools answers MCP account tools (ADR-20261125194510).
+	accountTools gateway.MCPAccountToolAnswerer
+	// upgradeLinks adds apid's upgrade links to plan-limit refusals.
+	upgradeLinks gateway.ConsumerUpgradeLinker
 	// apiMonetization is the API monetization release gate
 	// (ADR-20261018090210), following the api_monetization_enabled runtime
 	// setting. Nil keeps monetization off.
@@ -1372,6 +1395,9 @@ type runDeps struct {
 	// sandboxTokens verifies sandbox session tokens with apid's public keys
 	// (ADR-20261027090013); nil keeps the sandbox data plane off.
 	sandboxTokens *sandboxtoken.Verifier
+	// sandboxResumes asks apid to resume a data-plane call's paused session
+	// (ADR-20261122132055 §1); nil keeps such calls failing.
+	sandboxResumes sandboxResumeClient
 	// sandboxPreviewDomain is FAAS_SANDBOX_PREVIEW_DOMAIN (ADR-20261027090013
 	// §11); "" keeps sandbox previews off.
 	sandboxPreviewDomain string
@@ -1703,6 +1729,7 @@ func runOnPool(ctx context.Context, log *slog.Logger, pool *pgxpool.Pool) error 
 	// key, fetched over the same channel; the gateway can mint none.
 	deps.sandboxTokens = sandboxtoken.NewVerifier()
 	go apidgrpc.RefreshSandboxKeys(ctx, credentialAuth, deps.sandboxTokens, log)
+	deps.sandboxResumes = credentialAuth
 	if deps.sandboxPreviewDomain, err = api.NormalizeSandboxPreviewDomain(osGetenv("FAAS_SANDBOX_PREVIEW_DOMAIN")); err != nil {
 		return fmt.Errorf("gatewayd-internal: %w", err)
 	}
@@ -1884,6 +1911,10 @@ func runOnPool(ctx context.Context, log *slog.Logger, pool *pgxpool.Pool) error 
 		WithDeploymentSmokeTargetLoader(newDeploymentSmokeTargetLoader(pgStore)).
 		// ADR 20261114150000 §3: stamp each deployment's killed flags.
 		WithFlagKillLoader(pgStore.FeatureFlagKillsForDeployment).
+		// ADR-20261124212701: each app environment's edge-routed flags.
+		WithEdgeFlagLoader(pgStore.FeatureFlagEdgeForApp).
+		// ADR 20261119102741 §4: stamp each verified customer's cohorts.
+		WithFlagCohortLoader(pgStore.AnalyticsCohortsForDeploymentCustomer).
 		// ADR-733: a 5xx asks for a crash capture; the store applies opt-in,
 		// one-in-flight and cooldown. Off unless FAAS_CRASH_SNAPSHOTS=1.
 		WithCrashCaptureRequester(crashCaptureRequester(pgStore, os.Getenv("FAAS_CRASH_SNAPSHOTS"), crashCaptureRequests)).
@@ -2459,6 +2490,12 @@ func runOnPool(ctx context.Context, log *slog.Logger, pool *pgxpool.Pool) error 
 	// only writer of approval requests and the activity log.
 	agentGate := apidgrpc.AgentGate{Auth: credentialAuth}
 	deps.authMw.RemoteAgentGate, deps.authMw.ActivityRecorder = agentGate, agentGate
+	// ADR-20261124094745: apid, the only writer of consumers, enrolls a
+	// verified MCP OAuth caller as the app's consumer.
+	deps.oauthConsumers = apidgrpc.OAuthConsumers{Auth: credentialAuth}
+	deps.upgradeLinks = apidgrpc.OAuthConsumers{Auth: credentialAuth}
+	deps.oauthLinks = apidgrpc.OAuthConsumers{Auth: credentialAuth}
+	deps.accountTools = apidgrpc.OAuthConsumers{Auth: credentialAuth}
 	// Issue #560: per-deployment require_authn (pro/Scale opt-in).
 	// Build the narrow gateway.RequireAuthnAuthenticator
 	// adapter around the production middleware and the
@@ -3033,6 +3070,9 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	// sides intentionally share deps.responseCache so a deploy or rule update
 	// invalidates the exact cache serving customer traffic.
 	handler.WithResponseCache(deps.responseCache)
+	if deps.pgStore != nil && deps.responseCache != nil {
+		handler.WithCacheWakeRefill(ctx, deps.pgStore)
+	}
 	if deps.declaredRoutesMatcher != nil {
 		// A nil pointer in the interface would defeat the handler's nil checks.
 		handler.WithDeclaredRouteMatcher(deps.declaredRoutesMatcher)
@@ -3155,10 +3195,23 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	if deps.credentialMatcher != nil {
 		handler.WithCredentialMatcher(deps.credentialMatcher)
 	}
+	if deps.oauthConsumers != nil {
+		handler.WithOAuthConsumers(deps.oauthConsumers)
+	}
+	if deps.oauthLinks != nil {
+		handler.WithOAuthConsumerLinks(deps.oauthLinks)
+	}
+	if deps.upgradeLinks != nil {
+		handler.WithUpgradeLinks(deps.upgradeLinks)
+	}
+	if deps.accountTools != nil {
+		handler.WithMCPAccountTools(deps.accountTools)
+	}
 	handler.WithTenantRequestBudgetStore(newTenantRequestBudgetStore(deps.pgStore))
 	handler.WithAPIMonetization(deps.apiMonetization)
 	handler.WithAPIMonetizationFlags(deps.platformFlags)
 	handler.WithEdgeFeatureFlags(deps.platformFlags)
+	handler.WithEdgeFlags(deps.platformFlags)
 	handler.WithTrafficRevocationFenceFlags(deps.platformFlags)
 	handler.WithCapabilities(deps.capabilityAllowed)
 	// ADR-978: order the warm-capacity queue by route priority. Rules are
@@ -3571,13 +3624,14 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 			coverageNode = state.DefaultLocalNodeName
 		}
 		publisher := gateway.NewRequestTelemetryPublisher(gateway.RequestTelemetryPublisherConfig{
-			Enabled:        true,
-			FlushInterval:  5 * time.Second,
-			FlushBatchSize: 256,
-			MaxRetries:     3,
-			MinuteCollapse: osGetenv("FAAS_REQUEST_TELEMETRY_MINUTE_COLLAPSE") == "1",
-			OnDropped:      deps.metrics.AddRequestTelemetryDropped,
-			OnShipped:      deps.metrics.AddRequestTelemetryShipped,
+			Enabled:           true,
+			FlushInterval:     5 * time.Second,
+			FlushBatchSize:    256,
+			MaxRetries:        3,
+			MinuteCollapse:    osGetenv("FAAS_REQUEST_TELEMETRY_MINUTE_COLLAPSE") == "1",
+			OnDropped:         deps.metrics.AddRequestTelemetryDropped,
+			OnPlatformDropped: deps.metrics.AddRequestTelemetryPlatformDropped,
+			OnShipped:         deps.metrics.AddRequestTelemetryShipped,
 			OnCoverage: func(heartbeatCtx context.Context, report gateway.RequestTelemetryCoverage) error {
 				if rtTLSErr != nil {
 					return rtTLSErr
@@ -3606,7 +3660,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 					SamplingBasisPoints: int32(report.SamplingBasisPoints), DroppedTotal: report.DroppedTotal,
 					PendingCount: int32(report.PendingCount), SourceAtUnixMs: report.SourceAt.UnixMilli(),
 					AppScoped: report.AppScoped, UnattributedDroppedTotal: report.UnattributedDroppedTotal, AppGaps: appGaps,
-					Analytics: analytics,
+					Analytics: analytics, CleanStop: report.CleanStop,
 				})
 				if err != nil {
 					return err
@@ -3655,6 +3709,9 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 					ReferrerHost:                         row.ReferrerHost,
 					Country:                              row.Country,
 					WakeId:                               row.WakeID,
+					ExecutionPath:                        row.ExecutionPath,
+					ExecutionWakeId:                      row.ExecutionWakeID,
+					WakeWaitMs:                           int32(row.WakeWaitMS),
 					TraceInferred:                        row.TraceInferred,
 					PlatformRefusal:                      row.PlatformRefusal,
 					DeploymentPinned:                     row.DeploymentPinned,
@@ -3684,6 +3741,9 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 				}
 				if row.Count < 1 {
 					req.Count = 1
+				}
+				if sum, most, ok := row.ExactLatency(); ok {
+					req.LatencySumMs, req.LatencyMaxMs = proto.Int64(sum), proto.Int32(int32(min(most, math.MaxInt32)))
 				}
 				if err := stream.Send(req); err != nil {
 					_ = stream.CloseSend()
@@ -3757,6 +3817,15 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 				OnLost:    deps.metrics.AddRequestAnalyticsRollupLost,
 			}, log)
 		}
+		if osGetenv("FAAS_ROUTE_RESOURCE_PEAKS") != "0" {
+			// ADR-20261121170000: per-instance route minutes for apps the
+			// route_resource_peaks flag releases. Its own client, so the
+			// shipper never races the publisher actor's rtCli.
+			handler.WithInstanceRouteMinutes(ctx, gateway.InstanceRouteMinutesConfig{
+				Ship:      newInstanceRouteShipper(apidRTTarget, rtTLS, rtTLSErr, coverageNode),
+				OnDropped: func(n int) { deps.metrics.AddInstanceRouteMinutesDropped(int64(n)) },
+			})
+		}
 		// Wake the publisher as the recorder approaches capacity so the
 		// normal five-second ticker is only the idle fallback.
 		recorder.SetWakeHook(publisher.Wake)
@@ -3775,6 +3844,14 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 			"ring_size", 4096,
 			"flush_interval", 5*time.Second,
 			"apid_target", apidRTTarget)
+	}
+	if deps.pgStore != nil && deps.responseCache != nil {
+		handler.WithCacheStageLoader(deps.pgStore.ReadCommittedCacheStage)
+		handler.WithCacheCheckVerifier(deps.pgStore.ConsumeCacheCheck)
+		go watchCachePublications(ctx, deps.pgStore, handler, log)
+		if deps.trafficSession != nil {
+			go watchCacheStages(ctx, deps.pgStore, deps.responseCache, deps.trafficSession, log)
+		}
 	}
 
 	// SIGHUP = "drop in-memory rate-limit buckets". Operators use this after
@@ -4106,11 +4183,15 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	// ADR-830: Gregale-owned hosts keep the forced static set; on customer
 	// hosts this hop sets nothing so the app's own value is the only copy
 	// gatewayd-public sees, and gatewayd-public fills defaults.
+	// The CSP gate also needs a platform host: on app and custom-domain
+	// hosts the apid paths (/login, /docs, /dashboard, /v1/…) belong to the
+	// app (ADR-480), and the dashboard's nonce policy blocked those pages'
+	// inline and CDN scripts (prod hunt r32).
 	domains := deps.domains
 	publicHandler = httpsec.ForSurface(
 		func(r *http.Request) httpsec.Surface { return httpsec.ClassifyHostIn(r.Host, domains) },
 		false,
-		httpsec.Nonce(func(r *http.Request) bool { return isApidPath(r.URL.Path) }, publicHandler),
+		httpsec.Nonce(dashboardCSPGate, publicHandler),
 	)
 
 	// HSTS is seeded from the environment before the listener is built and
@@ -4306,6 +4387,10 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 				internalStreamingCapHandler(deps.edgeRulesMatcher, resolve, log).ServeHTTP(w, r)
 				return
 			}
+			if strings.HasSuffix(r.URL.Path, "/cache-preflight") || strings.HasSuffix(r.URL.Path, "/cache-preflight/start") || strings.HasSuffix(r.URL.Path, "/cache-preflight/prepare") {
+				responseChecker.CachePreflight(w, r, handler)
+				return
+			}
 			if strings.HasSuffix(r.URL.Path, "/response-check") {
 				responseChecker.ServeHTTP(w, r)
 				return
@@ -4423,7 +4508,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 			ObserveRequestAttempt: chaosMatchRecorder.ObserveRequestAttempt,
 			ObserveTCPAttempt:     chaosMatchRecorder.ObserveTCPAttempt,
 			Forward:               deps.nodeCache.Forwarding(),
-			RawForward:            deps.nodeCache.RawForwarding(),
+			RawForward:            deps.nodeCache.ServiceRawForwarding(),
 			ObserveRequest:        handler.RecordServiceRequest,
 			// ADR-196: a call to a parked internal service must hold and
 			// wake exactly like a public request does. Without this seam a
@@ -4758,11 +4843,13 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 				httpsSrv.Protocols.SetHTTP2(true)
 				httpsSrv.ReadTimeout = readTimeoutOrDefault(deps.readTimeout)
 				httpsSrv.WriteTimeout = writeTimeoutOrDefault(deps.writeTimeout)
+				guestServiceServer(httpsSrv)
 				httpsDrain := addSrv(httpsSrv)
 				httpsListener, listenErr := deps.listen("tcp", httpsAddr)
 				if listenErr != nil {
 					return fmt.Errorf("gatewayd guest service HTTPS listen %s: %w", httpsAddr, listenErr)
 				}
+				httpsListener = guestServiceListener{httpsListener}
 				go func() {
 					log.Info("gatewayd guest service HTTPS listening", "addr", httpsAddr)
 					if err := httpsDrain.ServeErr(httpsSrv.ServeTLS(httpsDrain.Listener(httpsListener), "", "")); err != nil {
@@ -4832,7 +4919,11 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 					if strings.TrimSpace(cfg.ServiceTCPListen) == "" || deps.pgStore == nil {
 						return errors.New("gatewayd: service_tcp_dns requires service_tcp_listen and the state store")
 					}
-					dnsHandler.WithServiceAddressLookup(newServiceAddressLookup(deps.pgStore, cfg.NodeName, log))
+					var booting bootingServiceAddressCallerLookup
+					if deps.nodeCache != nil && cfg.NodeName != "" {
+						booting = newBootingServiceAddressCallerLookup(deps.pgStore, deps.nodeCache.cache, newLocalNodeID(deps.pgStore, cfg.NodeName))
+					}
+					dnsHandler.WithServiceAddressLookup(newServiceAddressLookup(deps.pgStore, cfg.NodeName, booting, log))
 					log.Info("gatewayd: service DNS answers private service addresses", "service_address_cidr", api.ServiceAddressCIDR().String())
 				}
 				// ADR-1027: app guests reach managed databases through the
@@ -5194,11 +5285,13 @@ func startGuestServiceHTTPListeners(deps runDeps, addr string, handler http.Hand
 		srv.Protocols.SetUnencryptedHTTP2(true)
 		srv.ReadTimeout = readTimeoutOrDefault(deps.readTimeout)
 		srv.WriteTimeout = writeTimeoutOrDefault(deps.writeTimeout)
+		guestServiceServer(srv)
 		drain := addSrv(srv)
 		listener, err := deps.listen("tcp", httpAddr)
 		if err != nil {
 			return fmt.Errorf("gatewayd: guest service proxy listen %s: %w", httpAddr, err)
 		}
+		listener = guestServiceListener{listener}
 		go func() {
 			log.Info("gatewayd guest service proxy listening", "addr", httpAddr)
 			if err := drain.ServeErr(srv.Serve(drain.Listener(listener))); err != nil {

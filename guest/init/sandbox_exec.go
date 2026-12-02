@@ -3,7 +3,9 @@ package main
 import (
 	"context"
 	"io"
+	"maps"
 	"path"
+	"slices"
 	"sync"
 	"syscall"
 	"time"
@@ -30,8 +32,51 @@ func (s *sandboxServer) commandSpec(req sandboxproto.Request) sandboxCommandSpec
 	case !path.IsAbs(dir):
 		dir = path.Join(s.workspace, dir)
 	}
-	return sandboxCommandSpec{argv: req.Argv, env: sandboxEnv(home, user, req.TTY, req.Env), dir: dir, root: root,
+	return sandboxCommandSpec{argv: req.Argv, env: sandboxEnv(home, user, req.TTY, s.commandEnv(req.Env)), dir: dir, root: root,
 		tty: req.TTY, rows: req.Rows, cols: req.Cols}
+}
+
+// setSessionEnv replaces the session's environment and names what is set.
+func (s *sandboxServer) setSessionEnv(env map[string]string) sandboxproto.SessionEnvResult {
+	kept := maps.Clone(env)
+	s.envMu.Lock()
+	s.env = kept
+	s.envMu.Unlock()
+	names := slices.Sorted(maps.Keys(kept))
+	if names == nil {
+		names = []string{}
+	}
+	return sandboxproto.SessionEnvResult{Names: names}
+}
+
+// forked records that this session is a fork of source and signals the
+// commands that asked to reseed (ADR-20261122132055 §3).
+func (s *sandboxServer) forked(source string) sandboxproto.ForkedResult {
+	s.envMu.Lock()
+	s.forkedFrom = source
+	s.envMu.Unlock()
+	n := s.commands.signalFork()
+	s.log.Info("sandbox: forked", "forked_from", source, "signaled", n)
+	return sandboxproto.ForkedResult{Signaled: n}
+}
+
+// commandEnv is the session's environment under a command's own variables;
+// a fork's marker goes over both.
+func (s *sandboxServer) commandEnv(requested map[string]string) map[string]string {
+	s.envMu.Lock()
+	defer s.envMu.Unlock()
+	if len(s.env) == 0 && s.forkedFrom == "" {
+		return requested
+	}
+	out := maps.Clone(s.env)
+	if out == nil {
+		out = map[string]string{}
+	}
+	maps.Copy(out, requested)
+	if s.forkedFrom != "" {
+		out[sandboxproto.ForkedFromEnv] = s.forkedFrom
+	}
+	return out
 }
 
 // exec runs a command in the foreground, streaming its output until it

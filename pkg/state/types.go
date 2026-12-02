@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/capgrant"
 	"github.com/onebox-faas/faas/pkg/dispatch"
 	"github.com/onebox-faas/faas/pkg/exclusivework"
 	"github.com/onebox-faas/faas/pkg/publicstatus"
@@ -847,6 +848,9 @@ type APIConsumer struct {
 	// PlatformTenantManaged marks rows created by the account owner's
 	// platform-tenant bundle apply. A tenant link alone does not imply ownership.
 	PlatformTenantManaged bool
+	// EnvironmentID is the project environment the consumer belongs to;
+	// empty is production (ADR-20261104120000 amendment 2026-11-22).
+	EnvironmentID string
 }
 
 // Active reports whether the consumer can authenticate requests.
@@ -887,6 +891,9 @@ type ConsumerKey struct {
 	ExpiresAt  *time.Time
 	LastUsedAt *time.Time
 	RevokedAt  *time.Time
+	// EnvironmentID is the key's consumer's environment; empty is
+	// production (ADR-20261104120000 amendment 2026-11-22).
+	EnvironmentID string
 }
 
 // APIConsumerUsageEvent is the durable, billing-oriented usage increment
@@ -978,6 +985,8 @@ type RequestAuditRecord struct {
 // APIConsumerUsageBucket is the read-side aggregate for one app, attributed
 // consumer, verified surface, or verified JWT rule, and UTC minute.
 type APIConsumerUsageBucket struct {
+	// Model is populated only by the pricing engine for a model-rated bucket.
+	Model                  string
 	AccountID              string
 	AppID                  string
 	ConsumerKey            string
@@ -1059,6 +1068,7 @@ type APIConsumerRateCard struct {
 	// units (ADR-952); unlisted routes count 1. Weighted units feed the
 	// allowance and tiers.
 	RouteWeights map[string]int64
+	ModelPrices  map[string]int64
 	// PlanID names the consumer plan whose price history this card belongs
 	// to (ADR-953); empty is the app default plan.
 	PlanID string
@@ -1073,7 +1083,10 @@ type APIConsumerRateCard struct {
 	// (ADR-1325).
 	ProrateMonthlyFees bool
 	EffectiveFrom      time.Time
-	CreatedAt          time.Time
+	// EffectiveUntil is the exclusive end of a resolved plan assignment.
+	// Stored rate cards have an open end until superseded.
+	EffectiveUntil time.Time
+	CreatedAt      time.Time
 }
 
 // MonthlyFees reports whether the card charges a base fee or a minimum.
@@ -1217,6 +1230,8 @@ const (
 // APIConsumerUsageStatementBucket is the priced snapshot for one UTC minute.
 // Empty RateCardID/Currency denotes an explicitly unpriced bucket.
 type APIConsumerUsageStatementBucket struct {
+	WaivedUnits            int64     `json:"waived_units,omitempty"`
+	Model                  string    `json:"model,omitempty"`
 	WindowStart            time.Time `json:"window_start"`
 	BillableUnits          int64     `json:"billable_units"`
 	RateCardID             string    `json:"rate_card_id,omitempty"`
@@ -1259,6 +1274,7 @@ func (b APIConsumerUsageStatementBucket) Charged() int64 {
 // period can hold several revisions: every revision after a finalized one
 // carries only the usage that arrived later, as an additive adjustment.
 type APIConsumerUsageStatement struct {
+	Waiver           *APIConsumerUsageWaiver
 	ID               string
 	AccountID        string
 	AppID            string
@@ -1320,6 +1336,7 @@ type APIConsumerUsageStatementHandoffInput struct {
 // and PriorStatus name the latest revision the quote was planned against, so
 // a concurrent change is rejected instead of overwritten.
 type APIConsumerUsageStatementInput struct {
+	Waiver           *APIConsumerUsageWaiver
 	AccountID        string
 	AppID            string
 	ConsumerID       string
@@ -1396,7 +1413,16 @@ type APIKey struct {
 	// cutover) bump to AuthenticateKey's signature will thread this
 	// into admission decisions; PR 6 only adds the field so the
 	// Store/handler/auth triple don't need a coordinated rename.
-	OrgID         string
+	OrgID string
+	// OrgRole is set on a shared organization's key: the key belongs to the
+	// organization and acts with this role, whether or not the member who
+	// minted it still belongs (ADR-20261129100000). The auth read loads it;
+	// other key reads leave it empty. Personal and legacy keys have none.
+	OrgRole OrgRole
+	// OrgRoleChosen: the minter picked OrgRole when minting. A chosen role
+	// only narrows with the minter; otherwise the key follows the minter's
+	// role while they are a member.
+	OrgRoleChosen bool
 	Hash          []byte
 	Label         string
 	Scopes        []string
@@ -1454,8 +1480,14 @@ type DeployToken struct {
 // runner-scaffold payload (env, healthz path, entrypoint) the guest-init
 // consumes inside the microVM (spec §4.6, §4.9).
 type App struct {
-	ID        string
-	AccountID string
+	// The sandbox configuration is a create-only input persisted on its provisioning row.
+	APISandboxSmokePath         string
+	APISandboxPartnerLabel      string
+	APISandboxRunID             string
+	APISandboxRunPartnerWebhook bool
+	APISandboxScenario          *api.APISandboxScenario
+	ID                          string
+	AccountID                   string
 	// AccountID is an immutable storage namespace, not a human ownership FK.
 	// OrgID owns shared authorization, runtime policy, billing and lifecycle.
 	OrgID string
@@ -1566,6 +1598,9 @@ type App struct {
 	// project's hard delete (Phase 5) orphans the app rather than
 	// cascading it.
 	ProjectID string
+	// AddToProject asks the create path to validate a direct project addition
+	// under the same lock as the insert. It is never persisted on an App.
+	AddToProject bool `json:"-"`
 	// RootDir is the build context relative to the repo root
 	// ("" = repo root). Defaults to '' so standalone apps keep the
 	// pre-projects deploy contract bit-for-bit.
@@ -1816,6 +1851,17 @@ type App struct {
 	// job), counts against SandboxTemplatesMax instead of DeployedApps and
 	// stays out of ListApps and ListAppsByOrg. Set only at create.
 	SandboxTemplate bool
+	// ManagedCache marks a managed Redis cache's app (ADR-20261116192126
+	// amendment 4): it counts against api.RedisCachesMax instead of
+	// DeployedApps. The cache create path sets it so admission picks that
+	// pool, and PlanSubjectApps sets it from the cache rows; other reads
+	// leave it false, because PgStore counts caches by their
+	// managed_valkey_caches row.
+	ManagedCache bool
+	// RouteOfAppID names the source app when this app is a route split's
+	// route app: it serves only through that app's route rule
+	// (ADR-20261121170000 amendment 6). "" for every other app.
+	RouteOfAppID string
 	// PublicAuthBasicSealed (issue #477 / ADR-079) is the
 	// secretbox-sealed APP_BASIC_AUTH blob carrying the
 	// {username, password} pair the basic-auth path verifies
@@ -2118,6 +2164,17 @@ type WorkerScaling struct {
 // as jsonb in Postgres; lifecycle fields are overlaid onto each deployment's
 // image manifest before it is written into the snapshot for guest-init.
 type AppManifest struct {
+	// APISandboxSourceDeploymentID identifies an owner-created shareable sandbox.
+	// It is set only during sandbox provisioning.
+	APISandboxSourceDeploymentID string `json:"api_sandbox_source_deployment_id,omitempty"`
+	APISandboxPartner            bool   `json:"api_sandbox_partner,omitempty"`
+	APISandboxRun                bool   `json:"api_sandbox_run,omitempty"`
+	// DeclaredAccess is the public-URL access the app's project service
+	// declares in gregale.yaml or Compose ("public" or "key",
+	// ADR-20261124090000). A deploy that finds it set but no declaration
+	// in the source restores the plan's auth defaults; an app whose access
+	// was never declared keeps what its owner set by hand.
+	DeclaredAccess string `json:"declared_access,omitempty"`
 	// PublicBuildURLs are explicitly reviewed, non-secret frontend build inputs.
 	// New production source deployments capture an immutable copy at INSERT.
 	PublicBuildURLs map[string]string `json:"public_build_urls,omitempty"`
@@ -2133,6 +2190,12 @@ type AppManifest struct {
 	// Dockerfile build (ADR-20261019142544); project-managed like
 	// BuildDockerfile and captured per deployment at enqueue.
 	DockerfileBuild *api.DockerfileBuildOptions `json:"dockerfile_build,omitempty"`
+	// BuildComposeContext says the app is a Compose service that builds
+	// from source: its RootDir is the service's build context, which a
+	// project deploy stages as the archive root. A GitHub build, which
+	// stages the whole repository, narrows to it the same way when the
+	// Dockerfile is there. Project-managed like BuildDockerfile.
+	BuildComposeContext bool `json:"build_compose_context,omitempty"`
 	// BuildGoCommand selects the `cmd/<name>` main package a Railpack build
 	// of a multi-command Go module compiles (ADR-20261025134512);
 	// project-managed like BuildDockerfile.
@@ -2179,6 +2242,10 @@ type AppManifest struct {
 	// AllowedServiceCallScopes is an optional, target-owned method/path policy.
 	// A non-nil empty map denies all callers; map keys are logical app names.
 	AllowedServiceCallScopes *api.ServiceCallerScopes `json:"allowed_service_call_scopes,omitempty"`
+	// Uses are the gregale.yaml `uses:` grants: what the app's workload
+	// identity may do on itself or a sibling app without an API key
+	// (ADR-20261122191423). Project apply replaces it on every reconcile.
+	Uses *capgrant.Uses `json:"uses,omitempty"`
 
 	WorkingDir string `json:"working_dir,omitempty"`
 	Port       int    `json:"port,omitempty"`
@@ -2276,8 +2343,8 @@ func (m AppManifest) EffectivePreviewServiceCallsPolicy() api.PreviewServiceCall
 // It keeps the legacy empty-manifest JSON shape while allowing lifecycle-only
 // app rows to persist a non-empty contract.
 func (m AppManifest) IsZero() bool {
-	return len(m.PublicBuildURLs) == 0 && m.Entrypoint == nil && m.Env == nil && m.ProjectSourceSHA256 == "" &&
-		m.BuildDockerfile == "" && m.DockerfileBuild == nil && m.BuildGoCommand == "" && m.ProjectImage == "" && m.ProjectImageCommand == nil && m.ProjectImagePort == 0 && m.ProjectImageHealthcheck == nil && m.ProjectReadinessCheck == nil && m.ProjectImageProcess == nil && len(m.ProjectDependencyConditions) == 0 && len(m.ProjectSecretFiles) == 0 && len(m.ServiceBindings) == 0 && len(m.ServiceReliability) == 0 && m.ServiceBindingPolicy == "" && m.ServiceBindingTransport == "" && m.PreviewServiceCallsPolicy == "" && m.AllowedServiceCallers == nil && m.AllowedServiceCallScopes == nil && m.WorkingDir == "" &&
+	return m.APISandboxSourceDeploymentID == "" && !m.APISandboxPartner && !m.APISandboxRun && len(m.PublicBuildURLs) == 0 && m.Entrypoint == nil && m.Env == nil && m.ProjectSourceSHA256 == "" &&
+		m.BuildDockerfile == "" && m.DockerfileBuild == nil && !m.BuildComposeContext && m.BuildGoCommand == "" && m.ProjectImage == "" && m.ProjectImageCommand == nil && m.ProjectImagePort == 0 && m.ProjectImageHealthcheck == nil && m.ProjectReadinessCheck == nil && m.ProjectImageProcess == nil && len(m.ProjectDependencyConditions) == 0 && len(m.ProjectSecretFiles) == 0 && len(m.ServiceBindings) == 0 && len(m.ServiceReliability) == 0 && m.ServiceBindingPolicy == "" && m.ServiceBindingTransport == "" && m.PreviewServiceCallsPolicy == "" && m.AllowedServiceCallers == nil && m.AllowedServiceCallScopes == nil && (m.Uses == nil || m.Uses.IsZero()) && m.WorkingDir == "" &&
 		m.Port == 0 && len(m.Ports) == 0 && m.Healthz == "" && m.User == "" &&
 		m.ExecutionMode == "" && m.RestartPolicy == "" && m.AfterRestore == nil && m.BeforeCheckpoint == nil && m.Warmup == nil && m.Pause == "" && m.Profiling == nil && m.Tracing == nil &&
 		m.StartupDeadlineS == 0 && m.MaxRetries == 0 && m.RequestTimeoutS == 0 && m.FunctionConcurrency == 0 &&
@@ -2298,6 +2365,7 @@ func mergeProjectManagedManifest(existing, desired AppManifest) AppManifest {
 	existing.ProjectSourceSHA256 = desired.ProjectSourceSHA256
 	existing.BuildDockerfile = desired.BuildDockerfile
 	existing.DockerfileBuild = desired.DockerfileBuild.Clone()
+	existing.BuildComposeContext = desired.BuildComposeContext
 	existing.BuildGoCommand = desired.BuildGoCommand
 	existing.ProjectImage = desired.ProjectImage
 	existing.ProjectImageCommand = desired.ProjectImageCommand
@@ -2314,10 +2382,13 @@ func mergeProjectManagedManifest(existing, desired AppManifest) AppManifest {
 	existing.PreviewServiceCallsPolicy = desired.PreviewServiceCallsPolicy
 	existing.AllowedServiceCallers = desired.AllowedServiceCallers
 	existing.AllowedServiceCallScopes = desired.AllowedServiceCallScopes
+	existing.Uses = desired.Uses.Clone()
 	if len(existing.Env) > 0 || len(desired.Env) > 0 {
 		merged := make(map[string]string, len(existing.Env)+len(desired.Env))
 		for key, value := range existing.Env {
-			if strings.HasPrefix(key, api.ServiceBindingEnvPrefix) && strings.HasSuffix(key, api.ServiceBindingEnvSuffix) {
+			if strings.HasPrefix(key, api.ServiceBindingEnvPrefix) && strings.HasSuffix(key, api.ServiceBindingEnvSuffix) ||
+				key == api.WorkloadCredentialsEnv && value == api.WorkloadObjectCredentialsEndpoint {
+				// Platform-managed values come back from desired only.
 				continue
 			}
 			merged[key] = value
@@ -2698,6 +2769,9 @@ func (m AppManifest) MarshalJSON() ([]byte, error) {
 
 // Deployment is one attempt to ship a version of an app.
 type Deployment struct {
+	// ProjectDeployGroupID is a server-assigned production fan-out identity used during creation only.
+	ProjectDeployGroupID   string `json:"-"`
+	projectDeployProjectID string
 	// submissionAttemptID is creation-only metadata, never copied onto the wire.
 	submissionAttemptID string
 	// eventSubscriptionIntent is creation-only: the event subscriptions a
@@ -2924,6 +2998,8 @@ type Deployment struct {
 	// explicitly requested zero. It is persisted for activation semantics but
 	// remains internal; TrafficPercent is the customer-visible value.
 	TrafficPercentExplicit bool `json:"-"`
+	// ServingEndedAt records when this revision last stopped receiving traffic.
+	ServingEndedAt *time.Time `json:"-"`
 	// Scan columns (issue #464 / ADR-055 / PR-3). Per-deploy grype
 	// scan result, status, and scanned_at. Mirror the deployments
 	// table columns added by migrations/00135. The pgstore reads
@@ -3961,6 +4037,29 @@ const (
 	// the app's bound integrations within the window (ADR 20261027132936
 	// amendment 2).
 	AlertMetricAIBudgetAlerts AlertMetric = "ai_budget_alerts"
+	// AlertMetricOOMKills counts the app's instances the kernel killed for
+	// running out of memory within the window (Observe audit 2026-11-21,
+	// finding 18).
+	AlertMetricOOMKills AlertMetric = "oom_kills"
+	// AlertMetricBootFailures counts the app's failed boots (wake.boot_failed
+	// events) within the window: an app that crashes on start and scales to
+	// zero between wakes.
+	AlertMetricBootFailures AlertMetric = "boot_failures"
+	// AlertMetricJobFailures counts the account's job runs that finished
+	// failed or dead-lettered within the window. Jobs belong to the account,
+	// not an app, so a rule on any app counts every job, like
+	// account_spend_eur.
+	AlertMetricJobFailures AlertMetric = "job_failures"
+	// AlertMetricCronMissedRuns counts a production cron's scheduled times
+	// since its last successful run (ADR-045 amendment 2): a cron that
+	// stopped running or stopped succeeding. An app rule without a cron
+	// filter reports its latest enabled cron.
+	AlertMetricCronMissedRuns AlertMetric = "cron_missed_runs"
+	// Managed cache usage alerts, read from managed_valkey_cache_samples
+	// (ADR-20261116192126 amendment 2).
+	AlertMetricCacheMemoryUsedPct AlertMetric = "cache_memory_used_pct"
+	AlertMetricCacheEvictedKeys   AlertMetric = "cache_evicted_keys"
+	AlertMetricCacheResets        AlertMetric = "cache_resets"
 	// AlertMetricSLOBurnRate is the customer-facing ADR-082 API
 	// availability burn-rate signal. The evaluator combines the 1h
 	// 14.4x and 6h 6x Google SRE windows into one effective value.
@@ -4142,10 +4241,13 @@ func IsValidAlertAction(v string) bool {
 // ignore a FailureSource change, which is a footgun — the field
 // exists nowhere on this struct on purpose.
 type UpdateAlertRuleParams struct {
+	PromotionChannelIDs             *[]string // bound atomically when switching an observation to notifications
 	MCPMinCalls, MCPForMinutes      *int
 	PostDeployRollbackWindowSeconds *int
 	Name                            *string
 	Enabled                         *bool
+	ObserveOnly                     *bool
+	EnvironmentScope                *string
 	Metric                          *AlertMetric
 	Comparison                      *AlertComparison
 	Threshold                       *float64
@@ -4155,11 +4257,15 @@ type UpdateAlertRuleParams struct {
 	// Validated against pkg/api.AllowedAlertRuleActions at the
 	// handler boundary (cmd/apid/handlers_alerts.go). Storage shape
 	// is a plain string in migrations/00481.
-	Action              *string
-	WebhookURL          *string
-	WebhookSecretSealed *[]byte // nil = don't reseal; non-nil replaces
-	CooldownMinutes     *int
-	NotifyResolved      *bool
+	Action                     *string
+	WebhookURL                 *string
+	WebhookSecretSealed        *[]byte // nil = don't reseal; non-nil replaces
+	CooldownMinutes            *int
+	RecoveryConfirmationChecks *int
+	NotifyResolved             *bool
+	// JobName and CronID change a failure rule's filter (ADR-045 amendment
+	// 1); nil leaves it, "" clears it.
+	JobName, CronID *string
 }
 
 // AlertRule is one customer-configurable rule (issue #396, ADR-045).
@@ -4180,12 +4286,19 @@ type AlertRule struct {
 	ID                              string
 	AccountID                       string
 	AppID                           string // empty = account-wide
+	// EnvironmentID is the project environment the rule belongs to; empty is
+	// production (ADR-20261104120000 amendment 2026-11-22). A stage rule
+	// reads only signals counted per environment and is enabled only for
+	// them (StageAlertRuleRunnable).
+	EnvironmentID string
 	// CreatedByAccountID is the member who created the rule
 	// (ADR-20261026151103); empty for a rule older than the column, which
 	// only the app's creator could create.
 	CreatedByAccountID string
 	Name               string
 	Enabled            bool
+	ObserveOnly        bool
+	EnvironmentScope   string
 	Metric             AlertMetric
 	Comparison         AlertComparison
 	Threshold          float64
@@ -4194,8 +4307,13 @@ type AlertRule struct {
 	CustomMetricName   string             // empty unless Metric == custom_metric (ADR-745)
 	// CustomMetricLabels selects one labelled series of the custom metric
 	// instead of its aggregate (ADR-20261108160000 slice C2); nil for none.
-	CustomMetricLabels  map[string]string
-	LogQuery            string      // canonical log search filters; set only for log_search_matches
+	CustomMetricLabels map[string]string
+	LogQuery           string // canonical log search filters; set only for log_search_matches
+	// JobName narrows a job_failures rule to the account's job of that
+	// name; CronID narrows a failed_invocations rule with failure source
+	// cron to one cron of the rule's app (ADR-045 amendment 1). Empty
+	// counts every job or cron.
+	JobName, CronID     string
 	SLOID               string      // set only for the ADR-747 SLO metrics
 	SyntheticCheckID    string      // set only for the ADR-748 synthetic check metrics
 	Action              AlertAction // issue #976 / ADR-122 / SAFE-RELEASES-B
@@ -4203,13 +4321,17 @@ type AlertRule struct {
 	WebhookSecretSealed []byte // age/X25519 ciphertext; never logged
 	// NotifyResolved also sends the webhook a signed resolve event when the
 	// rule recovers (ADR-20261029203000); channels always get one.
-	NotifyResolved  bool
-	CooldownMinutes int
-	State           AlertState
-	LastFiredAt     time.Time // zero until first fire
-	LastEvaluatedAt time.Time
-	CreatedAt       time.Time
-	UpdatedAt       time.Time
+	NotifyResolved             bool
+	CooldownMinutes            int
+	RecoveryConfirmationChecks int
+	State                      AlertState
+	LastFiredAt                time.Time // zero until first fire
+	LastEvaluatedAt            time.Time
+	AnomalyEvaluation          api.AlertAnomalyEvaluation
+	ObservedIncidents          []api.AlertObservedIncident
+	observationChecks          []alertObservationCheck
+	CreatedAt                  time.Time
+	UpdatedAt                  time.Time
 }
 
 // AlertDelivery is one delivery attempt record. IdempotencyKey is
@@ -4302,6 +4424,8 @@ func (e *AlertRuleQuotaError) Error() string {
 // application-outbox calls; those names never participate in subscription
 // fan-out matching.
 type AppWebhookEvent string
+
+const AppWebhookEventExecutionFinished AppWebhookEvent = api.ExecutionFinishedWebhookEvent
 
 const (
 	AppWebhookEventConsumerUsageThreshold                  AppWebhookEvent = "consumer.usage_threshold"
@@ -4398,10 +4522,13 @@ const (
 	AppWebhookEventRecoveryExecutionAttention              AppWebhookEvent = "event_recovery.execution_attention"
 	AppWebhookEventRecoveryPollingStatus                   AppWebhookEvent = "stored_workflow.recovery_polling_status"
 	AppWebhookEventEnvironmentGitOpsChanged                AppWebhookEvent = "environment.gitops.changed"
-	AppWebhookEventIssueTrackerSyncAttention               AppWebhookEvent = "issue.tracker_sync.attention"
-	AppWebhookEventIssueTrackerSyncRecovered               AppWebhookEvent = "issue.tracker_sync.recovered"
-	AppWebhookEventIssueFrequencyThresholdReached          AppWebhookEvent = "issue.frequency_threshold_reached"
-	AppWebhookEventIssueCompoundThresholdReached           AppWebhookEvent = "issue.compound_threshold_reached"
+	// AppWebhookEventDataAPIChange is a Data API row change selected by a
+	// webhook's data_change rules (ADR-20261129210000).
+	AppWebhookEventDataAPIChange                  AppWebhookEvent = "data_api.change"
+	AppWebhookEventIssueTrackerSyncAttention      AppWebhookEvent = "issue.tracker_sync.attention"
+	AppWebhookEventIssueTrackerSyncRecovered      AppWebhookEvent = "issue.tracker_sync.recovered"
+	AppWebhookEventIssueFrequencyThresholdReached AppWebhookEvent = "issue.frequency_threshold_reached"
+	AppWebhookEventIssueCompoundThresholdReached  AppWebhookEvent = "issue.compound_threshold_reached"
 )
 
 // AllAppWebhookEvents is the canonical closed vocabulary shared by
@@ -4485,6 +4612,7 @@ var AllAppWebhookEvents = []AppWebhookEvent{
 	AppWebhookEventIssueCompoundThresholdReached,
 	AppWebhookEventWorkflowFinished, AppWebhookEventStoredWorkflowPaused,
 	AppWebhookEventEnvironmentGitOpsChanged,
+	AppWebhookEventDataAPIChange,
 }
 
 // ValidAppWebhookEvent reports whether event is in the closed
@@ -4562,6 +4690,10 @@ type UpdateAppWebhookParams struct {
 	// it. A rotation inside the window replaces the previous secret with
 	// the one it retires. Ignored without WebhookSecretSealed.
 	PreviousSecretUntil *time.Time
+	// DataChange replaces the Data API change rules; ClearDataChange
+	// removes them (ADR-20261129210000).
+	DataChange      *api.AppWebhookDataChange
+	ClearDataChange bool
 }
 
 // AppWebhookPreviousSecretStore reads the secret a rotation replaced while
@@ -4608,6 +4740,9 @@ type AppWebhook struct {
 	CreatedByAccountID string
 	CreatedAt          time.Time
 	UpdatedAt          time.Time
+	// DataChange holds the Data API change rules of a webhook that selects
+	// data_api.change (ADR-20261129210000); nil otherwise.
+	DataChange *api.AppWebhookDataChange
 }
 
 // ManagedRealtimeEndpoint is the durable control-plane description of one
@@ -4747,6 +4882,10 @@ type AppWebhookDelivery struct {
 	DeliveredAt      *time.Time // nil until status=succeeded
 	CreatedAt        time.Time
 	UpdatedAt        time.Time
+	// SourceEventID, when set, makes the enqueue idempotent per webhook:
+	// recording the same source event again returns
+	// ErrAppWebhookDeliveryRecorded. Write input only.
+	SourceEventID string `json:"-"`
 
 	// AdmissionMaxPending and AdmissionMaxBacklogBytes are the producer's
 	// caps on the account's undelivered deliveries (ADR-20261101093517):
@@ -4766,6 +4905,10 @@ type AppWebhookOutboxFullError struct {
 	Limit    int64
 	Observed int64
 }
+
+// ErrAppWebhookDeliveryRecorded reports that a delivery for this source
+// event and webhook already exists. It unwraps to ErrConflict.
+var ErrAppWebhookDeliveryRecorded = fmt.Errorf("%w: delivery already recorded for this source event", ErrConflict)
 
 func (e *AppWebhookOutboxFullError) Error() string { return ErrQuotaExceeded.Error() }
 func (e *AppWebhookOutboxFullError) Unwrap() error { return ErrQuotaExceeded }
@@ -8277,7 +8420,16 @@ type ProjectEnvironmentConfig struct {
 	ConfigHash      string
 	Values          json.RawMessage
 	CreatedAt       time.Time
+	// ExpectedVersion, when set on a write, is the version the writer read;
+	// the write fails with ErrProjectEnvironmentConfigChanged if another
+	// version was stored since (ADR-20261128195037 §1.6). Zero means the
+	// environment had no configuration.
+	ExpectedVersion *int64
 }
+
+// ErrProjectEnvironmentConfigChanged rejects a configuration write whose
+// ExpectedVersion is no longer the latest version.
+var ErrProjectEnvironmentConfigChanged = errors.New("state: project environment configuration changed")
 
 // ProjectEnvironmentPromotion is the durable operation envelope for a
 // project-environment promotion. The operation remains available after the
@@ -8556,6 +8708,10 @@ type CreateAccountWithPersonalOrgParams struct {
 	// TermsAcceptance, when set, records the Terms of Service version the
 	// account accepted at sign-up in the same transaction (legal_acceptances).
 	TermsAcceptance *TermsAcceptance
+	// Unclaimed, when set, records the account as created by an anonymous
+	// deploy (ADR-20261124080000) in the same transaction, so an account
+	// never exists without the expiry that bounds it.
+	Unclaimed *UnclaimedAccountParams
 }
 
 // CreateAccountWithPersonalOrgResult bundles the freshly minted
@@ -9025,6 +9181,7 @@ type EdgeRuleBudgetAction struct {
 // constants in pkg/gateway/response_cache.go, not per-rule knobs,
 // so a single misconfigured rule cannot blow the in-memory budget.
 type EdgeRuleCacheAction struct {
+	RefreshOnlyWhenAwake        bool     `json:"refresh_only_when_awake,omitempty"`
 	MaxAgeSeconds               int      `json:"max_age_seconds"`
 	StaleWhileRevalidateSeconds int      `json:"stale_while_revalidate_seconds,omitempty"`
 	StaleIfErrorSeconds         int      `json:"stale_if_error_seconds"`
@@ -9225,6 +9382,8 @@ type EdgeRuleWAFAction struct {
 	AnomalyThreshold int    `json:"anomaly_threshold,omitempty"`
 	ExcludeRuleIDs   []int  `json:"exclude_rule_ids,omitempty"`
 	InspectBodyBytes int    `json:"inspect_body_bytes,omitempty"`
+	// GraphQLPaths (ADR-831 amendment 26).
+	GraphQLPaths []string `json:"graphql_paths,omitempty"`
 }
 
 // EdgeRuleRetryAction is the kind=retry payload (ADR-201 §1).

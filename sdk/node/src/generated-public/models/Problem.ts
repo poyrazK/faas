@@ -6,10 +6,12 @@ import type { AgentApprovalPendingInfo } from './AgentApprovalPendingInfo.js';
 import type { BindingCheckReport } from './BindingCheckReport.js';
 import type { FieldError } from './FieldError.js';
 import type { LogExcerpt } from './LogExcerpt.js';
+import type { MCPToolScanFinding } from './MCPToolScanFinding.js';
 import type { ReleaseApprovalStatus } from './ReleaseApprovalStatus.js';
 import type { ReleaseFreeze } from './ReleaseFreeze.js';
 import type { ReleaseRestorePoint } from './ReleaseRestorePoint.js';
 import type { RollbackCrossedRelease } from './RollbackCrossedRelease.js';
+import type { RunBudgetRefusal } from './RunBudgetRefusal.js';
 import type { SecretFinding } from './SecretFinding.js';
 /**
  * RFC 9457 problem+json envelope. The `code` field is the stable
@@ -33,6 +35,11 @@ import type { SecretFinding } from './SecretFinding.js';
  *
  */
 export type Problem = {
+  /**
+   * The running project rollback identified by a project rollback start conflict.
+   */
+  active_operation_id?: string;
+  run_budget?: RunBudgetRefusal;
   /**
    * Observed channel head on realtime_sequence_conflict.
    */
@@ -79,6 +86,10 @@ export type Problem = {
   limit?: number | null;
   observed?: number | null;
   /**
+   * Machine-readable quota identifier for the limit and observed fields.
+   */
+  limit_kind?: string;
+  /**
    * Explicit byte limit for request-body and other byte-oriented errors.
    */
   limit_bytes?: number | null;
@@ -97,6 +108,12 @@ export type Problem = {
    *
    */
   checkout_url?: string;
+  /**
+   * On a `consumer_plan_limit_exceeded` 429, the API's hosted page
+   * where the consumer moves to another plan.
+   *
+   */
+  upgrade_url?: string;
   billing_portal_url?: string;
   /**
    * Legacy Paddle-hosted checkout URL on a `payment_required`
@@ -130,6 +147,12 @@ export type Problem = {
    *
    */
   secret_findings?: Array<SecretFinding>;
+  /**
+   * High-severity tool safety scan findings. Populated by 422
+   * `code: mcp_tool_scan_blocked`.
+   *
+   */
+  tool_scan_findings?: Array<MCPToolScanFinding>;
   /**
    * Customer-facing remediation nudge attached to a
    * `code: secret_scan_strict` 422 envelope (e.g. "move
@@ -184,5 +207,21 @@ export type Problem = {
    *
    */
   relevant_logs?: Array<LogExcerpt>;
+  /**
+   * The runnable commands quoted in `fix`, in order, with this
+   * failure's values (app, deployment) filled in. A command that
+   * still needs a value nobody knew is left out rather than shown
+   * with a placeholder. Omitted when there are none.
+   *
+   */
+  fix_commands?: Array<string>;
+  /**
+   * Whether repeating the same request can succeed without a
+   * change: true for rate limits, a Retry-After and transient
+   * platform errors; false when the request or the app must
+   * change. Absent when unknown.
+   *
+   */
+  retryable?: boolean;
 };
 

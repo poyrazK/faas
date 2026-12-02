@@ -50,6 +50,7 @@ func AsProblem(err error) *Problem {
 // §Conventions, UX spec §7). Every limit error carries the limit, the observed
 // value, and a docs URL so the surface never has to invent copy.
 type Problem struct {
+	RunBudget *RunBudgetRefusal `json:"run_budget,omitempty"`
 	// RetryAfter preserves the response header for read-only retry policies.
 	RetryAfter        string              `json:"-"`
 	RetryAfterSeconds *int64              `json:"retry_after_seconds,omitempty"`
@@ -70,6 +71,7 @@ type Problem struct {
 	// Limit and Observed are set on quota/limit errors (spec §Conventions).
 	Limit         *int64 `json:"limit,omitempty"`
 	Observed      *int64 `json:"observed,omitempty"`
+	LimitKind     string `json:"limit_kind,omitempty"`
 	LimitBytes    *int64 `json:"limit_bytes,omitempty"`
 	ObservedBytes *int64 `json:"observed_bytes,omitempty"`
 	// DocsURL points the user at the single next action.
@@ -436,11 +438,12 @@ const (
 )
 
 // SecretKeyPattern is the regex enforced by the app_secrets.key CHECK constraint
-// (migrations/00005_secrets.sql) AND the apid input validator. Uppercase ASCII,
-// digits, underscores; must start with a letter. Plain ASCII keeps the path
+// (migrations/00005_secrets.sql, widened to mixed case by ADR-20261128195037)
+// AND the apid input validator. ASCII letters, digits, underscores; must start
+// with a letter, the same shape as plain variables (EnvKeyPattern). Plain ASCII keeps the path
 // stable across runtimes (no Unicode normalization gotchas) and matches what
 // every shell / k8s / systemd treats as an env-var name.
-const SecretKeyPattern = `^[A-Z][A-Z0-9_]*$`
+const SecretKeyPattern = `^[A-Za-z][A-Za-z0-9_]*$`
 
 // MaxSecretKeyLen bounds the secret key name. Mirrors Unix env-var limits
 // (NAME_MAX is 255 on Linux) and keeps per-row index size reasonable.
@@ -663,7 +666,7 @@ func ErrPlanLimitSecrets(l Limits, observed int) *Problem {
 }
 
 // ErrSecretInvalidKey is returned when a secret key fails the
-// ^[A-Z][A-Z0-9_]*$ pattern. Detail names the specific failure so the CLI can
+// ^[A-Za-z][A-Za-z0-9_]*$ pattern. Detail names the specific failure so the CLI can
 // render an actionable message.
 func ErrSecretInvalidKey(detail string) *Problem {
 	return NewProblem(http.StatusBadRequest, CodeSecretInvalidKey,

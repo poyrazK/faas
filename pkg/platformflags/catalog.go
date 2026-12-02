@@ -61,6 +61,10 @@ const (
 	// AppHealthMemory warns in app health when an app's guests ran short of
 	// memory (ADR-20261102124306) for the accounts it releases.
 	AppHealthMemory = "app_health_memory"
+	// PostgresSchemaRuns releases on-demand schema runs
+	// (ADR-20261201151132): `gregale postgres migrate` and the app task
+	// SQL built-in that runs a script with one migration credential.
+	PostgresSchemaRuns = "postgres_schema_runs"
 	// PostgresChanges releases database-change workers (ADR-20261112140000):
 	// the postgres-changes API and the manifest block that captures Postgres
 	// row changes into a worker's queue.
@@ -94,12 +98,65 @@ const (
 	// experiments and no raw event is stored.
 	ProductAnalytics = "product_analytics"
 
+	// EdgeFlags releases gateway-evaluated variant routing of customer flags
+	// (ADR-20261124212701): apid accepts edge routes, the gateway applies
+	// them. Off, the gateway serves requests unchanged.
+	EdgeFlags = "edge_flags"
+
+	// FlagNotifications sends experiment decisions and problems, weekly flag
+	// lifecycle digests and flag expiries to notification channels
+	// (ADR-20261125085913).
+	FlagNotifications = "flag_notifications"
+
+	// SavedInsights releases saved insights, their CSV/JSON export,
+	// scheduled digests and threshold alerts (ADR-20261122190000). It
+	// needs ProductAnalytics as well.
+	SavedInsights = "saved_insights"
+
+	// RouteResourcePeaks keeps each app instance's per-minute memory and CPU
+	// and its route activity, and serves which routes the app's peaks come
+	// from (ADR-20261121170000).
+	RouteResourcePeaks = "route_resource_peaks"
+
+	// CrossAppBindings lets producer routes accept gregale:bindings workload
+	// tokens, authorized by the caller app's gregale.yaml `uses:` grants
+	// (ADR-20261122191423).
+	CrossAppBindings = "cross_app_bindings"
+	// MCPGatewayAuth releases api-key and oauth-proxy MCP access, MCP tool
+	// limits and "mcp:" consumer-key scopes (ADR-20261122194324).
+	MCPGatewayAuth = "mcp_gateway_auth"
+	// MCPToolInsights releases per-tool cost and argument-mismatch reads for
+	// hosted MCP servers (ADR-20261122194324).
+	MCPToolInsights = "mcp_tool_insights"
+	// PublicSourceDeploys lets source-ref deploys and scans read a public
+	// GitHub repository no installation of the account sees
+	// (ADR-20261126164847).
+	PublicSourceDeploys = "public_source_deploys"
+
+	// LocalImageDeploys releases uploaded image archives
+	// (`deploy --local-image`, ADR-20261127120000).
+	LocalImageDeploys = "local_image_deploys"
+
 	// Edge rule features released by platform flags (ADR-20261023113721).
 	EdgeWAFBlocking = "edge_waf_blocking"
 	EdgeChallenge   = "edge_challenge"
 	EdgePenaltyBox  = "edge_penalty_box"
 	EdgeAttackMode  = "edge_attack_mode"
 	EdgeAICrawlers  = "edge_ai_crawlers"
+	// EdgeWAFStrictInspection releases ADR-831 amendment 21's in-path WAF
+	// changes: a URI past the inspection bound is a detection, and warn and
+	// block rules check the wider CRS rule set.
+	EdgeWAFStrictInspection = "edge_waf_strict_inspection"
+	// EdgeWAFInlineBody releases ADR-831 amendment 22: under strict
+	// inspection, warn and block rules also score the body's first 12 fields
+	// (within 2 KiB) in-path.
+	EdgeWAFInlineBody = "edge_waf_inline_body"
+	// EdgeWAFSampledPenalty releases ADR-831 amendment 24: a block rule's
+	// off-path detections count toward its penalty box like its refusals.
+	EdgeWAFSampledPenalty = "edge_waf_sampled_penalty"
+	// EdgeWAFGraphQLValues releases ADR-831 amendment 26: checks score a
+	// GraphQL request's values, not its query text.
+	EdgeWAFGraphQLValues = "edge_waf_graphql_values"
 )
 
 // EdgeFeatures are the edge rule features apid refuses to configure and
@@ -364,6 +421,15 @@ var catalog = []Spec{
 		RetireBy:    "2027-03-31",
 	},
 	{
+		Key:         PostgresSchemaRuns,
+		Label:       "Postgres schema runs",
+		Description: "Run a SQL script against a managed database with an app's migration credential, on demand, as a schema app task (gregale postgres migrate). Off, apid refuses the SQL built-in as an invalid app task request, as before.",
+		ADR:         "ADR-20261201151132",
+		Consumers:   []string{"apid"},
+		Attributes:  []Attribute{AttributePlan, AttributeOrg},
+		RetireBy:    "2027-06-30",
+	},
+	{
 		Key:         PostgresChanges,
 		Capability:  "postgres-changes",
 		Label:       "Postgres change workers",
@@ -382,6 +448,8 @@ var catalog = []Spec{
 		Consumers:   []string{"apid"},
 		Attributes:  []Attribute{AttributePlan, AttributeOrg},
 		RetireBy:    "2027-06-30",
+		// Beta (ADR-20261125232048): on for every account until an operator writes it.
+		Default: Definition{Enabled: true, Default: true},
 	},
 	{
 		Key:         QueueMessageGroups,
@@ -432,14 +500,50 @@ var catalog = []Spec{
 		RetireBy:   "2027-06-30",
 	},
 	{
-		Key:   ProductAnalytics,
-		Label: "Product analytics",
+		Key:        ProductAnalytics,
+		Capability: "product-analytics",
+		Label:      "Product analytics",
 		Description: "Keep raw track() events for the plan's analytics retention and serve event series, flag breakdowns, funnels and retention. " +
 			"Off, events still feed flag experiments, no raw event is stored and the insights routes refuse.",
 		ADR:          "ADR-20261117084505",
 		Consumers:    []string{"apid"},
 		Attributes:   []Attribute{AttributePlan, AttributeOrg},
 		HealthRoutes: []string{"GET /v1/projects/{slug}/environments/{environment}/insights/events"},
+		RetireBy:     "2027-06-30",
+	},
+	{
+		Key:   EdgeFlags,
+		Label: "Edge flag routing",
+		Description: "Let a variant flag rewrite request paths at the gateway, so apps without an SDK serve its variants; anonymous visitors " +
+			"keep their bucket in a first-party cookie. Off, apid refuses edge routes and the gateway serves every request unchanged.",
+		ADR:        "ADR-20261124212701",
+		Consumers:  []string{"apid", "gatewayd-internal"},
+		Attributes: []Attribute{AttributePlan},
+		RetireBy:   "2027-06-30",
+	},
+	{
+		Key:        FlagNotifications,
+		Capability: "flag-notifications",
+		Label:      "Flag notifications",
+		Description: "Send experiment decisions (ship a variant, keep control) and problems (guardrail rollback, sample ratio mismatch), " +
+			"a weekly digest of flags that need a decision and flag expiries to notification channels. Off, the settings routes refuse, " +
+			"apid queues nothing and meterd sends nothing; queued notifications wait.",
+		ADR:          "ADR-20261125085913",
+		Consumers:    []string{"apid", "meterd"},
+		Attributes:   []Attribute{AttributePlan, AttributeOrg},
+		HealthRoutes: []string{"GET /v1/projects/{slug}/environments/{environment}/flags/notifications"},
+		RetireBy:     "2027-06-30",
+	},
+	{
+		Key:        SavedInsights,
+		Capability: "saved-insights",
+		Label:      "Saved insights",
+		Description: "Save analytics queries per environment, run and export them as CSV or JSON, and send their value to notification channels " +
+			"as daily or weekly digests and threshold alerts. Off, the saved insight routes refuse and meterd sends nothing; saved rows are kept.",
+		ADR:          "ADR-20261122190000",
+		Consumers:    []string{"apid", "meterd"},
+		Attributes:   []Attribute{AttributePlan, AttributeOrg},
+		HealthRoutes: []string{"GET /v1/projects/{slug}/environments/{environment}/insights/saved"},
 		RetireBy:     "2027-06-30",
 	},
 	{
@@ -461,6 +565,51 @@ var catalog = []Spec{
 			"While it is off apid refuses creating a warn or block rule or switching a rule to one, and gateways inspect existing warn and block rules in observe mode only.",
 		ADR:        "ADR-20261023113721",
 		Consumers:  []string{"apid", "gatewayd-internal"},
+		Attributes: []Attribute{AttributePlan},
+		RetireBy:   "2027-03-31",
+	},
+	{
+		Key:   EdgeWAFStrictInspection,
+		Label: "Edge WAF strict inspection",
+		Description: "Release ADR-831 amendment 21's WAF checks to accounts: warn and block rules check the wider in-path CRS rule set " +
+			"(method enforcement, PHP, Node.js and generic injection, session fixation, Java incl. Log4Shell), and count a URI over 8 KiB as an uninspected-uri detection; " +
+			"observe reports such URIs too. Off by default because rules already in block then start refusing long URIs and methods outside GET, HEAD, POST, OPTIONS, PUT, PATCH and DELETE. " +
+			"While it is off, warn and block check the earlier rule set on the first 8 KiB of the URI.",
+		ADR:        "ADR-831",
+		Consumers:  []string{"gatewayd-internal"},
+		Attributes: []Attribute{AttributePlan},
+		RetireBy:   "2027-03-31",
+	},
+	{
+		Key:   EdgeWAFInlineBody,
+		Label: "Edge WAF in-path body checks",
+		Description: "Release ADR-831 amendment 22 to accounts that also have edge_waf_strict_inspection: warn and block rules score the first 12 JSON values or form fields (within 2 KiB) of an uncompressed request body in-path, " +
+			"so block refuses a body attack with 403 before the app wakes. Off by default because rules already in block then start refusing bodies observe only reported " +
+			"(GraphQL bodies 932235/942290, prose with SQL 942350). While it is off, bodies are sampled and reported only.",
+		ADR:        "ADR-831",
+		Consumers:  []string{"gatewayd-internal"},
+		Attributes: []Attribute{AttributePlan},
+		RetireBy:   "2027-03-31",
+	},
+	{
+		Key:   EdgeWAFSampledPenalty,
+		Label: "Edge WAF penalties from sampled detections",
+		Description: "Release ADR-831 amendment 24 to accounts that also have edge_waf_blocking, edge_penalty_box, edge_waf_strict_inspection and edge_waf_inline_body: when a block-mode waf rule with a penalty lets a request through " +
+			"(an attack past the in-path body bound, in a compressed body, or a skipped check) and the off-path check then detects it, the detection counts toward the rule's penalty box " +
+			"like a refusal, so the client's next requests are refused. Cookie-only and oversized detections never count. Off by default because existing penalties start boxing clients they did not box before.",
+		ADR:        "ADR-831",
+		Consumers:  []string{"gatewayd-internal"},
+		Attributes: []Attribute{AttributePlan},
+		RetireBy:   "2027-03-31",
+	},
+	{
+		Key:   EdgeWAFGraphQLValues,
+		Label: "Edge WAF GraphQL value scoring",
+		Description: "Release ADR-831 amendment 26: on a GraphQL endpoint path (/graphql, /api/graphql, or a waf rule's graphql_paths) " +
+			"WAF checks score the request's values (string literals in the query, variables) instead of the query text, which CRS reads as SQL (942190, 932235, 942290). " +
+			"Off by default because it changes what existing rules score on those paths; text that is not GraphQL is still scored as sent.",
+		ADR:        "ADR-831",
+		Consumers:  []string{"gatewayd-internal"},
 		Attributes: []Attribute{AttributePlan},
 		RetireBy:   "2027-03-31",
 	},
@@ -517,6 +666,72 @@ var catalog = []Spec{
 		ADR:         "ADR-20261019102657",
 		Consumers:   []string{"apid"},
 		LegacyEnv:   []string{"FAAS_REALTIME_PREVIEW_ACCOUNTS"},
+	},
+	{
+		Key:        RouteResourcePeaks,
+		Capability: "route-resource-peaks",
+		Label:      "Route resource peaks",
+		Description: "Keep each app instance's per-minute memory and CPU and the routes it served in the same minutes, and serve which routes " +
+			"the app's memory and CPU peaks come from. Off, gateways count nothing, apid drops the minutes compute nodes send and the read route refuses.",
+		ADR:        "ADR-20261121170000",
+		Consumers:  []string{"apid", "gatewayd-internal"},
+		Attributes: []Attribute{AttributePlan},
+		RetireBy:   "2027-06-30",
+	},
+	{
+		Key:   CrossAppBindings,
+		Label: "Cross-app bindings",
+		Description: "Let queue send, realtime publish and delayed-task routes accept gregale:bindings workload-identity tokens, authorized by " +
+			"the calling app's gregale.yaml `uses:` grants, so apps need no API key to call Gregale on themselves or sibling apps. Decided " +
+			"for the target app's resource account. Off, a binding token is refused and API keys are unaffected.",
+		ADR:        "ADR-20261122191423",
+		Consumers:  []string{"apid"},
+		Attributes: []Attribute{AttributePlan, AttributeOrg},
+		RetireBy:   "2027-06-30",
+	},
+	{
+		Key:   MCPGatewayAuth,
+		Label: "MCP gateway auth modes",
+		Description: "Let hosted MCP servers authorize callers with consumer keys (api-key) or a Gregale Auth app (oauth-proxy), " +
+			"limit tool calls per caller, and give consumer keys mcp: scopes. Turn on only after the consumer-key scope contract migration and the gateway release. " +
+			"Off, apid refuses those policies and scopes; gateways enforce only policies already stored.",
+		ADR:        "ADR-20261122194324",
+		Consumers:  []string{"apid"},
+		Attributes: []Attribute{AttributePlan},
+		RetireBy:   "2027-06-30",
+	},
+	{
+		Key:        MCPToolInsights,
+		Label:      "MCP tool insights",
+		Capability: "mcp-tool-insights",
+		Description: "Serve each hosted MCP tool's estimated compute cost and argument mismatches beside its calls, errors and latency. " +
+			"Off, the reads leave those fields out.",
+		ADR:        "ADR-20261122194324",
+		Consumers:  []string{"apid"},
+		Attributes: []Attribute{AttributePlan},
+		RetireBy:   "2027-06-30",
+	},
+	{
+		Key:   PublicSourceDeploys,
+		Label: "Public repository deploys",
+		Description: "Let source-ref deploys and project scans read a public GitHub repository that no installation of the account sees, " +
+			"through githubd's public-read path, pinned to one commit and with no push-to-deploy binding. Decided by account and plan. " +
+			"Off, apid answers such a repository with the installation refusal it always gave.",
+		ADR:        "ADR-20261126164847",
+		Consumers:  []string{"apid"},
+		Attributes: []Attribute{AttributePlan},
+		RetireBy:   "2027-06-30",
+	},
+	{
+		Key:   LocalImageDeploys,
+		Label: "Local image deploys",
+		Description: "Accept resumable uploads with source_format oci_image_archive (`gregale deploy --local-image` and --image-archive), " +
+			"which builderd places without a builder VM. Turn it on only once every builderd runs a release that knows uploaded images: " +
+			"an older builderd would treat the archive as source. Decided by account and plan. Off, apid refuses the upload before any bytes move.",
+		ADR:        "ADR-20261127120000",
+		Consumers:  []string{"apid"},
+		Attributes: []Attribute{AttributePlan},
+		RetireBy:   "2027-06-30",
 	},
 	{
 		Key:   TrafficRevocationFence,

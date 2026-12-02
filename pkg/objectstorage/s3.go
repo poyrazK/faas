@@ -39,6 +39,30 @@ type S3 struct {
 	signer                 *s3.PresignClient
 	region                 string
 	origins                []string
+	// unversioned marks a BackendVersioningUnsupported backend: listed
+	// version IDs read as "null" and versioning is never enabled.
+	unversioned bool
+}
+
+// listedVersionID is the version ID a listing reports for one stored object
+// version. On an unversioned backend every stored object is the "null"
+// version, whatever opaque ID the provider printed; delete markers keep
+// their IDs, since an unversioned bucket never has one.
+func (p *S3) listedVersionID(id string) string {
+	if p.unversioned {
+		return "null"
+	}
+	return id
+}
+
+// listVersionMarker is the version-ID marker a listing sends. The "null"
+// version an unversioned backend reports is not an ID the provider knows, and
+// each key there has one version, so the key marker alone resumes the page.
+func (p *S3) listVersionMarker(marker string) *string {
+	if p.unversioned && marker == "null" {
+		return nil
+	}
+	return stringPtrOrNil(marker)
 }
 
 func NewS3(c BackendConfig, getenv func(string) string) (Provider, error) {
@@ -52,7 +76,8 @@ func NewS3(c BackendConfig, getenv func(string) string) (Provider, error) {
 		attribute.String("gregale.binding.type", "object_storage"),
 		attribute.String("gregale.binding.provider", "s3"),
 	)
-	httpClient.Transport = s3ResponseTransport{base: httpClient.Transport}
+	unversioned := c.Versioning == BackendVersioningUnsupported
+	httpClient.Transport = s3ResponseTransport{base: httpClient.Transport, unversioned: unversioned}
 	client := s3.New(s3.Options{
 		Region:                     c.S3Region,
 		BaseEndpoint:               aws.String(c.Endpoint),
@@ -66,6 +91,7 @@ func NewS3(c BackendConfig, getenv func(string) string) (Provider, error) {
 	p := &S3{ownedNodeReceipts: c.OwnedNodeReceipts, client: client, signer: s3.NewPresignClient(client), region: c.S3Region, origins: append([]string(nil), c.AllowedOrigins...), encryption: cloneEncryptionConfig(c.Encryption)}
 	p.ownedNodeSettlements = c.OwnedNodeSettlements
 	p.ownedNodeUsageCounters = c.OwnedNodeUsageCounters
+	p.unversioned = unversioned
 	if len(c.Encryption.Keys) != 0 {
 		p.kms = kms.New(kms.Options{Region: c.S3Region, BaseEndpoint: stringPtrOrNil(c.Encryption.KMSEndpoint), Credentials: client.Options().Credentials, HTTPClient: encryptionKeyReadClient{base: httpClient}, RetryMaxAttempts: 1})
 	}
@@ -73,7 +99,21 @@ func NewS3(c BackendConfig, getenv func(string) string) (Provider, error) {
 }
 
 func (p *S3) CreateBucket(ctx context.Context, bucket string) error {
+	return p.createBucket(ctx, bucket, false)
+}
+
+// CreateObjectLockBucket sends ObjectLockEnabledForBucket in CreateBucket.
+// Providers such as OVHcloud accept Object Lock only here
+// (ADR-20261119065000). The provider enables versioning with it.
+func (p *S3) CreateObjectLockBucket(ctx context.Context, bucket string) error {
+	return p.createBucket(ctx, bucket, true)
+}
+
+func (p *S3) createBucket(ctx context.Context, bucket string, objectLock bool) error {
 	in := &s3.CreateBucketInput{Bucket: aws.String(bucket)}
+	if objectLock {
+		in.ObjectLockEnabledForBucket = aws.Bool(true)
+	}
 	// AWS requires omission in us-east-1; R2 signs with auto but does not
 	// use it as a placement constraint.
 	if p.region != "us-east-1" && p.region != "auto" {
@@ -405,8 +445,8 @@ func (p *S3) presignEncrypted(ctx context.Context, bucket string, r SignRequest,
 	if err != nil {
 		return SignedRequest{}, err
 	}
-	if r.Encryption != nil || r.Protection != nil {
-		return SignedRequest{}, ErrUnsupported // Owned selections are consumed by the branded broker.
+	if r.Encryption != nil || r.Protection != nil || r.ChecksumMode != "" {
+		return SignedRequest{}, ErrUnsupported // The branded broker consumes these managed request fields.
 	}
 	if err := r.Validate(api.MaxObjectSinglePutBytes); err != nil {
 		return SignedRequest{}, err
@@ -417,7 +457,7 @@ func (p *S3) presignEncrypted(ctx context.Context, bucket string, r SignRequest,
 	}
 	options := func(o *s3.PresignOptions) {
 		o.Expires = ttl
-		if encryption != nil || !capturedWriteProtection(ctx).Empty() {
+		if encryption != nil || !capturedWriteProtection(ctx).Empty() || r.ChecksumSHA256 != "" {
 			// Keep every captured cipher field in signed headers. The SDK's
 			// hoisting allowlist otherwise moves bucket-key-enabled to the URL.
 			o.Presigner = v4.NewSigner(func(s *v4.SignerOptions) {
@@ -451,6 +491,7 @@ func (p *S3) presignEncrypted(ctx context.Context, bucket string, r SignRequest,
 			ContentEncoding: stringPtrOrNil(r.ContentEncoding), ContentLanguage: stringPtrOrNil(r.ContentLanguage),
 			Metadata: metadata,
 			IfMatch:  stringPtrOrNil(conditions.IfMatch), IfNoneMatch: stringPtrOrNil(conditions.IfNoneMatch),
+			ChecksumSHA256: stringPtrOrNil(r.ChecksumSHA256),
 		}
 		applyPutEncryption(in, encryption)
 		applyPutProtection(ctx, in)
@@ -472,6 +513,9 @@ func (p *S3) presignEncrypted(ctx context.Context, bucket string, r SignRequest,
 		}
 		signedURL, parseErr := url.Parse(out.URL)
 		if parseErr != nil || signedURL == nil || !validProtectedSignedPut(ctx, out.SignedHeader, signedURL.Query().Get("X-Amz-SignedHeaders")) {
+			return SignedRequest{}, ErrUnavailable
+		}
+		if r.ChecksumSHA256 != "" && (!oneEncryptionHeader(out.SignedHeader, "X-Amz-Checksum-Sha256", r.ChecksumSHA256) || !strings.Contains(";"+signedURL.Query().Get("X-Amz-SignedHeaders")+";", ";x-amz-checksum-sha256;")) {
 			return SignedRequest{}, ErrUnavailable
 		}
 		result.URL = out.URL

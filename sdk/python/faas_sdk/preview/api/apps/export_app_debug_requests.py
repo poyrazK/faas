@@ -1,3 +1,4 @@
+import datetime
 from http import HTTPStatus
 from io import BytesIO
 from typing import Any
@@ -11,6 +12,9 @@ from ...client import AuthenticatedClient, Client
 from ...models.export_app_debug_requests_format import (
     ExportAppDebugRequestsFormat,
 )
+from ...models.export_app_debug_requests_method import (
+    ExportAppDebugRequestsMethod,
+)
 from ...models.problem import Problem
 from ...types import UNSET, File, Response, Unset
 
@@ -18,6 +22,10 @@ from ...types import UNSET, File, Response, Unset
 def _get_kwargs(
     slug: str,
     *,
+    from_: datetime.datetime | Unset = UNSET,
+    until: datetime.datetime | Unset = UNSET,
+    method: ExportAppDebugRequestsMethod | Unset = UNSET,
+    min_status: int | Unset = UNSET,
     since: None | str | Unset = UNSET,
     route: None | str | Unset = UNSET,
     format_: ExportAppDebugRequestsFormat | Unset = "ndjson",
@@ -30,6 +38,24 @@ def _get_kwargs(
 ) -> dict[str, Any]:
 
     params: dict[str, Any] = {}
+
+    json_from_: str | Unset = UNSET
+    if not isinstance(from_, Unset):
+        json_from_ = from_.isoformat()
+    params["from"] = json_from_
+
+    json_until: str | Unset = UNSET
+    if not isinstance(until, Unset):
+        json_until = until.isoformat()
+    params["until"] = json_until
+
+    json_method: str | Unset = UNSET
+    if not isinstance(method, Unset):
+        json_method = method
+
+    params["method"] = json_method
+
+    params["min_status"] = min_status
 
     json_since: None | str | Unset
     if isinstance(since, Unset):
@@ -158,6 +184,10 @@ def sync_detailed(
     slug: str,
     *,
     client: AuthenticatedClient | Client,
+    from_: datetime.datetime | Unset = UNSET,
+    until: datetime.datetime | Unset = UNSET,
+    method: ExportAppDebugRequestsMethod | Unset = UNSET,
+    min_status: int | Unset = UNSET,
     since: None | str | Unset = UNSET,
     route: None | str | Unset = UNSET,
     format_: ExportAppDebugRequestsFormat | Unset = "ndjson",
@@ -184,6 +214,10 @@ def sync_detailed(
 
     Args:
         slug (str):
+        from_ (datetime.datetime | Unset):
+        until (datetime.datetime | Unset):
+        method (ExportAppDebugRequestsMethod | Unset):
+        min_status (int | Unset):
         since (None | str | Unset):
         route (None | str | Unset):
         format_ (ExportAppDebugRequestsFormat | Unset):  Default: 'ndjson'.
@@ -204,6 +238,10 @@ def sync_detailed(
 
     kwargs = _get_kwargs(
         slug=slug,
+        from_=from_,
+        until=until,
+        method=method,
+        min_status=min_status,
         since=since,
         route=route,
         format_=format_,
@@ -226,6 +264,10 @@ def sync(
     slug: str,
     *,
     client: AuthenticatedClient | Client,
+    from_: datetime.datetime | Unset = UNSET,
+    until: datetime.datetime | Unset = UNSET,
+    method: ExportAppDebugRequestsMethod | Unset = UNSET,
+    min_status: int | Unset = UNSET,
     since: None | str | Unset = UNSET,
     route: None | str | Unset = UNSET,
     format_: ExportAppDebugRequestsFormat | Unset = "ndjson",
@@ -252,6 +294,10 @@ def sync(
 
     Args:
         slug (str):
+        from_ (datetime.datetime | Unset):
+        until (datetime.datetime | Unset):
+        method (ExportAppDebugRequestsMethod | Unset):
+        min_status (int | Unset):
         since (None | str | Unset):
         route (None | str | Unset):
         format_ (ExportAppDebugRequestsFormat | Unset):  Default: 'ndjson'.
@@ -273,6 +319,10 @@ def sync(
     return sync_detailed(
         slug=slug,
         client=client,
+        from_=from_,
+        until=until,
+        method=method,
+        min_status=min_status,
         since=since,
         route=route,
         format_=format_,
@@ -289,6 +339,10 @@ async def asyncio_detailed(
     slug: str,
     *,
     client: AuthenticatedClient | Client,
+    from_: datetime.datetime | Unset = UNSET,
+    until: datetime.datetime | Unset = UNSET,
+    method: ExportAppDebugRequestsMethod | Unset = UNSET,
+    min_status: int | Unset = UNSET,
     since: None | str | Unset = UNSET,
     route: None | str | Unset = UNSET,
     format_: ExportAppDebugRequestsFormat | Unset = "ndjson",
@@ -315,6 +369,10 @@ async def asyncio_detailed(
 
     Args:
         slug (str):
+        from_ (datetime.datetime | Unset):
+        until (datetime.datetime | Unset):
+        method (ExportAppDebugRequestsMethod | Unset):
+        min_status (int | Unset):
         since (None | str | Unset):
         route (None | str | Unset):
         format_ (ExportAppDebugRequestsFormat | Unset):  Default: 'ndjson'.
@@ -335,6 +393,10 @@ async def asyncio_detailed(
 
     kwargs = _get_kwargs(
         slug=slug,
+        from_=from_,
+        until=until,
+        method=method,
+        min_status=min_status,
         since=since,
         route=route,
         format_=format_,
@@ -355,6 +417,10 @@ async def asyncio(
     slug: str,
     *,
     client: AuthenticatedClient | Client,
+    from_: datetime.datetime | Unset = UNSET,
+    until: datetime.datetime | Unset = UNSET,
+    method: ExportAppDebugRequestsMethod | Unset = UNSET,
+    min_status: int | Unset = UNSET,
     since: None | str | Unset = UNSET,
     route: None | str | Unset = UNSET,
     format_: ExportAppDebugRequestsFormat | Unset = "ndjson",
@@ -381,6 +447,10 @@ async def asyncio(
 
     Args:
         slug (str):
+        from_ (datetime.datetime | Unset):
+        until (datetime.datetime | Unset):
+        method (ExportAppDebugRequestsMethod | Unset):
+        min_status (int | Unset):
         since (None | str | Unset):
         route (None | str | Unset):
         format_ (ExportAppDebugRequestsFormat | Unset):  Default: 'ndjson'.
@@ -403,6 +473,10 @@ async def asyncio(
         await asyncio_detailed(
             slug=slug,
             client=client,
+            from_=from_,
+            until=until,
+            method=method,
+            min_status=min_status,
             since=since,
             route=route,
             format_=format_,

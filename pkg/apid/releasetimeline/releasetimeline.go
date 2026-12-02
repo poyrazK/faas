@@ -38,9 +38,9 @@ type Inputs struct {
 	// its rollout decision, current hold and schedule.
 	Deployment api.DeploymentResponse
 	App        string
-	// AutoRollbackReason is set when an automatic rollback replaced the
-	// release after its rollout.
+	// AutoRollbackReason records what triggered a rollback request.
 	AutoRollbackReason string
+	Rollback           *api.RollbackOperation
 	// Watched means the post-release watch judges the release after its
 	// rollout completes (ADR-1445).
 	Watched     bool
@@ -62,7 +62,7 @@ func Build(in Inputs) api.ReleaseTimeline {
 	out := api.ReleaseTimeline{DeploymentID: d.ID, App: in.App, Revision: d.Revision, Scope: d.Scope, Status: d.Status,
 		TrafficPercent: d.TrafficPercent, CanaryStep: d.CanaryStep, CanaryTotalSteps: d.CanaryTotalSteps, CreatedAt: d.CreatedAt,
 		DeployedBy: d.DeployedBy, CommitSHA: d.CommitSHA, PRNumber: d.PRNumber, Tag: d.Tag, Reason: d.Reason,
-		Schedule: d.ScheduledRelease, Truncated: in.AuditTruncated, Events: []api.ReleaseTimelineEvent{}}
+		Schedule: d.ScheduledRelease, CanaryCachePreparation: d.CanaryCachePreparation, Truncated: in.AuditTruncated, Events: []api.ReleaseTimelineEvent{}}
 	if in.Stable != nil {
 		out.StableDeploymentID, out.StableRevision = in.Stable.ID, in.Stable.Revision
 	}
@@ -76,16 +76,20 @@ func Build(in Inputs) api.ReleaseTimeline {
 	if watched {
 		out.WatchUntil = watchUntil.Format(time.RFC3339)
 	}
-	out.Phase, out.Summary = phase(in, out.Approval, watchUntil, watched)
 	b := builder{in: in}
 	b.created()
 	b.schedule(d.ScheduledRelease)
+	b.canaryCache(d.CanaryCachePreparation)
 	b.approval(out.Approval)
 	b.audit()
+	if in.Rollback != nil && in.Rollback.CompletedAt != nil {
+		b.add(*in.Rollback.CompletedAt, api.ReleaseEventRolledBack, "Traffic returned to the previous release", "", nil, nil)
+	}
+	out.Phase, out.Summary = phase(in, out.Approval, watchUntil, watched)
 	if kept := regressionKept(d); kept != nil {
 		at, _ := time.Parse(time.RFC3339Nano, kept.DecidedAt)
 		b.add(at, api.ReleaseEventWatchRegressed, regressionKeptText(kept), "", nil, kept)
-	} else if watched && !in.Now.Before(watchUntil) && out.Phase != api.ReleasePhaseRolledBack {
+	} else if watched && !in.Now.Before(watchUntil) && out.Phase != api.ReleasePhaseRolledBack && in.AutoRollbackReason == "" {
 		b.add(watchUntil, api.ReleaseEventWatchPassed, watchPassedText(in, watchUntil), "", nil, nil)
 	}
 	if in.ReplacedBy != nil && !in.ReplacedBy.At.IsZero() {
@@ -97,6 +101,33 @@ func Build(in Inputs) api.ReleaseTimeline {
 	}
 	out.Gates = latestGates(b.events, d)
 	return out
+}
+
+func (b *builder) canaryCache(cache *api.CanaryCachePreparation) {
+	if cache == nil {
+		return
+	}
+	b.add(cache.RequestedAt, api.ReleaseEventNote, "Requested cache preparation for the final canary step", "Gregale", nil, nil)
+	if cache.HeldAt != nil {
+		b.add(*cache.HeldAt, api.ReleaseEventNote, "Held the canary for cache preparation", "Gregale", nil, nil)
+	}
+	if cache.RecoveryAt != nil {
+		summary := "Requested a retry of cache preparation"
+		if cache.RecoveryAction == api.CanaryCacheRecoveryRefresh {
+			summary = "Selected regular cache refresh for this release"
+		}
+		b.add(*cache.RecoveryAt, api.ReleaseEventNote, summary, cache.RecoveryActor, nil, nil)
+	}
+	if cache.ReadyAt != nil {
+		b.add(*cache.ReadyAt, api.ReleaseEventNote, "Prepared cache ready on serving gateways", "Gregale", nil, nil)
+	}
+	if cache.CutoverAt != nil {
+		summary := "Published prepared cache with the move to 100% traffic"
+		if cache.State == "regular_refresh" {
+			summary = "Moved to 100% traffic with regular cache refresh"
+		}
+		b.add(*cache.CutoverAt, api.ReleaseEventNote, summary, "Gregale", nil, nil)
+	}
 }
 
 // watchEnd is when the post-release watch stops judging the release: at the
@@ -138,6 +169,13 @@ func phase(in Inputs, approval *api.ReleaseApprovalStatus, watchUntil time.Time,
 	case "pending", "building", "imaging", "snapshotting":
 		return api.ReleasePhaseBuilding, "Building"
 	case "failed":
+		// An image means the build finished: snapshot prime, scan or
+		// readiness failed after it. "Build failed:
+		// stage_snapshot_prepare_timeout" sent customers to their build
+		// (prod hunt r60).
+		if d.ImageDigest != "" && d.ErrorCode != "" {
+			return api.ReleasePhaseFailed, "Failed before release: " + d.ErrorCode
+		}
 		if d.ErrorCode != "" {
 			return api.ReleasePhaseFailed, "Build failed: " + d.ErrorCode
 		}
@@ -150,8 +188,27 @@ func phase(in Inputs, approval *api.ReleaseApprovalStatus, watchUntil time.Time,
 	if kept := regressionKept(d); kept != nil {
 		return api.ReleasePhaseReleased, "Released, but " + regressionKeptText(kept)
 	}
-	if d.RolloutAbortedAt != nil || d.RolloutState == "aborted" || in.AutoRollbackReason != "" {
+	if d.RolloutAbortedAt != nil || d.RolloutState == "aborted" {
 		return api.ReleasePhaseRolledBack, "Rolled back: " + rolledBackWhy(in)
+	}
+	if in.Rollback != nil {
+		switch in.Rollback.Status {
+		case "complete":
+			if in.Rollback.CompletedAt != nil && (d.Status != "live" || d.TrafficPercent == 0) {
+				if in.AutoRollbackReason != "" {
+					return api.ReleasePhaseRolledBack, "Rolled back: " + rolledBackWhy(in)
+				}
+				return api.ReleasePhaseRolledBack, "Rolled back to the previous release"
+			}
+		case "preparing":
+			if d.Status == "live" {
+				return api.ReleasePhaseReleased, "Rollback is preparing. This release is still live."
+			}
+		case "failed":
+			if d.Status == "live" {
+				return api.ReleasePhaseReleased, "Rollback failed. This release is still live."
+			}
+		}
 	}
 	if s := d.ScheduledRelease; s != nil && s.State == api.ScheduledReleaseStatePending {
 		return api.ReleasePhaseScheduled, "Scheduled for " + humanTime(s.ReleaseAt)
@@ -166,7 +223,7 @@ func phase(in Inputs, approval *api.ReleaseApprovalStatus, watchUntil time.Time,
 		return api.ReleasePhaseSuperseded, "Replaced by a newer release"
 	}
 	if inFlight(d) {
-		where := fmt.Sprintf("step %s, %d%% of traffic", stepOf(d.CanaryStep, d.CanaryTotalSteps), d.TrafficPercent)
+		where := fmt.Sprintf("step %s, %d%% of traffic", api.CanaryStepOf(d.CanaryStep, d.CanaryTotalSteps), d.TrafficPercent)
 		if d.RolloutHold != nil {
 			return api.ReleasePhaseHeld, fmt.Sprintf("Held at %s: %s", where, decisionText(d.RolloutHold))
 		}
@@ -255,15 +312,6 @@ func decisionText(d *api.RolloutDecision) string {
 		return s
 	}
 	return strings.ReplaceAll(d.Rule, "_", " ")
-}
-
-// stepOf renders a zero-based canary step as "2 of 4".
-func stepOf(step, total int) string {
-	n := step + 1
-	if n > total {
-		n = total
-	}
-	return fmt.Sprintf("%d of %d", n, total)
 }
 
 func revisionName(revision int, id string) string {

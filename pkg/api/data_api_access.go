@@ -8,6 +8,9 @@ import (
 	"github.com/onebox-faas/faas/pkg/lazyregexp"
 )
 
+// DataAPIPublicReadCacheRule names the edge rule managed by data-api configure.
+const DataAPIPublicReadCacheRule = "data-api-public-read-cache"
+
 // DataAPIAccessConfig is what a Data API runtime reports about access
 // (ADR-20261016151947, ADR-20261019102108): its exposed schemas, the issuer
 // whose user tokens it accepts, its public-read allowlist and server-key
@@ -100,8 +103,9 @@ func (c DataAPIAccessConfig) Validate() error {
 	for _, k := range c.ServerKeys {
 		raw, err := hex.DecodeString(k.SHA256)
 		// 33 bytes is the keyed digest apid stores (ADR 20261029202403
-		// amendment 1); the runtime reports a plain SHA-256.
-		if (k.Slot != "a" && k.Slot != "b") || slots[k.Slot] || err != nil || (len(raw) != 32 && len(raw) != 33) || hex.EncodeToString(raw) != k.SHA256 {
+		// amendment 1); the runtime reports a plain SHA-256. Slot m is the
+		// key apid holds for MCP data tools (ADR-20261129150000).
+		if (k.Slot != "a" && k.Slot != "b" && k.Slot != DataAPIMCPServerKeySlot) || slots[k.Slot] || err != nil || (len(raw) != 32 && len(raw) != 33) || hex.EncodeToString(raw) != k.SHA256 {
 			return errors.New("data api access: invalid server key slot or hash")
 		}
 		slots[k.Slot] = true

@@ -12,12 +12,14 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/BurntSushi/toml"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/builderslots"
 	"github.com/onebox-faas/faas/pkg/fcvm"
 	"github.com/onebox-faas/faas/pkg/netns"
 	"github.com/onebox-faas/faas/pkg/role"
@@ -98,6 +100,12 @@ type Config struct {
 	// this process (docs/adr/20261018-runtime-admission-rebind.md). Off,
 	// they are refused and re-admitted. Requires adopt_running_vms.
 	AdoptAdmittedRuntimes bool `toml:"adopt_admitted_runtimes"`
+	// AdoptionDriveBase writes each guest's drive layer key into its
+	// adoption block, so an adopted guest's park uploads a drive delta
+	// (ADR-20261115213230 amendment 1). Older vmmd binaries fail to open a
+	// journal holding the field, so turn it on only after every compute
+	// node, and any rollback target, runs a reader.
+	AdoptionDriveBase bool `toml:"adoption_drive_base"`
 	// FlatTenantCgroups launches every new tenant VM directly under
 	// faas-tenant.slice instead of its plan's sub-slice
 	// (ADR-20261109172421 step 6.5). This release adopts and tears down VMs
@@ -134,6 +142,11 @@ type Config struct {
 	// It is on by default on Firecracker 1.16+ hosts with the tsc
 	// clocksource; FAAS_RESTORE_CLOCK_REALTIME=0 overrides TOML.
 	DisableRestoreClockRealtime bool `toml:"disable_restore_clock_realtime"`
+	// SandboxDiffSnapshots captures restored persistent sandbox sessions as
+	// Diff snapshots merged over their parent image (ADR-20261122132055).
+	// Off by default (built dark); FAAS_SANDBOX_DIFF_SNAPSHOTS=1 overrides
+	// TOML.
+	SandboxDiffSnapshots bool `toml:"sandbox_diff_snapshots"`
 	// DisableReleaseConnectionsOnDestroy stops asking an app guest to reset
 	// its TCP connections before teardown destroys it (ADR-20261109130000).
 	// It is on by default; FAAS_RELEASE_CONNECTIONS_ON_DESTROY=0 overrides TOML.
@@ -300,6 +313,9 @@ type Config struct {
 	// for opt-in HTTPS calls to <service>.internal. Empty disables guest
 	// staging and the :443 netns admission rule.
 	ServiceProxyCAPath string `toml:"service_proxy_ca_path"`
+	// DataAPIInspectionCAPath names operator-owned public CA certificates for
+	// the native PostgreSQL inspection; empty leaves the probe unavailable.
+	DataAPIInspectionCAPath string `toml:"data_api_inspection_ca_path"`
 
 	// ScheddClientTLS is the client mTLS material vmmd uses to dial
 	// schedd for the capacity publisher (ADR-052 / issue #95 slice 2).
@@ -531,6 +547,14 @@ type ComputeNodeConfig struct {
 	// PublicIngressCIDRs, which the drop-in sends beside it for a vmmd that
 	// predates this field.
 	PublicEntryAddrs []string `toml:"public_entry_addrs"`
+	// PublicEntryNoHTTP closes port 80 on the entry addresses when the edge
+	// runs no HTTP redirect (FAAS_PUBLIC_ENTRY_HTTP=off).
+	PublicEntryNoHTTP bool `toml:"public_entry_no_http"`
+	// PeerEntryAddrs are the other compute edges' IPv4 entry addresses, as
+	// the nftables role renders for faas_peer_entry_addrs
+	// (ADR-20261123100000): a guest's 443 call to one is DNATed to this
+	// node's own entry address, so app-to-app calls stay on the node.
+	PeerEntryAddrs []string `toml:"peer_entry_addrs"`
 	// OverlayCIDR is the per-host overlay subnet the vmmd overlay
 	// detector prefers when multiple IPv4 candidates come back from
 	// `tailscale ip -4` (Mega-PR-B Commit 3). Defaults to
@@ -567,6 +591,18 @@ type ComputeNodeConfig struct {
 	// nftables role's faas_database_route_enabled and gatewayd-internal's
 	// database_route_listen.
 	DatabaseRouteEnabled bool `toml:"database_route_enabled"`
+	// InternalEgressCIDRs and InternalEgressHosts are public destinations
+	// that are still Gregale's own, so a guest's traffic to them is internal
+	// egress, not billed (ADR-20261114100000 amendment 2026-11-23): the
+	// nodes' entry addresses (app-to-app calls, object storage and telemetry
+	// by public hostname) and the managed PostgreSQL provider's regional
+	// endpoints, whose traffic the database's own egress allowance covers.
+	// Hosts are re-resolved every few minutes; addresses seen in the last day
+	// stay internal so DNS rotation does not bill a long session. A namespace
+	// takes the set current when it is prepared. FAAS_VMMD_INTERNAL_EGRESS_CIDRS
+	// and FAAS_VMMD_INTERNAL_EGRESS_HOSTS (comma-separated) win.
+	InternalEgressCIDRs []string `toml:"internal_egress_cidrs"`
+	InternalEgressHosts []string `toml:"internal_egress_hosts"`
 	// PrivateNetworkTransportInterface is the underlay NIC used for VXLAN
 	// packets. Empty falls back to OverlayInterface, which keeps the common
 	// Tailscale/WireGuard deployment concise.
@@ -691,6 +727,12 @@ func (c *Config) MetricsListener() (read, write, idle time.Duration, maxHeaderBy
 // defaults filled in. A missing file is not an error if defaults suffice;
 // in that case an empty config is returned.
 func LoadConfig(path string) (*Config, error) {
+	return loadConfig(path, os.ReadFile)
+}
+
+// Release checks parse the exact config bytes whose digest they verified.
+// The daemon keeps its existing file reader and all normalization/overrides.
+func loadConfig(path string, readConfig func(string) ([]byte, error)) (*Config, error) {
 	// Size the node from the machine it is on, not from the single-box
 	// constants. The old defaults advertised 56,000 MB / 47,600 MB on every
 	// host regardless of hardware, so a 16 GiB compute node told schedd it
@@ -785,7 +827,7 @@ func LoadConfig(path string) (*Config, error) {
 		},
 	}
 	preparedNetworksSet := false
-	b, err := os.ReadFile(path)
+	b, err := readConfig(path)
 	if err != nil {
 		if !os.IsNotExist(err) {
 			return nil, fmt.Errorf("vmmd: read %q: %w", path, err)
@@ -816,6 +858,7 @@ func LoadConfig(path string) (*Config, error) {
 		{"FAAS_VMMD_ADOPTION_RECORD", &c.AdoptionRecord},
 		{"FAAS_VMMD_ADOPT_RUNNING_VMS", &c.AdoptRunningVMs},
 		{"FAAS_VMMD_ADOPT_ADMITTED_RUNTIMES", &c.AdoptAdmittedRuntimes},
+		{"FAAS_VMMD_ADOPTION_DRIVE_BASE", &c.AdoptionDriveBase},
 		{"FAAS_VMMD_FLAT_TENANT_CGROUPS", &c.FlatTenantCgroups},
 	} {
 		if v := os.Getenv(sw.env); v != "" {
@@ -866,14 +909,18 @@ func LoadConfig(path string) (*Config, error) {
 	// reserve now that the role is known. Only fields still holding the
 	// single-box default are replaced: an explicit [compute_node] value in
 	// vmmd.toml, and the FAAS_COMPUTE_* overlay applied further down, both
-	// stay authoritative.
+	// stay authoritative. The reserve funds the node's provisioned reserved
+	// builder slots (FAAS_BUILDER_RESERVED_SLOTS, ADR-20261118154632
+	// amendment 1), as node_join's sizing does.
 	if c.Role == role.RoleComputeOnly {
-		computeSizing := api.DeriveNodeSizingForRole(hostMemTotalMB(), hostCPUs(), api.NodeShapeComputeOnly)
+		builderReserved := builderslots.ReservedFromEnv(os.Getenv)
+		computeSizing := api.DeriveNodeSizingForRoleWithBuilders(hostMemTotalMB(), hostCPUs(), api.NodeShapeComputeOnly, builderReserved)
 		if c.ComputeNode.AdmissionCeilingMB == sizing.AdmissionCeilingMB {
 			c.ComputeNode.AdmissionCeilingMB = computeSizing.AdmissionCeilingMB
 		}
 		slog.Default().Info("vmmd: compute node sizing re-derived for role",
 			"role", string(c.Role),
+			"builder_reserved_slots", builderReserved,
 			"non_tenant_reserve_mb", computeSizing.NonTenantReserveMB,
 			"tenant_slice_max_mb", computeSizing.TenantSliceMaxMB,
 			"tenant_budget_mb", computeSizing.TenantBudgetMB,
@@ -941,6 +988,12 @@ func LoadConfig(path string) (*Config, error) {
 	if v := os.Getenv("FAAS_PUBLIC_ENTRY_ADDRS"); v != "" {
 		c.ComputeNode.PublicEntryAddrs = splitNonEmpty(v)
 	}
+	if v := os.Getenv("FAAS_PUBLIC_ENTRY_HTTP"); v != "" {
+		c.ComputeNode.PublicEntryNoHTTP = strings.EqualFold(strings.TrimSpace(v), "off")
+	}
+	if v := os.Getenv("FAAS_PEER_ENTRY_ADDRS"); v != "" {
+		c.ComputeNode.PeerEntryAddrs = splitNonEmpty(v)
+	}
 	if v := os.Getenv("FAAS_PRIVATE_INGRESS_TCP_PORTS"); v != "" {
 		ports, perr := parseTCPPorts(v)
 		if perr != nil {
@@ -982,6 +1035,15 @@ func LoadConfig(path string) (*Config, error) {
 			return nil, fmt.Errorf("vmmd: FAAS_VMMD_DATABASE_ROUTE_ENABLED %q invalid: %w", v, perr)
 		}
 		c.ComputeNode.DatabaseRouteEnabled = parsed
+	}
+	if v, ok := os.LookupEnv("FAAS_VMMD_INTERNAL_EGRESS_CIDRS"); ok {
+		c.ComputeNode.InternalEgressCIDRs = splitCommaList(v)
+	}
+	if v, ok := os.LookupEnv("FAAS_VMMD_INTERNAL_EGRESS_HOSTS"); ok {
+		c.ComputeNode.InternalEgressHosts = splitCommaList(v)
+	}
+	if _, err := parseInternalEgressCIDRs(c.ComputeNode.InternalEgressCIDRs); err != nil {
+		return nil, err
 	}
 	if v := os.Getenv("FAAS_PRIVATE_NETWORK_TRANSPORT_MTU"); v != "" {
 		mtu, err := strconv.Atoi(v)
@@ -1205,6 +1267,13 @@ func LoadConfig(path string) (*Config, error) {
 		}
 		c.DisableRestoreClockRealtime = !enabled
 	}
+	if v := os.Getenv("FAAS_SANDBOX_DIFF_SNAPSHOTS"); v != "" {
+		enabled, perr := strconv.ParseBool(v)
+		if perr != nil {
+			return nil, fmt.Errorf("vmmd: FAAS_SANDBOX_DIFF_SNAPSHOTS must be a boolean (got %q)", v)
+		}
+		c.SandboxDiffSnapshots = enabled
+	}
 	if v := os.Getenv("FAAS_RELEASE_CONNECTIONS_ON_DESTROY"); v != "" {
 		enabled, perr := strconv.ParseBool(v)
 		if perr != nil {
@@ -1392,6 +1461,18 @@ func validatePublicEntryAddrs(cfg ComputeNodeConfig) error {
 			return fmt.Errorf("vmmd: public_entry_addrs[%d] %q must be a plain address in canonical form (%s)", i, raw, addr.Unmap().WithZone(""))
 		}
 	}
+	for i, raw := range cfg.PeerEntryAddrs {
+		addr, err := netip.ParseAddr(raw)
+		if err != nil {
+			return fmt.Errorf("vmmd: peer_entry_addrs[%d] %q invalid: %w", i, raw, err)
+		}
+		if !addr.Is4() || addr.String() != raw {
+			return fmt.Errorf("vmmd: peer_entry_addrs[%d] %q must be a plain IPv4 address in canonical form", i, raw)
+		}
+		if slices.Contains(cfg.PublicEntryAddrs, raw) {
+			return fmt.Errorf("vmmd: peer_entry_addrs[%d] %q is this node's own entry address", i, raw)
+		}
+	}
 	return nil
 }
 
@@ -1528,6 +1609,12 @@ func runtimeHostPolicy(cfg ComputeNodeConfig, bridge netip.Prefix, serviceHTTPS 
 	for _, raw := range cfg.PublicEntryAddrs {
 		if addr, err := netip.ParseAddr(raw); err == nil {
 			policy.PublicEntryAddrs = append(policy.PublicEntryAddrs, addr)
+		}
+	}
+	policy.PublicEntryNoHTTP = cfg.PublicEntryNoHTTP
+	for _, raw := range cfg.PeerEntryAddrs {
+		if addr, err := netip.ParseAddr(raw); err == nil {
+			policy.PeerEntryAddrs = append(policy.PeerEntryAddrs, addr)
 		}
 	}
 	if cfg.ServiceTCPEnabled {

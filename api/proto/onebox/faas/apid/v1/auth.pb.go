@@ -146,6 +146,524 @@ func (CredentialOutcome) EnumDescriptor() ([]byte, []int) {
 	return file_onebox_faas_apid_v1_auth_proto_rawDescGZIP(), []int{1}
 }
 
+type ConsumerAccountToolRequest struct {
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	AccountId  string                 `protobuf:"bytes,1,opt,name=account_id,json=accountId,proto3" json:"account_id,omitempty"`
+	AppId      string                 `protobuf:"bytes,2,opt,name=app_id,json=appId,proto3" json:"app_id,omitempty"`
+	ConsumerId string                 `protobuf:"bytes,3,opt,name=consumer_id,json=consumerId,proto3" json:"consumer_id,omitempty"`
+	// tool is account_usage or account_plans.
+	Tool          string `protobuf:"bytes,4,opt,name=tool,proto3" json:"tool,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ConsumerAccountToolRequest) Reset() {
+	*x = ConsumerAccountToolRequest{}
+	mi := &file_onebox_faas_apid_v1_auth_proto_msgTypes[0]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ConsumerAccountToolRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ConsumerAccountToolRequest) ProtoMessage() {}
+
+func (x *ConsumerAccountToolRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_onebox_faas_apid_v1_auth_proto_msgTypes[0]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ConsumerAccountToolRequest.ProtoReflect.Descriptor instead.
+func (*ConsumerAccountToolRequest) Descriptor() ([]byte, []int) {
+	return file_onebox_faas_apid_v1_auth_proto_rawDescGZIP(), []int{0}
+}
+
+func (x *ConsumerAccountToolRequest) GetAccountId() string {
+	if x != nil {
+		return x.AccountId
+	}
+	return ""
+}
+
+func (x *ConsumerAccountToolRequest) GetAppId() string {
+	if x != nil {
+		return x.AppId
+	}
+	return ""
+}
+
+func (x *ConsumerAccountToolRequest) GetConsumerId() string {
+	if x != nil {
+		return x.ConsumerId
+	}
+	return ""
+}
+
+func (x *ConsumerAccountToolRequest) GetTool() string {
+	if x != nil {
+		return x.Tool
+	}
+	return ""
+}
+
+type ConsumerAccountToolResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// result_json is the tool's answer: pkg/api MCPAccountUsage or
+	// MCPAccountPlans.
+	ResultJson    []byte `protobuf:"bytes,1,opt,name=result_json,json=resultJson,proto3" json:"result_json,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ConsumerAccountToolResponse) Reset() {
+	*x = ConsumerAccountToolResponse{}
+	mi := &file_onebox_faas_apid_v1_auth_proto_msgTypes[1]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ConsumerAccountToolResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ConsumerAccountToolResponse) ProtoMessage() {}
+
+func (x *ConsumerAccountToolResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_onebox_faas_apid_v1_auth_proto_msgTypes[1]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ConsumerAccountToolResponse.ProtoReflect.Descriptor instead.
+func (*ConsumerAccountToolResponse) Descriptor() ([]byte, []int) {
+	return file_onebox_faas_apid_v1_auth_proto_rawDescGZIP(), []int{1}
+}
+
+func (x *ConsumerAccountToolResponse) GetResultJson() []byte {
+	if x != nil {
+		return x.ResultJson
+	}
+	return nil
+}
+
+type LinkOAuthConsumerRequest struct {
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	AccountId string                 `protobuf:"bytes,1,opt,name=account_id,json=accountId,proto3" json:"account_id,omitempty"`
+	AppId     string                 `protobuf:"bytes,2,opt,name=app_id,json=appId,proto3" json:"app_id,omitempty"`
+	// issuer and subject are the verified token's iss and sub claims.
+	Issuer  string `protobuf:"bytes,3,opt,name=issuer,proto3" json:"issuer,omitempty"`
+	Subject string `protobuf:"bytes,4,opt,name=subject,proto3" json:"subject,omitempty"`
+	Email   string `protobuf:"bytes,5,opt,name=email,proto3" json:"email,omitempty"`
+	// key is the consumer key the caller sent; apid compares its hash.
+	Key           string `protobuf:"bytes,6,opt,name=key,proto3" json:"key,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *LinkOAuthConsumerRequest) Reset() {
+	*x = LinkOAuthConsumerRequest{}
+	mi := &file_onebox_faas_apid_v1_auth_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *LinkOAuthConsumerRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*LinkOAuthConsumerRequest) ProtoMessage() {}
+
+func (x *LinkOAuthConsumerRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_onebox_faas_apid_v1_auth_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use LinkOAuthConsumerRequest.ProtoReflect.Descriptor instead.
+func (*LinkOAuthConsumerRequest) Descriptor() ([]byte, []int) {
+	return file_onebox_faas_apid_v1_auth_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *LinkOAuthConsumerRequest) GetAccountId() string {
+	if x != nil {
+		return x.AccountId
+	}
+	return ""
+}
+
+func (x *LinkOAuthConsumerRequest) GetAppId() string {
+	if x != nil {
+		return x.AppId
+	}
+	return ""
+}
+
+func (x *LinkOAuthConsumerRequest) GetIssuer() string {
+	if x != nil {
+		return x.Issuer
+	}
+	return ""
+}
+
+func (x *LinkOAuthConsumerRequest) GetSubject() string {
+	if x != nil {
+		return x.Subject
+	}
+	return ""
+}
+
+func (x *LinkOAuthConsumerRequest) GetEmail() string {
+	if x != nil {
+		return x.Email
+	}
+	return ""
+}
+
+func (x *LinkOAuthConsumerRequest) GetKey() string {
+	if x != nil {
+		return x.Key
+	}
+	return ""
+}
+
+type LinkOAuthConsumerResponse struct {
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	ConsumerId string                 `protobuf:"bytes,1,opt,name=consumer_id,json=consumerId,proto3" json:"consumer_id,omitempty"`
+	// revoked_consumer_id is the enrolled consumer the link closed, if any.
+	RevokedConsumerId string `protobuf:"bytes,2,opt,name=revoked_consumer_id,json=revokedConsumerId,proto3" json:"revoked_consumer_id,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
+}
+
+func (x *LinkOAuthConsumerResponse) Reset() {
+	*x = LinkOAuthConsumerResponse{}
+	mi := &file_onebox_faas_apid_v1_auth_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *LinkOAuthConsumerResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*LinkOAuthConsumerResponse) ProtoMessage() {}
+
+func (x *LinkOAuthConsumerResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_onebox_faas_apid_v1_auth_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use LinkOAuthConsumerResponse.ProtoReflect.Descriptor instead.
+func (*LinkOAuthConsumerResponse) Descriptor() ([]byte, []int) {
+	return file_onebox_faas_apid_v1_auth_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *LinkOAuthConsumerResponse) GetConsumerId() string {
+	if x != nil {
+		return x.ConsumerId
+	}
+	return ""
+}
+
+func (x *LinkOAuthConsumerResponse) GetRevokedConsumerId() string {
+	if x != nil {
+		return x.RevokedConsumerId
+	}
+	return ""
+}
+
+type ConsumerUpgradeLinkRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	AccountId     string                 `protobuf:"bytes,1,opt,name=account_id,json=accountId,proto3" json:"account_id,omitempty"`
+	AppId         string                 `protobuf:"bytes,2,opt,name=app_id,json=appId,proto3" json:"app_id,omitempty"`
+	ConsumerId    string                 `protobuf:"bytes,3,opt,name=consumer_id,json=consumerId,proto3" json:"consumer_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ConsumerUpgradeLinkRequest) Reset() {
+	*x = ConsumerUpgradeLinkRequest{}
+	mi := &file_onebox_faas_apid_v1_auth_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ConsumerUpgradeLinkRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ConsumerUpgradeLinkRequest) ProtoMessage() {}
+
+func (x *ConsumerUpgradeLinkRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_onebox_faas_apid_v1_auth_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ConsumerUpgradeLinkRequest.ProtoReflect.Descriptor instead.
+func (*ConsumerUpgradeLinkRequest) Descriptor() ([]byte, []int) {
+	return file_onebox_faas_apid_v1_auth_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *ConsumerUpgradeLinkRequest) GetAccountId() string {
+	if x != nil {
+		return x.AccountId
+	}
+	return ""
+}
+
+func (x *ConsumerUpgradeLinkRequest) GetAppId() string {
+	if x != nil {
+		return x.AppId
+	}
+	return ""
+}
+
+func (x *ConsumerUpgradeLinkRequest) GetConsumerId() string {
+	if x != nil {
+		return x.ConsumerId
+	}
+	return ""
+}
+
+type ConsumerUpgradeLinkResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// url is empty when the app offers no upgrade.
+	Url             string `protobuf:"bytes,1,opt,name=url,proto3" json:"url,omitempty"`
+	ExpiresAtUnixMs int64  `protobuf:"varint,2,opt,name=expires_at_unix_ms,json=expiresAtUnixMs,proto3" json:"expires_at_unix_ms,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
+}
+
+func (x *ConsumerUpgradeLinkResponse) Reset() {
+	*x = ConsumerUpgradeLinkResponse{}
+	mi := &file_onebox_faas_apid_v1_auth_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ConsumerUpgradeLinkResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ConsumerUpgradeLinkResponse) ProtoMessage() {}
+
+func (x *ConsumerUpgradeLinkResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_onebox_faas_apid_v1_auth_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ConsumerUpgradeLinkResponse.ProtoReflect.Descriptor instead.
+func (*ConsumerUpgradeLinkResponse) Descriptor() ([]byte, []int) {
+	return file_onebox_faas_apid_v1_auth_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *ConsumerUpgradeLinkResponse) GetUrl() string {
+	if x != nil {
+		return x.Url
+	}
+	return ""
+}
+
+func (x *ConsumerUpgradeLinkResponse) GetExpiresAtUnixMs() int64 {
+	if x != nil {
+		return x.ExpiresAtUnixMs
+	}
+	return 0
+}
+
+type EnrollOAuthConsumerRequest struct {
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	AccountId string                 `protobuf:"bytes,1,opt,name=account_id,json=accountId,proto3" json:"account_id,omitempty"`
+	AppId     string                 `protobuf:"bytes,2,opt,name=app_id,json=appId,proto3" json:"app_id,omitempty"`
+	// issuer and subject are the verified token's iss and sub claims.
+	Issuer  string `protobuf:"bytes,3,opt,name=issuer,proto3" json:"issuer,omitempty"`
+	Subject string `protobuf:"bytes,4,opt,name=subject,proto3" json:"subject,omitempty"`
+	// email is the token's email claim, when it has one; it names the
+	// consumer and is never used to match one.
+	Email         string `protobuf:"bytes,5,opt,name=email,proto3" json:"email,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *EnrollOAuthConsumerRequest) Reset() {
+	*x = EnrollOAuthConsumerRequest{}
+	mi := &file_onebox_faas_apid_v1_auth_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *EnrollOAuthConsumerRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*EnrollOAuthConsumerRequest) ProtoMessage() {}
+
+func (x *EnrollOAuthConsumerRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_onebox_faas_apid_v1_auth_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use EnrollOAuthConsumerRequest.ProtoReflect.Descriptor instead.
+func (*EnrollOAuthConsumerRequest) Descriptor() ([]byte, []int) {
+	return file_onebox_faas_apid_v1_auth_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *EnrollOAuthConsumerRequest) GetAccountId() string {
+	if x != nil {
+		return x.AccountId
+	}
+	return ""
+}
+
+func (x *EnrollOAuthConsumerRequest) GetAppId() string {
+	if x != nil {
+		return x.AppId
+	}
+	return ""
+}
+
+func (x *EnrollOAuthConsumerRequest) GetIssuer() string {
+	if x != nil {
+		return x.Issuer
+	}
+	return ""
+}
+
+func (x *EnrollOAuthConsumerRequest) GetSubject() string {
+	if x != nil {
+		return x.Subject
+	}
+	return ""
+}
+
+func (x *EnrollOAuthConsumerRequest) GetEmail() string {
+	if x != nil {
+		return x.Email
+	}
+	return ""
+}
+
+type EnrollOAuthConsumerResponse struct {
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	ConsumerId string                 `protobuf:"bytes,1,opt,name=consumer_id,json=consumerId,proto3" json:"consumer_id,omitempty"`
+	// active is false for a revoked or closed consumer: the gateway refuses it.
+	Active bool `protobuf:"varint,2,opt,name=active,proto3" json:"active,omitempty"`
+	// created reports a new consumer.
+	Created bool `protobuf:"varint,3,opt,name=created,proto3" json:"created,omitempty"`
+	// account_tools reports the app's opt-in to account tools
+	// (ADR-20261125194510).
+	AccountTools  bool `protobuf:"varint,4,opt,name=account_tools,json=accountTools,proto3" json:"account_tools,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *EnrollOAuthConsumerResponse) Reset() {
+	*x = EnrollOAuthConsumerResponse{}
+	mi := &file_onebox_faas_apid_v1_auth_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *EnrollOAuthConsumerResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*EnrollOAuthConsumerResponse) ProtoMessage() {}
+
+func (x *EnrollOAuthConsumerResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_onebox_faas_apid_v1_auth_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use EnrollOAuthConsumerResponse.ProtoReflect.Descriptor instead.
+func (*EnrollOAuthConsumerResponse) Descriptor() ([]byte, []int) {
+	return file_onebox_faas_apid_v1_auth_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *EnrollOAuthConsumerResponse) GetConsumerId() string {
+	if x != nil {
+		return x.ConsumerId
+	}
+	return ""
+}
+
+func (x *EnrollOAuthConsumerResponse) GetActive() bool {
+	if x != nil {
+		return x.Active
+	}
+	return false
+}
+
+func (x *EnrollOAuthConsumerResponse) GetCreated() bool {
+	if x != nil {
+		return x.Created
+	}
+	return false
+}
+
+func (x *EnrollOAuthConsumerResponse) GetAccountTools() bool {
+	if x != nil {
+		return x.AccountTools
+	}
+	return false
+}
+
 type DecideAgentRequestRequest struct {
 	state     protoimpl.MessageState `protogen:"open.v1"`
 	AccountId string                 `protobuf:"bytes,1,opt,name=account_id,json=accountId,proto3" json:"account_id,omitempty"`
@@ -165,7 +683,7 @@ type DecideAgentRequestRequest struct {
 
 func (x *DecideAgentRequestRequest) Reset() {
 	*x = DecideAgentRequestRequest{}
-	mi := &file_onebox_faas_apid_v1_auth_proto_msgTypes[0]
+	mi := &file_onebox_faas_apid_v1_auth_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -177,7 +695,7 @@ func (x *DecideAgentRequestRequest) String() string {
 func (*DecideAgentRequestRequest) ProtoMessage() {}
 
 func (x *DecideAgentRequestRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_apid_v1_auth_proto_msgTypes[0]
+	mi := &file_onebox_faas_apid_v1_auth_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -190,7 +708,7 @@ func (x *DecideAgentRequestRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DecideAgentRequestRequest.ProtoReflect.Descriptor instead.
 func (*DecideAgentRequestRequest) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_apid_v1_auth_proto_rawDescGZIP(), []int{0}
+	return file_onebox_faas_apid_v1_auth_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *DecideAgentRequestRequest) GetAccountId() string {
@@ -255,7 +773,7 @@ type DecideAgentRequestResponse struct {
 
 func (x *DecideAgentRequestResponse) Reset() {
 	*x = DecideAgentRequestResponse{}
-	mi := &file_onebox_faas_apid_v1_auth_proto_msgTypes[1]
+	mi := &file_onebox_faas_apid_v1_auth_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -267,7 +785,7 @@ func (x *DecideAgentRequestResponse) String() string {
 func (*DecideAgentRequestResponse) ProtoMessage() {}
 
 func (x *DecideAgentRequestResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_apid_v1_auth_proto_msgTypes[1]
+	mi := &file_onebox_faas_apid_v1_auth_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -280,7 +798,7 @@ func (x *DecideAgentRequestResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DecideAgentRequestResponse.ProtoReflect.Descriptor instead.
 func (*DecideAgentRequestResponse) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_apid_v1_auth_proto_rawDescGZIP(), []int{1}
+	return file_onebox_faas_apid_v1_auth_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *DecideAgentRequestResponse) GetAllow() bool {
@@ -321,7 +839,7 @@ type RecordAgentActivityRequest struct {
 
 func (x *RecordAgentActivityRequest) Reset() {
 	*x = RecordAgentActivityRequest{}
-	mi := &file_onebox_faas_apid_v1_auth_proto_msgTypes[2]
+	mi := &file_onebox_faas_apid_v1_auth_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -333,7 +851,7 @@ func (x *RecordAgentActivityRequest) String() string {
 func (*RecordAgentActivityRequest) ProtoMessage() {}
 
 func (x *RecordAgentActivityRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_apid_v1_auth_proto_msgTypes[2]
+	mi := &file_onebox_faas_apid_v1_auth_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -346,7 +864,7 @@ func (x *RecordAgentActivityRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RecordAgentActivityRequest.ProtoReflect.Descriptor instead.
 func (*RecordAgentActivityRequest) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_apid_v1_auth_proto_rawDescGZIP(), []int{2}
+	return file_onebox_faas_apid_v1_auth_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *RecordAgentActivityRequest) GetAccountId() string {
@@ -413,7 +931,7 @@ type RecordAgentActivityResponse struct {
 
 func (x *RecordAgentActivityResponse) Reset() {
 	*x = RecordAgentActivityResponse{}
-	mi := &file_onebox_faas_apid_v1_auth_proto_msgTypes[3]
+	mi := &file_onebox_faas_apid_v1_auth_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -425,7 +943,7 @@ func (x *RecordAgentActivityResponse) String() string {
 func (*RecordAgentActivityResponse) ProtoMessage() {}
 
 func (x *RecordAgentActivityResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_apid_v1_auth_proto_msgTypes[3]
+	mi := &file_onebox_faas_apid_v1_auth_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -438,7 +956,7 @@ func (x *RecordAgentActivityResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RecordAgentActivityResponse.ProtoReflect.Descriptor instead.
 func (*RecordAgentActivityResponse) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_apid_v1_auth_proto_rawDescGZIP(), []int{3}
+	return file_onebox_faas_apid_v1_auth_proto_rawDescGZIP(), []int{11}
 }
 
 type SandboxTokenKeysRequest struct {
@@ -449,7 +967,7 @@ type SandboxTokenKeysRequest struct {
 
 func (x *SandboxTokenKeysRequest) Reset() {
 	*x = SandboxTokenKeysRequest{}
-	mi := &file_onebox_faas_apid_v1_auth_proto_msgTypes[4]
+	mi := &file_onebox_faas_apid_v1_auth_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -461,7 +979,7 @@ func (x *SandboxTokenKeysRequest) String() string {
 func (*SandboxTokenKeysRequest) ProtoMessage() {}
 
 func (x *SandboxTokenKeysRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_apid_v1_auth_proto_msgTypes[4]
+	mi := &file_onebox_faas_apid_v1_auth_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -474,7 +992,270 @@ func (x *SandboxTokenKeysRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SandboxTokenKeysRequest.ProtoReflect.Descriptor instead.
 func (*SandboxTokenKeysRequest) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_apid_v1_auth_proto_rawDescGZIP(), []int{4}
+	return file_onebox_faas_apid_v1_auth_proto_rawDescGZIP(), []int{12}
+}
+
+type ResumeSandboxForCallRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// token is the call's session token, as the caller sent it.
+	Token         string `protobuf:"bytes,1,opt,name=token,proto3" json:"token,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ResumeSandboxForCallRequest) Reset() {
+	*x = ResumeSandboxForCallRequest{}
+	mi := &file_onebox_faas_apid_v1_auth_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ResumeSandboxForCallRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ResumeSandboxForCallRequest) ProtoMessage() {}
+
+func (x *ResumeSandboxForCallRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_onebox_faas_apid_v1_auth_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ResumeSandboxForCallRequest.ProtoReflect.Descriptor instead.
+func (*ResumeSandboxForCallRequest) Descriptor() ([]byte, []int) {
+	return file_onebox_faas_apid_v1_auth_proto_rawDescGZIP(), []int{13}
+}
+
+func (x *ResumeSandboxForCallRequest) GetToken() string {
+	if x != nil {
+		return x.Token
+	}
+	return ""
+}
+
+type ResumeSandboxForCallResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// state is the session's state: paused (resume asked), resuming,
+	// starting, ready or frozen.
+	State string `protobuf:"bytes,1,opt,name=state,proto3" json:"state,omitempty"`
+	// token is set once the session runs on a VM: a fresh session token
+	// naming its node and instance.
+	Token                string `protobuf:"bytes,2,opt,name=token,proto3" json:"token,omitempty"`
+	TokenExpiresAtUnixMs int64  `protobuf:"varint,3,opt,name=token_expires_at_unix_ms,json=tokenExpiresAtUnixMs,proto3" json:"token_expires_at_unix_ms,omitempty"`
+	unknownFields        protoimpl.UnknownFields
+	sizeCache            protoimpl.SizeCache
+}
+
+func (x *ResumeSandboxForCallResponse) Reset() {
+	*x = ResumeSandboxForCallResponse{}
+	mi := &file_onebox_faas_apid_v1_auth_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ResumeSandboxForCallResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ResumeSandboxForCallResponse) ProtoMessage() {}
+
+func (x *ResumeSandboxForCallResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_onebox_faas_apid_v1_auth_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ResumeSandboxForCallResponse.ProtoReflect.Descriptor instead.
+func (*ResumeSandboxForCallResponse) Descriptor() ([]byte, []int) {
+	return file_onebox_faas_apid_v1_auth_proto_rawDescGZIP(), []int{14}
+}
+
+func (x *ResumeSandboxForCallResponse) GetState() string {
+	if x != nil {
+		return x.State
+	}
+	return ""
+}
+
+func (x *ResumeSandboxForCallResponse) GetToken() string {
+	if x != nil {
+		return x.Token
+	}
+	return ""
+}
+
+func (x *ResumeSandboxForCallResponse) GetTokenExpiresAtUnixMs() int64 {
+	if x != nil {
+		return x.TokenExpiresAtUnixMs
+	}
+	return 0
+}
+
+type ResumeSandboxForPreviewRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// preview_token is the request's preview token (bearer, cookie or query).
+	PreviewToken  string `protobuf:"bytes,1,opt,name=preview_token,json=previewToken,proto3" json:"preview_token,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ResumeSandboxForPreviewRequest) Reset() {
+	*x = ResumeSandboxForPreviewRequest{}
+	mi := &file_onebox_faas_apid_v1_auth_proto_msgTypes[15]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ResumeSandboxForPreviewRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ResumeSandboxForPreviewRequest) ProtoMessage() {}
+
+func (x *ResumeSandboxForPreviewRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_onebox_faas_apid_v1_auth_proto_msgTypes[15]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ResumeSandboxForPreviewRequest.ProtoReflect.Descriptor instead.
+func (*ResumeSandboxForPreviewRequest) Descriptor() ([]byte, []int) {
+	return file_onebox_faas_apid_v1_auth_proto_rawDescGZIP(), []int{15}
+}
+
+func (x *ResumeSandboxForPreviewRequest) GetPreviewToken() string {
+	if x != nil {
+		return x.PreviewToken
+	}
+	return ""
+}
+
+type ResumeSandboxForFileLinkRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// file_token is the link's token (its gregale_file_token parameter).
+	FileToken     string `protobuf:"bytes,1,opt,name=file_token,json=fileToken,proto3" json:"file_token,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ResumeSandboxForFileLinkRequest) Reset() {
+	*x = ResumeSandboxForFileLinkRequest{}
+	mi := &file_onebox_faas_apid_v1_auth_proto_msgTypes[16]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ResumeSandboxForFileLinkRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ResumeSandboxForFileLinkRequest) ProtoMessage() {}
+
+func (x *ResumeSandboxForFileLinkRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_onebox_faas_apid_v1_auth_proto_msgTypes[16]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ResumeSandboxForFileLinkRequest.ProtoReflect.Descriptor instead.
+func (*ResumeSandboxForFileLinkRequest) Descriptor() ([]byte, []int) {
+	return file_onebox_faas_apid_v1_auth_proto_rawDescGZIP(), []int{16}
+}
+
+func (x *ResumeSandboxForFileLinkRequest) GetFileToken() string {
+	if x != nil {
+		return x.FileToken
+	}
+	return ""
+}
+
+// SandboxResumePlacement is where a session stands for a preview request or
+// a file link.
+type SandboxResumePlacement struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// state is the session's state, as in ResumeSandboxForCallResponse.
+	State string `protobuf:"bytes,1,opt,name=state,proto3" json:"state,omitempty"`
+	// node_id and instance_id are set once the session runs on a VM.
+	NodeId        string `protobuf:"bytes,2,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"`
+	InstanceId    string `protobuf:"bytes,3,opt,name=instance_id,json=instanceId,proto3" json:"instance_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SandboxResumePlacement) Reset() {
+	*x = SandboxResumePlacement{}
+	mi := &file_onebox_faas_apid_v1_auth_proto_msgTypes[17]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SandboxResumePlacement) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SandboxResumePlacement) ProtoMessage() {}
+
+func (x *SandboxResumePlacement) ProtoReflect() protoreflect.Message {
+	mi := &file_onebox_faas_apid_v1_auth_proto_msgTypes[17]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SandboxResumePlacement.ProtoReflect.Descriptor instead.
+func (*SandboxResumePlacement) Descriptor() ([]byte, []int) {
+	return file_onebox_faas_apid_v1_auth_proto_rawDescGZIP(), []int{17}
+}
+
+func (x *SandboxResumePlacement) GetState() string {
+	if x != nil {
+		return x.State
+	}
+	return ""
+}
+
+func (x *SandboxResumePlacement) GetNodeId() string {
+	if x != nil {
+		return x.NodeId
+	}
+	return ""
+}
+
+func (x *SandboxResumePlacement) GetInstanceId() string {
+	if x != nil {
+		return x.InstanceId
+	}
+	return ""
 }
 
 type SandboxTokenKeysResponse struct {
@@ -486,7 +1267,7 @@ type SandboxTokenKeysResponse struct {
 
 func (x *SandboxTokenKeysResponse) Reset() {
 	*x = SandboxTokenKeysResponse{}
-	mi := &file_onebox_faas_apid_v1_auth_proto_msgTypes[5]
+	mi := &file_onebox_faas_apid_v1_auth_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -498,7 +1279,7 @@ func (x *SandboxTokenKeysResponse) String() string {
 func (*SandboxTokenKeysResponse) ProtoMessage() {}
 
 func (x *SandboxTokenKeysResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_apid_v1_auth_proto_msgTypes[5]
+	mi := &file_onebox_faas_apid_v1_auth_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -511,7 +1292,7 @@ func (x *SandboxTokenKeysResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SandboxTokenKeysResponse.ProtoReflect.Descriptor instead.
 func (*SandboxTokenKeysResponse) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_apid_v1_auth_proto_rawDescGZIP(), []int{5}
+	return file_onebox_faas_apid_v1_auth_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *SandboxTokenKeysResponse) GetKeys() []*SandboxTokenKey {
@@ -532,7 +1313,7 @@ type SandboxTokenKey struct {
 
 func (x *SandboxTokenKey) Reset() {
 	*x = SandboxTokenKey{}
-	mi := &file_onebox_faas_apid_v1_auth_proto_msgTypes[6]
+	mi := &file_onebox_faas_apid_v1_auth_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -544,7 +1325,7 @@ func (x *SandboxTokenKey) String() string {
 func (*SandboxTokenKey) ProtoMessage() {}
 
 func (x *SandboxTokenKey) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_apid_v1_auth_proto_msgTypes[6]
+	mi := &file_onebox_faas_apid_v1_auth_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -557,7 +1338,7 @@ func (x *SandboxTokenKey) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SandboxTokenKey.ProtoReflect.Descriptor instead.
 func (*SandboxTokenKey) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_apid_v1_auth_proto_rawDescGZIP(), []int{6}
+	return file_onebox_faas_apid_v1_auth_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *SandboxTokenKey) GetId() string {
@@ -588,7 +1369,7 @@ type MatchCredentialRequest struct {
 
 func (x *MatchCredentialRequest) Reset() {
 	*x = MatchCredentialRequest{}
-	mi := &file_onebox_faas_apid_v1_auth_proto_msgTypes[7]
+	mi := &file_onebox_faas_apid_v1_auth_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -600,7 +1381,7 @@ func (x *MatchCredentialRequest) String() string {
 func (*MatchCredentialRequest) ProtoMessage() {}
 
 func (x *MatchCredentialRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_apid_v1_auth_proto_msgTypes[7]
+	mi := &file_onebox_faas_apid_v1_auth_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -613,7 +1394,7 @@ func (x *MatchCredentialRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MatchCredentialRequest.ProtoReflect.Descriptor instead.
 func (*MatchCredentialRequest) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_apid_v1_auth_proto_rawDescGZIP(), []int{7}
+	return file_onebox_faas_apid_v1_auth_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *MatchCredentialRequest) GetColumn() string {
@@ -646,7 +1427,7 @@ type MatchCredentialResponse struct {
 
 func (x *MatchCredentialResponse) Reset() {
 	*x = MatchCredentialResponse{}
-	mi := &file_onebox_faas_apid_v1_auth_proto_msgTypes[8]
+	mi := &file_onebox_faas_apid_v1_auth_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -658,7 +1439,7 @@ func (x *MatchCredentialResponse) String() string {
 func (*MatchCredentialResponse) ProtoMessage() {}
 
 func (x *MatchCredentialResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_apid_v1_auth_proto_msgTypes[8]
+	mi := &file_onebox_faas_apid_v1_auth_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -671,7 +1452,7 @@ func (x *MatchCredentialResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MatchCredentialResponse.ProtoReflect.Descriptor instead.
 func (*MatchCredentialResponse) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_apid_v1_auth_proto_rawDescGZIP(), []int{8}
+	return file_onebox_faas_apid_v1_auth_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *MatchCredentialResponse) GetMatch() bool {
@@ -691,7 +1472,7 @@ type VerifySessionRequest struct {
 
 func (x *VerifySessionRequest) Reset() {
 	*x = VerifySessionRequest{}
-	mi := &file_onebox_faas_apid_v1_auth_proto_msgTypes[9]
+	mi := &file_onebox_faas_apid_v1_auth_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -703,7 +1484,7 @@ func (x *VerifySessionRequest) String() string {
 func (*VerifySessionRequest) ProtoMessage() {}
 
 func (x *VerifySessionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_apid_v1_auth_proto_msgTypes[9]
+	mi := &file_onebox_faas_apid_v1_auth_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -716,7 +1497,7 @@ func (x *VerifySessionRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use VerifySessionRequest.ProtoReflect.Descriptor instead.
 func (*VerifySessionRequest) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_apid_v1_auth_proto_rawDescGZIP(), []int{9}
+	return file_onebox_faas_apid_v1_auth_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *VerifySessionRequest) GetCookie() string {
@@ -738,7 +1519,7 @@ type VerifySessionResponse struct {
 
 func (x *VerifySessionResponse) Reset() {
 	*x = VerifySessionResponse{}
-	mi := &file_onebox_faas_apid_v1_auth_proto_msgTypes[10]
+	mi := &file_onebox_faas_apid_v1_auth_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -750,7 +1531,7 @@ func (x *VerifySessionResponse) String() string {
 func (*VerifySessionResponse) ProtoMessage() {}
 
 func (x *VerifySessionResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_apid_v1_auth_proto_msgTypes[10]
+	mi := &file_onebox_faas_apid_v1_auth_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -763,7 +1544,7 @@ func (x *VerifySessionResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use VerifySessionResponse.ProtoReflect.Descriptor instead.
 func (*VerifySessionResponse) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_apid_v1_auth_proto_rawDescGZIP(), []int{10}
+	return file_onebox_faas_apid_v1_auth_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *VerifySessionResponse) GetValid() bool {
@@ -792,7 +1573,7 @@ type AuthenticateCredentialRequest struct {
 
 func (x *AuthenticateCredentialRequest) Reset() {
 	*x = AuthenticateCredentialRequest{}
-	mi := &file_onebox_faas_apid_v1_auth_proto_msgTypes[11]
+	mi := &file_onebox_faas_apid_v1_auth_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -804,7 +1585,7 @@ func (x *AuthenticateCredentialRequest) String() string {
 func (*AuthenticateCredentialRequest) ProtoMessage() {}
 
 func (x *AuthenticateCredentialRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_apid_v1_auth_proto_msgTypes[11]
+	mi := &file_onebox_faas_apid_v1_auth_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -817,7 +1598,7 @@ func (x *AuthenticateCredentialRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AuthenticateCredentialRequest.ProtoReflect.Descriptor instead.
 func (*AuthenticateCredentialRequest) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_apid_v1_auth_proto_rawDescGZIP(), []int{11}
+	return file_onebox_faas_apid_v1_auth_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *AuthenticateCredentialRequest) GetKind() CredentialKind {
@@ -849,7 +1630,7 @@ type AuthenticateCredentialResponse struct {
 
 func (x *AuthenticateCredentialResponse) Reset() {
 	*x = AuthenticateCredentialResponse{}
-	mi := &file_onebox_faas_apid_v1_auth_proto_msgTypes[12]
+	mi := &file_onebox_faas_apid_v1_auth_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -861,7 +1642,7 @@ func (x *AuthenticateCredentialResponse) String() string {
 func (*AuthenticateCredentialResponse) ProtoMessage() {}
 
 func (x *AuthenticateCredentialResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_apid_v1_auth_proto_msgTypes[12]
+	mi := &file_onebox_faas_apid_v1_auth_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -874,7 +1655,7 @@ func (x *AuthenticateCredentialResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AuthenticateCredentialResponse.ProtoReflect.Descriptor instead.
 func (*AuthenticateCredentialResponse) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_apid_v1_auth_proto_rawDescGZIP(), []int{12}
+	return file_onebox_faas_apid_v1_auth_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *AuthenticateCredentialResponse) GetOutcome() CredentialOutcome {
@@ -916,7 +1697,7 @@ type AuthenticateKeyRequest struct {
 
 func (x *AuthenticateKeyRequest) Reset() {
 	*x = AuthenticateKeyRequest{}
-	mi := &file_onebox_faas_apid_v1_auth_proto_msgTypes[13]
+	mi := &file_onebox_faas_apid_v1_auth_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -928,7 +1709,7 @@ func (x *AuthenticateKeyRequest) String() string {
 func (*AuthenticateKeyRequest) ProtoMessage() {}
 
 func (x *AuthenticateKeyRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_apid_v1_auth_proto_msgTypes[13]
+	mi := &file_onebox_faas_apid_v1_auth_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -941,7 +1722,7 @@ func (x *AuthenticateKeyRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AuthenticateKeyRequest.ProtoReflect.Descriptor instead.
 func (*AuthenticateKeyRequest) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_apid_v1_auth_proto_rawDescGZIP(), []int{13}
+	return file_onebox_faas_apid_v1_auth_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *AuthenticateKeyRequest) GetToken() string {
@@ -978,7 +1759,7 @@ type AuthenticateKeyResponse struct {
 
 func (x *AuthenticateKeyResponse) Reset() {
 	*x = AuthenticateKeyResponse{}
-	mi := &file_onebox_faas_apid_v1_auth_proto_msgTypes[14]
+	mi := &file_onebox_faas_apid_v1_auth_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -990,7 +1771,7 @@ func (x *AuthenticateKeyResponse) String() string {
 func (*AuthenticateKeyResponse) ProtoMessage() {}
 
 func (x *AuthenticateKeyResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_apid_v1_auth_proto_msgTypes[14]
+	mi := &file_onebox_faas_apid_v1_auth_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1003,7 +1784,7 @@ func (x *AuthenticateKeyResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AuthenticateKeyResponse.ProtoReflect.Descriptor instead.
 func (*AuthenticateKeyResponse) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_apid_v1_auth_proto_rawDescGZIP(), []int{14}
+	return file_onebox_faas_apid_v1_auth_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *AuthenticateKeyResponse) GetAccountId() string {
@@ -1038,7 +1819,51 @@ var File_onebox_faas_apid_v1_auth_proto protoreflect.FileDescriptor
 
 const file_onebox_faas_apid_v1_auth_proto_rawDesc = "" +
 	"\n" +
-	"\x1eonebox/faas/apid/v1/auth.proto\x12\x13onebox.faas.apid.v1\"\xd0\x01\n" +
+	"\x1eonebox/faas/apid/v1/auth.proto\x12\x13onebox.faas.apid.v1\"\x87\x01\n" +
+	"\x1aConsumerAccountToolRequest\x12\x1d\n" +
+	"\n" +
+	"account_id\x18\x01 \x01(\tR\taccountId\x12\x15\n" +
+	"\x06app_id\x18\x02 \x01(\tR\x05appId\x12\x1f\n" +
+	"\vconsumer_id\x18\x03 \x01(\tR\n" +
+	"consumerId\x12\x12\n" +
+	"\x04tool\x18\x04 \x01(\tR\x04tool\">\n" +
+	"\x1bConsumerAccountToolResponse\x12\x1f\n" +
+	"\vresult_json\x18\x01 \x01(\fR\n" +
+	"resultJson\"\xaa\x01\n" +
+	"\x18LinkOAuthConsumerRequest\x12\x1d\n" +
+	"\n" +
+	"account_id\x18\x01 \x01(\tR\taccountId\x12\x15\n" +
+	"\x06app_id\x18\x02 \x01(\tR\x05appId\x12\x16\n" +
+	"\x06issuer\x18\x03 \x01(\tR\x06issuer\x12\x18\n" +
+	"\asubject\x18\x04 \x01(\tR\asubject\x12\x14\n" +
+	"\x05email\x18\x05 \x01(\tR\x05email\x12\x10\n" +
+	"\x03key\x18\x06 \x01(\tR\x03key\"l\n" +
+	"\x19LinkOAuthConsumerResponse\x12\x1f\n" +
+	"\vconsumer_id\x18\x01 \x01(\tR\n" +
+	"consumerId\x12.\n" +
+	"\x13revoked_consumer_id\x18\x02 \x01(\tR\x11revokedConsumerId\"s\n" +
+	"\x1aConsumerUpgradeLinkRequest\x12\x1d\n" +
+	"\n" +
+	"account_id\x18\x01 \x01(\tR\taccountId\x12\x15\n" +
+	"\x06app_id\x18\x02 \x01(\tR\x05appId\x12\x1f\n" +
+	"\vconsumer_id\x18\x03 \x01(\tR\n" +
+	"consumerId\"\\\n" +
+	"\x1bConsumerUpgradeLinkResponse\x12\x10\n" +
+	"\x03url\x18\x01 \x01(\tR\x03url\x12+\n" +
+	"\x12expires_at_unix_ms\x18\x02 \x01(\x03R\x0fexpiresAtUnixMs\"\x9a\x01\n" +
+	"\x1aEnrollOAuthConsumerRequest\x12\x1d\n" +
+	"\n" +
+	"account_id\x18\x01 \x01(\tR\taccountId\x12\x15\n" +
+	"\x06app_id\x18\x02 \x01(\tR\x05appId\x12\x16\n" +
+	"\x06issuer\x18\x03 \x01(\tR\x06issuer\x12\x18\n" +
+	"\asubject\x18\x04 \x01(\tR\asubject\x12\x14\n" +
+	"\x05email\x18\x05 \x01(\tR\x05email\"\x95\x01\n" +
+	"\x1bEnrollOAuthConsumerResponse\x12\x1f\n" +
+	"\vconsumer_id\x18\x01 \x01(\tR\n" +
+	"consumerId\x12\x16\n" +
+	"\x06active\x18\x02 \x01(\bR\x06active\x12\x18\n" +
+	"\acreated\x18\x03 \x01(\bR\acreated\x12#\n" +
+	"\raccount_tools\x18\x04 \x01(\bR\faccountTools\"\xd0\x01\n" +
 	"\x19DecideAgentRequestRequest\x12\x1d\n" +
 	"\n" +
 	"account_id\x18\x01 \x01(\tR\taccountId\x12\x15\n" +
@@ -1066,7 +1891,23 @@ const file_onebox_faas_apid_v1_auth_proto_rawDesc = "" +
 	"\x06reason\x18\a \x01(\tR\x06reason\x12+\n" +
 	"\x12created_at_unix_ms\x18\b \x01(\x03R\x0fcreatedAtUnixMs\"\x1d\n" +
 	"\x1bRecordAgentActivityResponse\"\x19\n" +
-	"\x17SandboxTokenKeysRequest\"T\n" +
+	"\x17SandboxTokenKeysRequest\"3\n" +
+	"\x1bResumeSandboxForCallRequest\x12\x14\n" +
+	"\x05token\x18\x01 \x01(\tR\x05token\"\x82\x01\n" +
+	"\x1cResumeSandboxForCallResponse\x12\x14\n" +
+	"\x05state\x18\x01 \x01(\tR\x05state\x12\x14\n" +
+	"\x05token\x18\x02 \x01(\tR\x05token\x126\n" +
+	"\x18token_expires_at_unix_ms\x18\x03 \x01(\x03R\x14tokenExpiresAtUnixMs\"E\n" +
+	"\x1eResumeSandboxForPreviewRequest\x12#\n" +
+	"\rpreview_token\x18\x01 \x01(\tR\fpreviewToken\"@\n" +
+	"\x1fResumeSandboxForFileLinkRequest\x12\x1d\n" +
+	"\n" +
+	"file_token\x18\x01 \x01(\tR\tfileToken\"h\n" +
+	"\x16SandboxResumePlacement\x12\x14\n" +
+	"\x05state\x18\x01 \x01(\tR\x05state\x12\x17\n" +
+	"\anode_id\x18\x02 \x01(\tR\x06nodeId\x12\x1f\n" +
+	"\vinstance_id\x18\x03 \x01(\tR\n" +
+	"instanceId\"T\n" +
 	"\x18SandboxTokenKeysResponse\x128\n" +
 	"\x04keys\x18\x01 \x03(\v2$.onebox.faas.apid.v1.SandboxTokenKeyR\x04keys\"@\n" +
 	"\x0fSandboxTokenKey\x12\x0e\n" +
@@ -1108,15 +1949,22 @@ const file_onebox_faas_apid_v1_auth_proto_rawDesc = "" +
 	"\x15CREDENTIAL_OUTCOME_OK\x10\x01\x12 \n" +
 	"\x1cCREDENTIAL_OUTCOME_NOT_FOUND\x10\x02\x12\x1e\n" +
 	"\x1aCREDENTIAL_OUTCOME_EXPIRED\x10\x03\x12\x1e\n" +
-	"\x1aCREDENTIAL_OUTCOME_REVOKED\x10\x042\xb0\x06\n" +
+	"\x1aCREDENTIAL_OUTCOME_REVOKED\x10\x042\x8b\r\n" +
 	"\x04Auth\x12l\n" +
 	"\x0fAuthenticateKey\x12+.onebox.faas.apid.v1.AuthenticateKeyRequest\x1a,.onebox.faas.apid.v1.AuthenticateKeyResponse\x12\x81\x01\n" +
 	"\x16AuthenticateCredential\x122.onebox.faas.apid.v1.AuthenticateCredentialRequest\x1a3.onebox.faas.apid.v1.AuthenticateCredentialResponse\x12l\n" +
 	"\x0fMatchCredential\x12+.onebox.faas.apid.v1.MatchCredentialRequest\x1a,.onebox.faas.apid.v1.MatchCredentialResponse\x12f\n" +
 	"\rVerifySession\x12).onebox.faas.apid.v1.VerifySessionRequest\x1a*.onebox.faas.apid.v1.VerifySessionResponse\x12o\n" +
-	"\x10SandboxTokenKeys\x12,.onebox.faas.apid.v1.SandboxTokenKeysRequest\x1a-.onebox.faas.apid.v1.SandboxTokenKeysResponse\x12u\n" +
+	"\x10SandboxTokenKeys\x12,.onebox.faas.apid.v1.SandboxTokenKeysRequest\x1a-.onebox.faas.apid.v1.SandboxTokenKeysResponse\x12{\n" +
+	"\x14ResumeSandboxForCall\x120.onebox.faas.apid.v1.ResumeSandboxForCallRequest\x1a1.onebox.faas.apid.v1.ResumeSandboxForCallResponse\x12{\n" +
+	"\x17ResumeSandboxForPreview\x123.onebox.faas.apid.v1.ResumeSandboxForPreviewRequest\x1a+.onebox.faas.apid.v1.SandboxResumePlacement\x12}\n" +
+	"\x18ResumeSandboxForFileLink\x124.onebox.faas.apid.v1.ResumeSandboxForFileLinkRequest\x1a+.onebox.faas.apid.v1.SandboxResumePlacement\x12u\n" +
 	"\x12DecideAgentRequest\x12..onebox.faas.apid.v1.DecideAgentRequestRequest\x1a/.onebox.faas.apid.v1.DecideAgentRequestResponse\x12x\n" +
-	"\x13RecordAgentActivity\x12/.onebox.faas.apid.v1.RecordAgentActivityRequest\x1a0.onebox.faas.apid.v1.RecordAgentActivityResponseBBZ@github.com/onebox-faas/faas/api/proto/onebox/faas/apid/v1;apidpbb\x06proto3"
+	"\x13RecordAgentActivity\x12/.onebox.faas.apid.v1.RecordAgentActivityRequest\x1a0.onebox.faas.apid.v1.RecordAgentActivityResponse\x12x\n" +
+	"\x13EnrollOAuthConsumer\x12/.onebox.faas.apid.v1.EnrollOAuthConsumerRequest\x1a0.onebox.faas.apid.v1.EnrollOAuthConsumerResponse\x12x\n" +
+	"\x13ConsumerUpgradeLink\x12/.onebox.faas.apid.v1.ConsumerUpgradeLinkRequest\x1a0.onebox.faas.apid.v1.ConsumerUpgradeLinkResponse\x12r\n" +
+	"\x11LinkOAuthConsumer\x12-.onebox.faas.apid.v1.LinkOAuthConsumerRequest\x1a..onebox.faas.apid.v1.LinkOAuthConsumerResponse\x12x\n" +
+	"\x13ConsumerAccountTool\x12/.onebox.faas.apid.v1.ConsumerAccountToolRequest\x1a0.onebox.faas.apid.v1.ConsumerAccountToolResponseBBZ@github.com/onebox-faas/faas/api/proto/onebox/faas/apid/v1;apidpbb\x06proto3"
 
 var (
 	file_onebox_faas_apid_v1_auth_proto_rawDescOnce sync.Once
@@ -1131,46 +1979,73 @@ func file_onebox_faas_apid_v1_auth_proto_rawDescGZIP() []byte {
 }
 
 var file_onebox_faas_apid_v1_auth_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_onebox_faas_apid_v1_auth_proto_msgTypes = make([]protoimpl.MessageInfo, 15)
+var file_onebox_faas_apid_v1_auth_proto_msgTypes = make([]protoimpl.MessageInfo, 28)
 var file_onebox_faas_apid_v1_auth_proto_goTypes = []any{
-	(CredentialKind)(0),                    // 0: onebox.faas.apid.v1.CredentialKind
-	(CredentialOutcome)(0),                 // 1: onebox.faas.apid.v1.CredentialOutcome
-	(*DecideAgentRequestRequest)(nil),      // 2: onebox.faas.apid.v1.DecideAgentRequestRequest
-	(*DecideAgentRequestResponse)(nil),     // 3: onebox.faas.apid.v1.DecideAgentRequestResponse
-	(*RecordAgentActivityRequest)(nil),     // 4: onebox.faas.apid.v1.RecordAgentActivityRequest
-	(*RecordAgentActivityResponse)(nil),    // 5: onebox.faas.apid.v1.RecordAgentActivityResponse
-	(*SandboxTokenKeysRequest)(nil),        // 6: onebox.faas.apid.v1.SandboxTokenKeysRequest
-	(*SandboxTokenKeysResponse)(nil),       // 7: onebox.faas.apid.v1.SandboxTokenKeysResponse
-	(*SandboxTokenKey)(nil),                // 8: onebox.faas.apid.v1.SandboxTokenKey
-	(*MatchCredentialRequest)(nil),         // 9: onebox.faas.apid.v1.MatchCredentialRequest
-	(*MatchCredentialResponse)(nil),        // 10: onebox.faas.apid.v1.MatchCredentialResponse
-	(*VerifySessionRequest)(nil),           // 11: onebox.faas.apid.v1.VerifySessionRequest
-	(*VerifySessionResponse)(nil),          // 12: onebox.faas.apid.v1.VerifySessionResponse
-	(*AuthenticateCredentialRequest)(nil),  // 13: onebox.faas.apid.v1.AuthenticateCredentialRequest
-	(*AuthenticateCredentialResponse)(nil), // 14: onebox.faas.apid.v1.AuthenticateCredentialResponse
-	(*AuthenticateKeyRequest)(nil),         // 15: onebox.faas.apid.v1.AuthenticateKeyRequest
-	(*AuthenticateKeyResponse)(nil),        // 16: onebox.faas.apid.v1.AuthenticateKeyResponse
+	(CredentialKind)(0),                     // 0: onebox.faas.apid.v1.CredentialKind
+	(CredentialOutcome)(0),                  // 1: onebox.faas.apid.v1.CredentialOutcome
+	(*ConsumerAccountToolRequest)(nil),      // 2: onebox.faas.apid.v1.ConsumerAccountToolRequest
+	(*ConsumerAccountToolResponse)(nil),     // 3: onebox.faas.apid.v1.ConsumerAccountToolResponse
+	(*LinkOAuthConsumerRequest)(nil),        // 4: onebox.faas.apid.v1.LinkOAuthConsumerRequest
+	(*LinkOAuthConsumerResponse)(nil),       // 5: onebox.faas.apid.v1.LinkOAuthConsumerResponse
+	(*ConsumerUpgradeLinkRequest)(nil),      // 6: onebox.faas.apid.v1.ConsumerUpgradeLinkRequest
+	(*ConsumerUpgradeLinkResponse)(nil),     // 7: onebox.faas.apid.v1.ConsumerUpgradeLinkResponse
+	(*EnrollOAuthConsumerRequest)(nil),      // 8: onebox.faas.apid.v1.EnrollOAuthConsumerRequest
+	(*EnrollOAuthConsumerResponse)(nil),     // 9: onebox.faas.apid.v1.EnrollOAuthConsumerResponse
+	(*DecideAgentRequestRequest)(nil),       // 10: onebox.faas.apid.v1.DecideAgentRequestRequest
+	(*DecideAgentRequestResponse)(nil),      // 11: onebox.faas.apid.v1.DecideAgentRequestResponse
+	(*RecordAgentActivityRequest)(nil),      // 12: onebox.faas.apid.v1.RecordAgentActivityRequest
+	(*RecordAgentActivityResponse)(nil),     // 13: onebox.faas.apid.v1.RecordAgentActivityResponse
+	(*SandboxTokenKeysRequest)(nil),         // 14: onebox.faas.apid.v1.SandboxTokenKeysRequest
+	(*ResumeSandboxForCallRequest)(nil),     // 15: onebox.faas.apid.v1.ResumeSandboxForCallRequest
+	(*ResumeSandboxForCallResponse)(nil),    // 16: onebox.faas.apid.v1.ResumeSandboxForCallResponse
+	(*ResumeSandboxForPreviewRequest)(nil),  // 17: onebox.faas.apid.v1.ResumeSandboxForPreviewRequest
+	(*ResumeSandboxForFileLinkRequest)(nil), // 18: onebox.faas.apid.v1.ResumeSandboxForFileLinkRequest
+	(*SandboxResumePlacement)(nil),          // 19: onebox.faas.apid.v1.SandboxResumePlacement
+	(*SandboxTokenKeysResponse)(nil),        // 20: onebox.faas.apid.v1.SandboxTokenKeysResponse
+	(*SandboxTokenKey)(nil),                 // 21: onebox.faas.apid.v1.SandboxTokenKey
+	(*MatchCredentialRequest)(nil),          // 22: onebox.faas.apid.v1.MatchCredentialRequest
+	(*MatchCredentialResponse)(nil),         // 23: onebox.faas.apid.v1.MatchCredentialResponse
+	(*VerifySessionRequest)(nil),            // 24: onebox.faas.apid.v1.VerifySessionRequest
+	(*VerifySessionResponse)(nil),           // 25: onebox.faas.apid.v1.VerifySessionResponse
+	(*AuthenticateCredentialRequest)(nil),   // 26: onebox.faas.apid.v1.AuthenticateCredentialRequest
+	(*AuthenticateCredentialResponse)(nil),  // 27: onebox.faas.apid.v1.AuthenticateCredentialResponse
+	(*AuthenticateKeyRequest)(nil),          // 28: onebox.faas.apid.v1.AuthenticateKeyRequest
+	(*AuthenticateKeyResponse)(nil),         // 29: onebox.faas.apid.v1.AuthenticateKeyResponse
 }
 var file_onebox_faas_apid_v1_auth_proto_depIdxs = []int32{
-	8,  // 0: onebox.faas.apid.v1.SandboxTokenKeysResponse.keys:type_name -> onebox.faas.apid.v1.SandboxTokenKey
+	21, // 0: onebox.faas.apid.v1.SandboxTokenKeysResponse.keys:type_name -> onebox.faas.apid.v1.SandboxTokenKey
 	0,  // 1: onebox.faas.apid.v1.AuthenticateCredentialRequest.kind:type_name -> onebox.faas.apid.v1.CredentialKind
 	1,  // 2: onebox.faas.apid.v1.AuthenticateCredentialResponse.outcome:type_name -> onebox.faas.apid.v1.CredentialOutcome
-	15, // 3: onebox.faas.apid.v1.Auth.AuthenticateKey:input_type -> onebox.faas.apid.v1.AuthenticateKeyRequest
-	13, // 4: onebox.faas.apid.v1.Auth.AuthenticateCredential:input_type -> onebox.faas.apid.v1.AuthenticateCredentialRequest
-	9,  // 5: onebox.faas.apid.v1.Auth.MatchCredential:input_type -> onebox.faas.apid.v1.MatchCredentialRequest
-	11, // 6: onebox.faas.apid.v1.Auth.VerifySession:input_type -> onebox.faas.apid.v1.VerifySessionRequest
-	6,  // 7: onebox.faas.apid.v1.Auth.SandboxTokenKeys:input_type -> onebox.faas.apid.v1.SandboxTokenKeysRequest
-	2,  // 8: onebox.faas.apid.v1.Auth.DecideAgentRequest:input_type -> onebox.faas.apid.v1.DecideAgentRequestRequest
-	4,  // 9: onebox.faas.apid.v1.Auth.RecordAgentActivity:input_type -> onebox.faas.apid.v1.RecordAgentActivityRequest
-	16, // 10: onebox.faas.apid.v1.Auth.AuthenticateKey:output_type -> onebox.faas.apid.v1.AuthenticateKeyResponse
-	14, // 11: onebox.faas.apid.v1.Auth.AuthenticateCredential:output_type -> onebox.faas.apid.v1.AuthenticateCredentialResponse
-	10, // 12: onebox.faas.apid.v1.Auth.MatchCredential:output_type -> onebox.faas.apid.v1.MatchCredentialResponse
-	12, // 13: onebox.faas.apid.v1.Auth.VerifySession:output_type -> onebox.faas.apid.v1.VerifySessionResponse
-	7,  // 14: onebox.faas.apid.v1.Auth.SandboxTokenKeys:output_type -> onebox.faas.apid.v1.SandboxTokenKeysResponse
-	3,  // 15: onebox.faas.apid.v1.Auth.DecideAgentRequest:output_type -> onebox.faas.apid.v1.DecideAgentRequestResponse
-	5,  // 16: onebox.faas.apid.v1.Auth.RecordAgentActivity:output_type -> onebox.faas.apid.v1.RecordAgentActivityResponse
-	10, // [10:17] is the sub-list for method output_type
-	3,  // [3:10] is the sub-list for method input_type
+	28, // 3: onebox.faas.apid.v1.Auth.AuthenticateKey:input_type -> onebox.faas.apid.v1.AuthenticateKeyRequest
+	26, // 4: onebox.faas.apid.v1.Auth.AuthenticateCredential:input_type -> onebox.faas.apid.v1.AuthenticateCredentialRequest
+	22, // 5: onebox.faas.apid.v1.Auth.MatchCredential:input_type -> onebox.faas.apid.v1.MatchCredentialRequest
+	24, // 6: onebox.faas.apid.v1.Auth.VerifySession:input_type -> onebox.faas.apid.v1.VerifySessionRequest
+	14, // 7: onebox.faas.apid.v1.Auth.SandboxTokenKeys:input_type -> onebox.faas.apid.v1.SandboxTokenKeysRequest
+	15, // 8: onebox.faas.apid.v1.Auth.ResumeSandboxForCall:input_type -> onebox.faas.apid.v1.ResumeSandboxForCallRequest
+	17, // 9: onebox.faas.apid.v1.Auth.ResumeSandboxForPreview:input_type -> onebox.faas.apid.v1.ResumeSandboxForPreviewRequest
+	18, // 10: onebox.faas.apid.v1.Auth.ResumeSandboxForFileLink:input_type -> onebox.faas.apid.v1.ResumeSandboxForFileLinkRequest
+	10, // 11: onebox.faas.apid.v1.Auth.DecideAgentRequest:input_type -> onebox.faas.apid.v1.DecideAgentRequestRequest
+	12, // 12: onebox.faas.apid.v1.Auth.RecordAgentActivity:input_type -> onebox.faas.apid.v1.RecordAgentActivityRequest
+	8,  // 13: onebox.faas.apid.v1.Auth.EnrollOAuthConsumer:input_type -> onebox.faas.apid.v1.EnrollOAuthConsumerRequest
+	6,  // 14: onebox.faas.apid.v1.Auth.ConsumerUpgradeLink:input_type -> onebox.faas.apid.v1.ConsumerUpgradeLinkRequest
+	4,  // 15: onebox.faas.apid.v1.Auth.LinkOAuthConsumer:input_type -> onebox.faas.apid.v1.LinkOAuthConsumerRequest
+	2,  // 16: onebox.faas.apid.v1.Auth.ConsumerAccountTool:input_type -> onebox.faas.apid.v1.ConsumerAccountToolRequest
+	29, // 17: onebox.faas.apid.v1.Auth.AuthenticateKey:output_type -> onebox.faas.apid.v1.AuthenticateKeyResponse
+	27, // 18: onebox.faas.apid.v1.Auth.AuthenticateCredential:output_type -> onebox.faas.apid.v1.AuthenticateCredentialResponse
+	23, // 19: onebox.faas.apid.v1.Auth.MatchCredential:output_type -> onebox.faas.apid.v1.MatchCredentialResponse
+	25, // 20: onebox.faas.apid.v1.Auth.VerifySession:output_type -> onebox.faas.apid.v1.VerifySessionResponse
+	20, // 21: onebox.faas.apid.v1.Auth.SandboxTokenKeys:output_type -> onebox.faas.apid.v1.SandboxTokenKeysResponse
+	16, // 22: onebox.faas.apid.v1.Auth.ResumeSandboxForCall:output_type -> onebox.faas.apid.v1.ResumeSandboxForCallResponse
+	19, // 23: onebox.faas.apid.v1.Auth.ResumeSandboxForPreview:output_type -> onebox.faas.apid.v1.SandboxResumePlacement
+	19, // 24: onebox.faas.apid.v1.Auth.ResumeSandboxForFileLink:output_type -> onebox.faas.apid.v1.SandboxResumePlacement
+	11, // 25: onebox.faas.apid.v1.Auth.DecideAgentRequest:output_type -> onebox.faas.apid.v1.DecideAgentRequestResponse
+	13, // 26: onebox.faas.apid.v1.Auth.RecordAgentActivity:output_type -> onebox.faas.apid.v1.RecordAgentActivityResponse
+	9,  // 27: onebox.faas.apid.v1.Auth.EnrollOAuthConsumer:output_type -> onebox.faas.apid.v1.EnrollOAuthConsumerResponse
+	7,  // 28: onebox.faas.apid.v1.Auth.ConsumerUpgradeLink:output_type -> onebox.faas.apid.v1.ConsumerUpgradeLinkResponse
+	5,  // 29: onebox.faas.apid.v1.Auth.LinkOAuthConsumer:output_type -> onebox.faas.apid.v1.LinkOAuthConsumerResponse
+	3,  // 30: onebox.faas.apid.v1.Auth.ConsumerAccountTool:output_type -> onebox.faas.apid.v1.ConsumerAccountToolResponse
+	17, // [17:31] is the sub-list for method output_type
+	3,  // [3:17] is the sub-list for method input_type
 	3,  // [3:3] is the sub-list for extension type_name
 	3,  // [3:3] is the sub-list for extension extendee
 	0,  // [0:3] is the sub-list for field type_name
@@ -1187,7 +2062,7 @@ func file_onebox_faas_apid_v1_auth_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_onebox_faas_apid_v1_auth_proto_rawDesc), len(file_onebox_faas_apid_v1_auth_proto_rawDesc)),
 			NumEnums:      2,
-			NumMessages:   15,
+			NumMessages:   28,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

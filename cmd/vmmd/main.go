@@ -304,6 +304,9 @@ type runDeps struct {
 	detectFC    func(context.Context) (string, error)                                                                 // defaults to fcvm.DetectFirecrackerVersion
 	readHostCPU func() (fcvm.HostCPU, error)                                                                          // defaults to fcvm.ReadHostCPU (ADR-20261024225612)
 	listen      func(ctx context.Context, target string, tlsCfg *tls.Config, daemonUser string) (net.Listener, error) // defaults to wire.ListenAs (issue #95 / ADR-025)
+	// readPhysBits is the host's physical address width, which gates pmem
+	// (ADR-908). nil reads /proc/cpuinfo.
+	readPhysBits func() (int, error)
 	// databaseLeases overrides the jail uid allocator of a database node;
 	// nil uses the whole range (tests share a host with a compute vmmd).
 	databaseLeases dbvm.Leaser
@@ -562,6 +565,10 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	if caErr != nil {
 		return caErr
 	}
+	dataAPIInspectionCAPEM, caErr := loadDataAPIInspectionCA(cfg.DataAPIInspectionCAPath)
+	if caErr != nil {
+		return caErr
+	}
 	// Keep the :443 admission rule coupled to trust delivery. Both remain
 	// disabled unless the operator explicitly configures the private CA.
 	netns.SetDefaultServiceProxyHTTPS(len(serviceProxyCAPEM) > 0)
@@ -577,6 +584,11 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		netns.SetDefaultDatabaseRouteAddress(api.DatabaseRouteAddress())
 	} else {
 		netns.SetDefaultDatabaseRouteAddress(netip.Addr{})
+	}
+	// ADR-20261114100000 amendment 2026-11-23: public destinations that are
+	// Gregale's own count as internal egress in every namespace from here on.
+	if err := seedInternalEgressDestinations(ctx, cfg.ComputeNode, log); err != nil {
+		return err
 	}
 	// Runtime policy rebuilds happen after every VM cache mutation. Seed the
 	// mutable policy from this host's deployment-owned network values before
@@ -1062,17 +1074,19 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	// parked time. Firecracker 1.16+ only, and only where KVM records the
 	// realtime clock flag in captures (a tsc host clocksource).
 	restoreClockRealtime := !cfg.DisableRestoreClockRealtime && fcvm.ClockRealtimeSupported(fcVersion) && fcvm.HostClocksourceTSC()
-	// ADR-908: pmem needs Firecracker 1.16+, and native recovery stages
-	// images through its own journal, which has no pmem slot yet.
-	pmemBaseDir := ""
-	if cfg.PmemBaseDir != "" && fcvm.PmemBaseSupported(fcVersion) && !cfg.NativeProcessRecovery {
-		pmemBaseDir = cfg.PmemBaseDir
+	// ADR-908: pmem needs Firecracker 1.16+, a host with at least 40 physical
+	// address bits, and no native recovery, whose image journal has no pmem
+	// slot yet.
+	pmemBaseDir, pmemOffReason := resolvePmemBaseDir(cfg.PmemBaseDir, fcVersion, cfg.NativeProcessRecovery, deps.readPhysBits, log)
+	if pmemOffReason != "" {
+		log.Warn("vmmd: pmem base disabled; app bases boot from virtio-blk", "reason", pmemOffReason)
 	}
 	protocolMetrics := mcpprotocol.New(ops.Registry())
 	protocolCoverage := mcpprotocol.NewCoverage(ops.Registry())
 	jailer := fcvm.NewJailerVMM(fcvm.JailChrootBase, 30*time.Second).
 		WithRuntimeSourceRoot(vmmdRuntimeSourceRoot(storageBackend)).
 		WithServiceProxyCA(serviceProxyCAPEM).
+		WithDataAPIInspectionCA(dataAPIInspectionCAPEM).
 		WithLogCommitCallback(func(appID string, line logbuf.Line) { protocolMetrics.Observe(appID, line.Line, line.WrittenAt) }).
 		WithInstanceLogObserver(protocolCoverage.Start).
 		WithInstancePauseObserver(protocolCoverage.Pause).
@@ -1084,6 +1098,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		WithRestorePrefetch(!cfg.DisableRestorePrefetch).
 		WithFreePageReporting(freePageReporting).
 		WithRestoreClockRealtime(restoreClockRealtime).
+		WithSandboxDiffSnapshots(cfg.SandboxDiffSnapshots, fcVersion).
 		WithCPUTemplate(cfg.CPUTemplate).
 		WithPmemBase(pmemBaseDir).
 		WithRestoreReseedThread(cfg.RestoreReseedThread).
@@ -1220,26 +1235,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	}
 	if store != nil {
 		mgr.WithStaticEgressPolicySource(func(policyCtx context.Context, accountID, appID string) (*netip.Addr, error) {
-			app, err := store.AppByID(policyCtx, appID)
-			if errors.Is(err, state.ErrNotFound) {
-				return nil, nil
-			}
-			if err != nil {
-				return nil, err
-			}
-			if app.AccountID != accountID {
-				return nil, errors.New("static egress app account mismatch")
-			}
-			if app.StaticEgressIP != nil {
-				provisioned, err := store.ProvisionedStaticEgressIPExists(policyCtx, accountID, *app.StaticEgressIP)
-				if err != nil {
-					return nil, err
-				}
-				if !provisioned {
-					return app.StaticEgressIP, fcvm.ErrStaticEgressUnprovisioned
-				}
-			}
-			return app.StaticEgressIP, nil
+			return staticEgressIntent(policyCtx, store, accountID, appID)
 		})
 
 		if rehearsalContainmentEnabled(os.Getenv) {
@@ -1383,6 +1379,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 				jailer.WithListenerStore(fdStore)
 				mgr.WithAdoptAdmittedRuntimes(cfg.AdoptAdmittedRuntimes)
 			}
+			mgr.WithAdoptionDriveBase(cfg.AdoptionDriveBase)
 			adoptionReport, err = startAdoption(ctx, mgr, cfg.AdoptionRecord, cfg.AdoptRunningVMs, claimEpoch, newAdoptionMetrics(ops.Registry()), log)
 			if err != nil {
 				return err
@@ -1575,15 +1572,22 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	// refuses on without quiet pause.
 	if cfg.IdleLadder != idleLadderOff {
 		on := cfg.IdleLadder == idleLadderOn
+		// A paused app resumes on IPv4 packets addressed to its namespace,
+		// not on the bridge's broadcasts and floods (amendment 4).
+		var addressed *fcvm.NetnsIngressReader
+		if on && cfg.IdleLadderApps {
+			addressed = fcvm.NewNetnsIngressReader("/proc")
+			go runNetnsIngressPoll(ctx, mgr.SnapshotLive, addressed, 0)
+		}
 		mgr.WithIdleLadder(fcvm.IdleLadderConfig{
 			Activity: activityTracker,
 			Metrics:  fcvm.NewIdleLadderMetrics(ops.Registry()),
 			On:       on,
 			Apps:     cfg.IdleLadderApps,
 			// The activity guard (ADR §6) watches apps quiet pause does not
-			// pause: their VM CPU and veth bytes.
+			// pause: their VM CPU, veth bytes and addressed packets.
 			CPU: agentWaitCPU{cache: cpuCache},
-			Net: idleLadderNet{cache: netCache},
+			Net: idleLadderNet{cache: netCache, addressed: addressed},
 			// L3/L4: compress quiet-paused VMs' cold pages (LoadConfig
 			// refuses it without on).
 			Compress:        cfg.IdleLadderCompress,
@@ -1845,6 +1849,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		recv = nil
 	}
 	if recv != nil {
+		startResourceMinutes(ctx, log, mgr, recv)
 		if readinessStore, ok := store.(state.EnvironmentQualificationFrameworkReadyReceiptStore); ok {
 			record := func(recordCtx context.Context, frame state.EnvironmentQualificationExecution,
 				runtimeName string, warmupMS int64) error {
@@ -2210,7 +2215,14 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		WithAgentRuns(strings.TrimSpace(os.Getenv("FAAS_VMMD_AGENT_RUNS")) == "1").
 		// ADR-20261027090013 step 7: sandbox workspaces persist to, and
 		// sessions start from, this node's artifact store.
-		WithSandboxWorkspaces(storageBackend)
+		WithExecutionFileStorage(storageBackend).
+		WithSandboxWorkspaces(storageBackend).
+		// ADR-20261122132055 §4: persistent sessions' workspace volumes.
+		WithSandboxVolumes(fcvm.NewSandboxVolumes(fcvm.DefaultSandboxVolumeRoot))
+	// ADR-20261122132055 §2, §4: pause captures and volume backups a restart
+	// left on this node alone reach the shared store.
+	go impl.PublishPendingSandboxCaptures(ctx)
+	go impl.PublishPendingSandboxVolumeBackups(ctx)
 	// ADR-20261118154632: builders on borrowed slots, and vmmd's forced
 	// give-back of their memory to tenants.
 	borrowedBuilders := vmmdgrpc.NewBorrowedBuilders(builderslots.NewReader(), ops.Registry(), log)
@@ -2247,6 +2259,9 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	// whose successor adopts the guests.
 	impl.WithInstanceBridgeHandoff(cfg.AdoptRunningVMs && cfg.AdoptionRecord)
 	impl.ReconcileInstanceBridgeUnits(ctx)
+	// Bridge activity counters in shadow (connection-survival ADR P1d):
+	// returns at once unless FAAS_INSTANCE_BRIDGE_CONTROL=1.
+	go impl.RunInstanceBridgeActivityShadow(ctx)
 	if err := enableDatabaseVMs(ctx, impl, cfg.DatabaseVMs, mgr.JailLeases(), log); err != nil {
 		return err
 	}
@@ -2285,6 +2300,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		// control-plane Prometheus without exposing node_exporter on a new port.
 		hostMetrics := newHostJournalMetrics(ops.Registry(), nil, nil)
 		go hostMetrics.runSampler(ctx, log)
+		registerJailTmpfsMetrics(ops.Registry(), fcvm.JailChrootBase, nil)
 		mux := newMetricsMux(ops, cbm, frm, wpm, dsm)
 		if identitySigner != nil {
 			mux.HandleFunc("/.well-known/jwks.json", func(w http.ResponseWriter, _ *http.Request) {
@@ -2384,7 +2400,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	// ADR-371: persist each instance's new egress destinations so an
 	// abuse report about this node's address can be traced to a tenant.
 	if flowStore, ok := store.(state.EgressFlowLogStore); ok && store != nil {
-		go runEgressFlowLog(ctx, mgr, flowStore, cfg.ComputeNode.NodeName, nil, ops, interval, log)
+		go runEgressFlowLog(ctx, mgr, flowStore, cfg.ComputeNode.NodeName, nil, nil, ops, interval, log)
 	}
 
 	// CPU sample loop (issue #279 / PR-B): drives the cpustats
@@ -2542,7 +2558,21 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	//
 	// `st` is the same state.Store the rest of the daemon
 	// consumes (the apid uses it for the gate read).
-	go watchStaticEgressIPBundleReload(ctx, mgr, store, cfg.StaticEgressIPBundlePath, log, staticHupCh, nodeID)
+	// ADR-20261128090000: the bundle and this node's operator inventory rows
+	// feed one grant set, so each replaces only its own part of the aliases.
+	staticGrants := newStaticEgressGrantSet(mgr)
+	go watchStaticEgressIPBundleReload(ctx, staticGrants, store, cfg.StaticEgressIPBundlePath, log, staticHupCh, nodeID)
+	if inventory, ok := store.(staticEgressInventorySource); ok && store != nil {
+		var inventoryWake <-chan struct{}
+		if pool != nil {
+			if notes, listenErr := db.SubscribeWithResync(ctx, pool, []string{db.NotifyStaticEgressAddresses}, log); listenErr != nil {
+				log.Warn("vmmd: static egress inventory LISTEN failed; polling only", "err", listenErr)
+			} else {
+				inventoryWake = coalesceWakes(notes)
+			}
+		}
+		go watchStaticEgressInventory(ctx, staticGrants, inventory, nodeID, inventoryWake, log)
+	}
 	go func() {
 		ticker := time.NewTicker(5 * time.Second)
 		defer ticker.Stop()
@@ -2552,7 +2582,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 				return
 			case <-ticker.C:
 				if cfg.StaticEgressIPBundlePath == "" {
-					mgr.SetStaticEgressIPAliases(nil) //nolint:contextcheck // The context-free bundle API bounds its kernel repair.
+					staticGrants.SetStaticEgressIPAliases(nil) //nolint:contextcheck // The context-free bundle API bounds its kernel repair.
 				}
 				repairCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
 				if err := mgr.ReconcilePrivateNetworkServices(repairCtx); err != nil {
@@ -2576,7 +2606,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 						slog.Warn("vmmd: reconcile static egress intent", "err", err)
 					}
 					if cfg.StaticEgressIPBundlePath == "" {
-						mgr.SetStaticEgressIPAliases(nil) //nolint:contextcheck // Context-free bundle API bounds each kernel repair.
+						staticGrants.SetStaticEgressIPAliases(nil) //nolint:contextcheck // Context-free bundle API bounds each kernel repair.
 						_ = writeProvisionedStaticEgressIPs(repairCtx, store, nil, log, nodeID)
 					}
 					cancel()
@@ -2632,10 +2662,27 @@ heartbeat:
 	// we don't want to drop before its replacement lease is acquired.
 	stopCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
+	// ADR-20261122132055 §7: sandbox sessions are not adopted; their owners
+	// pause persistent ones (kept on this node) and end the others while
+	// vmmd still serves their streams.
+	// The planned-restart notice goes out before the wait, so wakes during
+	// it are retried, and again after it, since the wait can outlast the
+	// notice.
 	if cfg.AdoptRunningVMs && adoptionReport != nil {
 		// The caller ctx is already done; the notice is shutdown work.
 		announceRestart(context.WithoutCancel(ctx), store, adoptionReport.NodeID, log)
 	}
+	evacuateStarted := time.Now()
+	//nolint:contextcheck // the caller ctx is already done; evacuation is shutdown work.
+	impl.EvacuateSandboxes(context.WithoutCancel(ctx), vmmdgrpc.SandboxEvacuateWait, log)
+	if cfg.AdoptRunningVMs && adoptionReport != nil && time.Since(evacuateStarted) > time.Second {
+		//nolint:contextcheck // the caller ctx is already done; the notice is shutdown work.
+		announceRestart(context.WithoutCancel(ctx), store, adoptionReport.NodeID, log)
+	}
+	// Streams the stop cuts from here on end their VMs: the successor
+	// adopts no session, so none is kept for a reattach.
+	//nolint:contextcheck // the caller ctx is already done; this is shutdown work.
+	impl.StopDetachingSandboxes(context.WithoutCancel(ctx))
 	localDataStopped := localData.stop(cfg.AdoptRunningVMs, log)
 	stopGRPC(gsrv, cfg.AdoptRunningVMs, log)
 	<-localDataStopped

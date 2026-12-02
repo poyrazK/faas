@@ -116,7 +116,7 @@ var cookieOnlyPathRE = lazyregexp.New(`^(/v1/auth/capabilities(/.*)?|/dashboard/
 // Path and query parameters are passed verbatim to net/http. The
 // OpenAPI spec constrains every path param to a regex that excludes
 // URL-unsafe characters (slug = ^[a-z0-9-]+$, id = ^[a-f0-9]{32}$,
-// key = ^[A-Z][A-Z0-9_]*$, domain = ^[a-z0-9.\-]+$); apid validates
+// key = ^[A-Za-z][A-Za-z0-9_]*$, domain = ^[a-z0-9.\-]+$); apid validates
 // input with these patterns, so malformed input surfaces as a 4xx
 // Problem rather than a URL-mangled 404. SDK callers that compose
 // slugs from user input should validate against the spec pattern
@@ -145,6 +145,14 @@ type Client struct {
 	// noConfigGuard sends `guard=false` on env and secret writes, so they
 	// open no config guard (ADR-1451, CLI --no-guard).
 	noConfigGuard bool
+	// replaceKind adds replace_kind=true to env and secret writes.
+	replaceKind bool
+	// purgeHistory makes secret deletes purge retained versions
+	// (WithPurgeHistory).
+	purgeHistory bool
+	// kindChangeNotice, when set, retries a kind conflict (see
+	// WithKindChangeNotice in client_env_kind.go).
+	kindChangeNotice KindChangeNotice
 
 	// approvalWait makes a call answered approval_required wait for a
 	// person's decision and retry once (WaitForApproval).
@@ -162,6 +170,23 @@ func (c *Client) WithoutConfigGuard() *Client {
 	return &cp
 }
 
+// WithPurgeHistory returns a client whose secret deletes also delete every
+// retained earlier value of the key (ADR-20261128195037 §2.5).
+func (c *Client) WithPurgeHistory() *Client {
+	cp := *c
+	cp.purgeHistory = true
+	return &cp
+}
+
+// WithReplaceKind returns a client whose env and secret writes replace a key
+// that exists as the other kind (sealed vs plain) instead of answering 409
+// env_key_kind_conflict (ADR-20261128195037 §1.3).
+func (c *Client) WithReplaceKind() *Client {
+	cp := *c
+	cp.replaceKind = true
+	return &cp
+}
+
 // configWriteQuery is scopeQuery for env and secret writes: it also carries
 // the config guard opt-out.
 func (c *Client) configWriteQuery(path, scope string) string {
@@ -171,6 +196,9 @@ func (c *Client) configWriteQuery(path, scope string) string {
 	}
 	if c.noConfigGuard {
 		v.Set("guard", "false")
+	}
+	if c.replaceKind {
+		v.Set("replace_kind", "true")
 	}
 	if len(v) == 0 {
 		return path
@@ -356,7 +384,7 @@ func (c *Client) doWithClientAndHeadersAndIdempotencyKeyPolicy(ctx context.Conte
 			"the gregale CLI cannot reach this route — use the dashboard at "+docsBase+"/dashboards#sessions",
 		).WithDocs(docsBase + "/cli")
 	}
-	path, err := c.projectRoute(path)
+	path, err := c.orgRoute(method, path)
 	if err != nil {
 		return err
 	}
@@ -574,6 +602,12 @@ func (c *Client) doReqWithSuccessAndResponseMeta(cli *http.Client, req *http.Req
 			if err := json.Unmarshal(data, out); err != nil {
 				return result, fmt.Errorf("decode response: %w", err)
 			}
+			if app, ok := out.(*AppResponse); ok {
+				app.ResourcePlan = Plan(resp.Header.Get(AppResourcePlanHeader))
+			}
+			if rule, ok := out.(*EdgeRuleResponse); ok {
+				rule.SetETag = resp.Header.Get("ETag")
+			}
 		}
 	}
 	return result, nil
@@ -600,7 +634,7 @@ func (c *Client) doBytesWithHeader(ctx context.Context, method, path string, bod
 		}
 		r = bytes.NewReader(b)
 	}
-	path, err := c.projectRoute(path)
+	path, err := c.orgRoute(method, path)
 	if err != nil {
 		return nil, err
 	}
@@ -778,6 +812,10 @@ func (c *Client) StreamAccountExport(ctx context.Context, includeSecrets bool, r
 	if requestID == "" {
 		requestID = newUUIDv4()
 	}
+	path, err := c.orgRoute(http.MethodGet, path)
+	if err != nil {
+		return 0, err
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+path, nil)
 	if err != nil {
 		return 0, err
@@ -832,6 +870,10 @@ func (c *Client) DeleteAccountIncludingManagedPostgres(ctx context.Context, idem
 func (c *Client) deleteAccount(ctx context.Context, idempotencyKey, path string) (AccountDeletionResponse, error) {
 	if idempotencyKey == "" {
 		idempotencyKey = newUUIDv4()
+	}
+	path, err := c.orgRoute(http.MethodDelete, path)
+	if err != nil {
+		return AccountDeletionResponse{}, err
 	}
 	req, err := http.NewRequestWithContext(ctx, "DELETE", c.baseURL+path, nil)
 	if err != nil {
@@ -961,8 +1003,30 @@ func (c *Client) PostAccountLogout(ctx context.Context) error {
 
 // ListApps returns the account's apps.
 func (c *Client) ListApps(ctx context.Context) ([]AppResponse, error) {
+	if c.projectOrg != "" {
+		return c.listOrgAppsAsApps(ctx)
+	}
 	var out []AppResponse
 	return out, c.do(ctx, "GET", "/v1/apps", nil, &out)
+}
+
+// listOrgAppsAsApps is ListApps under --org: GET /v1/apps lists only the apps
+// the caller created, so a teammate saw none of the company's other apps
+// (ADR-20261128120000). The organization's inventory carries fewer fields
+// than an app; the rest stay empty.
+func (c *Client) listOrgAppsAsApps(ctx context.Context) ([]AppResponse, error) {
+	listed, err := c.ListOrgApps(ctx, c.projectOrg)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]AppResponse, 0, len(listed.Apps))
+	for _, app := range listed.Apps {
+		out = append(out, AppResponse{
+			ID: app.ID, Slug: app.Slug, Type: app.Type, Runtime: app.Runtime,
+			ProjectID: app.ProjectID, Status: app.Status, URL: app.URL,
+		})
+	}
+	return out, nil
 }
 
 // ListAppsSelected lists the apps a label selector picks
@@ -990,6 +1054,27 @@ func (c *Client) CreatePreview(ctx context.Context, parentSlug string, req Creat
 func (c *Client) ListAPIConsumers(ctx context.Context, slug string) (APIConsumerListResponse, error) {
 	var out APIConsumerListResponse
 	return out, c.do(ctx, "GET", "/v1/apps/"+slug+"/consumers", nil, &out)
+}
+
+// ListAPIConsumersInEnvironment lists one project environment's consumers;
+// "" lists production's (ADR-20261104120000 amendment 2026-11-22).
+func (c *Client) ListAPIConsumersInEnvironment(ctx context.Context, slug, environment string) (APIConsumerListResponse, error) {
+	var out APIConsumerListResponse
+	return out, c.do(ctx, "GET", "/v1/apps/"+slug+"/consumers"+consumerEnvironmentQuery(environment), nil, &out)
+}
+
+// CreateAPIConsumerInEnvironment registers a consumer in one project
+// environment; "" creates a production consumer.
+func (c *Client) CreateAPIConsumerInEnvironment(ctx context.Context, slug, environment string, req CreateAPIConsumerRequest) (APIConsumerResponse, error) {
+	var out APIConsumerResponse
+	return out, c.do(ctx, "POST", "/v1/apps/"+slug+"/consumers"+consumerEnvironmentQuery(environment), req, &out)
+}
+
+func consumerEnvironmentQuery(environment string) string {
+	if environment == "" {
+		return ""
+	}
+	return "?environment=" + url.QueryEscape(environment)
 }
 
 // CreateAPIConsumer registers an end-customer identity for an app.
@@ -1026,8 +1111,9 @@ func (c *Client) GetAPIConsumerRateCard(ctx context.Context, slug, rateCardID st
 // consumer usage and usage-quote methods. Empty bounds use the server's
 // trailing-30d default.
 type APIConsumerUsageOptions struct {
-	Since string
-	Until string
+	Since     string
+	Until     string
+	Breakdown bool
 }
 
 // GetAPIConsumerUsage returns durable minute usage for one stable API
@@ -1042,6 +1128,9 @@ func (c *Client) GetAPIConsumerUsage(ctx context.Context, slug, consumerID strin
 	}
 	if opts.Until != "" {
 		q.Set("until", opts.Until)
+	}
+	if opts.Breakdown {
+		q.Set("breakdown", "true")
 	}
 	if len(q) > 0 {
 		path += "?" + q.Encode()
@@ -1059,6 +1148,9 @@ func (c *Client) GetAPIConsumerUsageQuote(ctx context.Context, slug, consumerID 
 	}
 	if opts.Until != "" {
 		q.Set("until", opts.Until)
+	}
+	if opts.Breakdown {
+		q.Set("breakdown", "true")
 	}
 	if len(q) > 0 {
 		path += "?" + q.Encode()
@@ -1855,6 +1947,14 @@ func (c *Client) GetApp(ctx context.Context, slug string) (AppResponse, error) {
 	return out, err
 }
 
+// GetAppImageBase returns the app's image base: the layers a local-image
+// redeploy may leave out of its upload (ADR-20261127120000 amendment 1).
+func (c *Client) GetAppImageBase(ctx context.Context, slug string) (ImageBase, error) {
+	var out ImageBase
+	err := c.do(ctx, "GET", "/v1/apps/"+url.PathEscape(slug)+"/image-base", nil, &out)
+	return out, err
+}
+
 // GetAppsSlugPolicyStatus reports gateway application of app-cache changes,
 // traffic weights, and edge-rule changes. Edge rules have their own revision
 // sequence in the response. wait may be zero for a snapshot or up to 10
@@ -2037,6 +2137,9 @@ func (c *Client) ScanProjectWithBindingEnvironment(
 	if err := writeProjectAppSlugPrefix(ctx, w); err != nil {
 		return PlanResponse{}, fmt.Errorf("build app name prefix field: %w", err)
 	}
+	if err := writeProjectLocalImages(ctx, w); err != nil {
+		return PlanResponse{}, fmt.Errorf("build local images field: %w", err)
+	}
 	if err := w.Close(); err != nil {
 		return PlanResponse{}, fmt.Errorf("close multipart writer: %w", err)
 	}
@@ -2179,6 +2282,9 @@ func (c *Client) applyProjectPlan(
 	if err := writeProjectTenantPolicy(w, platformTenantRequired); err != nil {
 		return ApplyResponse{}, fmt.Errorf("build tenant policy field: %w", err)
 	}
+	if err := writeProjectLocalImages(ctx, w); err != nil {
+		return ApplyResponse{}, fmt.Errorf("build local images field: %w", err)
+	}
 	if len(secrets) > 0 {
 		payload, err := json.Marshal(secrets)
 		if err != nil {
@@ -2282,6 +2388,12 @@ func (c *Client) GetProject(ctx context.Context, slug string) (ProjectResponse, 
 	return out, c.do(ctx, http.MethodGet, "/v1/projects/"+url.PathEscape(slug), nil, &out)
 }
 
+// GetProjectWithRollback requests exact production deployment membership.
+func (c *Client) GetProjectWithRollback(ctx context.Context, slug string) (ProjectResponse, error) {
+	var out ProjectResponse
+	return out, c.do(ctx, http.MethodGet, "/v1/projects/"+url.PathEscape(slug)+"?include_rollback=true", nil, &out)
+}
+
 // UpdateProject changes a project's repository or production branch.
 func (c *Client) UpdateProject(ctx context.Context, slug string, req UpdateProjectRequest) (ProjectResponse, error) {
 	var out ProjectResponse
@@ -2364,6 +2476,13 @@ func (c *Client) UpdateProjectEnvironment(ctx context.Context, projectSlug, envi
 // rejects production, protected, and environments with live releases.
 func (c *Client) DeleteProjectEnvironment(ctx context.Context, projectSlug, environmentSlug string) error {
 	path := "/v1/projects/" + url.PathEscape(projectSlug) + "/environments/" + url.PathEscape(environmentSlug)
+	return c.do(ctx, http.MethodDelete, path, nil, nil)
+}
+
+// DeleteProjectEnvironmentRetiringDeployments deletes the environment and
+// stops and removes its deployments in the same transaction (prod hunt r89).
+func (c *Client) DeleteProjectEnvironmentRetiringDeployments(ctx context.Context, projectSlug, environmentSlug string) error {
+	path := "/v1/projects/" + url.PathEscape(projectSlug) + "/environments/" + url.PathEscape(environmentSlug) + "?retire_deployments=true"
 	return c.do(ctx, http.MethodDelete, path, nil, nil)
 }
 
@@ -2927,6 +3046,14 @@ func (c *Client) RecoverRollout(ctx context.Context, slug, action, reason string
 	return c.RecoverRolloutAndIdempotencyKey(ctx, slug, action, reason, "")
 }
 
+// RecoverRolloutAtStep is RecoverRollout guarded by the canary step the
+// caller observed (advance and promote only).
+func (c *Client) RecoverRolloutAtStep(ctx context.Context, slug, action, reason string, expectedStep int) (RolloutTransitionResponse, error) {
+	var out RolloutTransitionResponse
+	body := RecoverRolloutRequest{Action: action, Reason: reason, ExpectedStep: &expectedStep}
+	return out, c.doWithIdempotencyKey(ctx, "POST", "/v1/apps/"+slug+"/rollouts/recover", body, &out, "")
+}
+
 // RecoverRolloutAndIdempotencyKey is the safe-release internal variant that
 // lets meterd share a rollout-scoped idempotency key across alert rules.
 // An empty key preserves the normal SDK auto-mint behavior.
@@ -3075,7 +3202,7 @@ func (c *Client) ProbeMCPInstanceProtocol(ctx context.Context, slug, deploymentI
 	endpoint := "/v1/apps/" + url.PathEscape(slug) + "/deployments/" + url.PathEscape(deploymentID) + "/instances/" + url.PathEscape(instanceID) + "/mcp-probe"
 	headers := make(http.Header)
 	if token != "" {
-		headers.Set("MCP-Probe-Authorization", token)
+		headers.Set("Mcp-Probe-Authorization", token)
 	}
 	return out, c.doWithHeaders(ctx, "POST", endpoint, probe, &out, headers)
 }
@@ -3834,6 +3961,21 @@ func (c *Client) ListAlertRules(ctx context.Context, slug string) ([]AlertRuleRe
 	return out, err
 }
 
+// ListAlertRulesInEnvironment lists the rules of one project environment;
+// "" lists production's (ADR-20261104120000).
+func (c *Client) ListAlertRulesInEnvironment(ctx context.Context, slug, environment string) ([]AlertRuleResponse, error) {
+	var out []AlertRuleResponse
+	err := c.do(ctx, "GET", "/v1/apps/"+slug+"/alerts"+consumerEnvironmentQuery(environment), nil, &out)
+	return out, err
+}
+
+// CreateAlertRuleInEnvironment creates a rule in one project environment;
+// "" creates a production rule.
+func (c *Client) CreateAlertRuleInEnvironment(ctx context.Context, slug, environment string, req CreateAlertRuleRequest) (AlertRuleResponse, error) {
+	var out AlertRuleResponse
+	return out, c.do(ctx, "POST", "/v1/apps/"+slug+"/alerts"+consumerEnvironmentQuery(environment), req, &out)
+}
+
 // CreateAlertRule pins a metric to a threshold + comparison + window
 // and seals the plaintext webhook_secret. The response carries the
 // masked constant ("***") in webhook_secret_sealed_masked; the
@@ -4010,6 +4152,18 @@ func (c *Client) GetEdgeRule(ctx context.Context, id string) (EdgeRuleResponse, 
 func (c *Client) UpdateEdgeRule(ctx context.Context, id string, req UpdateEdgeRuleRequest) (EdgeRuleResponse, error) {
 	var out EdgeRuleResponse
 	return out, c.do(ctx, "PATCH", "/v1/edge-rules/"+id, req, &out)
+}
+
+// UpdateEdgeRuleIfMatch is UpdateEdgeRule with an If-Match precondition
+// (ADR-961): ifMatch is the SetETag of an earlier read, and the update is
+// refused with CodeEdgeRulesVersionMismatch when the app's rules changed
+// since. An empty ifMatch sends no precondition.
+func (c *Client) UpdateEdgeRuleIfMatch(ctx context.Context, id string, req UpdateEdgeRuleRequest, ifMatch string) (EdgeRuleResponse, error) {
+	if ifMatch == "" {
+		return c.UpdateEdgeRule(ctx, id, req)
+	}
+	var out EdgeRuleResponse
+	return out, c.doWithHeaders(ctx, "PATCH", "/v1/edge-rules/"+id, req, &out, http.Header{"If-Match": {ifMatch}})
 }
 
 // DeleteEdgeRule removes the rule and returns nil on 204.
@@ -5157,7 +5311,7 @@ func (c *Client) PostAuthLogin(ctx context.Context, email, password string) (Pro
 // ACTIONS_ID_TOKEN_REQUEST_TOKEN from GitHub Actions) for a
 // short-lived opaque bearer (5 min TTL, fp_oidc_ prefix). Used by
 // the CI deploy path so customers can swap the long-lived
-// FAAS_TOKEN secret for keyless OIDC. The wire contract is
+// GREGALE_TOKEN secret for keyless OIDC. The wire contract is
 // PR-A (ADR-101 / issue #270); PR-B adds the CLI flag + Action
 // input that drives this call.
 //
@@ -5330,8 +5484,8 @@ func (c *Client) SetSecretWithScope(ctx context.Context, slug, key, value, scope
 // its snapshot-retention class. Empty class preserves an existing class and
 // defaults a new row to persistent.
 func (c *Client) SetSecretWithScopeAndClass(ctx context.Context, slug, key, value, scope, secretClass string) error {
-	return c.do(ctx, "PUT", c.configWriteQuery("/v1/apps/"+slug+"/secrets/"+key, scope),
-		PutAppSecretRequest{Value: value, SecretClass: secretClass}, nil)
+	return c.putVariable(ctx, "/v1/apps/"+slug+"/secrets/"+key, scope, key, false,
+		PutAppSecretRequest{Value: value, SecretClass: secretClass})
 }
 func (c *Client) UnsetSecret(ctx context.Context, slug, key string) error {
 	return c.UnsetSecretWithScope(ctx, slug, key, "")
@@ -5349,7 +5503,15 @@ func (c *Client) UnsetSecretWithScopeAndStatus(ctx context.Context, slug, key, s
 	var out AppSecretRevocationResponse
 	headers := make(http.Header)
 	headers.Set("Prefer", "return=representation")
-	err := c.doWithHeaders(ctx, "DELETE", c.configWriteQuery("/v1/apps/"+slug+"/secrets/"+key, scope), nil, &out, headers)
+	path := c.configWriteQuery("/v1/apps/"+slug+"/secrets/"+key, scope)
+	if c.purgeHistory {
+		sep := "?"
+		if strings.Contains(path, "?") {
+			sep = "&"
+		}
+		path += sep + "purge_history=true"
+	}
+	err := c.doWithHeaders(ctx, "DELETE", path, nil, &out, headers)
 	return out, err
 }
 
@@ -5739,6 +5901,61 @@ func (c *Client) GetAppRequestAnalyticsTimeseries(ctx context.Context, slug stri
 	}
 	if opts.GroupBy != "" {
 		q.Set("group_by", opts.GroupBy)
+	}
+	if len(q) > 0 {
+		path += "?" + q.Encode()
+	}
+	return out, c.do(ctx, "GET", path, nil, &out)
+}
+
+// AppRequestExecutionPathsOptions selects a retained analytics window and
+// optional route/method pair and deployment UUID. The budget defaults to 500 milliseconds.
+type AppRequestExecutionPathsOptions struct {
+	Since          string
+	Until          string
+	Route          string
+	Method         string
+	DeploymentID   string
+	BudgetMS       int
+	MatchedMinutes []time.Time
+}
+
+func (c *Client) GetAppRequestExecutionPaths(ctx context.Context, slug string, opts AppRequestExecutionPathsOptions) (RequestExecutionPathsResponse, error) {
+	var out RequestExecutionPathsResponse
+	path := "/v1/apps/" + slug + "/analytics/execution-paths"
+	q := url.Values{}
+	if opts.DeploymentID != "" {
+		q.Set("deployment_id", opts.DeploymentID)
+	}
+	for key, value := range map[string]string{"since": opts.Since, "until": opts.Until, "route": opts.Route, "method": opts.Method} {
+		if value != "" {
+			q.Set(key, value)
+		}
+	}
+	if opts.BudgetMS != 0 {
+		q.Set("budget_ms", strconv.Itoa(opts.BudgetMS))
+	}
+	for _, minute := range opts.MatchedMinutes {
+		q.Add("matched_minute", minute.UTC().Format(time.RFC3339))
+	}
+	if len(q) > 0 {
+		path += "?" + q.Encode()
+	}
+	return out, c.do(ctx, "GET", path, nil, &out)
+}
+
+// GetSlowRoutes returns the workspace ranking from retained request telemetry.
+func (c *Client) GetSlowRoutes(ctx context.Context, opts SlowRoutesOptions) (SlowRoutesResponse, error) {
+	var out SlowRoutesResponse
+	path := "/v1/analytics/slow-routes"
+	q := url.Values{}
+	for key, value := range map[string]string{"view": opts.View, "since": opts.Since, "until": opts.Until, "project": opts.Project, "org": opts.Org} {
+		if value != "" {
+			q.Set(key, value)
+		}
+	}
+	if opts.BudgetMS != 0 {
+		q.Set("budget_ms", strconv.Itoa(opts.BudgetMS))
 	}
 	if len(q) > 0 {
 		path += "?" + q.Encode()
@@ -6250,6 +6467,7 @@ func (c *Client) ListInvoices(ctx context.Context, month, before string, limit i
 type EgressFlowQuery struct {
 	Remote    string // IP address or CIDR
 	AccountID string
+	Verdict   string // "allowed", "blocked" or "" for both
 	From, To  time.Time
 	Limit     int
 }
@@ -6263,6 +6481,9 @@ func (c *Client) ListEgressFlows(ctx context.Context, q EgressFlowQuery) (Egress
 	}
 	if q.AccountID != "" {
 		v.Set("account_id", q.AccountID)
+	}
+	if q.Verdict != "" {
+		v.Set("verdict", q.Verdict)
 	}
 	if !q.From.IsZero() {
 		v.Set("from", q.From.UTC().Format(time.RFC3339))
@@ -6543,6 +6764,25 @@ func (c *Client) GetAppPrivateNetworkAttachment(ctx context.Context, slug string
 	return out, c.do(ctx, "GET", "/v1/apps/"+slug+"/network/private", nil, &out)
 }
 
+// GetAppBlockedEgress lists the destinations the app tried to reach and the
+// egress policy blocked. since is a duration such as "24h" or "7d" ("" for
+// the server default); limit <= 0 uses the server default.
+func (c *Client) GetAppBlockedEgress(ctx context.Context, slug, since string, limit int) (AppBlockedEgressResponse, error) {
+	q := url.Values{}
+	if since != "" {
+		q.Set("since", since)
+	}
+	if limit > 0 {
+		q.Set("limit", strconv.Itoa(limit))
+	}
+	path := "/v1/apps/" + url.PathEscape(slug) + "/egress/blocked"
+	if len(q) > 0 {
+		path += "?" + q.Encode()
+	}
+	var out AppBlockedEgressResponse
+	return out, c.do(ctx, "GET", path, nil, &out)
+}
+
 // SetAppPrivateNetworkAttachment replaces the app's private-network intent.
 // The API returns pending until a provider connector reconciles the request.
 func (c *Client) SetAppPrivateNetworkAttachment(ctx context.Context, slug string, req AppPrivateNetworkAttachmentRequest) (AppPrivateNetworkAttachmentResponse, error) {
@@ -6621,6 +6861,13 @@ func (c *Client) ListOrgs(ctx context.Context) (OrgListResponse, error) {
 	return out, c.do(ctx, "GET", "/v1/orgs", nil, &out)
 }
 
+// ListOrgsIncludingDeleted is ListOrgs with deleted organizations, which
+// GET /v1/orgs leaves out by default (ADR-061 amendment 1).
+func (c *Client) ListOrgsIncludingDeleted(ctx context.Context) (OrgListResponse, error) {
+	var out OrgListResponse
+	return out, c.do(ctx, "GET", "/v1/orgs?include_deleted=true", nil, &out)
+}
+
 // CreateOrg creates a new shared (non-personal) org. The caller
 // becomes the first owner. Personal orgs are minted by the PR 3
 // backfill and cannot be re-created here.
@@ -6641,7 +6888,7 @@ func (c *Client) CreateOrgApp(ctx context.Context, slug string, req CreateAppReq
 // slugs are 404 `org_not_found`.
 func (c *Client) GetOrg(ctx context.Context, slug string) (OrgResponse, error) {
 	var out OrgResponse
-	return out, c.do(ctx, "GET", "/v1/orgs/"+slug, nil, &out)
+	return out, c.do(ctx, "GET", "/v1/orgs/"+url.PathEscape(slug), nil, &out)
 }
 
 // ListOrgActivity returns one newest-first page of the organization's global
@@ -6868,6 +7115,13 @@ func (c *Client) CreateAppWebhook(ctx context.Context, slug string, req CreateAp
 func (c *Client) DeliverAppEvent(ctx context.Context, sourceApp string, req DeliverAppEventRequest) (DeliverAppEventResponse, error) {
 	var out DeliverAppEventResponse
 	return out, c.do(ctx, "POST", "/v1/apps/"+sourceApp+"/outbox", req, &out)
+}
+
+// TestAppWebhookDataChange queues a sample data_api.change delivery to a
+// webhook with data change rules (ADR-20261130140000).
+func (c *Client) TestAppWebhookDataChange(ctx context.Context, slug, id string, req DataAPIChangeWebhookTestRequest) (DeliverAppEventResponse, error) {
+	var out DeliverAppEventResponse
+	return out, c.do(ctx, "POST", "/v1/apps/"+slug+"/webhooks/"+id+"/data-change-test", req, &out)
 }
 
 // GetAppWebhook returns a single subscription by id.
@@ -7562,14 +7816,14 @@ func (c *Client) GetAppsDeploymentOpenAPIDoc(ctx context.Context, slug, deployme
 		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 			return false
 		}
-		out.DeploymentID = resp.Header.Get("X-OpenAPI-Doc-Deployment-ID")
-		out.AppID = resp.Header.Get("X-OpenAPI-Doc-App-ID")
-		out.Source = resp.Header.Get("X-OpenAPI-Doc-Source")
-		out.DocSHA256 = resp.Header.Get("X-OpenAPI-Doc-SHA256")
-		out.CapturedAt = resp.Header.Get("X-OpenAPI-Doc-Captured-At")
-		out.UpdatedAt = resp.Header.Get("X-OpenAPI-Doc-Updated-At")
-		out.ByteSize, _ = strconv.Atoi(resp.Header.Get("X-OpenAPI-Doc-Byte-Size"))
-		out.Truncated = resp.Header.Get("X-OpenAPI-Doc-Truncated") == "1"
+		out.DeploymentID = resp.Header.Get("X-Openapi-Doc-Deployment-Id")
+		out.AppID = resp.Header.Get("X-Openapi-Doc-App-Id")
+		out.Source = resp.Header.Get("X-Openapi-Doc-Source")
+		out.DocSHA256 = resp.Header.Get("X-Openapi-Doc-Sha256")
+		out.CapturedAt = resp.Header.Get("X-Openapi-Doc-Captured-At")
+		out.UpdatedAt = resp.Header.Get("X-Openapi-Doc-Updated-At")
+		out.ByteSize, _ = strconv.Atoi(resp.Header.Get("X-Openapi-Doc-Byte-Size"))
+		out.Truncated = resp.Header.Get("X-Openapi-Doc-Truncated") == "1"
 		return true
 	})
 	if err != nil {
@@ -7759,6 +8013,18 @@ func (c *Client) ListAppDebugRequestsWithOptions(ctx context.Context, slug strin
 	if opts.Since != "" {
 		q.Set("since", opts.Since)
 	}
+	if opts.From != "" {
+		q.Set("from", opts.From)
+	}
+	if opts.Until != "" {
+		q.Set("until", opts.Until)
+	}
+	if opts.Method != "" {
+		q.Set("method", opts.Method)
+	}
+	if opts.MinStatus != 0 {
+		q.Set("min_status", strconv.Itoa(opts.MinStatus))
+	}
 	if opts.Route != "" {
 		q.Set("route", opts.Route)
 	}
@@ -7846,6 +8112,18 @@ func (c *Client) ExportAppDebugRequestsWithInfo(ctx context.Context, slug string
 	q := url.Values{}
 	if opts.Since != "" {
 		q.Set("since", opts.Since)
+	}
+	if opts.From != "" {
+		q.Set("from", opts.From)
+	}
+	if opts.Until != "" {
+		q.Set("until", opts.Until)
+	}
+	if opts.Method != "" {
+		q.Set("method", opts.Method)
+	}
+	if opts.MinStatus != 0 {
+		q.Set("min_status", strconv.Itoa(opts.MinStatus))
 	}
 	if opts.Route != "" {
 		q.Set("route", opts.Route)
@@ -8244,9 +8522,24 @@ func (c *Client) RunWorkflow(ctx context.Context, slug, workflowName string, inp
 // Reuse the same key after an uncertain response; a different input with that
 // key returns a conflict. An empty key uses the SDK's per-request default.
 func (c *Client) RunWorkflowWithIdempotencyKey(ctx context.Context, slug, workflowName string, input json.RawMessage, idempotencyKey string) (WorkflowRunResponse, error) {
+	return c.RunWorkflowInEnvironment(ctx, slug, workflowName, "", input, idempotencyKey)
+}
+
+// RunWorkflowInEnvironment starts the run on a project environment's live
+// deployment, with that stage's own stored workflows; "" is production
+// (ADR-20261104120000).
+func (c *Client) RunWorkflowInEnvironment(ctx context.Context, slug, workflowName, environment string, input json.RawMessage, idempotencyKey string) (WorkflowRunResponse, error) {
 	var resp WorkflowRunResponse
 	path := fmt.Sprintf("/v1/apps/%s/workflows/%s/runs", slug, workflowName)
-	err := c.doWithIdempotencyKey(ctx, "POST", path, input, &resp, idempotencyKey)
+	err := c.doWithIdempotencyKey(ctx, "POST", inStoredWorkflowEnvironment(path, environment), input, &resp, idempotencyKey)
+	return resp, err
+}
+
+// LookupWorkflowRunStart reads the retained run ID for a pipeline tool's original start key.
+func (c *Client) LookupWorkflowRunStart(ctx context.Context, slug, workflowName, key string) (WorkflowRunStartLookupResponse, error) {
+	var resp WorkflowRunStartLookupResponse
+	path := "/v1/apps/" + url.PathEscape(slug) + "/workflows/run-starts/" + url.PathEscape(workflowName)
+	err := c.doWithHeaders(ctx, "GET", path, nil, &resp, http.Header{"Idempotency-Key": {key}})
 	return resp, err
 }
 

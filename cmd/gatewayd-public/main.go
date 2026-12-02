@@ -67,6 +67,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/gateway/drain"
 	"github.com/onebox-faas/faas/pkg/gateway/grpcproblem"
 	"github.com/onebox-faas/faas/pkg/gateway/ingress"
+	"github.com/onebox-faas/faas/pkg/gateway/sandboxtcp"
 	"github.com/onebox-faas/faas/pkg/hostidentity"
 	"github.com/onebox-faas/faas/pkg/httpsec"
 	"github.com/onebox-faas/faas/pkg/knownhosts"
@@ -79,6 +80,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/securitytxt"
 	"github.com/onebox-faas/faas/pkg/state"
+	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 	"github.com/onebox-faas/faas/pkg/tcpmetrics"
 	"github.com/onebox-faas/faas/pkg/trace"
 	"github.com/onebox-faas/faas/pkg/udpd"
@@ -254,6 +256,10 @@ func run(ctx context.Context, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	edgeRedirectAddr, err := edgeHTTPRedirectAddr(edgeTLS, os.Getenv)
+	if err != nil {
+		return err
+	}
 	edgeLimits, err := edgeClientLimitsFromEnv(edgeMode, os.Getenv)
 	if err != nil {
 		return err
@@ -311,7 +317,14 @@ func run(ctx context.Context, log *slog.Logger) error {
 	// daemon (docs/adr/20261021092138-edge-store-blast-radius.md).
 	pgStore := state.NewEdgeStore(pool)
 	tcpMetrics := tcpmetrics.New(prometheus.NewRegistry(), "gatewayd_public")
-	tcpStop, tcpDrain, err := startTCPIngress(ctx, log, pgStore, tcpMetrics)
+	// ADR-20261027090013 item 17: sandbox sessions' public TCP ports, once
+	// the operator turns them on beside tcpd.
+	var sandboxTCP sandboxtcp.Store
+	if envBoolOr("FAAS_SANDBOX_TCPD_ENABLED", false) {
+		// Only the two reads it makes, as with pgStore.
+		sandboxTCP = agentstore.NewSandboxTCPEdgeStore(pool)
+	}
+	tcpStop, tcpDrain, err := startTCPIngress(ctx, log, pgStore, sandboxTCP, tcpMetrics)
 	if err != nil {
 		return err
 	}
@@ -919,6 +932,13 @@ func run(ctx context.Context, log *slog.Logger) error {
 			return err
 		}
 	}
+	// ADR-20261127170000: plain HTTP on the entry addresses is redirected.
+	stopRedirect, err := startEdgeHTTPRedirect(ctx, edgeRedirectAddr, domains.Platform, log)
+	if err != nil {
+		listeners.close()
+		return err
+	}
+	defer stopRedirect()
 	notifyStop := wire.NotifyReadyWhen(ctx, probe.ReadyFunc())
 	defer notifyStop()
 	defer wire.StartWatchdog(ctx, wire.NewLiveness(), opsMetrics, log)()

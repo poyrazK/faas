@@ -230,6 +230,36 @@ multipart session, wait out issued URLs, restore `max_upload_bytes` to at most
 before rolling the schema back; the down migration deliberately refuses to
 discard a larger safety reservation silently.
 
+### General availability rollout
+
+[ADR-20261121230052](../adr/20261121230052-object-storage-ga.md) makes
+`object-storage`, `s3-credentials`, `signed-urls`, `multipart-uploads`,
+`object-storage-compute` and `object-storage-key-scopes` GA. Their platform
+flags keep their stored `default: false` and the account rule for the owner and
+release-acceptance accounts until `TestObjectStorage` passes on production.
+
+1. Before the release reaches production, check that each of the six flags
+   has a stored definition (`gregalectl flags show --key <key>`).
+2. After the release, run the journey:
+   `scripts/e2e-journeys.sh --tier full --run TestObjectStorage`.
+3. After the journey passes, write each default after `gregalectl auth step-up`,
+   with the parent last:
+
+   ```sh
+   for key in s3_credentials signed_urls multipart_uploads object_storage_compute object_storage_key_scopes object_storage; do
+     gregalectl flags default --key "$key" --value true --reason "object storage GA (ADR-20261121230052)" --yes
+   done
+   ```
+
+   Never use `--capability object-storage` for this. It also selects
+   versioning, Object Lock, encryption, lifecycle, CORS and bucket grants,
+   which stay preview.
+
+To roll back, run `gregalectl flags disable --capability object-storage
+--reason "<why>" --yes`. It hides object storage and every sub-feature in
+apid. To also stop the data path on `s3.gregale.dev`, set `s3_enabled` to
+`false` (above).
+
 ## Branded S3 endpoint
 
 Gregale-issued S3 credentials are bucket-scoped and use the stable customer
@@ -522,6 +552,81 @@ Branded CORS preflights accept explicit configured backend origins and SigV4,
 metadata, tagging, checksum, and conditional headers. Subsequent requests require
 normal SigV4 authentication. Existing provider buckets still need CORS updates
 when provider CORS configuration changes.
+
+#### Checksum capabilities and resume prerequisites
+
+Enable `multipart_checksum_sha256` on a backend after applying the signed URL
+checksum migration and upgrading apid and the S3 gateway. The SHA256/COMPOSITE
+case in `TestLiveProviderQualification` checks upload, part listing, and
+completion for that placement.
+
+Apply the signed PUT checksum migration and upgrade apid and the gateway before
+enabling `signed_put_checksum_sha256` on a backend. Run
+`TestLiveSignedPutChecksumQualification` with the same isolated provider
+configuration used for multipart qualification. This checks native SHA-256
+validation, acknowledgment and recovery independently of the multipart flag.
+
+Apply the verified-download migration and upgrade apid and the gateway before
+setting `verified_download_sha256` on a backend. Run the isolated signed PUT and
+multipart qualification tests for the selected placement. The
+`verified_download` subtest of `TestLiveSignedPutChecksumQualification` checks
+the checksum returned by a native GET for the checksummed object.
+
+For composite verification, also apply the multipart verified-download
+migration and qualify the placement with the `verified_download` subtest
+under the SHA256/COMPOSITE case of `TestLiveProviderQualification`. It
+checks paginated part attributes and a checksum-enabled full GET for the
+same multipart object. Enable `verified_multipart_download_sha256` after
+that qualification passes.
+
+Apply the resume migration and upgrade apid and the gateway before enrolling a
+backend. The `resume_range` subtest of the multipart download qualification
+checks the exact ranged response and verifies the suffix against the original
+bytes. Before rolling out resume, require the **S3 signed downloads and resume**
+CI check and matching live qualification for each enabled backend.
+
+#### Verified download rollout
+
+The **S3 signed downloads and resume** CI job requires individual passes for
+both the in-memory and PostgreSQL API fixtures. It also checks that a retry is
+signed for an original part boundary, that replacing the current object blocks
+the stale read, and that the gateway rejects a provider response that ignores
+the requested range.
+
+With that check green, use a clean checkout of the candidate commit and an
+isolated provider account. Give the isolated registry the target backend ID,
+region, endpoint, signing region, addressing mode, and gateway credential
+arrangement. Supply isolated credentials through the environment names in
+that registry. The command creates and cleans up disposable buckets.
+
+```sh
+FAAS_OBJECT_STORAGE_LIVE_TEST=1 \
+FAAS_OBJECT_STORAGE_CONFIG=/path/to/isolated-object-storage.json \
+FAAS_OBJECT_STORAGE_TEST_BACKEND=s3-download-primary \
+FAAS_OBJECT_STORAGE_TEST_REGION=eu-west-1 \
+GREGALE_S3_DOWNLOAD_EVIDENCE_DIR=/path/to/download-qualification \
+make object-storage-download-qualify
+```
+
+The report records the tested commit, backend ID, region, and a digest of the
+provider connection settings. It requires passes for full-object SHA-256,
+multipart part metadata and composite SHA-256, and an exact ranged retry with
+the gateway's read credentials. It omits credentials, raw provider logs,
+and the isolated account namespace.
+
+After recording a pass, prepare the candidate registry with
+`resumable_verified_downloads` enabled for that backend. Run the read-only gate
+for every candidate release with resume enabled.
+
+```sh
+GREGALE_S3_RELEASE_CONFIG=/path/to/candidate-object-storage.json \
+GREGALE_S3_RELEASE_COMMIT="$(git rev-parse HEAD)" \
+GREGALE_S3_DOWNLOAD_EVIDENCE_DIR=/path/to/download-qualification \
+make object-storage-download-preflight
+```
+
+Supply the same three variables to `make object-storage-release-preflight`
+to include the evidence check before its API probes.
 
 ### Bucket CORS for your own sites
 
@@ -2443,6 +2548,14 @@ optional; `event_holds:true` requires `enabled:true`. The provider must implemen
 bucket lock, exact-version lock, versioning, history listing and all-version
 inventory. These flags do not change immutable placement. Capability discovery
 makes no native request and does not establish native permissions or health.
+
+Providers that accept Object Lock only in `CreateBucket` (OVHcloud) are
+enrolled with `"object_lock":{"enabled":true,"creation_only":true}`
+(ADR-20261119065000). `creation_only` requires `enabled`. Customers then choose
+Object Lock when creating a bucket (`object_lock: true`, `gregale add bucket
+--object-lock`); enabling it on an existing bucket answers
+`409 object_lock_requires_new_bucket` (S3: `InvalidBucketState`). Every member
+of a placement pool must declare the same `object_lock` block.
 
 `GET /v1/apps/{slug}/buckets/{bucket}/object-lock-capabilities` lists the enrolled
 bucket configuration and default event hold capabilities.

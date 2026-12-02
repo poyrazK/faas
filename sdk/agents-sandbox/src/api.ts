@@ -9,7 +9,7 @@ export const DEFAULT_API_BASE = 'https://api.gregale.dev';
 /** A session as the API shows it. */
 export type SandboxView = {
   id: string;
-  state: 'queued' | 'starting' | 'ready' | 'frozen' | 'closed' | 'expired' | 'failed';
+  state: 'queued' | 'starting' | 'ready' | 'frozen' | 'pausing' | 'paused' | 'resuming' | 'closed' | 'expired' | 'failed';
   kind: string;
   preset: string;
   ram_mb: number;
@@ -21,6 +21,8 @@ export type SandboxView = {
   token?: string;
   token_expires_at?: string;
   snapshot_id?: string;
+  paused_at?: string;
+  forked_from?: string;
 };
 
 /** An exposed port as the API shows it. */
@@ -49,12 +51,15 @@ export class GregaleApiError extends Error {
   readonly status: number;
   readonly code: string;
   readonly problem: Problem;
-  constructor(status: number, problem: Problem) {
+  /** The refusal's headers, which may carry a fresh session token. */
+  readonly headers?: Headers;
+  constructor(status: number, problem: Problem, headers?: Headers) {
     super(`${problem.title ?? 'Gregale API error'} (${status}${problem.code ? ` ${problem.code}` : ''})${problem.detail ? `: ${problem.detail}` : ''}`);
     this.name = 'GregaleApiError';
     this.status = status;
     this.code = problem.code ?? '';
     this.problem = problem;
+    this.headers = headers;
   }
 }
 
@@ -123,7 +128,7 @@ export class SandboxApi {
       } catch {
         // Not a problem document; the status says enough.
       }
-      throw new GregaleApiError(res.status, problem);
+      throw new GregaleApiError(res.status, problem, res.headers);
     }
     return res;
   }

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/appaccess"
 	"github.com/onebox-faas/faas/pkg/apid/approval"
 	"github.com/onebox-faas/faas/pkg/apid/freeze"
 	"github.com/onebox-faas/faas/pkg/apid/release"
@@ -162,32 +163,32 @@ func (sched *releaseSchedule) park(req *api.CreateDeploymentRequest) {
 	req.TrafficPercent = &zero
 }
 
-// recordReleaseSchedule stores the schedule of a release that was just
-// created parked.
-func (s *server) recordReleaseSchedule(r *http.Request, acct state.Account, app state.App, d state.Deployment, sched *releaseSchedule) *api.Problem {
-	// Every deploy path records its schedule once the deployment exists, so
-	// a deferred freeze override is audited here.
-	s.auditFreezeOverride(r, acct, d)
-	if sched == nil {
-		return nil
-	}
-	store, ok := s.scheduledReleases()
-	if !ok {
-		return api.ErrCapacity("scheduled releases are unavailable")
-	}
-	created, replaced, err := store.ScheduleRelease(r.Context(), state.ScheduledRelease{
-		AccountID: app.AccountID, AppID: app.ID, DeploymentID: d.ID, ReleaseAt: sched.at,
+func (sched *releaseSchedule) input(r *http.Request, acct state.Account, app state.App) state.ScheduledRelease {
+	return state.ScheduledRelease{
+		AccountID: app.AccountID, AppID: app.ID, ReleaseAt: sched.at,
 		Canary: schedule.Encode(sched.canary), NotifyChannelIDs: sched.notifyIDs, OverrideFreeze: sched.override,
 		OverrideFreezeIDs: sched.overrideIDs, ScheduledBy: releaseApprovalActorLabel(r, acct),
 		ScheduledByAccountID: schedulerAccountID(r, acct), ScheduledByKeyID: schedulerKeyID(r),
-	}, schedule.CodeReplaced, "a newer schedule replaced it", time.Now())
-	if err != nil {
-		logCustomerFailure(s.log, "record scheduled release", err)
-		return api.ErrInternal(fmt.Sprintf("Release %s was built without traffic, but its schedule was not recorded.", d.ID)).
-			WithHint(fmt.Sprintf("Schedule it with `gregale scheduled-releases set %s --app %s --at %s`.", d.ID, app.Slug, sched.at.Format(time.RFC3339)))
 	}
-	s.auditScheduleRecorded(r, acct, app, created, replaced)
-	return nil
+}
+
+// withDeploymentSchedule commits any schedule with the parked deployment.
+func (s *server) withDeploymentSchedule(ctx context.Context, w http.ResponseWriter, r *http.Request, acct state.Account, app state.App, sched *releaseSchedule) (context.Context, *state.DeploymentScheduleResult, bool) {
+	if sched == nil {
+		return ctx, nil, true
+	}
+	if _, ok := s.scheduledReleaseStore(w); !ok {
+		return ctx, nil, false
+	}
+	ctx, result := state.ContextWithDeploymentSchedule(ctx, sched.input(r, acct, app), schedule.CodeReplaced, "a newer schedule replaced it")
+	return ctx, result, true
+}
+
+func (s *server) auditDeploymentSchedule(r *http.Request, acct state.Account, app state.App, d state.Deployment, result *state.DeploymentScheduleResult) {
+	s.auditFreezeOverride(r, acct, d)
+	if result != nil {
+		s.auditScheduleRecorded(r, acct, app, result.Created, result.Replaced)
+	}
 }
 
 func (s *server) auditScheduleRecorded(r *http.Request, acct state.Account, app state.App, created state.ScheduledRelease, replaced []state.ScheduledRelease) {
@@ -266,7 +267,16 @@ func (s *server) getDeploymentSchedule(w http.ResponseWriter, r *http.Request, a
 			"Gregale could not read this release's schedule.", "Retry in a moment.", err)
 		return
 	}
-	writeJSON(w, http.StatusOK, schedule.View(sr, app.Slug, s.releaseApprovalChannelNames(r.Context(), app.AccountID, sr.NotifyChannelIDs)))
+	view := schedule.View(sr, app.Slug, s.releaseApprovalChannelNames(r.Context(), app.AccountID, sr.NotifyChannelIDs))
+	if sr.State == state.ScheduledReleasePending && view.CachePreparation != nil {
+		if reader, ok := store.(scheduledCacheStageReader); ok {
+			stage, err := reader.ReadScheduledCacheStage(r.Context(), sr)
+			if err == nil {
+				view.CacheStaging = scheduledCacheStagingView(sr, stage)
+			}
+		}
+	}
+	writeJSON(w, http.StatusOK, view)
 }
 
 // putDeploymentSchedule serves PUT /v1/deployments/{id}/schedule: schedule,
@@ -319,7 +329,15 @@ func (s *server) prepareDeploymentSchedule(r *http.Request, acct state.Account, 
 	if p != nil {
 		return state.ScheduledRelease{}, p
 	}
-	spec, p := s.scheduleCanary(r.Context(), acct, app, d, store, req.Canary)
+	pending, err := store.LatestScheduledRelease(r.Context(), d.ID)
+	if err != nil && !errors.Is(err, state.ErrNotFound) {
+		return state.ScheduledRelease{}, api.ErrCapacity("scheduled release")
+	}
+	spec, p := s.scheduleCanary(r.Context(), acct, app, d, pending, req.Canary)
+	if p != nil {
+		return state.ScheduledRelease{}, p
+	}
+	cache, p := s.scheduledCachePreparation(r, acct, app, pending, req.CachePreparation, spec)
 	if p != nil {
 		return state.ScheduledRelease{}, p
 	}
@@ -329,10 +347,76 @@ func (s *server) prepareDeploymentSchedule(r *http.Request, acct state.Account, 
 	}
 	return state.ScheduledRelease{
 		AccountID: app.AccountID, AppID: app.ID, DeploymentID: d.ID, ReleaseAt: at, Canary: schedule.Encode(spec),
+		CachePreparation: cache,
 		NotifyChannelIDs: ids, OverrideFreeze: override, OverrideFreezeIDs: overrideIDs,
 		ScheduledBy:          releaseApprovalActorLabel(r, acct),
 		ScheduledByAccountID: schedulerAccountID(r, acct), ScheduledByKeyID: schedulerKeyID(r),
 	}, nil
+}
+
+func (s *server) scheduledCachePreparation(r *http.Request, acct state.Account, app state.App,
+	pending state.ScheduledRelease, requested *api.ScheduledCachePreparation, spec *api.CanaryPresetSpec) (api.ScheduledCachePreparation, *api.Problem) {
+	var empty api.ScheduledCachePreparation
+	ctx := r.Context()
+	if requested == nil {
+		if pending.State != state.ScheduledReleasePending || pending.CachePreparation.PlanVersion == "" {
+			return empty, nil
+		}
+		requested = &pending.CachePreparation
+	}
+	choice := *requested
+	switch choice.FailurePolicy {
+	case api.ScheduledCacheOff:
+		if choice.PlanVersion != "" || choice.StartCandidate {
+			return empty, api.ErrValidation("leave out the cache plan version and candidate start when turning off preparation")
+		}
+		return empty, nil
+	case "", api.ScheduledCacheHold:
+		choice.FailurePolicy = api.ScheduledCacheHold
+	case api.ScheduledCacheRegularRefresh:
+	default:
+		return empty, api.ErrValidation("choose hold, regular_refresh or off for the cache preparation failure policy")
+	}
+	ladder, p := schedule.Ladder(spec)
+	if p != nil {
+		return empty, p
+	}
+	if ladder.TotalSteps != 0 {
+		return empty, api.ErrValidation("cache preparation requires an all-traffic-at-once schedule")
+	}
+	if !api.ValidCachePreflightPlanVersion(choice.PlanVersion) {
+		return empty, api.ErrValidation("supply the saved cache plan version")
+	}
+	version, _ := time.Parse(time.RFC3339Nano, choice.PlanVersion)
+	choice.PlanVersion = version.UTC().Format(time.RFC3339Nano)
+	if _, p := appaccess.AuthorizeRoute(r, s.store, loadOrgAuditFrom(s.audit), actorAccount(r, acct), app,
+		"POST /v1/apps/{slug}/deployments/{deployment}/cache-preflight/prepare"); p != nil {
+		return empty, p
+	}
+	if acct.Plan == api.PlanFree {
+		return empty, api.ErrPlanFeatureGated("declarative-response-caching", acct.Plan)
+	}
+	if choice.StartCandidate {
+		if _, ok := s.store.(scheduledCacheCandidates); !ok {
+			return empty, api.ErrCapacity("scheduled cache candidate start")
+		}
+	}
+	plans, ok := s.store.(cacheDeployPlanSnapshotStore)
+	if !ok {
+		return empty, api.ErrCapacity("scheduled cache preparation")
+	}
+	plan, routes, err := plans.GetCacheDeployPlanSnapshot(ctx, app.ID)
+	if err != nil {
+		return empty, api.ErrCapacity("scheduled cache preparation")
+	}
+	if !plan.Enabled || plan.Version != choice.PlanVersion {
+		return empty, api.NewProblem(http.StatusConflict, api.CodeConflict, "Cache refresh plan changed",
+			"Review the selected routes and schedule again.")
+	}
+	if p := s.checkCachePreflightPlan(ctx, app, plan, routes); p != nil {
+		return empty, p
+	}
+	return choice, nil
 }
 
 // schedulerAccountID is the account the release worker checks at release
@@ -372,13 +456,13 @@ func notSchedulable(d state.Deployment) string {
 // scheduleCanary picks the canary a schedule starts with: the request's, the
 // release's pending schedule's, or what the default release policy gives a
 // deploy now. An app that requires approvals needs one.
-func (s *server) scheduleCanary(ctx context.Context, acct state.Account, app state.App, d state.Deployment, store state.ScheduledReleaseStore, requested *api.CanaryPresetSpec) (*api.CanaryPresetSpec, *api.Problem) {
+func (s *server) scheduleCanary(ctx context.Context, acct state.Account, app state.App, d state.Deployment, pending state.ScheduledRelease, requested *api.CanaryPresetSpec) (*api.CanaryPresetSpec, *api.Problem) {
 	spec := requested
 	if spec != nil {
 		if p := validateDeploymentTrafficOptions(&api.CreateDeploymentRequest{Canary: spec}, acct.Plan); p != nil {
 			return nil, p
 		}
-	} else if pending, err := store.LatestScheduledRelease(ctx, d.ID); err == nil && pending.State == state.ScheduledReleasePending {
+	} else if pending.State == state.ScheduledReleasePending {
 		spec, _ = schedule.Spec(pending.Canary)
 	} else {
 		defaults := &api.CreateDeploymentRequest{Scope: d.Scope}

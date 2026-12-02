@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strconv"
 	"time"
 
@@ -34,6 +35,9 @@ type BindingServiceOptions struct {
 	Now                  func() time.Time
 	NewID                func() string
 	NewLeaseToken        func() string
+	// Logger, when set, gets one line per provisioned binding with the time
+	// each step took. Nil logs nothing.
+	Logger *slog.Logger
 }
 
 // BindingService owns the recoverable saga between a provider credential and
@@ -56,6 +60,7 @@ type BindingService struct {
 	now                  func() time.Time
 	newID                func() string
 	newLeaseToken        func() string
+	log                  *slog.Logger
 }
 
 type CreateBindingRequest struct {
@@ -117,6 +122,7 @@ func NewBindingService(registry *Registry, databases Store, bindings BindingStor
 		now:                  options.Now,
 		newID:                options.NewID,
 		newLeaseToken:        options.NewLeaseToken,
+		log:                  options.Logger,
 	}, nil
 }
 
@@ -156,7 +162,7 @@ func (s *BindingService) CreateWithResult(ctx context.Context, request CreateBin
 	if err != nil {
 		return Binding{}, false, err
 	}
-	if err := backend.Capabilities.SupportsCredentialAccess(request.Access); err != nil {
+	if err := backend.SupportsBindingAccess(database.Spec, request.Access); err != nil {
 		return Binding{}, false, err
 	}
 	if s.releaseSecretsPinned != nil {
@@ -301,17 +307,23 @@ func (s *BindingService) Reconcile(ctx context.Context, accountID, bindingID str
 	if err != nil {
 		return Binding{}, s.releaseKnownError(ctx, binding, BindingStateFailed, "backend_unavailable", ErrUnavailable, time.Hour)
 	}
-	if err := backend.Capabilities.SupportsCredentialAccess(binding.Access); err != nil {
+	if err := backend.SupportsBindingAccess(database.Spec, binding.Access); err != nil {
 		return Binding{}, s.releaseKnownError(ctx, binding, BindingStateFailed, "credential_access_unsupported", err, time.Hour)
 	}
 
 	credentialRequest := bindingCredentialRequest(binding, databaseDataResource(database))
-	if credentialRequest.CustomRoles, err = customRoleGrants(ctx, s.databases, database, binding.Access); err != nil {
+	if err := s.attachBindingTimeouts(ctx, backend.Provider, &credentialRequest); err != nil {
+		return Binding{}, s.releaseKnownError(ctx, binding, BindingStateFailed, "timeout_policy_unavailable", ErrUnavailable, s.retryInterval)
+	}
+	if credentialRequest.CustomRoles, credentialRequest.CustomRoleDefault, err = customRoleGrants(ctx, s.databases, database, binding.Access); err != nil {
 		return Binding{}, s.releaseKnownError(ctx, binding, BindingStateFailed, "custom_roles_unavailable", ErrUnavailable, s.retryInterval)
 	}
-	providerContext, cancel := context.WithTimeout(ctx, s.providerTimeout)
+	timedContext, times := WithStageTimes(ctx)
+	started := time.Now()
+	providerContext, cancel := context.WithTimeout(timedContext, s.providerTimeout)
 	material, err := issueAdmittedCredentials(providerContext, backend.Provider, credentialRequest)
 	cancel()
+	TimeStage(timedContext, "credential_issue", started)
 	if err != nil {
 		return Binding{}, s.releaseProviderError(ctx, binding, BindingStateFailed, "credential_issue", err)
 	}
@@ -321,7 +333,9 @@ func (s *BindingService) Reconcile(ctx context.Context, accountID, bindingID str
 	}
 	defer clearCredentialMaterial(&material)
 
+	sealStarted := time.Now()
 	credentialRef, err := s.putCredential(ctx, binding, material)
+	TimeStage(timedContext, "secret_write", sealStarted)
 	if err != nil {
 		normalized := normalizeProviderError(err)
 		delay := retryDelay(normalized, binding.AttemptCount)
@@ -333,7 +347,15 @@ func (s *BindingService) Reconcile(ctx context.Context, accountID, bindingID str
 	if !validOpaqueID(credentialRef) {
 		return Binding{}, s.releaseKnownError(ctx, binding, BindingStateFailed, "secret_ref_invalid", ErrUnavailable, time.Hour)
 	}
-	return s.finishProvision(ctx, binding, material.ProviderIdentityID, credentialRef)
+	finishStarted := time.Now()
+	ready, err := s.finishProvision(ctx, binding, material.ProviderIdentityID, credentialRef)
+	TimeStage(timedContext, "finish", finishStarted)
+	if err == nil && s.log != nil {
+		attrs := append([]any{"binding_id", binding.ID, "database_id", binding.DatabaseID, "access", string(binding.Access),
+			"total_ms", time.Since(started).Milliseconds()}, times.LogAttrs()...)
+		s.log.Info("managed postgres binding provisioned", attrs...)
+	}
+	return ready, err
 }
 
 func (s *BindingService) Delete(ctx context.Context, accountID, bindingID string) (Binding, error) {

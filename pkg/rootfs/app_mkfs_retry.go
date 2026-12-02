@@ -17,7 +17,7 @@ const appMkfsMaxAttempts = 4
 func (b *Builder) runAppMkfs(ctx context.Context, staging, output string, sizeMB int, limits api.Limits) (int, error) {
 	sizeMB = max(MinLayerMB, sizeMB)
 	if sizeMB > limits.AppLayerMaxMB {
-		return 0, api.ErrAppLayerTooLarge(limits, int64(sizeMB)*mib)
+		return 0, withLayerBreakdown(api.ErrAppLayerTooLarge(limits, int64(sizeMB)*mib), limits, staging, sizeMB, 0, false)
 	}
 	for attempt := 0; attempt < appMkfsMaxAttempts; attempt++ {
 		if err := ctx.Err(); err != nil {
@@ -25,6 +25,9 @@ func (b *Builder) runAppMkfs(ctx context.Context, staging, output string, sizeMB
 		}
 		err := b.run.Run(ctx, MkfsCommand(staging, output, sizeMB))
 		if err == nil {
+			if err := b.applyDeferredOverlayOpacity(ctx, staging, output); err != nil {
+				return 0, err
+			}
 			return sizeMB, nil
 		}
 		message := strings.ToLower(err.Error())
@@ -33,7 +36,7 @@ func (b *Builder) runAppMkfs(ctx context.Context, staging, output string, sizeMB
 		}
 		growth := max(slackFloorMB, sizeMB*perAppSlackPct/100)
 		if sizeMB == limits.AppLayerMaxMB {
-			return 0, api.ErrAppLayerTooLarge(limits, int64(sizeMB+1)*mib)
+			return 0, withLayerBreakdown(api.ErrAppLayerTooLarge(limits, int64(sizeMB+1)*mib), limits, staging, sizeMB+1, 0, false)
 		}
 		if attempt == appMkfsMaxAttempts-1 {
 			return 0, fmt.Errorf("rootfs: mkfs exhausted %d size attempts at %d MiB: %w", appMkfsMaxAttempts, sizeMB, err)

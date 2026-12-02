@@ -8,9 +8,11 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/webproxy"
 	"github.com/onebox-faas/faas/pkg/disposableemail"
 	"github.com/onebox-faas/faas/pkg/geoip"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -96,21 +98,59 @@ func (g *signupGeo) signupFacts(accountID, email, method, ip, userAgent string, 
 	return f
 }
 
+// openWebProxy reads the web tier's shared secret (FAAS_WEB_PROXY_SECRET,
+// ADR-20261129074240). Unset, or too short, trusts no forwarded visitor
+// address: sign-up records keep the edge's client address.
+// FAAS_WEB_PROXY_TRUST_LIMITS=1 also keys per-address rate limits on the
+// vouched address (amendment 1).
+func openWebProxy(getenv func(string) string, log *slog.Logger) *webproxy.Trust {
+	trust, err := webproxy.New(getenv("FAAS_WEB_PROXY_SECRET"))
+	if err != nil {
+		log.Error("apid: FAAS_WEB_PROXY_SECRET ignored; sign-up records keep the edge address", "err", err)
+		return nil
+	}
+	if getenv("FAAS_WEB_PROXY_TRUST_LIMITS") == "1" {
+		if trust == nil {
+			log.Warn("apid: FAAS_WEB_PROXY_TRUST_LIMITS ignored without FAAS_WEB_PROXY_SECRET")
+			return nil
+		}
+		log.Info("apid: per-address rate limits key on the web tier's vouched visitor address")
+		return trust.WithLimits()
+	}
+	return trust
+}
+
+// signupClientIP is the address the sign-up record keeps. A browser sign-up
+// on gregale.dev reaches apid through the web tier's proxy, whose egress
+// address says nothing about the visitor, so the visitor address the web
+// tier vouched for wins (ADR-20261129074240). Anything else keeps the
+// rate limits' middleware.ClientIP.
+func signupClientIP(r *http.Request) string {
+	if r == nil {
+		return ""
+	}
+	if addr, ok := webproxy.VisitorIP(r.Context()); ok {
+		return addr.String()
+	}
+	return clientIPFromRequest(r)
+}
+
 // recordSignupFacts stores the sign-up record. It is best effort: the account
-// already exists, so a failure is logged and counted, never returned.
-func (s *server) recordSignupFacts(ctx context.Context, r *http.Request, accountID, email, method string) {
+// already exists, so a failure is logged and counted, never returned. It
+// returns how many abuse-held accounts the new one was linked to.
+func (s *server) recordSignupFacts(ctx context.Context, r *http.Request, accountID, email, method string) int {
 	store, ok := s.store.(state.AccountSignupFactsStore)
 	if !ok {
-		return
+		return 0
 	}
-	facts := s.signupGeo.signupFacts(accountID, email, method, clientIPFromRequest(r), r.UserAgent(), timeNow())
+	facts := s.signupGeo.signupFacts(accountID, email, method, signupClientIP(r), r.UserAgent(), timeNow())
 	ctx = context.WithoutCancel(ctx)
 	if err := store.RecordAccountSignupFacts(ctx, facts); err != nil {
 		s.log.Warn("apid: signup facts not recorded", "account", accountID, "err", err)
 		s.signupMetrics.observeFactsFailed()
-		return
+		return 0
 	}
-	s.linkSignupToHeld(ctx, accountID, facts.EmailDomain)
+	return s.linkSignupToHeld(ctx, accountID, facts.EmailDomain)
 }
 
 // linkSignupToHeld flags a new account that resembles an abuse-held one
@@ -118,17 +158,21 @@ func (s *server) recordSignupFacts(ctx context.Context, r *http.Request, account
 // sign-in within api.SignupFactsPersonalRetention, or the same private email
 // domain. Flag only: each link is audited as accounts.linked_to_held and
 // counted, and the new account is not held or refused.
-func (s *server) linkSignupToHeld(ctx context.Context, accountID, emailDomain string) {
+func (s *server) linkSignupToHeld(ctx context.Context, accountID, emailDomain string) int {
 	store, ok := s.store.(state.AccountHeldLinkStore)
 	if !ok {
-		return
+		return 0
 	}
 	now := timeNow()
-	links, err := store.LinkAccountToHeld(ctx, accountID, disposableemail.Linkable(emailDomain), now.Add(-api.SignupFactsPersonalRetention), now)
+	// Every unclaimed anonymous-deploy account shares the placeholder
+	// domain (ADR-20261124080000): linking on it would tie each new one to
+	// any held one, so only the network signals apply to them.
+	domainLinkable := disposableemail.Linkable(emailDomain) && !strings.EqualFold(emailDomain, api.UnclaimedEmailDomain)
+	links, err := store.LinkAccountToHeld(ctx, accountID, domainLinkable, now.Add(-api.SignupFactsPersonalRetention), now)
 	if err != nil {
 		s.log.Warn("apid: held-account linking failed", "account", accountID, "err", err)
 		s.signupMetrics.observeHeldLink("error")
-		return
+		return 0
 	}
 	for _, l := range links {
 		detail := map[string]any{"held_account": l.HeldAccountID, "held_reason": l.HeldReason, "signal": l.Signal}
@@ -142,4 +186,5 @@ func (s *server) linkSignupToHeld(ctx context.Context, accountID, emailDomain st
 		s.log.Warn("apid: new account resembles an abuse-held account; flagged for review",
 			"account", accountID, "links", len(links), "first_held_account", links[0].HeldAccountID, "first_signal", links[0].Signal)
 	}
+	return len(links)
 }

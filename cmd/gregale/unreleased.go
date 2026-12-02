@@ -29,10 +29,19 @@ func applicationAuthCLI() bool {
 // environment clones (fullclone.go) or environment branches (envbranch.go),
 // unless they are turned on.
 func visibleCliCommands() []cliCommand {
-	auth, monetization := applicationAuthCLI(), monetizationCLI()
-	realtimePreview, fullClone := realtimePreviewCLI(), fullEnvironmentCloneCLI()
-	branches, customRoles := environmentBranchCLI(), postgresCustomRolesCLI()
-	if auth && monetization && realtimePreview && fullClone && branches && customRoles {
+	return visibleCliCommandsWith(realtimePreviewCLI(), monetizationCLI())
+}
+
+// visibleCliCommandsWith is visibleCliCommands with the visibility of the
+// realtime preview and API monetization decided by the caller: discovery for
+// a logged-in account shows them when the account's capability view does
+// (realtime_preview.go, monetization.go).
+func visibleCliCommandsWith(realtimePreview, monetization bool) []cliCommand {
+	auth := applicationAuthCLI()
+	fullClone := fullEnvironmentCloneCLI()
+	branches := environmentBranchCLI()
+	mcpGateway := mcpGatewayPreviewCLI()
+	if auth && monetization && realtimePreview && fullClone && branches && mcpGateway {
 		return cliCommands
 	}
 	visible := make([]cliCommand, 0, len(cliCommands))
@@ -56,8 +65,8 @@ func visibleCliCommands() []cliCommand {
 		if !branches {
 			command = withoutEnvironmentBranches(command)
 		}
-		if !customRoles {
-			command = withoutPostgresCustomRoles(command)
+		if !mcpGateway {
+			command = withoutMCPGatewayPreview(command)
 		}
 		visible = append(visible, command)
 	}
@@ -108,7 +117,7 @@ func templateAvailable(name string) bool {
 // dataAPICreateUsage names --auth only while application Auth is on.
 func dataAPICreateUsage() string {
 	if applicationAuthCLI() {
-		return "usage: gregale data-api create NAME --database DATABASE (--auth AUTH_APP | --issuer HTTPS_URL --jwks-url HTTPS_URL --audience AUDIENCE) [--scope SCOPE] [--origins ORIGINS] [--public-read SCHEMA.RELATION[,...]] [--public-rpc SCHEMA.FUNCTION[,...]] [--aggregates] [--migrations DIR [--release-command COMMAND]]"
+		return "usage: gregale data-api create NAME --database DATABASE [--auth AUTH_APP | --issuer HTTPS_URL --jwks-url HTTPS_URL --audience AUDIENCE] [--scope SCOPE] [--origins ORIGINS] [--public-read SCHEMA.RELATION[,...]] [--public-rpc SCHEMA.FUNCTION[,...]] [--aggregates] [--migrations DIR [--release-command COMMAND] | --separate-migrations]"
 	}
-	return "usage: gregale data-api create NAME --database DATABASE --issuer HTTPS_URL --jwks-url HTTPS_URL --audience AUDIENCE [--env SCOPE] [--origins ORIGINS] [--public-read SCHEMA.RELATION[,...]] [--public-rpc SCHEMA.FUNCTION[,...]] [--aggregates] [--migrations DIR [--release-command COMMAND]]"
+	return "usage: gregale data-api create NAME --database DATABASE --issuer HTTPS_URL --jwks-url HTTPS_URL --audience AUDIENCE [--env SCOPE] [--origins ORIGINS] [--public-read SCHEMA.RELATION[,...]] [--public-rpc SCHEMA.FUNCTION[,...]] [--aggregates] [--migrations DIR [--release-command COMMAND] | --separate-migrations]"
 }

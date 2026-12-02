@@ -59,6 +59,26 @@ type AgentRunConfig struct {
 	// first cold-booted session there ends (ADR-20261027090013 §12). Off:
 	// every session cold-boots.
 	SandboxSnapshots bool
+	// LargeNodes are the agent-pool nodes, by ID or name, that declare large
+	// session shapes (ADR-20261122132055 §5): a session above
+	// api.SandboxLargeShapeRAMMB or api.SandboxLargeShapeVCPU runs only on
+	// them. None: large sessions find no node and queue.
+	LargeNodes []string
+	// SandboxBases are the platform drive0s preset sessions may boot in
+	// place of BaseKey, by the name agentd sends (SandboxAdmission.Base):
+	// "ubuntu" is storagekey.BaseForArch("sandbox-ubuntu", arch)
+	// (ADR-20261128180407 amendment 2). A name not here is refused.
+	SandboxBases map[string]string
+	// SandboxBaseNodes are the agent-pool nodes, by ID or name, whose imaged
+	// stages the SandboxBases (FAAS_SANDBOX_UBUNTU_BASE_REF): bases are
+	// node-local, so a base session, its resume and its prewarm capture are
+	// placed only on them. None: base sessions are refused.
+	SandboxBaseNodes []string
+	// SandboxPrewarm are the session shapes schedd keeps warm on every
+	// active agent-pool node, with SandboxSnapshots on
+	// (ADR-20261128180407 amendment 2 §5). None: only cold sessions'
+	// captures fill the slots.
+	SandboxPrewarm []SandboxPrewarmShape
 }
 
 // AgentRunAdmission is one run's machine (ADR-20261027090010 §5), already checked
@@ -79,6 +99,9 @@ type AgentRunAdmission struct {
 	// HistoryPeakMB is the version's p95 private peak (ADR-20261027090015
 	// §3), 0 until it has history. Only measured charge reads it.
 	HistoryPeakMB int
+	// DeadlineSec is the seller's timeout when the run's timeout_sec is a
+	// guest ceiling above it (ADR-20261027090016 amendment 3); 0: none.
+	DeadlineSec int
 }
 
 // AgentRunRelay is the placement data vmmd mints a run's relay assertion
@@ -141,6 +164,12 @@ type AgentRunner struct {
 	router agentRunRouter
 	cfg    AgentRunConfig
 	pool   map[string]bool
+	// largePool is the part of pool that takes large session shapes.
+	largePool map[string]bool
+	// basePool is the nodes that stage the platform sandbox bases.
+	basePool map[string]bool
+	// prewarmSalt is this process's part of a prewarm capture's instance ID.
+	prewarmSalt string
 
 	// snapshots and capturing are per schedd process: a restart captures
 	// again, overwriting the same keys, and a stale snapshot is dropped
@@ -166,8 +195,21 @@ func NewAgentRunner(engine *Engine, router agentRunRouter, cfg AgentRunConfig) (
 	if engine == nil || router == nil || cfg.BaseKey == "" || cfg.LayerKey == "" || len(pool) == 0 {
 		return nil, ErrAgentRunsDisabled
 	}
-	return &AgentRunner{engine: engine, router: router, cfg: cfg, pool: pool,
-		snapshots: map[agentSnapshotShape]*AgentRunSnapshot{}, capturing: map[agentSnapshotShape]bool{},
+	largePool := map[string]bool{}
+	for _, node := range cfg.LargeNodes {
+		if node = strings.TrimSpace(node); node != "" && pool[node] {
+			largePool[node] = true
+		}
+	}
+	basePool := map[string]bool{}
+	for _, node := range cfg.SandboxBaseNodes {
+		if node = strings.TrimSpace(node); node != "" {
+			basePool[node] = true
+		}
+	}
+	return &AgentRunner{engine: engine, router: router, cfg: cfg, pool: pool, largePool: largePool, basePool: basePool,
+		prewarmSalt: uuid.NewString(),
+		snapshots:   map[agentSnapshotShape]*AgentRunSnapshot{}, capturing: map[agentSnapshotShape]bool{},
 		sandboxSnaps: map[sandboxSnapshotShape]sandboxSnapshot{}, sandboxCapturing: map[sandboxSnapshotShape]bool{}}, nil
 }
 
@@ -198,7 +240,7 @@ func (r *AgentRunner) Run(ctx context.Context, a AgentRunAdmission, run agentrun
 	shape := agentSnapshotShape{node: placement.NodeID, vcpu: a.VCPU, memMiB: a.RAMMB, cpuMilli: a.CPUMillicores}
 	spec := AgentRunSpec{Instance: placement.Instance, AccountID: a.AccountID, Plan: a.Plan, BaseKey: r.cfg.BaseKey,
 		LayerKey: r.cfg.LayerKey, VCPU: a.VCPU, MemSizeMiB: a.RAMMB, CPUMillicores: a.CPUMillicores, Relay: a.Relay,
-		InputKey: a.InputKey, Snapshot: r.snapshotFor(shape), ModelWaitPauseAfter: r.modelWaitPauseAfter(a)}
+		InputKey: a.InputKey, Snapshot: r.snapshotFor(shape), ModelWaitPauseAfter: r.modelWaitPauseAfter(a), DeadlineSec: a.DeadlineSec}
 	var method string
 	booted := hooks.Booted
 	hooks.Booted = func(ctx context.Context, m string, bootMs int64) error {
@@ -294,7 +336,10 @@ func (r *AgentRunner) captureID(shape agentSnapshotShape) string {
 // admit places req on the agent pool as an agent-run reservation; sandbox
 // sessions are admitted the same way (ADR-20261027090013 §7).
 func (r *AgentRunner) admit(ctx context.Context, req Request) (AgentRunPlacement, func(), error) {
-	req.Kind, req.agentPool = KindAgentRun, r.pool
+	req.Kind = KindAgentRun
+	if req.agentPool == nil {
+		req.agentPool = r.pool
+	}
 	placement, err := r.engine.choosePlacementLocked(ctx, req)
 	if err != nil {
 		return AgentRunPlacement{}, nil, fmt.Errorf("sched: agent run placement: %w", err)
@@ -322,6 +367,8 @@ func (a AgentRunAdmission) validate() error {
 		return &AgentRunInvalidError{Reason: fmt.Sprintf("RAM %d MB is outside the %s plan", a.RAMMB, a.Plan)}
 	case a.VCPU < 1 || a.VCPU > api.AgentRunVCPUMax[idx] || a.CPUMillicores < 1:
 		return &AgentRunInvalidError{Reason: fmt.Sprintf("vCPU %d is outside the %s plan", a.VCPU, a.Plan)}
+	case a.DeadlineSec < 0 || a.DeadlineSec > api.AgentRunTimeoutMaxSec[idx]:
+		return &AgentRunInvalidError{Reason: fmt.Sprintf("deadline %d s is outside the %s plan", a.DeadlineSec, a.Plan)}
 	}
 	return nil
 }

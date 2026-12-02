@@ -85,7 +85,8 @@ type wakeCall struct {
 	done      chan struct{}
 	err       error
 	waiters   int
-	completed bool // ensure() has returned; entry stays parked until drain
+	completed bool             // ensure() has returned; entry stays parked until drain
+	execution requestExecution // written by ensure, read only after successful completion
 	// accountID is the resolved account that owns the app, captured
 	// at Wait() entry. Used by onChange so the queue-depth gauge can
 	// emit per-account series for FaasAlertPresetAnyFiringAccount
@@ -111,6 +112,16 @@ type wakeTargetKey struct{}
 // instance AND plan.MaxMinInstances == 0). The followers see this
 // rather than waiting for the leader's budget.
 var ErrBootstrapAborted = errors.New("gateway: leader bootstrap aborted")
+
+// ErrAppNotPlaced: the app has no compute node and no live deployment.
+// apid inserts an app with node_id NULL and a schedd claims it later
+// (pkg/sched/placement_claim.go), so an app created and never deployed has
+// nothing to wake. The gateway answers 409 no_live_deployment: the app has
+// nothing to serve, which is not platform unavailability. A deployed app
+// with no node is a failed claim and stays a platform 503 (resolveSched). On 2026-11-25 two such apps answered every request with a
+// wake-failed 503 counted in gateway_platform_errors_total for an hour, and
+// FaasApiAvailabilityLow failed an unrelated unit deploy's SLO gate (#8076).
+var ErrAppNotPlaced = errors.New("gateway: app has no compute node yet")
 
 // NewWakeGate returns a gate with the given per-app waiter cap and wake TTL
 // (spec §4.1: 512 / 30 s).
@@ -222,6 +233,7 @@ func (g *WakeGate) WaitWithPolicy(
 				RetryAfter: policy.MaxWait,
 			}
 		}
+		wakePending := !call.completed
 		g.join(call, w)
 		depth := call.waiters
 		g.mu.Unlock()
@@ -234,6 +246,7 @@ func (g *WakeGate) WaitWithPolicy(
 		observed = true
 		// Hold the followers' reference until await returns; release on exit.
 		err := g.awaitWithPolicy(ctx, call, w, policy)
+		waited := time.Since(start)
 		g.release(appID, call, w)
 		// ctx.Err() is also "didn't wait for an ensure result" — skip
 		// the metric on cancellation so a hung client's cancellation
@@ -244,6 +257,9 @@ func (g *WakeGate) WaitWithPolicy(
 		var waitTimeout *WakeQueueWaitTimeoutError
 		if target != "" && call.target != target && ctx.Err() == nil && !errors.As(err, &waitTimeout) {
 			return errWakeTargetChanged
+		}
+		if err == nil && wakePending && call.target == target {
+			observeWakeWait(ctx, call.execution, waited)
 		}
 		return err
 	}
@@ -297,7 +313,7 @@ func (g *WakeGate) WaitWithPolicy(
 	// client cancellation for the leader would still break coalescing: a client
 	// that disconnects mid-wake must not abort the wake for other waiters. The
 	// leader's detached context continues for leaderBudget.
-	detached := context.WithoutCancel(ctx)
+	detached := context.WithValue(context.WithoutCancel(ctx), wakeCallKey{}, call)
 	leaderBudget := g.leaderBudget(policy)
 	go func() {
 		ectx, cancel := context.WithTimeout(detached, leaderBudget)
@@ -372,9 +388,13 @@ func (g *WakeGate) WaitWithPolicy(
 
 	observed = true
 	err := g.awaitWithPolicy(ctx, call, w, policy)
+	waited := time.Since(start)
 	g.release(appID, call, w)
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		observed = false
+	}
+	if err == nil {
+		observeWakeWait(ctx, call.execution, waited)
 	}
 	return err
 }

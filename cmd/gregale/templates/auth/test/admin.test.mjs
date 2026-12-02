@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createPublicKey, generateKeyPairSync, verify } from 'node:crypto'
 import { once } from 'node:events'
-import { adminKeyHashes, createAdminHandler, deleteOwnAccount, importRecord, newAdminKey, serviceToken, signingKey } from '../admin.mjs'
+import { adminKeyHashes, adminKeySummary, createAdminHandler, deleteOwnAccount, importExtras, importRecord, keyAllows, newAdminKey, requiredScope, serviceToken, signingKey } from '../admin.mjs'
 import { createServer, goTrueAdminPath } from '../server.mjs'
 
 const user = '0b5f2f0e-7a51-4d8f-8a3a-5c1b9d2e6f70'
@@ -15,6 +15,50 @@ test('admin keys are random, hashed and parsed from the environment', () => {
   assert.match(key, /^gaak_[A-Za-z0-9_-]{43}$/)
   assert.match(hash, /^[0-9a-f]{64}$/)
   assert.equal(adminKeyHashes({ AUTH_ADMIN_KEY_0A1B2C3D: hash, AUTH_ADMIN_KEY_SHORT: hash, AUTH_ADMIN_KEY_0A1B2C3E: 'nothex', OTHER: hash }).length, 1)
+})
+
+test('admin keys carry scopes and an expiry; bare digests hold every scope', () => {
+  const { hash } = newAdminKey()
+  const keys = adminKeyHashes({
+    AUTH_ADMIN_KEY_0A1B2C3D: hash,
+    AUTH_ADMIN_KEY_0A1B2C3E: `${hash};scopes=users:read,sso;expires=1900000000`,
+    AUTH_ADMIN_KEY_0A1B2C3F: `${hash};scopes=users:read,root`,
+    AUTH_ADMIN_KEY_0A1B2C40: `${hash};expires=soon`,
+  })
+  assert.deepEqual(keys.map(key => [key.id, key.scopes, key.expiresAt]), [['0A1B2C3D', ['all'], null], ['0A1B2C3E', ['sso', 'users:read'], 1900000000000]])
+  assert.deepEqual(adminKeySummary(keys)[1], { id: '0A1B2C3E', scopes: ['sso', 'users:read'], expires_at: '2030-03-17T17:46:40.000Z' })
+  assert.ok(!JSON.stringify(adminKeySummary(keys)).includes(hash))
+  for (const [method, path, scope] of [['GET', 'users', 'users:read'], ['POST', 'users/import', 'users:write'], ['POST', `users/${user}/impersonate`, 'impersonate'],
+    ['GET', 'impersonations', 'impersonate'], ['POST', 'sso', 'sso'], ['GET', 'oauth/clients', 'oauth-clients'], ['POST', 'service-accounts', 'service-accounts'],
+    ['PATCH', 'emails/welcome', 'emails'], ['GET', 'activity', 'users:read'], ['PATCH', `orgs/${org}`, 'users:write'], ['GET', 'unknown', 'all']]) {
+    assert.equal(requiredScope(method, path.split('/')), scope, `${method} ${path}`)
+  }
+  const reader = keys[1]
+  assert.equal(keyAllows(reader, 'users:read'), true)
+  assert.equal(keyAllows(reader, 'users:write'), false)
+  assert.equal(keyAllows(reader, 'all'), false)
+  assert.equal(keyAllows({ scopes: ['users:write'] }, 'users:read'), true)
+  assert.equal(keyAllows(keys[0], 'impersonate'), true)
+})
+
+test('expired and narrower keys are refused before any route runs', async t => {
+  const full = newAdminKey(), reader = newAdminKey(), old = newAdminKey()
+  const { admin } = fakeAdmin([[/^GET \/admin\/users\?/, () => ({ status: 200, headers: { 'x-total-count': '0' }, data: { users: [] } })]])
+  const keys = adminKeyHashes({
+    AUTH_ADMIN_KEY_0A1B2C3D: full.hash,
+    AUTH_ADMIN_KEY_0A1B2C3E: `${reader.hash};scopes=users:read;expires=1900000000`,
+    AUTH_ADMIN_KEY_0A1B2C3F: `${old.hash};expires=1600000000`,
+  })
+  const call = await serve(t, { admin, pool: fakePool(() => ({ rows: [] })), keys })
+  assert.equal((await call('GET', '/admin/v1/users', { key: reader.key })).status, 200)
+  const denied = await call('POST', `/admin/v1/users/${user}/sign-out`, { key: reader.key })
+  assert.equal(denied.status, 403)
+  assert.equal(denied.body.code, 'admin_key_scope')
+  assert.equal((await call('GET', '/admin/v1/impersonations', { key: reader.key })).status, 403)
+  const expired = await call('GET', '/admin/v1/users', { key: old.key })
+  assert.equal(expired.status, 401)
+  assert.equal(expired.body.code, 'admin_key_expired')
+  assert.equal((await call('GET', '/admin/v1/users', { key: full.key })).status, 200)
 })
 
 test('service tokens are ES256 service_role tokens under the signing key', () => {
@@ -32,11 +76,24 @@ test('validates import records and refuses plain-text passwords', () => {
   assert.deepEqual(importRecord({ email: 'a@example.test', password_hash: bcrypt, email_confirmed: true, id: user, user_metadata: { name: 'A' } }),
     { email: 'a@example.test', email_confirm: true, id: user, password_hash: bcrypt, user_metadata: { name: 'A' } })
   assert.deepEqual(importRecord({ email: 'b@example.test' }), { email: 'b@example.test', email_confirm: false })
+  assert.deepEqual(importRecord({ phone: '+12025550123', phone_confirmed: true }), { phone: '+12025550123', phone_confirm: true })
+  assert.deepEqual(importRecord({ email: 'e@example.test', phone: '+442071838750' }), { email: 'e@example.test', email_confirm: false, phone: '+442071838750', phone_confirm: false })
   assert.doesNotThrow(() => importRecord({ email: 'c@example.test', password_hash: '$argon2id$v=19$m=65536,t=3,p=4$c2FsdHNhbHQ$aGFzaGhhc2g' }))
   assert.doesNotThrow(() => importRecord({ email: 'd@example.test', password_hash: '$fbscrypt$v=1,n=14,r=8,p=1,ss=Bw==,sk=a2V5$c2FsdA==$aGFzaA==' }))
   for (const [record, code] of [
     [{ email: 'a@example.test', password: 'hunter2' }, 'unknown_field'],
     [{ email: 'not-an-email' }, 'invalid_email'],
+    [{ user_metadata: { name: 'A' } }, 'missing_email_or_phone'],
+    [{ phone: '2025550123' }, 'invalid_phone'],
+    [{ email: 'a@example.test', totp_secret: 'not base32!' }, 'invalid_totp_secret'],
+    [{ email: 'a@example.test', identities: [{ provider: 'myspace', provider_id: '1' }] }, 'unsupported_identity_provider'],
+    [{ email: 'a@example.test', identities: [{ provider: 'google', provider_id: '1' }, { provider: 'google', provider_id: '1' }] }, 'invalid_identities'],
+    [{ email: 'a@example.test', identities: [{ provider: 'google', provider_id: '1', token: 'x' }] }, 'invalid_identities'],
+    [{ email: 'a@example.test', legacy_password: { hasher: 'md5', digest: '5f4dcc3b5aa765d61d8327deb882cf99' }, password_hash: bcrypt }, 'conflicting_password'],
+    [{ email: 'a@example.test', legacy_password: { hasher: 'crc32', digest: 'abc' } }, 'unsupported_legacy_hasher'],
+    [{ email: 'a@example.test', legacy_password: { hasher: 'md5', digest: 'abc' } }, 'invalid_legacy_digest'],
+    [{ email: 'a@example.test', legacy_password: { hasher: 'md5', digest: '5f4dcc3b5aa765d61d8327deb882cf99', extra: 1 } }, 'invalid_legacy_password'],
+    [{ phone: '+12025550123', phone_confirmed: 1 }, 'invalid_phone_confirmed'],
     [{ email: 'a@example.test', password_hash: 'md5:abc' }, 'unsupported_password_hash'],
     [{ email: 'a@example.test', id: 'x' }, 'invalid_id'],
     [{ email: 'a@example.test', email_confirmed: 'yes' }, 'invalid_email_confirmed'],
@@ -64,7 +121,8 @@ function fakeAdmin(handlers) {
 
 function fakePool(answer) {
   const log = []
-  return { log, query: async (sql, args) => { log.push({ sql, args }); return answer(sql, args) } }
+  const query = async (sql, args) => { log.push({ sql, args }); return answer(sql, args) }
+  return { log, query, connect: async () => ({ query, release() {} }) }
 }
 
 async function serve(t, { admin, pool, keys }) {
@@ -172,7 +230,7 @@ test('signs out, bans and deletes users with organization safety', async t => {
 
 test('imports in bounded batches and reports skipped rows by index', async t => {
   const { key, hash } = newAdminKey()
-  const { admin, calls } = fakeAdmin([[/^POST \/admin\/users$/, body => body.email.startsWith('dup') ? { status: 422, headers: {}, data: { error_code: 'email_exists', msg: 'A user with this email address has already been registered' } } : { status: 200, headers: {}, data: { id: user } }]])
+  const { admin, calls } = fakeAdmin([[/^POST \/admin\/users$/, body => body.email?.startsWith('dup') ? { status: 422, headers: {}, data: { error_code: 'email_exists', msg: 'A user with this email address has already been registered' } } : { status: 200, headers: {}, data: { id: user } }]])
   const call = await serve(t, { admin, pool: fakePool(() => ({ rows: [] })), keys: adminKeyHashes({ AUTH_ADMIN_KEY_0A1B2C3D: hash }) })
   const result = await call('POST', '/admin/v1/users/import', { key, body: { users: [
     { email: 'a@example.test', password_hash: bcrypt, email_confirmed: true },
@@ -180,9 +238,11 @@ test('imports in bounded batches and reports skipped rows by index', async t => 
     { email: 'c@example.test', password: 'plain' },
     { email: 'd@example.test' },
     { email: 'A@Example.test' },
+    { phone: '+12025550123' },
+    { phone: '+12025550123' },
   ] } })
-  assert.deepEqual(result.body, { created: 2, skipped: [{ index: 1, code: 'email_exists' }, { index: 2, code: 'unknown_field' }, { index: 4, code: 'duplicate_in_batch' }] })
-  assert.equal(calls.length, 3)
+  assert.deepEqual(result.body, { created: 3, skipped: [{ index: 1, code: 'email_exists' }, { index: 2, code: 'unknown_field' }, { index: 4, code: 'duplicate_in_batch' }, { index: 6, code: 'duplicate_in_batch' }] })
+  assert.equal(calls.length, 4)
   assert.equal(JSON.stringify(result.body).includes('@'), false)
   assert.equal((await call('POST', '/admin/v1/users/import', { key, body: { users: Array.from({ length: 101 }, (_, i) => ({ email: `u${i}@example.test` })) } })).body.code, 'invalid_batch')
 })
@@ -265,6 +325,115 @@ test('serves email templates behind the admin key', async t => {
   assert.equal((await call('GET', '/admin/v1/emails')).status, 401)
   const listed = await call('GET', '/admin/v1/emails', { key })
   assert.equal(listed.status, 200)
-  assert.equal(listed.body.emails.length, 9)
+  assert.equal(listed.body.emails.length, 10)
   assert.equal((await call('PATCH', '/admin/v1/emails/signup', { key, body: { body: '{{nope}}' } })).body.code, 'unknown_placeholder')
+})
+
+test('keeps an imported legacy password beside the new user, or undoes the user', async t => {
+  const { key, hash } = newAdminKey()
+  const { admin, calls } = fakeAdmin([[/^POST \/admin\/users$/, () => ({ status: 200, headers: {}, data: { id: user } })], [/^DELETE /, () => ({ status: 200, headers: {}, data: {} })]])
+  const inserts = []
+  let fail = false
+  const pool = fakePool((sql, args) => {
+    if (sql.startsWith('INSERT INTO gregale_auth.legacy_passwords')) {
+      if (fail) throw Object.assign(new Error('down'), { code: '57P01' })
+      inserts.push(args)
+      return { rows: [], rowCount: 1 }
+    }
+    return { rows: [] }
+  })
+  const call = await serve(t, { admin, pool, keys: adminKeyHashes({ AUTH_ADMIN_KEY_0A1B2C3D: hash }) })
+  const legacy = { hasher: 'md5', digest: '5f4dcc3b5aa765d61d8327deb882cf99' }
+  let result = await call('POST', '/admin/v1/users/import', { key, body: { users: [{ email: 'a@example.test', legacy_password: legacy }] } })
+  assert.deepEqual(result.body, { created: 1, skipped: [] })
+  assert.deepEqual(inserts, [[user, 'md5', legacy.digest]])
+  assert.equal('legacy_password' in calls[0].body, false)
+  // A user who had a password at the old provider is marked too, so it can
+  // be asked or a reset sent; a social-only user and one whose hash GoTrue
+  // took are not.
+  const from = { legacy_provider: 'cognito', legacy_id: 'c' }
+  result = await call('POST', '/admin/v1/users/import', { key, body: { users: [
+    { email: 'c@example.test', app_metadata: from, password_at_provider: true },
+    { email: 'social@example.test', app_metadata: from },
+    { email: 'd@example.test', app_metadata: from, password_hash: '$2a$10$' + 'a'.repeat(53) },
+  ] } })
+  assert.deepEqual(result.body, { created: 3, skipped: [] })
+  assert.deepEqual(inserts.slice(1), [[user, null, null]])
+  inserts.length = 1
+  for (const [record, code] of [
+    [{ email: 'e@example.test', app_metadata: from, password_at_provider: 'yes' }, 'invalid_password_at_provider'],
+    [{ email: 'e@example.test', app_metadata: from, password_at_provider: true, legacy_password: legacy }, 'conflicting_password'],
+    [{ email: 'e@example.test', password_at_provider: true }, 'missing_legacy_provider'],
+  ]) assert.throws(() => importRecord(record), { code })
+  fail = true
+  result = await call('POST', '/admin/v1/users/import', { key, body: { users: [{ email: 'b@example.test', legacy_password: legacy }] } })
+  assert.deepEqual(result.body, { created: 0, skipped: [{ index: 0, code: 'auth_unavailable' }] })
+  assert.deepEqual(calls.at(-1), { method: 'DELETE', path: `/admin/users/${user}`, body: undefined })
+})
+
+test('an address already held by the very user a record names is already_imported, when whole', async t => {
+  const { key, hash } = newAdminKey()
+  const taken = { status: 422, headers: {}, data: { error_code: 'email_exists', msg: 'taken' } }
+  const { admin } = fakeAdmin([[/^POST \/admin\/users$/, () => taken]])
+  const held = '00000000-0000-5000-8000-000000000001', half = '00000000-0000-5000-8000-000000000003'
+  // held has its legacy row; half was left without it by an earlier run.
+  const pool = fakePool((sql, args) => ({ rows: !sql.startsWith('SELECT EXISTS') ? [] : args[0] === held ? [{ legacy: true, totp: false, identities: 0 }] : args[0] === half ? [{ legacy: false, totp: false, identities: 0 }] : [] }))
+  const call = await serve(t, { admin, pool, keys: adminKeyHashes({ AUTH_ADMIN_KEY_0A1B2C3D: hash }) })
+  const legacy = { hasher: 'md5', digest: '5f4dcc3b5aa765d61d8327deb882cf99' }
+  const result = await call('POST', '/admin/v1/users/import', { key, body: { users: [
+    { id: held, email: 'again@example.test', legacy_password: legacy },
+    { id: '00000000-0000-5000-8000-000000000002', email: 'taken@example.test' },
+    { email: 'noid@example.test' },
+    { id: half, email: 'half@example.test', legacy_password: legacy },
+    { id: held, phone: '+15555550100', identities: [{ provider: 'google', provider_id: '9' }] },
+  ] } })
+  assert.deepEqual(result.body.skipped, [{ index: 0, code: 'already_imported' }, { index: 1, code: 'email_exists' }, { index: 2, code: 'email_exists' }, { index: 3, code: 'incomplete_import' }, { index: 4, code: 'duplicate_in_batch' }])
+})
+
+test('imports an authenticator secret and social identities beside the user', async t => {
+  assert.deepEqual(importExtras({ totp_secret: 'jbsw y3dp ehpk 3pxp', identities: [{ provider: 'google', provider_id: '1093', email: 'a@example.test' }] }),
+    { totp: 'JBSWY3DPEHPK3PXP', identities: [{ provider: 'google', provider_id: '1093', email: 'a@example.test' }] })
+  const { key, hash } = newAdminKey()
+  const { admin } = fakeAdmin([[/^POST \/admin\/users$/, () => ({ status: 200, headers: {}, data: { id: user } })]])
+  const pool = fakePool(() => ({ rows: [] }))
+  const call = await serve(t, { admin, pool, keys: adminKeyHashes({ AUTH_ADMIN_KEY_0A1B2C3D: hash }) })
+  const result = await call('POST', '/admin/v1/users/import', { key, body: { users: [{ email: 'a@example.test', totp_secret: 'JBSWY3DPEHPK3PXP', identities: [{ provider: 'github', provider_id: '583231' }] }] } })
+  assert.deepEqual(result.body, { created: 1, skipped: [] })
+  const statements = pool.log.map(q => q.sql.trim().split(/\s+/).slice(0, 3).join(' '))
+  assert.deepEqual(statements, ['BEGIN', 'INSERT INTO auth.mfa_factors', 'INSERT INTO auth.identities', 'COMMIT'])
+  assert.deepEqual(pool.log[1].args, [user, 'JBSWY3DPEHPK3PXP'])
+  assert.deepEqual(pool.log[2].args, [user, 'github', '583231', '{"sub":"583231"}'])
+})
+
+test('a social sign-in claimed twice skips the later user with its own code', async t => {
+  const { key, hash } = newAdminKey()
+  const { admin, calls } = fakeAdmin([
+    [/^POST \/admin\/users$/, () => ({ status: 200, headers: {}, data: { id: user } })],
+    [/^DELETE /, () => ({ status: 200, headers: {}, data: {} })],
+  ])
+  const pool = fakePool(sql => {
+    if (sql.includes('auth.identities')) throw Object.assign(new Error('duplicate'), { code: '23505', constraint: 'identities_provider_id_provider_unique' })
+    return { rows: [] }
+  })
+  const call = await serve(t, { admin, pool, keys: adminKeyHashes({ AUTH_ADMIN_KEY_0A1B2C3D: hash }) })
+  const google = [{ provider: 'google', provider_id: '1093' }]
+  // Within one batch the second claim never reaches GoTrue.
+  const result = await call('POST', '/admin/v1/users/import', { key, body: { users: [{ email: 'a@example.test', identities: google }, { email: 'b@example.test', identities: google }] } })
+  assert.deepEqual(result.body, { created: 0, skipped: [{ index: 0, code: 'identity_exists' }, { index: 1, code: 'duplicate_in_batch' }] })
+  assert.deepEqual(calls.map(c => c.method), ['POST', 'DELETE'])
+})
+
+test('a user whose extras failed and who could not be removed is reported, not hidden', async t => {
+  const { key, hash } = newAdminKey()
+  const { admin } = fakeAdmin([
+    [/^POST \/admin\/users$/, () => ({ status: 200, headers: {}, data: { id: user } })],
+    [/^DELETE /, () => ({ status: 503, headers: {}, data: {} })],
+  ])
+  const pool = fakePool(sql => {
+    if (sql.includes('auth.mfa_factors')) throw Object.assign(new Error('down'), { code: '57P01' })
+    return { rows: [] }
+  })
+  const call = await serve(t, { admin, pool, keys: adminKeyHashes({ AUTH_ADMIN_KEY_0A1B2C3D: hash }) })
+  const result = await call('POST', '/admin/v1/users/import', { key, body: { users: [{ email: 'a@example.test', totp_secret: 'JBSWY3DPEHPK3PXP' }] } })
+  assert.deepEqual(result.body, { created: 0, skipped: [{ index: 0, code: 'extras_not_stored' }] })
 })

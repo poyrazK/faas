@@ -28,7 +28,7 @@ type routeMonitorCLIOptions struct {
 func parseRouteMonitorCLI(args []string) (routeMonitorCLIOptions, error) {
 	o := routeMonitorCLIOptions{}
 	if len(args) == 0 {
-		return o, errors.New("usage: gregale api route monitor <get|set|preview|report|incidents|explain> APP [flags]")
+		return o, errors.New("usage: gregale api route monitor <get|set|preview|report|incidents|explain|regression> APP [flags]")
 	}
 	o.action = args[0]
 	flags, pos := splitArgsForFlags(args[1:], "fail-on-unhealthy", "customer-details")
@@ -52,6 +52,8 @@ func parseRouteMonitorCLI(args []string) (routeMonitorCLIOptions, error) {
 	case "incidents":
 		fs.IntVar(&o.limit, "limit", api.RouteMonitorPageSize, "page size (1–10)")
 		fs.StringVar(&o.before, "before", "", "page before a retained incident UUID")
+	case "regression":
+		fs.StringVar(&o.incident, "incident", "", "saved regression UUID")
 	case "explain":
 		fs.StringVar(&o.incident, "incident", "", "saved incident UUID")
 		fs.StringVar(&o.out, "out", "", "save incident JSON to a new file")
@@ -84,7 +86,7 @@ func parseRouteMonitorCLI(args []string) (routeMonitorCLIOptions, error) {
 			}
 		}
 	}
-	if o.action == "explain" && o.incident == "" {
+	if (o.action == "explain" || o.action == "regression") && o.incident == "" {
 		return o, errors.New("supply --incident")
 	}
 	return o, nil
@@ -232,6 +234,33 @@ func cmdRoutesMonitor(args []string) int {
 		if o.fail && preview.Report.Status != "healthy" {
 			return 1
 		}
+		return 0
+	case "regression":
+		evidence, err := c.GetRouteRegressionEvidence(ctx, o.slug, o.incident)
+		if err != nil {
+			return printErr("Could not read saved regression", err)
+		}
+		if evidence.First.Incident.ID != o.incident {
+			return printErr("Invalid saved regression", errors.New("incident identity does not match"))
+		}
+		link := dashboardBaseURL(c.BaseURL()) + api.RouteRegressionDashboardPath(o.slug, o.incident)
+		if jsonOutput {
+			return jsonOut(writeJSON(struct {
+				api.RouteRegressionEvidence
+				DashboardURL string `json:"dashboard_url"`
+			}{evidence, link}))
+		}
+		latest := evidence.First.Incident
+		if n := len(evidence.Updates); n > 0 {
+			latest = evidence.Updates[n-1].Incident
+		}
+		status := latest.Status
+		if evidence.Rollback != nil {
+			status = "rollback " + strings.ReplaceAll(evidence.Rollback.Status, "_", " ")
+		} else if evidence.SupersededAt != nil {
+			status = "superseded"
+		}
+		_, _ = fmt.Fprintf(osStdout, "%s %s (%s)\n%s\n", latest.Method, latest.Path, status, link)
 		return 0
 	case "explain":
 		i, err := c.GetRouteMonitorIncidentWithOptions(ctx, o.slug, o.incident, api.RouteMonitorReadOptions{CustomerDetails: o.customerDetails})

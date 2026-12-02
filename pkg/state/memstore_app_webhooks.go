@@ -17,6 +17,7 @@ import (
 	"context"
 	"encoding/json"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -34,6 +35,7 @@ func (m *MemStore) enqueueDeploymentLifecycleWebhooksLocked(dep Deployment) {
 	switch dep.Status {
 	case DeployLive:
 		m.enqueueRoutePolicyChecksLocked(dep.AppID)
+		m.acceptMCPContractCheckLocked(dep)
 		event = AppWebhookEventDeploymentLive
 		payload = api.DeploymentLiveWebhookPayload{
 			AppID: dep.AppID, DeploymentID: dep.ID, Status: string(DeployLive),
@@ -149,7 +151,7 @@ func releaseWebhookMatchesSource(hook AppWebhook, app App, event AppWebhookEvent
 
 func appWebhookMatches(filter []string, event AppWebhookEvent) bool {
 	if len(filter) == 0 {
-		return event != AppWebhookEventAppHealthChanged
+		return event != AppWebhookEventAppHealthChanged && event != AppWebhookEventDataAPIChange
 	}
 	for _, candidate := range filter {
 		if candidate == string(event) {
@@ -309,6 +311,10 @@ func (m *MemStore) UpdateAppWebhook(_ context.Context, id string, p UpdateAppWeb
 	if !ok {
 		return AppWebhook{}, ErrNotFound
 	}
+	if strings.HasPrefix(w.TargetURL, api.APISandboxWebhookReceiverPrefix) ||
+		(p.TargetURL != nil && strings.HasPrefix(*p.TargetURL, api.APISandboxWebhookReceiverPrefix)) {
+		return AppWebhook{}, ErrConflict
+	}
 	urlChanged := p.TargetURL != nil && w.TargetURL != *p.TargetURL
 	if p.TargetURL != nil {
 		for otherID, other := range m.appWebhooks {
@@ -347,6 +353,12 @@ func (m *MemStore) UpdateAppWebhook(_ context.Context, id string, p UpdateAppWeb
 	}
 	if p.Enabled != nil {
 		w.Enabled = *p.Enabled
+	}
+	if p.DataChange != nil {
+		w.DataChange = p.DataChange
+	}
+	if p.ClearDataChange {
+		w.DataChange = nil
 	}
 	if p.WebhookSecretSealed != nil {
 		cp := make([]byte, len(*p.WebhookSecretSealed))
@@ -442,6 +454,13 @@ func (m *MemStore) RecordAppWebhookDelivery(_ context.Context, in AppWebhookDeli
 	defer m.mu.Unlock()
 	if _, ok := m.appWebhooks[in.WebhookID]; !ok {
 		return AppWebhookDelivery{}, ErrNotFound
+	}
+	if in.SourceEventID != "" {
+		for _, d := range m.appWebhookDeliveries {
+			if d.SourceEventID == in.SourceEventID && d.WebhookID == in.WebhookID {
+				return AppWebhookDelivery{}, ErrAppWebhookDeliveryRecorded
+			}
+		}
 	}
 	if in.AdmissionMaxPending > 0 || in.AdmissionMaxBacklogBytes > 0 {
 		// Mirrors checkAppWebhookOutboxAdmissionTx; m.mu is the lock.

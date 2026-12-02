@@ -30,6 +30,56 @@ func (s *sandboxServer) openWorkspace(field, p string) (*os.Root, string, error)
 	return root, rel, nil
 }
 
+// openArea opens an archive operation's area: the workspace, the browser
+// profile's staging area or the browser recording's segments, each made
+// owned by the session's user under a root-owned parent.
+func (s *sandboxServer) openArea(req sandboxproto.Request) (*os.Root, string, error) {
+	var dir, name string
+	switch req.Area {
+	case sandboxproto.AreaBrowserProfile:
+		dir, name = s.profileArea, "browser profile"
+	case sandboxproto.AreaBrowserRecording:
+		dir, name = s.recordingArea, "browser recording"
+	default:
+		return s.openWorkspace("path", req.Path)
+	}
+	rel, ok := sandboxproto.WorkspacePath(dir, req.Path)
+	if !ok {
+		return nil, "", sandboxError(sandboxproto.CodeOutsideWorkspace, "path %q is outside the %s area", req.Path, name)
+	}
+	unavailable := &sandboxproto.GuestError{Code: sandboxproto.CodeInternal, Message: "the " + name + " area is unavailable"}
+	if err := s.ensureArea(dir); err != nil {
+		return nil, "", unavailable
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, "", unavailable
+	}
+	return root, rel, nil
+}
+
+// ensureArea makes dir, a guest-init area under root-owned /run/faas, a
+// directory (never a link) owned by the session's user.
+func (s *sandboxServer) ensureArea(dir string) error {
+	//nolint:forbidigo // a fixed guest path guest-init owns
+	if err := os.MkdirAll(path.Dir(dir), 0o755); err != nil {
+		return err
+	}
+	//nolint:forbidigo // a fixed guest path guest-init owns
+	if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
+		return err
+	}
+	//nolint:forbidigo // a fixed guest path guest-init owns
+	if info, err := os.Lstat(dir); err != nil || !info.IsDir() {
+		return errors.New("not a directory")
+	}
+	if s.owner >= 0 {
+		//nolint:forbidigo // a fixed guest path guest-init owns
+		return os.Lchown(dir, s.owner, s.owner)
+	}
+	return nil
+}
+
 // fileOp runs a files operation.
 func (s *sandboxServer) fileOp(req sandboxproto.Request, call *sandboxproto.Call) (any, error) {
 	root, rel, err := s.openWorkspace("path", req.Path)

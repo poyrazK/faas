@@ -1,9 +1,12 @@
 from typing import Literal
 
-InboundWebhookEndpointResponseProvider = Literal["generic", "stripe"]
+InboundWebhookEndpointResponseProvider = Literal["generic", "github", "shopify", "standard_webhooks", "stripe"]
 
 INBOUND_WEBHOOK_ENDPOINT_RESPONSE_PROVIDER_VALUES: set[InboundWebhookEndpointResponseProvider] = {
     "generic",
+    "github",
+    "shopify",
+    "standard_webhooks",
     "stripe",
 }
 

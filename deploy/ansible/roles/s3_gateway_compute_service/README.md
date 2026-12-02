@@ -26,7 +26,9 @@ operator revokes it.
 managed tunnel, whose ingress rule (set in Cloudflare) sends `s3.<domain>` to
 `http://127.0.0.1:8084`. It runs the cloudflared binary
 `gatewayd_public_edge_service` installs, so the manifest requires
-`public_edge.compute_nodes` with `object_storage.compute_nodes`. It is:
+`public_edge.compute_nodes` with `object_storage.compute_nodes`. The app
+edge keeps the shared binary installed even when `public_edge.entry: direct`
+retires its own connector. The S3 connector is:
 
 - bound to the gateway (`BindsTo=`, `PartOf=`, `WantedBy=` the gateway): it
   starts once the gateway reports ready, leaves the tunnel whenever the

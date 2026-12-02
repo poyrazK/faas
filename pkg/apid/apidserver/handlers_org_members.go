@@ -33,6 +33,7 @@ import (
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/orgseats"
 	"github.com/onebox-faas/faas/pkg/authz"
 	mailpkg "github.com/onebox-faas/faas/pkg/mail"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -80,17 +81,23 @@ func (s *server) listOrgMembers(w http.ResponseWriter, r *http.Request, _ state.
 		}
 	}
 	names := s.displayNames(r.Context(), ids)
+	// One batch read for every member's email instead of one
+	// AccountByID per row. A failed read leaves emails blank, as a
+	// failed per-row read did.
+	accounts, err := s.store.AccountsByIDs(r.Context(), ids)
+	if err != nil {
+		s.log.Warn("org_members.accounts", "err", err)
+	}
 	for _, row := range rows {
 		if row.RemovedAt != nil {
 			continue // Filter at the API boundary; removed rows stay in DB for audit.
 		}
-		// TODO(perf, PR-6+): memberToRow issues AccountByID per
-		// row, which is N+1. For a 50-member org the read costs
-		// 51 round-trips. Replace with a Store.ListOrgMembersWithEmail
-		// that JOINs org_memberships.account_id = accounts.id in
-		// a single query. Acceptable for PR 5 (small orgs); flag
-		// here so PR 6 picks it up alongside the api_keys cut-over.
-		member := s.memberToRow(r.Context(), row)
+		member := api.OrgMemberRow{
+			AccountID: row.AccountID,
+			Email:     accounts[row.AccountID].Email,
+			Role:      string(row.Role),
+			JoinedAt:  row.JoinedAt,
+		}
 		member.DisplayName = names[row.AccountID]
 		out.Members = append(out.Members, api.OrgMemberResponseFromRow(member))
 	}
@@ -141,14 +148,15 @@ func (s *server) inviteOrgMember(w http.ResponseWriter, r *http.Request, acct st
 	if !s.enforcePendingInvitationCap(r.Context(), w, org) {
 		return
 	}
-	// Note: enforceMemberCap is NOT called here. Pending invitations
-	// are not members — checking the member cap on the invite path
-	// would block invites above `active == limit`, contradicting the
-	// plan shape (members + pending invitations are two distinct
-	// caps). The store-side `consumeOrgInvitation` guard remains
-	// the load-bearing back-stop for accepts past the member cap;
-	// the wire flow refuses at accept time with the same 403 code
-	// the customer expects from "I tried to add and was over".
+	// An invitation that could never be accepted is refused here, not at
+	// accept: one to a member or an email already invited, and one past the
+	// seats members and pending invitations already fill
+	// (ADR-20261128120000). The store's cap inside ConsumeOrgInvitation stays
+	// the back-stop for accepts racing each other.
+	if problem := orgseats.InviteProblem(r.Context(), s.store, org, email, time.Now()); problem != nil {
+		api.WriteProblem(w, problem)
+		return
+	}
 	token, tokenHash, mintErr := s.mintOrgInvitationToken(w)
 	if mintErr {
 		return
@@ -173,9 +181,14 @@ func (s *server) inviteOrgMember(w http.ResponseWriter, r *http.Request, acct st
 		s.mailOrgSecurityEvent(r.Context(), "org_admin_invited", org.ID,
 			s.orgMemberLabel(r.Context(), acct.ID)+" invited "+mailpkg.MaskEmail(email)+" as an admin", acct.ID)
 	}
+	emailed := false
+	if req.SendEmail == nil || *req.SendEmail {
+		emailed = s.mailOrgInvitation(r, acct, org, inv, token)
+	}
 	writeJSON(w, http.StatusCreated, api.OrgInvitationWithToken{
 		OrgInvitationResponse: api.OrgInvitationResponseFromRow(invitationToRow(inv, org.Slug, now)),
 		Token:                 token,
+		Emailed:               emailed,
 	})
 }
 
@@ -393,6 +406,12 @@ func (s *server) leaveOrg(w http.ResponseWriter, r *http.Request, acct state.Acc
 }
 
 func (s *server) leaveOrgRefusal(ctx context.Context, mem *state.OrgMembership) *api.Problem {
+	// An organization-owned key is not its minter: it cannot make them leave
+	// (ADR-20261129100000).
+	if _, ok := state.OrgKeyPrincipalFrom(ctx); ok {
+		return api.NewProblem(http.StatusForbidden, api.CodeForbidden,
+			"Organization key cannot leave", "an organization's API key acts for the organization; leave with your own sign-in or personal key")
+	}
 	if mem.Role == state.OrgRoleOwner {
 		return api.NewProblem(http.StatusConflict, api.CodeOrgLastOwner,
 			"Owner cannot leave", "transfer ownership to another member before leaving")

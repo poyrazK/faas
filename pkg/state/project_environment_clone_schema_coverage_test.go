@@ -24,6 +24,9 @@ func TestCloneSchemaRegistryNamesConfigurationDataAndResetBoundaries(t *testing.
 		t.Fatal(err)
 	}
 	wanted := map[string]string{
+		// Inspection admissions and execution evidence stay with the source task.
+		"data_api_inspection_admissions": state.CloneSchemaOperational,
+		"data_api_inspection_executions": state.CloneSchemaOperational,
 		// Tool authority and durable execution history stay with their source.
 		"tool_grants":               state.CloneSchemaIdentity,
 		"tool_oauth_connections":    state.CloneSchemaIdentity,
@@ -268,6 +271,8 @@ func TestCloneSchemaRegistryNamesConfigurationDataAndResetBoundaries(t *testing.
 		"object_s3_copy_source_epochs":                       state.CloneSchemaConfiguration,
 		"object_version_references":                          state.CloneSchemaData,
 		"object_deletions":                                   state.CloneSchemaOperational,
+		"object_lifecycle_multipart_releases":                state.CloneSchemaOperational,
+		"object_lifecycle_protection_deferrals":              state.CloneSchemaOperational,
 		"object_node_settlement_outbox":                      state.CloneSchemaOperational, // ADR-1562: source delivery authority.
 		"object_lifecycle_scans":                             state.CloneSchemaOperational,
 		"object_storage_capacity_reconciliations":            state.CloneSchemaOperational,

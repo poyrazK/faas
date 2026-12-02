@@ -2,9 +2,11 @@
 package apidserver
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"time"
@@ -12,6 +14,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/configguard"
+	"github.com/onebox-faas/faas/pkg/apid/previewconfig"
 	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/state"
 )
@@ -92,6 +95,7 @@ func (s *server) listConfigRevisions(w http.ResponseWriter, r *http.Request, acc
 	if guard, err := store.LatestConfigGuard(r.Context(), app.ID, scope); err == nil {
 		out.Guard = configGuardDTO(guard)
 	}
+	s.setSupabasePreviewCapabilityHeaders(w, r, app)
 	writeJSON(w, http.StatusOK, out)
 }
 
@@ -143,7 +147,8 @@ func (s *server) getConfigGuard(w http.ResponseWriter, r *http.Request, acct sta
 
 // rollbackConfig serves POST /v1/apps/{slug}/config/rollback?scope=: it sets and
 // deletes variables until the scope matches the revision, as a guarded
-// change. Secrets cannot be restored from a revision; they are reported.
+// change. A secret whose value at the revision is still retained as a sealed
+// version is restored (ADR-20261128195037 §2); the rest are reported.
 func (s *server) rollbackConfig(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	var req api.ConfigRollbackRequest
 	if err := decodeJSON(r, &req); err != nil || req.Revision < 1 {
@@ -163,21 +168,9 @@ func (s *server) rollbackConfig(w http.ResponseWriter, r *http.Request, acct sta
 		api.WriteProblem(w, problem)
 		return
 	}
-	if req.RequestID != "" {
-		reader, ok := s.store.(state.ConfigRollbackReceiptReader)
-		if !ok {
-			api.WriteProblem(w, api.ErrCapacity("reviewed rollback recovery is unavailable"))
-			return
-		}
-		_, err := reader.ConfigRollbackReceipt(r.Context(), acct.ID, app.ID, scope, req.RequestID, req.ReceiptProof)
-		if err == nil {
-			api.WriteProblem(w, api.NewProblem(http.StatusConflict, api.CodeConflict, "Rollback already recorded", "Read the original rollback receipt"))
-			return
-		}
-		if !errors.Is(err, state.ErrNotFound) {
-			api.WriteProblem(w, api.ErrCapacity("reviewed rollback recovery is unavailable"))
-			return
-		}
+	if problem := s.configRollbackRecorded(r.Context(), acct, app, scope, req); problem != nil {
+		api.WriteProblem(w, problem)
+		return
 	}
 	target, err := store.GetConfigRevision(r.Context(), app.ID, scope, req.Revision)
 	if errors.Is(err, state.ErrNotFound) {
@@ -189,17 +182,107 @@ func (s *server) rollbackConfig(w http.ResponseWriter, r *http.Request, acct sta
 		api.WriteProblem(w, api.ErrCapacity("could not read config"))
 		return
 	}
+	restore, out, problem := s.planConfigRollback(r.Context(), acct, app, scope, req, target, variables, secrets)
+	if problem != nil {
+		api.WriteProblem(w, problem)
+		return
+	}
+	// Restoring or removing sealed values takes the secret-write gate.
+	if len(restore.Secrets) > 0 && !s.allowSecretWrite(w, r, acct, app) {
+		return
+	}
+	removed := s.pendingSealedRemovals(r.Context(), app, scope, restore, secrets, &out)
+	if (len(restore.Variables) > 0 || len(restore.Secrets) > 0 || req.ExpectedRevision != nil) && !s.applyConfigRollback(w, r, acct, app, restore, &out) {
+		return
+	}
+	s.afterRestoreRemovedSecrets(r.Context(), acct, app, removed)
+	writeJSON(w, http.StatusOK, out)
+}
+
+// sealedRemoval is a sealed value a rollback removes, with the PR preview
+// copies to remove after it.
+type sealedRemoval struct {
+	key       string
+	previews  previewconfig.Removal
+	hasCopies bool
+}
+
+// pendingSealedRemovals lists the sealed values the restore removes and
+// reports them as removed rather than not restored.
+func (s *server) pendingSealedRemovals(ctx context.Context, app state.App, scope string, restore state.ConfigRestore, current map[string]state.ConfigSecretFingerprint, out *api.ConfigRollbackResponse) []sealedRemoval {
+	var removed []sealedRemoval
+	for _, sec := range restore.Secrets {
+		if _, exists := current[sec.Key]; sec.Existed || !exists {
+			continue
+		}
+		previews, hasCopies := s.pendingPRPreviewRemoval(ctx, app, scope, sec.Key, true)
+		removed = append(removed, sealedRemoval{key: sec.Key, previews: previews, hasCopies: hasCopies})
+		out.SecretsRemoved = append(out.SecretsRemoved, sec.Key)
+		out.SecretsNotRestored = slices.DeleteFunc(out.SecretsNotRestored, func(d api.ConfigSecretDifference) bool { return d.Key == sec.Key })
+	}
+	return removed
+}
+
+// afterRestoreRemovedSecrets runs, for sealed values a rollback removed,
+// what every other removal runs: PR preview copies go and Data API access is
+// forgotten with its URL. The restore itself recorded the revocation and
+// invalidated snapshots.
+func (s *server) afterRestoreRemovedSecrets(ctx context.Context, acct state.Account, app state.App, removed []sealedRemoval) {
+	for _, rm := range removed {
+		if rm.hasCopies {
+			s.removeFromPRPreviews(ctx, acct, app, rm.previews)
+		}
+		if rm.key == "DATA_API_USAGE_URL" {
+			s.forgetDataAPIAccess(ctx, acct.ID, app.ID)
+		}
+	}
+}
+
+// configRollbackRecorded refuses a reviewed rollback whose request id already
+// has a receipt.
+func (s *server) configRollbackRecorded(ctx context.Context, acct state.Account, app state.App, scope string, req api.ConfigRollbackRequest) *api.Problem {
+	if req.RequestID == "" {
+		return nil
+	}
+	reader, ok := s.store.(state.ConfigRollbackReceiptReader)
+	if !ok {
+		return api.ErrCapacity("reviewed rollback recovery is unavailable")
+	}
+	_, err := reader.ConfigRollbackReceipt(ctx, acct.ID, app.ID, scope, req.RequestID, req.ReceiptProof)
+	if err == nil {
+		return api.NewProblem(http.StatusConflict, api.CodeConflict, "Rollback already recorded", "Read the original rollback receipt")
+	}
+	if !errors.Is(err, state.ErrNotFound) {
+		return api.ErrCapacity("reviewed rollback recovery is unavailable")
+	}
+	return nil
+}
+
+// planConfigRollback builds the restore toward target: its variables, the
+// sealed values still retained (ADR-20261128195037 §2) and the one-kind-per-
+// key removals (§1.3), with the response naming what is and is not restored.
+func (s *server) planConfigRollback(ctx context.Context, acct state.Account, app state.App, scope string, req api.ConfigRollbackRequest, target state.ConfigRevision, variables map[string]string, secrets map[string]state.ConfigSecretFingerprint) (state.ConfigRestore, api.ConfigRollbackResponse, *api.Problem) {
+	restoredSecrets, notRestored, err := s.secretVersionRestores(ctx, acct.ID, app.ID, scope, target.Secrets, secrets)
+	if err != nil {
+		return state.ConfigRestore{}, api.ConfigRollbackResponse{}, api.ErrCapacity("could not read retained secret versions")
+	}
 	out := api.ConfigRollbackResponse{RestoredRevision: target.Revision, Set: []string{}, Deleted: []string{},
-		SecretsNotRestored: secretDifferences(target.Secrets, secrets)}
+		SecretsNotRestored: notRestored, SecretsRestored: []string{}}
+	for _, secret := range restoredSecrets {
+		out.SecretsRestored = append(out.SecretsRestored, secret.Key)
+	}
 	restore := state.ConfigRestore{Finish: state.ConfigChangeFinish{AccountID: acct.ID, AppID: app.ID, Scope: scope,
 		Source: state.ConfigSourceRollback, RestoredRevision: target.Revision},
 		ExpectedVariables: variables, ExpectedSecrets: secrets,
-		Variables: configVariableRestores(configguard.VariablesToward(target.Variables, variables)), ExpectedRevision: req.ExpectedRevision,
+		Variables: configVariableRestores(configguard.VariablesToward(target.Variables, variables)), Secrets: restoredSecrets, ExpectedRevision: req.ExpectedRevision,
 		ExpectedAppID: req.ExpectedAppID, ExpectedEnvironmentID: req.ExpectedEnvironmentID, RequestID: req.RequestID, ReceiptProof: req.ReceiptProof}
-	if (len(restore.Variables) > 0 || req.ExpectedRevision != nil) && !s.applyConfigRollback(w, r, acct, app, restore, &out) {
-		return
+	if err := s.restoreOneKindPerKey(ctx, app, scope, &restore, variables, secrets, target.Secrets); err != nil {
+		return state.ConfigRestore{}, api.ConfigRollbackResponse{}, api.ErrCapacity("could not read config")
 	}
-	writeJSON(w, http.StatusOK, out)
+	if problem := s.restoreSecretQuota(ctx, acct, app, restore, secrets); problem != nil {
+		return state.ConfigRestore{}, api.ConfigRollbackResponse{}, problem
+	}
+	return restore, out, nil
 }
 
 func validateReviewedConfigRollback(req api.ConfigRollbackRequest, appID, scope string) *api.Problem {
@@ -303,6 +386,45 @@ func configVariableRestores(writes []configguard.VariableWrite) []state.ConfigVa
 		out = append(out, state.ConfigVariableRestore{Key: write.Key, Value: write.Value, Delete: write.Delete})
 	}
 	return out
+}
+
+// secretVersionRestores splits the secrets that differ from a revision into
+// those a retained sealed version restores (the version whose value hash
+// matches the revision's) and those it cannot: no hash recorded, the version
+// expired or was purged, or the key did not exist at the revision (removing
+// it stays a reported difference, since platform-managed keys cannot be
+// removed).
+func (s *server) secretVersionRestores(ctx context.Context, accountID, appID, scope string, target, current map[string]state.ConfigSecretFingerprint) ([]state.ConfigGuardSecret, []api.ConfigSecretDifference, error) {
+	differing := secretDifferences(target, current)
+	versions, ok := s.store.(state.SecretVersionStore)
+	if !ok {
+		return nil, differing, nil
+	}
+	var restores []state.ConfigGuardSecret
+	notRestored := make([]api.ConfigSecretDifference, 0, len(differing))
+	for _, diff := range differing {
+		want, inTarget := target[diff.Key]
+		if !inTarget || want.ValueHash == "" {
+			notRestored = append(notRestored, diff)
+			continue
+		}
+		list, err := versions.ListAppSecretVersions(ctx, accountID, appID, scope, diff.Key)
+		if err != nil {
+			return nil, nil, err
+		}
+		found := false
+		for _, v := range list {
+			if v.ValueHash == want.ValueHash {
+				restores = append(restores, v.GuardSecret())
+				found = true
+				break
+			}
+		}
+		if !found {
+			notRestored = append(notRestored, diff)
+		}
+	}
+	return restores, notRestored, nil
 }
 
 func secretDifferences(target, current map[string]state.ConfigSecretFingerprint) []api.ConfigSecretDifference {

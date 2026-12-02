@@ -74,9 +74,10 @@ def sync_detailed(
 
      Requires storage:write or admin and a matching bucket grant. Supply one
     ETag for every part in ascending order. Completion intent is persisted
-    before contacting the provider and recovered after crashes. An identical
-    retry after completion returns the completed session without repeating
-    the provider operation.
+    before contacting the provider and recovered after crashes. The same
+    destination condition supplied at initiation applies on every attempt.
+    An identical retry returns the stored receipt or the same terminal
+    failure without repeating the provider operation.
 
     Args:
         slug (str):
@@ -119,9 +120,10 @@ def sync(
 
      Requires storage:write or admin and a matching bucket grant. Supply one
     ETag for every part in ascending order. Completion intent is persisted
-    before contacting the provider and recovered after crashes. An identical
-    retry after completion returns the completed session without repeating
-    the provider operation.
+    before contacting the provider and recovered after crashes. The same
+    destination condition supplied at initiation applies on every attempt.
+    An identical retry returns the stored receipt or the same terminal
+    failure without repeating the provider operation.
 
     Args:
         slug (str):
@@ -159,9 +161,10 @@ async def asyncio_detailed(
 
      Requires storage:write or admin and a matching bucket grant. Supply one
     ETag for every part in ascending order. Completion intent is persisted
-    before contacting the provider and recovered after crashes. An identical
-    retry after completion returns the completed session without repeating
-    the provider operation.
+    before contacting the provider and recovered after crashes. The same
+    destination condition supplied at initiation applies on every attempt.
+    An identical retry returns the stored receipt or the same terminal
+    failure without repeating the provider operation.
 
     Args:
         slug (str):
@@ -202,9 +205,10 @@ async def asyncio(
 
      Requires storage:write or admin and a matching bucket grant. Supply one
     ETag for every part in ascending order. Completion intent is persisted
-    before contacting the provider and recovered after crashes. An identical
-    retry after completion returns the completed session without repeating
-    the provider operation.
+    before contacting the provider and recovered after crashes. The same
+    destination condition supplied at initiation applies on every attempt.
+    An identical retry returns the stored receipt or the same terminal
+    failure without repeating the provider operation.
 
     Args:
         slug (str):

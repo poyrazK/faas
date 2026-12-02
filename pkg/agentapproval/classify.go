@@ -5,6 +5,7 @@ package agentapproval
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -38,6 +39,10 @@ type Rule struct {
 	// for this long after its first use (ADR-20261111150000); zero allows
 	// exactly one request.
 	Window time.Duration
+	// Connect says the Connect consent covers the route
+	// (ADR-20261127160000 §3): a hosted MCP connection that holds the grant
+	// needs no per-request approval for it (ConnectApproves).
+	Connect bool
 }
 
 var wildcard = regexp.MustCompile(`\{[^}]*\}`)
@@ -76,6 +81,14 @@ var destructivePosts = map[string]bool{
 	"POST /v1/preview/{}/destroy":                 true,
 	"POST /v1/apps/{}/deployments/clear-obsolete": true,
 	"POST /v1/triggers/{}/records/{}/drop":        true,
+	// MCP data tool deletes (ADR-20261129150000) remove customer rows.
+	"POST /v1/apps/{}/data-api/mcp/delete": true,
+	// An object deletion batch and a purge destroy data (prod hunt r84,
+	// r86); a registry cleanup or retirement removes entities.
+	"POST /v1/apps/{}/buckets/{}/objects/deletions":    true,
+	"POST /v1/deleted-apps/{}/purge":                   true,
+	"POST /v1/apps/{}/entities/registry/cleanup/start": true,
+	"POST /v1/apps/{}/entities/retirement/start":       true,
 }
 
 // production routes deploy, roll back, restart or move traffic. Edge-rule
@@ -83,6 +96,8 @@ var destructivePosts = map[string]bool{
 // maintenance, rewrite or async rule moves or stops a production app's
 // traffic as surely as a rollback, and a gate edit opens or closes it.
 var production = map[string]Target{
+	// A tenant hostname exposes traffic, under a prefix Safe passes.
+	"POST /v1/platform-tenant-self/hostnames":              TargetNone,
 	"POST /v1/apps/{}/deployments":                         TargetApp,
 	"POST /v1/apps/{}/deployments/source-ref":              TargetApp,
 	"POST /v1/apps/{}/deployments/source-tarball":          TargetApp,
@@ -111,6 +126,10 @@ var production = map[string]Target{
 	// (deploy review 2026-11-10, D3). An environment records no production
 	// flag, so these ask on every environment (TargetNone); protected
 	// environments keep their own approval token on top.
+	// MCP data tool writes (ADR-20261129150000) change customer rows on
+	// any app, production or not, so every one asks.
+	"POST /v1/apps/{}/data-api/mcp/write": TargetNone,
+
 	"POST /v1/projects/apply-plan":                                                 TargetNone,
 	"POST /v1/projects/safe-deploy":                                                TargetNone,
 	"POST /v1/projects/{}/environments/{}/promote":                                 TargetNone,
@@ -146,6 +165,43 @@ var production = map[string]Target{
 	"PUT /v1/orgs/{}/projects/{}/environments/{}/config":                TargetNone,
 	"PUT /v1/projects/{}/environments/{}/workloads/{}/policies":         TargetNone,
 	"PUT /v1/orgs/{}/projects/{}/environments/{}/workloads/{}/policies": TargetNone,
+
+	// A command runs with the live deployment's credentials and can change
+	// production data like a migration (ADR-20261117215858 §1).
+	"POST /v1/apps/{}/tasks": TargetApp,
+
+	// A replay runs the app's code again on old input, and workflow
+	// recovery re-runs or stops its steps (ADR-20261117232109). The run
+	// routes name only the run, so they ask on every environment.
+	"POST /v1/apps/{}/dlq/{}/replay":                TargetApp,
+	"POST /v1/apps/{}/dlq:replay_all":               TargetApp,
+	"POST /v1/apps/{}/queues/dead_letter/{}/replay": TargetApp,
+	"POST /v1/apps/{}/workflows/runs:cancel-queued": TargetApp,
+	"POST /v1/workflows/runs/{}/cancel":             TargetNone,
+	"POST /v1/workflows/runs/{}/resume":             TargetNone,
+	"POST /v1/workflows/runs/{}/steps/{}/retry":     TargetNone,
+
+	// Pausing a subscription stops event processing, and a recovery
+	// replays matched events through the app's code (ADR-20261118161500).
+	"POST /v1/apps/{}/event-subscriptions/{}/delivery-control/pause": TargetApp,
+	"POST /v1/apps/{}/event-recoveries":                              TargetApp,
+
+	// ADR-20261119190000: starting or shipping an experiment changes what a
+	// flag serves; publishing a saved workflow changes what runs; schema
+	// versions decide which events a subscription takes. Registering a
+	// schema is account-wide, so it asks on every account.
+	"POST /v1/projects/{}/environments/{}/experiments/{}/start": TargetNone,
+	"POST /v1/projects/{}/environments/{}/experiments/{}/ship":  TargetNone,
+	"POST /v1/apps/{}/workflows/stored/{}/publish":              TargetApp,
+	"PUT /v1/apps/{}/event-subscriptions/{}/schema-versions":    TargetApp,
+	"POST /v1/event-schemas":                                    TargetNone,
+
+	// Flag publishes change what an environment's code does at its next
+	// request (ADR-20261117215858 §3). The kill route stays ungated: it
+	// only makes the app serve the fallback its own code chose.
+	"PUT /v1/projects/{}/environments/{}/flags":                     TargetNone,
+	"POST /v1/projects/{}/environments/{}/flags/rollback":           TargetNone,
+	"POST /v1/projects/{}/environments/{}/flags/{}/rollout/promote": TargetNone,
 }
 
 // productionRouteOnly are production routes whose ServeMux pattern differs
@@ -170,6 +226,15 @@ var credentials = map[string]bool{
 	"POST /v1/account/platform-tenants/{}/access-tokens":                       true,
 	"POST /v1/apps/{}/realtime/endpoints/{}/channels/{}/groups/{}/credentials": true,
 	"POST /v1/apps/{}/realtime/endpoints/{}/auth/rotate/finalize":              true,
+	// Hands apid a Data API server key for MCP data tools (ADR-20261129150000).
+	"PUT /v1/apps/{}/data-api/mcp": true,
+	// Under prefixes Safe otherwise passes: these mint a credential or a
+	// grant (code review of the r84 default-deny gate).
+	"POST /v1/platform-tenant-self/credentials/apply": true,
+	"POST /v1/platform-tenant-self/consumers":         true,
+	"POST /v1/platform-tenant-self/consumers/apply":   true,
+	"POST /v1/execution-files/{}/agent-grants":        true,
+	"POST /v1/executions/{}/artifact-grants":          true,
 }
 
 // billing routes change plans, subscriptions, payment and spending settings.
@@ -179,6 +244,8 @@ var billing = map[string]bool{
 	"POST /v1/account/platform-tenants/{}/plan-assignments": true,
 	"POST /v1/apps/{}/consumers/{}/plan-assignments":        true,
 	"PUT /v1/apps/{}/consumer-billing-policy":               true,
+	// A consumer spend cap is a spending setting (ADR-20261118161500).
+	"PUT /v1/apps/{}/consumers/{}/spend-cap": true,
 }
 
 var billingPath = regexp.MustCompile(`(^|/)(billing|consumer-billing)(/|$)|/billing-[a-z-]+(/|$)|^/v1/billing/`)
@@ -203,6 +270,10 @@ var budgetRoutes = map[string]bool{
 	"POST /v1/apps/{}/deployments/source-ref":     true,
 	"POST /v1/apps/{}/deployments/source-tarball": true,
 	"POST /v1/uploads/{}/commit":                  true,
+	// A cron wakes its app on schedule, so one that fires more often than
+	// the app idles keeps it running (cost-control review 2026-11-19, N3).
+	"POST /v1/crons":     true,
+	"PATCH /v1/crons/{}": true,
 }
 
 // ChargesBudget reports whether a route's handler charges the agent's
@@ -263,9 +334,58 @@ func RecordedRead(pattern string) bool {
 	return ok
 }
 
+// connectRoutes are what the Connect screen's deploy consent names
+// (ADR-20261127160000 §3): reviewed deployments, production promotion,
+// checked rollback, restarts, domain and cron removal, configuration (the
+// env:write choice) and undo of the agent's own changes. An upload commit
+// is gated by its handler with UploadCommitRule. Widening this set needs
+// the owner's decision and an amendment of that ADR.
+var connectRoutes = map[string]bool{
+	"POST /v1/apps/{}/deployments":                         true,
+	"POST /v1/apps/{}/deployments/source-ref":              true,
+	"POST /v1/apps/{}/deployments/source-tarball":          true,
+	"POST /v1/deployments/{}/retry":                        true,
+	"PATCH /v1/apps/{}":                                    true,
+	"PATCH /v1/deployments/{}/traffic":                     true,
+	"POST /v1/deployments/{}/promote":                      true,
+	"POST /v1/deployments/{}/promote-with-application-ack": true,
+	"POST /v1/deployments/{}/canary/advance":               true,
+	"POST /v1/apps/{}/rollback":                            true,
+	"POST /v1/apps/{}/restart":                             true,
+	"DELETE /v1/domains/{}":                                true,
+	"DELETE /v1/domains/{}/hosts":                          true,
+	"DELETE /v1/crons/{}":                                  true,
+	"PUT /v1/apps/{}/env/{}":                               true,
+	"POST /v1/apps/{}/env/batch":                           true,
+	"POST /v1/apps/{}/config/rollback":                     true,
+	"POST /v1/agent-connections/self/undo":                 true,
+}
+
+// UploadCommitRule is the rule of an upload commit to a production app,
+// which deploys like POST /v1/apps/{slug}/deployments.
+var UploadCommitRule = Rule{Category: api.AgentApprovalProduction, Connect: true}
+
+// ConnectApproves reports whether a Connect grant stands in for a person's
+// approval of a request under rule (ADR-20261127160000 §4): only for a
+// covered route, only while the key has not chosen its own categories, and
+// never for a category in the organization's floor (with production in the
+// floor, undo asks too).
+func ConnectApproves(rule Rule, chosen bool, floor []string) bool {
+	if !rule.Connect || chosen || slices.Contains(floor, rule.Category) {
+		return false
+	}
+	return rule.Category != api.AgentApprovalUndo || !slices.Contains(floor, api.AgentApprovalProduction)
+}
+
 // Classify returns the rule for a request's route pattern, and false when
 // the request needs no approval.
 func Classify(pattern string) (Rule, bool) {
+	rule, ok := classify(pattern)
+	rule.Connect = ok && connectRoutes[Normalize(pattern)]
+	return rule, ok
+}
+
+func classify(pattern string) (Rule, bool) {
 	key := Normalize(pattern)
 	if rule, ok := gatedReads[key]; ok {
 		return rule, true
@@ -295,7 +415,10 @@ func Classify(pattern string) (Rule, bool) {
 	if target, ok := productionRouteOnly[key]; ok {
 		return Rule{Category: api.AgentApprovalProduction, Target: target}, true
 	}
-	return Rule{}, false
+	if Safe(key) {
+		return Rule{}, false
+	}
+	return Rule{Category: api.AgentApprovalProduction, Target: defaultTarget(path)}, true
 }
 
 // Effective is the set of categories a key must have approved: its own set

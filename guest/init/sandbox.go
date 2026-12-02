@@ -24,6 +24,7 @@ import (
 	"net"
 	"os"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -41,7 +42,16 @@ const (
 	sandboxManifestVersionCommands = 2
 
 	sandboxWorkspace = "/workspace"
-	sandboxHome      = "/home/app"
+	// sandboxBrowserProfileArea is the browser profile's staging area
+	// (sandboxproto.AreaBrowserProfile): root-owned /run/faas holds it, so
+	// the session's user can fill it but never point it elsewhere.
+	sandboxBrowserProfileArea = "/run/faas/browser-profile"
+	// sandboxBrowserRecordingArea is where gregale-browser writes a
+	// recording's segments (sandboxproto.AreaBrowserRecording,
+	// ADR-20261201081510 §4). guest-init makes it at start, because the
+	// session's user cannot make a directory in /run/faas.
+	sandboxBrowserRecordingArea = "/run/faas/browser-recording"
+	sandboxHome                 = "/home/app"
 	// sandboxUID is the guest runtime user (spec §4.8), who owns the
 	// workspace and what the files API writes.
 	sandboxUID = 1000
@@ -94,6 +104,10 @@ func parseSandboxManifest(data []byte) (sandboxManifest, error) {
 type sandboxServer struct {
 	workspace string
 	home      string
+	// profileArea is sandboxBrowserProfileArea and recordingArea
+	// sandboxBrowserRecordingArea; tests move them.
+	profileArea   string
+	recordingArea string
 	// owner owns the files and directories the files API and archive
 	// extraction create; -1 leaves them as guest-init made them (tests that
 	// do not run as root).
@@ -108,14 +122,24 @@ type sandboxServer struct {
 	templateStarted atomic.Bool
 	// startLog is where the start command's output goes.
 	startLog string
+	// env is the session's environment (session_env), in memory only.
+	envMu sync.Mutex
+	env   map[string]string
+	// forkedFrom is the source session when this session is a fork
+	// (forked); its commands get it as GREGALE_FORKED_FROM.
+	forkedFrom string
+	// code is the code interpreter's driver (step 14).
+	code *codeDriver
 }
 
 func newSandboxServer(workspace, home string, owner int, runner sandboxRunner, log *slog.Logger) *sandboxServer {
 	if log == nil {
 		log = slog.Default()
 	}
-	s := &sandboxServer{workspace: workspace, home: home, owner: owner, runner: runner, ops: make(chan struct{}, sandboxMaxOperations),
-		now: time.Now, log: log, startLog: sandboxStartLog}
+	s := &sandboxServer{workspace: workspace, home: home, profileArea: sandboxBrowserProfileArea, recordingArea: sandboxBrowserRecordingArea,
+		owner: owner, runner: runner, ops: make(chan struct{}, sandboxMaxOperations),
+		now: time.Now, log: log, startLog: sandboxStartLog,
+		code: &codeDriver{path: sandboxCodeDriver, runtimeDir: sandboxCodeRuntimeDir}}
 	s.commands = newSandboxCommands(runner, sandboxproto.MaxBackgroundCommands, s.now)
 	return s
 }
@@ -147,6 +171,16 @@ func (s *sandboxServer) handle(ctx context.Context, req sandboxproto.Request, ca
 		return s.commands.output(req)
 	case sandboxproto.OpExecKill:
 		return s.commands.kill(req)
+	case sandboxproto.OpExecInput:
+		return s.commands.input(req)
+	case sandboxproto.OpSessionEnv:
+		return s.setSessionEnv(req.Env), nil
+	case sandboxproto.OpForked:
+		return s.forked(req.ForkedFrom), nil
+	case sandboxproto.OpCodeRun:
+		return s.codeRun(ctx, req, call)
+	case sandboxproto.OpCodeContext:
+		return s.codeContext(ctx, req)
 	case sandboxproto.OpArchiveCreate:
 		return s.archiveCreate(req, call)
 	case sandboxproto.OpArchiveExtract:
