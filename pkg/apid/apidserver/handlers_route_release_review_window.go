@@ -52,7 +52,8 @@ func (s *server) readRouteReleaseReviewWindow(ctx context.Context, acct state.Ac
 	if storageScope == "" {
 		storageScope = api.DefaultEnvScope
 	}
-	if storageScope != target.scope && !(target.scope == "production" && storageScope == api.DefaultEnvScope) {
+	legacyDefault := target.scope == "production" && storageScope == api.DefaultEnvScope
+	if storageScope != target.scope && !legacyDefault {
 		return out, api.NewProblem(http.StatusNotFound, api.CodeNotFound, "Release not found", "The candidate must belong to the selected environment")
 	}
 	if storageScope != api.DefaultEnvScope {
