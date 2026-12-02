@@ -39,7 +39,7 @@ func (s *server) registerRedisRoutes(mux *http.ServeMux) {
 func (s *server) redisStore(w http.ResponseWriter) (state.ManagedValkeyStore, bool) {
 	store, ok := s.store.(state.ManagedValkeyStore)
 	if !ok {
-		api.WriteProblem(w, api.ErrCapacity("managed Redis is unavailable on this installation"))
+		api.WriteProblem(w, api.ErrCapacity("Redis-compatible caches are unavailable on this installation"))
 		return nil, false
 	}
 	return store, true
@@ -215,7 +215,7 @@ func (s *server) redisCacheAdmission(r *http.Request, store state.ManagedValkeyS
 func (s *server) provisionRedisCache(r *http.Request, acct state.Account, req api.CreateRedisCacheRequest) (state.App, state.ManagedValkeyCache, *api.Problem) {
 	store, ok := s.store.(state.ManagedValkeyStore)
 	if !ok {
-		return state.App{}, state.ManagedValkeyCache{}, api.ErrCapacity("managed Redis is unavailable on this installation")
+		return state.App{}, state.ManagedValkeyCache{}, api.ErrCapacity("Redis-compatible caches are unavailable on this installation")
 	}
 	if !s.privateServiceTCPEnabled() {
 		return state.App{}, state.ManagedValkeyCache{}, errPrivateServiceTCPOff()
@@ -299,12 +299,15 @@ func (s *server) createRedisCacheApp(r *http.Request, acct state.Account, req ap
 	app.Manifest.StartupDeadlineS = limits.MaxStartupDeadlineS
 	app.Manifest.Ports = []api.WorkloadPort{{Name: "redis", Port: api.ManagedValkeyPort, Protocol: api.WorkloadPortTCP, Internal: true}}
 	app.NodeID = ""
+	// A cache counts against the plan's caches, not its apps
+	// (ADR-20261116192126 amendment 4).
+	app.ManagedCache = true
 	created, err := s.createAppIfUnderQuotaWithActivity(r.Context(), r, acct, app, limits)
 	var qe *state.QuotaError
 	switch {
 	case errors.As(err, &qe):
-		return state.App{}, api.NewProblem(http.StatusForbidden, api.CodeValidation, "App limit reached",
-			"a Redis cache counts as an app; delete an app or upgrade")
+		return state.App{}, api.ErrManagedValkeyLimit(acct.Plan, api.ManagedValkeyCachesFor(acct.Plan)).
+			WithLimit(int64(qe.Limit), int64(qe.Observed+1))
 	case errors.Is(err, state.ErrConflict):
 		return state.App{}, s.redisNameTaken(r.Context(), acct, req.Name)
 	case err != nil:
@@ -777,7 +780,7 @@ func (s *server) redisBindTargetProblem(ctx context.Context, acct state.Account,
 		return api.ErrValidation("a cache cannot be bound to itself")
 	}
 	if s.isManagedCacheApp(ctx, target.ID) {
-		return api.ErrValidation(target.Slug + " is a managed Redis cache; a cache cannot be bound to another cache")
+		return api.ErrValidation(target.Slug + " is a Redis-compatible cache; a cache cannot be bound to another cache")
 	}
 	return s.redisBindingOverwrites(ctx, acct, cacheApp, target, req)
 }
@@ -848,7 +851,7 @@ func sealedValueIs(secret *state.AppSecret, value string) bool {
 func (s *server) grantRedisCache(ctx context.Context, acct state.Account, cacheApp, app state.App, envKey, source string) *api.Problem {
 	grants, ok := s.store.(state.ManagedValkeyGrantStore)
 	if !ok {
-		return api.ErrCapacity("managed Redis is unavailable on this installation")
+		return api.ErrCapacity("Redis-compatible caches are unavailable on this installation")
 	}
 	if err := grants.GrantManagedValkeyCache(ctx, state.ManagedValkeyCacheGrant{
 		CacheAppID: cacheApp.ID, AppID: app.ID, AccountID: acct.ID, EnvKey: envKey, Source: source}); err != nil {
@@ -868,7 +871,7 @@ func (s *server) unbindRedisCache(w http.ResponseWriter, r *http.Request, acct s
 	}
 	grants, ok := s.store.(state.ManagedValkeyGrantStore)
 	if !ok {
-		api.WriteProblem(w, api.ErrCapacity("managed Redis is unavailable on this installation"))
+		api.WriteProblem(w, api.ErrCapacity("Redis-compatible caches are unavailable on this installation"))
 		return
 	}
 	target, ok := s.loadApp(w, r, acct, r.PathValue("app"))
@@ -1019,6 +1022,6 @@ func (s *server) privateServiceTCPEnabled() bool {
 
 // errPrivateServiceTCPOff refuses a cache that no app could connect to.
 func errPrivateServiceTCPOff() *api.Problem {
-	return api.NewProblem(http.StatusNotImplemented, api.CodeNotImplemented, "Managed Redis unavailable",
+	return api.NewProblem(http.StatusNotImplemented, api.CodeNotImplemented, "Redis-compatible caches unavailable",
 		"managed Redis needs private TCP between services, which is not enabled on this Gregale installation right now; contact support, or set REDIS_URL to a Redis you run elsewhere")
 }
