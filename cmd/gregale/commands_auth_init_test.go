@@ -356,7 +356,7 @@ func TestAuthNextStepsLoadTheEnvFileThisProjectCan(t *testing.T) {
 		{"commonjs", main.AuthProject{Framework: "node"}, "require('dotenv/config')"},
 		{"esm", main.AuthProject{Framework: "node", ESM: true}, "node --env-file=.env"},
 		{"typescript", main.AuthProject{Framework: "node", TypeScript: true}, "tsx --env-file=.env"},
-		{"flask", main.AuthProject{Framework: "python"}, `load_dotenv(".env")`},
+		{"flask", main.AuthProject{Framework: "python"}, "load_dotenv()"},
 		{"fastapi", main.AuthProject{Framework: "python", FastAPI: true}, "uvicorn --env-file .env"},
 	} {
 		steps := strings.Join(main.AuthNextSteps(tc.project, &main.AuthInitResult{URL: "https://shop-auth.gregale.app"}), "\n")

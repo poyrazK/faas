@@ -202,6 +202,29 @@ test('a new key after a failed fetch is a 503, not an invalid token', async () =
   await assert.rejects(auth.verify(signToken(rotated, claimsAt(clock.now))), { status: 503, code: 'auth_unavailable' })
 })
 
+test('waits for a key fetch when the last failure is old', async () => {
+  const old = newKey('gregale-0a1b2c3d'), rotated = newKey('gregale-1f2e3d4c')
+  const app = authApp(old)
+  const { auth, clock } = verifier(app)
+  await auth.verify(signToken(old, claimsAt(clock.now)))
+  app.jwksStatus = 502
+  clock.now += 300_000
+  await auth.verify(signToken(old, claimsAt(clock.now)))
+  // Ten minutes later the Auth app is back with a rotated-in key.
+  clock.now += 600_000
+  app.jwksStatus = 200
+  app.keys = [old.jwk, rotated.jwk]
+  let release
+  app.jwksGate = new Promise(resolve => { release = resolve })
+  const entered = new Promise(resolve => { app.jwksEntered = resolve })
+  const first = auth.verify(signToken(old, claimsAt(clock.now)))
+  await entered
+  const second = auth.verify(signToken(rotated, claimsAt(clock.now)))
+  release()
+  await first
+  await second
+})
+
 test('skips keys it cannot use', async () => {
   const good = newKey('gregale-0a1b2c3d')
   const app = authApp()

@@ -811,10 +811,11 @@ func authNextSteps(project authProject, result *authInitResult) []string {
 		steps = append(steps, `Add <script type="module" src="/gregale-auth.js"></script> to your pages and a <button data-gregale-sign-in>Sign in</button>`)
 	case "node":
 		env := authFirstNonEmpty(authEnvFileName(result), ".env")
-		// The helper is .mjs in a CommonJS project, whose entry file can only require.
+		// The helper is .mjs in a CommonJS project, whose entry file can only
+		// require, and before Node 22.12 can load the helper only with import().
 		load := "import 'dotenv/config'"
 		if !project.ESM && !project.TypeScript {
-			load = "require('dotenv/config')"
+			load = "require('dotenv/config') (load the helper itself with await import('./gregale-auth.mjs') before Node 22.12)"
 		}
 		run := fmt.Sprintf("Run it with the Auth URL from %[1]s: node --env-file=%[1]s <your entry file> (Node 20.6+), or npm install dotenv and put %[2]s first in your entry file", env, load)
 		if project.TypeScript {
@@ -823,7 +824,13 @@ func authNextSteps(project authProject, result *authInitResult) []string {
 		steps = append(steps, "Use requireUser (Express) or verifyRequest (fetch handlers) from the gregale-auth module on your API routes", run)
 	case "python":
 		env := authFirstNonEmpty(authEnvFileName(result), ".env")
-		load := fmt.Sprintf("Load the Auth URL from %[1]s before importing gregale_auth (pip install python-dotenv, then load_dotenv(%[2]q)), or export GREGALE_AUTH_URL", env, env)
+		// load_dotenv() finds the file from the calling module's directory, not
+		// the working directory.
+		dotenv := "load_dotenv()"
+		if env != ".env" {
+			dotenv = fmt.Sprintf("load_dotenv(find_dotenv(%q))", env)
+		}
+		load := fmt.Sprintf("Load the Auth URL from %s before importing gregale_auth (pip install python-dotenv, then %s), or export GREGALE_AUTH_URL", env, dotenv)
 		if project.FastAPI {
 			load = fmt.Sprintf("Load the Auth URL from %[1]s when you run it locally (uvicorn --env-file %[1]s, which needs python-dotenv), or export GREGALE_AUTH_URL", env)
 		}

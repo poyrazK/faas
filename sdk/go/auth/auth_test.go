@@ -330,6 +330,42 @@ func TestVerifyANewKeyAfterAFailedFetchIsUnavailable(t *testing.T) {
 	}
 }
 
+func TestVerifyWaitsForAFetchWhenTheLastFailureIsOld(t *testing.T) {
+	old, rotated := newKey(t, "0A1B2C3D"), newKey(t, "1F2E3D4C")
+	app := newAuthApp(t, old)
+	c, clk := newClient(t, app)
+	ctx := context.Background()
+	if _, err := c.Verify(ctx, old.sign(t, header(old.kid), userClaims(c, clk))); err != nil {
+		t.Fatal(err)
+	}
+	app.jwksFails.Store(true)
+	clk.advance(jwksTTL)
+	if _, err := c.Verify(ctx, old.sign(t, header(old.kid), userClaims(c, clk))); err != nil {
+		t.Fatal(err)
+	}
+	// Ten minutes later the Auth app is back with a rotated-in key.
+	clk.advance(10 * time.Minute)
+	app.jwksFails.Store(false)
+	app.setKeys(old, rotated)
+	gate, entered := make(chan struct{}), make(chan struct{}, 1)
+	app.mu.Lock()
+	app.jwksGate, app.jwksEntered = gate, entered
+	app.mu.Unlock()
+	oldToken, newToken := old.sign(t, header(old.kid), userClaims(c, clk)), rotated.sign(t, header(rotated.kid), userClaims(c, clk))
+	first, second := make(chan error, 1), make(chan error, 1)
+	go func() { _, err := c.Verify(ctx, oldToken); first <- err }()
+	<-entered
+	go func() { _, err := c.Verify(ctx, newToken); second <- err }()
+	time.Sleep(50 * time.Millisecond) // let the second request reach the fetch lock
+	close(gate)
+	if err := <-first; err != nil {
+		t.Fatal(err)
+	}
+	if err := <-second; err != nil {
+		t.Fatalf("a stale failure answered a request the running fetch serves: %v", err)
+	}
+}
+
 func TestFetchKeysSkipsKeysItCannotUse(t *testing.T) {
 	good := newKey(t, "0A1B2C3D")
 	app := newAuthApp(t)

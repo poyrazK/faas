@@ -364,9 +364,10 @@ import os
 
 from faas_sdk.preview.auth import AuthClient, AuthUnavailableError, InvalidTokenError, NoTokenError, bearer_token
 
-if not os.environ.get("GREGALE_AUTH_URL"):
+_url = os.environ.get("GREGALE_AUTH_URL")
+if not _url:
     raise RuntimeError("GREGALE_AUTH_URL is not set: load the env file gregale auth init wrote (python-dotenv's load_dotenv(), or uvicorn --env-file for FastAPI) or set it in the environment")
-auth = AuthClient(os.environ["GREGALE_AUTH_URL"])
+auth = AuthClient(_url)
 
 
 class Unauthorized(Exception):

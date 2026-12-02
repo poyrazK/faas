@@ -60,6 +60,9 @@ _JWKS_MIN_REFETCH = 30.0
 # Without any keys every token fails, so a failed first fetch (the Auth app
 # waking or restarting) is retried sooner.
 _JWKS_COLD_REFETCH = 5.0
+# A fetch that failed this recently means the Auth app is still down, so
+# callers answer at once instead of waiting behind the next fetch.
+_JWKS_OUTAGE_WINDOW = 60.0
 _MAX_TOKEN_BYTES = 16 << 10
 _MAX_BODY_BYTES = 64 << 10
 
@@ -449,11 +452,11 @@ class AuthClient:
 
     def _failed(self) -> bool:
         with self._state:
-            return self._fetch_error is not None
+            return self._fetch_error is not None and self._clock() - self._attempt_at < _JWKS_OUTAGE_WINDOW
 
     def _refresh(self) -> None:
-        # While another thread fetches, a caller waits only if no fetch has
-        # failed yet; after a failure it answers with that failure (or the
+        # While another thread fetches, a caller waits unless a fetch failed
+        # within the outage window; then it answers with that failure (or the
         # cached keys) instead of queueing behind an Auth app that is down.
         if not self._fetch.acquire(blocking=False):
             if self._failed():

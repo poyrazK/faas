@@ -316,6 +316,40 @@ def test_a_new_key_after_a_failed_fetch_is_unavailable_not_invalid():
         auth.verify(rotated.sign(user_claims(clock), {"alg": "ES256", "kid": rotated.kid}))
 
 
+def test_verify_waits_for_a_key_fetch_when_the_last_failure_is_old():
+    old, rotated, clock = Key("0A1B2C3D"), Key("1F2E3D4C"), Clock()
+    app = AuthApp(old)
+    auth = app.client(clock)
+    auth.verify(old.sign(user_claims(clock)))
+    app.jwks_status = 502
+    clock.now += 300
+    auth.verify(old.sign(user_claims(clock)))
+    # Ten minutes later the Auth app is back with a rotated-in key.
+    clock.now += 600
+    app.jwks_status = 200
+    app.keys = [old.jwk(), rotated.jwk()]
+    app.jwks_gate = threading.Event()
+    old_token, new_token = old.sign(user_claims(clock)), rotated.sign(user_claims(clock))
+    errors: list[Exception] = []
+
+    def run(token: str) -> None:
+        try:
+            auth.verify(token)
+        except Exception as exc:  # noqa: BLE001
+            errors.append(exc)
+
+    first = threading.Thread(target=run, args=(old_token,))
+    first.start()
+    assert app.jwks_entered.wait(10)
+    second = threading.Thread(target=run, args=(new_token,))
+    second.start()
+    second.join(0.1)  # let the second request reach the fetch lock
+    app.jwks_gate.set()
+    first.join(10)
+    second.join(10)
+    assert errors == []
+
+
 def test_unusable_keys_are_skipped():
     good, clock = Key("0A1B2C3D"), Clock()
     off_curve = {**good.jwk(), "kid": "BAD00001", "y": b64(bytes(32))}
