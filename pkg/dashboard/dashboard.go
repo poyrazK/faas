@@ -4192,7 +4192,13 @@ type OrgDetailData struct {
 	ActivityNextURL    string
 	ActivityError      string
 	CallersRole        string
-	Error              string
+	// MultipleOwners shows Add as owner next to members
+	// (org_multiple_owners, ADR-20261201201442).
+	MultipleOwners bool
+	// RemovableOwners shows Remove as owner next to owners; it needs
+	// MultipleOwners and a second owner, since the last owner stays.
+	RemovableOwners bool
+	Error           string
 	// GitHub is the company's own GitHub installations (ADR-20261110200000).
 	GitHub *OrgGitHubSection
 }

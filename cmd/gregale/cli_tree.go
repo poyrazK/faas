@@ -644,6 +644,8 @@ var cliTreeAliases = []cliTreeAlias{
 	{"key grace-window set", "keys grace-window"},
 	{"org members update", "orgs members change-role"},
 	{"org owner set", "orgs transfer-ownership"},
+	{"org owner grant", "orgs owner-add"},
+	{"org owner revoke", "orgs owner-remove"},
 	{"org usage", "orgs seat-usage"},
 	{"org standards operation cancel", "orgs standards operation abort"},
 	{"realtime drain status", "realtime drain-status"},

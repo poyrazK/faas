@@ -67,6 +67,7 @@ export type { AccountResponse } from './AccountResponse.js';
 export type { AccountUsageResponse } from './AccountUsageResponse.js';
 export type { ActivityActorResponse } from './ActivityActorResponse.js';
 export type { ActivityResourceResponse } from './ActivityResourceResponse.js';
+export type { AddOrgOwnerRequest } from './AddOrgOwnerRequest.js';
 export type { AdvanceCanaryRequest } from './AdvanceCanaryRequest.js';
 export type { AdvanceStoredWorkflowLiveSuiteRequest } from './AdvanceStoredWorkflowLiveSuiteRequest.js';
 export type { AfterRestoreHook } from './AfterRestoreHook.js';

@@ -101,9 +101,11 @@ def sync_detailed(
     """Change a member's role.
 
      Owner-only (`org.change_role`). Role cannot be `owner` on
-    this endpoint; transfer-ownership is the only path to owner.
-    The exactly-one-owner invariant lives::UpdateOrgMemberRole`'s tx; demoting the last
-    active owner surfaces as 409 `org_last_owner`.
+    this endpoint; add an owner with `POST /v1/orgs/{slug}/owners`
+    or transfer ownership. Demoting an owner needs a signed-in
+    browser session (`browser_session_required` for an API key) and
+    step-up; demoting the last active owner surfaces as 409
+    `org_last_owner`.
 
     Args:
         slug (str):
@@ -143,9 +145,11 @@ def sync(
     """Change a member's role.
 
      Owner-only (`org.change_role`). Role cannot be `owner` on
-    this endpoint; transfer-ownership is the only path to owner.
-    The exactly-one-owner invariant lives::UpdateOrgMemberRole`'s tx; demoting the last
-    active owner surfaces as 409 `org_last_owner`.
+    this endpoint; add an owner with `POST /v1/orgs/{slug}/owners`
+    or transfer ownership. Demoting an owner needs a signed-in
+    browser session (`browser_session_required` for an API key) and
+    step-up; demoting the last active owner surfaces as 409
+    `org_last_owner`.
 
     Args:
         slug (str):
@@ -180,9 +184,11 @@ async def asyncio_detailed(
     """Change a member's role.
 
      Owner-only (`org.change_role`). Role cannot be `owner` on
-    this endpoint; transfer-ownership is the only path to owner.
-    The exactly-one-owner invariant lives::UpdateOrgMemberRole`'s tx; demoting the last
-    active owner surfaces as 409 `org_last_owner`.
+    this endpoint; add an owner with `POST /v1/orgs/{slug}/owners`
+    or transfer ownership. Demoting an owner needs a signed-in
+    browser session (`browser_session_required` for an API key) and
+    step-up; demoting the last active owner surfaces as 409
+    `org_last_owner`.
 
     Args:
         slug (str):
@@ -220,9 +226,11 @@ async def asyncio(
     """Change a member's role.
 
      Owner-only (`org.change_role`). Role cannot be `owner` on
-    this endpoint; transfer-ownership is the only path to owner.
-    The exactly-one-owner invariant lives::UpdateOrgMemberRole`'s tx; demoting the last
-    active owner surfaces as 409 `org_last_owner`.
+    this endpoint; add an owner with `POST /v1/orgs/{slug}/owners`
+    or transfer ownership. Demoting an owner needs a signed-in
+    browser session (`browser_session_required` for an API key) and
+    step-up; demoting the last active owner surfaces as 409
+    `org_last_owner`.
 
     Args:
         slug (str):
