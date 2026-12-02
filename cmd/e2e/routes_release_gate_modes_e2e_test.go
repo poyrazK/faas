@@ -19,7 +19,7 @@ import (
 
 // Replay a settled staging canary through the real API and CLI. The default
 // lane gateway test covers collection of live traffic separately.
-func TestE2E_Routes_StagingReleaseGateModes(t *testing.T) {
+func TestE2E_RouteReleaseGateModes_Staging(t *testing.T) {
 	pool := pgtest.OpenMigrated(t)
 	if pool == nil {
 		return

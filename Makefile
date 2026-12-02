@@ -797,9 +797,8 @@ e2e: ## End-to-end tests in cmd/e2e (needs Postgres reachable; metal subset via 
 	# reruns + cold-cache cold-runner edge cases.
 	$(GO) test -race -count=1 -timeout=20m ./cmd/e2e/...
 
-# E2E_GENERAL_RUN narrows e2e-general to one group (the e2e-general workflow
-# runs the two groups as separate jobs).
-E2E_GENERAL_RUN ?= ^TestE2E_(NormalPath|Routes)_
+# E2E_GENERAL_RUN narrows e2e-general to one test group.
+E2E_GENERAL_RUN ?= ^TestE2E_(NormalPath|Routes|RouteReleaseGateModes)_
 
 .PHONY: e2e-general
 e2e-general: ## Focused KVM-free general-path and routes acceptance gate (real daemons + Postgres; needs DATABASE_URL).
