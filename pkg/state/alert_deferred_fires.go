@@ -160,7 +160,7 @@ func (s *PgStore) FinishDeferredAlertFire(ctx context.Context, id string, now, l
 			err := tx.QueryRow(ctx, `
 				SELECT c.pagerduty_route_generation FROM alert_deferred_fires f
 				JOIN notification_channels c ON c.id = f.channel_id
-				WHERE f.id = $1 AND c.id = $2 FOR SHARE OF c`, key, deliveredTo.ID).Scan(&generation)
+				WHERE f.id = $1 AND c.id = $2 AND c.kind = 'pagerduty' FOR SHARE OF c`, key, deliveredTo.ID).Scan(&generation)
 			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 				return err
 			}
@@ -361,6 +361,11 @@ func (m *MemStore) FinishDeferredAlertFire(_ context.Context, id string, now, le
 	if failure == "" && ok && !leaseUntil.IsZero() && fire.LeaseUntil.Equal(leaseUntil) &&
 		deliveredTo != nil && deliveredTo.Kind == "pagerduty" && deliveredTo.ID == fire.ChannelID &&
 		m.pagerDutyFireRouteCurrentLocked(fire.AccountID, *deliveredTo) {
+		key := alertChannelRetryKey{fire.RuleID, fire.ChannelID}
+		if retry, pending := m.alertChannelResolveRetries[key]; pending &&
+			retry.ResolvedAt.Before(delivery.FiredAt) && !retry.LeaseUntil.After(now) {
+			delete(m.alertChannelResolveRetries, key)
+		}
 		episode := m.alertEpisodeForFireLocked(fire.RuleID, delivery.FiredAt)
 		if episode.ID != "" && !slices.Contains(episode.deliveredPagerDutyChannelIDs, fire.ChannelID) {
 			episode.deliveredPagerDutyChannelIDs = append(episode.deliveredPagerDutyChannelIDs, fire.ChannelID)

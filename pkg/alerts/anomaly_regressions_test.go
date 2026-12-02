@@ -469,7 +469,7 @@ func TestAnomalyDeleteWaitsForActivePagerDutyFire(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		store := state.NewMemStore()
 		rule, identity, _ := seedRule(t, store, state.AlertMetricRequestCount, state.AlertAboveBaseline, 3)
-		bindAnomalyRegressionPagerDuty(t, store, rule, identity)
+		channel := bindAnomalyRegressionPagerDuty(t, store, rule, identity)
 		entered, unblock, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
 		var mu sync.Mutex
 		var events []string
@@ -504,6 +504,10 @@ func TestAnomalyDeleteWaitsForActivePagerDutyFire(t *testing.T) {
 		if err := store.DeleteAlertRule(t.Context(), rule.ID); err != nil {
 			t.Fatal(err)
 		}
+		var outstanding *state.PagerDutyOpenIncidentsError
+		if err := store.DeleteNotificationChannel(t.Context(), rule.AccountID, channel.ID); !errors.As(err, &outstanding) {
+			t.Fatalf("channel deletion with queued final recovery: %v", err)
+		}
 		next := start.Add(time.Minute)
 		runAnomalyRegressionTick(t, options, next, next, 400)
 		close(unblock)
@@ -512,6 +516,9 @@ func TestAnomalyDeleteWaitsForActivePagerDutyFire(t *testing.T) {
 		runAnomalyRegressionTick(t, options, next, next, 400)
 		if !slices.Equal(events, []string{"fire:" + rule.ID, "resolve:" + rule.ID}) {
 			t.Errorf("deleted rule PagerDuty acceptance order: %v", events)
+		}
+		if err := store.DeleteNotificationChannel(t.Context(), rule.AccountID, channel.ID); err != nil {
+			t.Fatalf("channel deletion after final recovery: %v", err)
 		}
 	})
 }
@@ -846,4 +853,53 @@ func TestAnomalyChannelRecoveryDoesNotBlockEvaluation(t *testing.T) {
 		}
 		<-complete
 	})
+}
+
+func TestAnomalyPagerDutyRecoverySurvivesRejectedRefire(t *testing.T) {
+	store := state.NewMemStore()
+	rule, identity, _ := seedRule(t, store, state.AlertMetricRequestCount, state.AlertAboveBaseline, 3)
+	bindAnomalyRegressionPagerDuty(t, store, rule, identity)
+	var attempts, accepted []string
+	allowFire, allowRecovery := true, false
+	options := alerts.EvaluatorOptions{
+		Store: store, Identity: func() *age.X25519Identity { return identity },
+		Dispatcher: &recordingDispatcher{result: webhookout.Result{StatusCode: 200}},
+		Channels: handoffChannelFunc(func(_ context.Context, _ alertchannels.Target, msg alertchannels.Message) error {
+			attempts = append(attempts, msg.Event)
+			if msg.Event == alertchannels.EventFire && allowFire || msg.Event == alertchannels.EventResolve && allowRecovery {
+				accepted = append(accepted, msg.Event)
+				return nil
+			}
+			return errors.New("PagerDuty temporarily unavailable")
+		}),
+	}
+	first := rule.UpdatedAt.Add(time.Minute)
+	tick := func(minutes int, count float64) {
+		at := first.Add(time.Duration(minutes) * time.Minute)
+		runAnomalyRegressionTick(t, options, at, at, count)
+	}
+	retries := func(minutes int) []state.AlertChannelResolveRetry {
+		rows, err := store.DueAlertChannelResolveRetries(t.Context(), first.Add(time.Duration(minutes)*time.Minute), 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rows
+	}
+	tick(0, 400)
+	tick(1, 100)
+	if rows := retries(10); len(rows) != 1 || !slices.Equal(accepted, []string{alertchannels.EventFire}) {
+		t.Fatalf("fixture expected accepted fire and recovery retry: accepted=%v retries=%+v", accepted, rows)
+	}
+	allowFire = false
+	tick(2, 400)
+	tick(3, 100)
+	allowRecovery = true
+	tick(10, 100)
+	live, err := store.AlertRuleByID(t.Context(), rule.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(accepted, []string{alertchannels.EventFire, alertchannels.EventResolve}) {
+		t.Errorf("PagerDuty incident remained open after provider recovered: attempts=%v accepted=%v rule=%s outstanding retries=%+v", attempts, accepted, live.State, retries(24))
+	}
 }

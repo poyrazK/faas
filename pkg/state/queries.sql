@@ -23154,6 +23154,7 @@ UPDATE alert_rules SET mcp_min_calls=coalesce(sqlc.narg(mcp_min_calls)::integer,
  observation_ended_at=sqlc.narg(observation_ended_at)::timestamptz,
  observation_schedule_at=CASE WHEN sqlc.arg(reset_observation_schedule)::boolean THEN NULL ELSE observation_schedule_at END,
  environment_scope=coalesce(sqlc.narg(environment_scope)::text,environment_scope),
+ environment_scope_id=coalesce(sqlc.narg(environment_scope_id)::uuid, environment_scope_id),
  observed_incidents=sqlc.narg(observed_incidents)::jsonb,
  latest_anomaly_evaluation=NULL,updated_at=sqlc.arg(updated_at)
 WHERE id=sqlc.arg(id) RETURNING *;
@@ -23293,9 +23294,13 @@ DELETE FROM alert_channel_resolve_retries
  WHERE rule_id = sqlc.arg(rule_id)::uuid AND channel_id = sqlc.arg(channel_id)::uuid;
 
 -- name: ClearAlertChannelResolveRetries :exec
--- A new fire supersedes retries that have no transport in flight.
-DELETE FROM alert_channel_resolve_retries WHERE rule_id = sqlc.arg(rule_id)::uuid
- AND (leased_until IS NULL OR leased_until <= sqlc.arg(now)::timestamptz);
+-- Anomaly fires retire a PagerDuty recovery only after the route accepts
+-- the new trigger. Other unleased retries are superseded by the new fire.
+DELETE FROM alert_channel_resolve_retries retry
+USING notification_channels channel
+WHERE retry.rule_id = sqlc.arg(rule_id)::uuid AND channel.id = retry.channel_id
+ AND (retry.leased_until IS NULL OR retry.leased_until <= sqlc.arg(now)::timestamptz)
+ AND (NOT sqlc.arg(preserve_pagerduty)::boolean OR channel.kind <> 'pagerduty');
 
 -- name: LeaseAlertChannelResolveRetry :execrows
 WITH eligible AS (
@@ -23613,17 +23618,23 @@ WITH removed AS (
        AND (leased_until IS NULL OR leased_until <= sqlc.arg(now)::timestamptz OR leased_until = sqlc.narg(lease_until)::timestamptz)
      RETURNING id, delivery_id, webhook_url, channel_only, channel_id, leased_until
 ), accepted_pagerduty AS (
-    UPDATE alert_episodes e
-       SET delivered_pagerduty_channel_ids = array_append(e.delivered_pagerduty_channel_ids, r.channel_id)
-      FROM removed r JOIN notification_channels c ON c.id = r.channel_id
-        JOIN alert_deliveries d ON d.id = r.delivery_id
-     WHERE sqlc.arg(pagerduty_route_current)::boolean AND c.kind = 'pagerduty' AND sqlc.arg(failure)::text = ''
+    SELECT d.rule_id, d.fired_at, r.channel_id
+      FROM removed r JOIN alert_deliveries d ON d.id = r.delivery_id
+     WHERE sqlc.arg(pagerduty_route_current)::boolean AND sqlc.arg(failure)::text = ''
        AND r.leased_until = sqlc.narg(lease_until)::timestamptz
-       AND r.channel_id <> ALL(e.delivered_pagerduty_channel_ids)
+), recorded AS (
+    UPDATE alert_episodes e
+       SET delivered_pagerduty_channel_ids = array_append(e.delivered_pagerduty_channel_ids, a.channel_id)
+      FROM accepted_pagerduty a
+     WHERE a.channel_id <> ALL(e.delivered_pagerduty_channel_ids)
        AND e.id = (SELECT x.id FROM alert_episodes x
-                    WHERE x.rule_id = d.rule_id AND x.opened_at <= d.fired_at
-                      AND (x.resolved_at IS NULL OR x.resolved_at >= d.fired_at)
+                    WHERE x.rule_id = a.rule_id AND x.opened_at <= a.fired_at
+                      AND (x.resolved_at IS NULL OR x.resolved_at >= a.fired_at)
                     ORDER BY x.opened_at DESC LIMIT 1)
+), replaced_recovery AS (
+    DELETE FROM alert_channel_resolve_retries x USING accepted_pagerduty a
+     WHERE x.rule_id = a.rule_id AND x.channel_id = a.channel_id AND x.resolved_at < a.fired_at
+       AND (x.leased_until IS NULL OR x.leased_until <= sqlc.arg(now)::timestamptz)
 ), failed AS (
     UPDATE alert_deliveries d
        SET status = 'failed', attempt_count = 0, last_status_code = 0,
@@ -30427,7 +30438,6 @@ UNION
 SELECT s.rule_id::text, s.rule_name
   FROM alert_channel_stand_downs s
  WHERE s.account_id = sqlc.arg(account_id)::uuid AND s.channel_id = sqlc.arg(channel_id)::uuid
-   AND s.observation_transition
    AND (sqlc.arg(deleting)::boolean OR s.pagerduty_target_sealed IS NULL)
  ORDER BY name, id
  LIMIT sqlc.arg(max_rows)::integer;

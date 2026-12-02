@@ -789,6 +789,7 @@ type AlertRule struct {
 	ObservationScheduleAt           pgtype.Timestamptz
 	AnomalyCheckedAt                pgtype.Timestamptz
 	AnomalyEpisodeChannels          pgtype.Bool
+	EnvironmentScopeID              pgtype.UUID
 }
 
 type AlertRuleChannel struct {

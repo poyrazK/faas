@@ -89,7 +89,7 @@ func checkChannelResolveRetries(t *testing.T, ctx context.Context, s channelRetr
 	if err := s.DeferAlertChannelResolveRetry(ctx, pending, sentAt, until.Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.ClearAlertChannelResolveRetries(ctx, rule.ID, sentAt); err != nil {
+	if err := s.ClearAlertChannelResolveRetries(ctx, rule.ID, sentAt, false); err != nil {
 		t.Fatal(err)
 	}
 	if got := due(until); len(got) != 1 {
@@ -112,7 +112,7 @@ func checkChannelResolveRetries(t *testing.T, ctx context.Context, s channelRetr
 	if _, err := s.SetAlertRuleState(ctx, rule.ID, state.AlertStateOk, at.Add(time.Minute)); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.ClearAlertChannelResolveRetries(ctx, rule.ID, at); err != nil {
+	if err := s.ClearAlertChannelResolveRetries(ctx, rule.ID, at, false); err != nil {
 		t.Fatal(err)
 	}
 	if got := due(at.Add(time.Hour)); len(got) != 0 {
@@ -160,4 +160,61 @@ func TestPgStore_ChannelResolveRetries(t *testing.T) {
 		t.Fatal(err)
 	}
 	checkChannelResolveRetries(t, ctx, s, rule)
+}
+
+func TestPgStore_AnomalyAcceptedRefireReplacesPagerDutyRecovery(t *testing.T) {
+	s, pool, ctx := pgStoreWithPool(t)
+	accountID, appID, _ := seedLiveDeploy(t, s, ctx)
+	input := pgSampleAlertRule(accountID, appID)
+	input.Metric, input.Comparison, input.Threshold = state.AlertMetricRequestCount, state.AlertAboveBaseline, 3
+	rule, err := s.CreateAlertRule(ctx, input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	channel, err := s.CreateNotificationChannel(ctx, state.NotificationChannel{
+		AccountID: accountID, Name: "pager", Kind: "pagerduty", TargetSealed: []byte("pager-key"), PagerDutyRegion: "us",
+	}, api.MaxNotificationChannelsPerAccount)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetAlertRuleChannels(ctx, rule.ID, []string{channel.ID}); err != nil {
+		t.Fatal(err)
+	}
+	recovered := rule.UpdatedAt.Add(time.Second)
+	if err := s.RecordAlertChannelResolveRetry(ctx, state.AlertChannelResolveRetry{
+		RuleID: rule.ID, ChannelID: channel.ID, ResolvedAt: recovered, NextAttemptAt: recovered,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	fired := recovered.Add(time.Minute).Truncate(time.Microsecond)
+	if accepted, err := s.RecordAlertAnomalyEvaluation(ctx, rule, fired, api.AlertAnomalyEvaluation{}); err != nil || !accepted {
+		t.Fatalf("record refire: accepted=%v err=%v", accepted, err)
+	}
+	lease := fired.Add(time.Minute)
+	_, won, recipients, err := s.ClaimAlertFire(state.WithAlertFireEvaluation(ctx, rule, true, lease), rule.ID, "accepted-refire", nil, 400, fired)
+	if err != nil || !won {
+		t.Fatalf("claim refire: won=%v err=%v", won, err)
+	}
+	if err := s.ClearAlertChannelResolveRetries(ctx, rule.ID, fired, true); err != nil {
+		t.Fatal(err)
+	}
+	check := func(want int) {
+		t.Helper()
+		var count int
+		err := pool.QueryRow(ctx, "SELECT count(*) FROM alert_channel_resolve_retries WHERE rule_id = $1 AND channel_id = $2", rule.ID, channel.ID).Scan(&count)
+		if err != nil || count != want {
+			t.Fatalf("outstanding recovery retries=%d want=%d err=%v", count, want, err)
+		}
+	}
+	check(1)
+	for _, fire := range recipients.Ready {
+		if fire.ChannelID == channel.ID {
+			if _, err := s.FinishDeferredAlertFire(ctx, fire.ID, fired, lease, "", &channel); err != nil {
+				t.Fatal(err)
+			}
+			check(0)
+			return
+		}
+	}
+	t.Fatal("PagerDuty refire was missing from the claim")
 }

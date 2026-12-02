@@ -4697,8 +4697,7 @@ func (m *MemStore) DeleteProjectEnvironmentWithCleanup(
 		}
 	}
 	m.deleteAlertRulesLocked(func(rule AlertRule) bool {
-		app, ok := m.apps[rule.AppID]
-		return ok && app.AccountID == accountID && app.ProjectID == projectID && rule.EnvironmentScope == slug
+		return rule.EnvironmentScopeID == environmentID
 	})
 	m.deleteProjectEnvironmentBranchLocked(environmentID)
 	delete(m.projectEnvironments, environmentID)
@@ -26006,7 +26005,7 @@ func (m *MemStore) ListCronsForAccount(_ context.Context, accountID string) ([]C
 // returned row carries the DB-assigned id and created_at via the
 // same field values the PgStore does (default gen_random_uuid +
 // default now() are faked by MemStore with newID/time.Now).
-func (m *MemStore) CreateAlertRule(_ context.Context, in AlertRule) (AlertRule, error) {
+func (m *MemStore) CreateAlertRule(ctx context.Context, in AlertRule) (AlertRule, error) {
 	in = defaultMCPProtocolAlert(in)
 	if in.RecoveryConfirmationChecks == 0 {
 		in.RecoveryConfirmationChecks = 1
@@ -26017,6 +26016,13 @@ func (m *MemStore) CreateAlertRule(_ context.Context, in AlertRule) (AlertRule, 
 	in.CustomMetricLabels = cloneCustomMetricLabels(in.CustomMetricLabels)
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if !m.alertEnvironmentBindingCurrentLocked(ctx) {
+		return AlertRule{}, ErrInvalidArgument
+	}
+	m.bindAlertScopeLocked(&in)
+	if !enabledAlertScopeBound(in) {
+		return AlertRule{}, ErrInvalidArgument
+	}
 	for _, existing := range m.alertRules {
 		// Names are unique per app and environment, and per account among
 		// account-wide rules (ADR-20261029203000, ADR-20261104120000).
@@ -26061,6 +26067,10 @@ func (m *MemStore) CreateAlertRuleIfUnderQuota(ctx context.Context, in AlertRule
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if !m.alertEnvironmentBindingCurrentLocked(ctx) {
+		return AlertRule{}, ErrInvalidArgument
+	}
+	m.bindAlertScopeLocked(&in)
+	if !enabledAlertScopeBound(in) {
 		return AlertRule{}, ErrInvalidArgument
 	}
 	for _, existing := range m.alertRules {
@@ -26256,6 +26266,16 @@ func (m *MemStore) UpdateAlertRule(ctx context.Context, id string, p UpdateAlert
 	}
 	if !validMCPProtocolAlert(r) || !validAlertRollbackWindow(r) || !validAlertFailureFilter(r) || !validAlertObservationMode(r) || !validAlertRecoveryConfirmation(r) ||
 		!alertScopeEditAllowed(before, p, r.ObserveOnly) {
+		return AlertRule{}, ErrInvalidArgument
+	}
+	_, rebind := alertScopeRebinding(ctx, before, p)
+	if rebind && !before.ObserveOnly && !r.ObserveOnly {
+		return AlertRule{}, ErrInvalidArgument
+	}
+	if r.EnvironmentScope != before.EnvironmentScope || rebind {
+		m.bindAlertScopeLocked(&r)
+	}
+	if !enabledAlertScopeBound(r) {
 		return AlertRule{}, ErrInvalidArgument
 	}
 	channels := m.alertRuleChannels[id]

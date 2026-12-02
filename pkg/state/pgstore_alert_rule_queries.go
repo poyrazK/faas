@@ -60,6 +60,9 @@ func customerAlertRule(row sqlc.AlertRule) AlertRule {
 	}
 	r.ObserveOnly = row.ObserveOnly
 	r.EnvironmentScope = row.EnvironmentScope
+	if row.EnvironmentScopeID.Valid {
+		r.EnvironmentScopeID = uuid.UUID(row.EnvironmentScopeID.Bytes).String()
+	}
 	r.RecoveryConfirmationChecks = int(row.RecoveryConfirmationChecks)
 	r.Enabled = row.Enabled || row.ObservationEnabled
 	r.observationStartedAt, r.observationEndedAt = row.ObservationStartedAt.Time, row.ObservationEndedAt.Time
@@ -245,8 +248,13 @@ func (s *PgStore) UpdateAlertRule(ctx context.Context, id string, p UpdateAlertR
 	if p.ObserveOnly != nil {
 		observeOnly = *p.ObserveOnly
 	}
-	if !alertScopeEditAllowed(old, p, observeOnly) {
+	scope, rebind := alertScopeRebinding(ctx, old, p)
+	if !alertScopeEditAllowed(old, p, observeOnly) || rebind && !old.ObserveOnly && !observeOnly {
 		return AlertRule{}, ErrInvalidArgument
+	}
+	var scopeID pgtype.UUID
+	if rebind {
+		scopeID = mustPgUUID(scope.ID)
 	}
 	at := nextAlertRuleEditAt(old.UpdatedAt)
 	history := old.ObservedIncidents
@@ -302,6 +310,7 @@ func (s *PgStore) UpdateAlertRule(ctx context.Context, id string, p UpdateAlertR
 		ObservationEndedAt:         pgtype.Timestamptz{Time: ended, Valid: !ended.IsZero()},
 		ResetObservationSchedule:   resetCoverage,
 		EnvironmentScope:           alertOptionalText(p.EnvironmentScope),
+		EnvironmentScopeID:         scopeID,
 		RecoveryConfirmationChecks: alertOptionalInt(p.RecoveryConfirmationChecks),
 		ObservedIncidents:          incidents, UpdatedAt: updatedAt,
 		McpMinCalls: alertOptionalInt(p.MCPMinCalls), McpForMinutes: alertOptionalInt(p.MCPForMinutes),

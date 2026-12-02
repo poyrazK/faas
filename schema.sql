@@ -781,6 +781,12 @@ CREATE FUNCTION public.alert_deliveries_capture_legacy_route() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 BEGIN
+    -- A previous meterd may have already read an orphan before migration.
+    IF EXISTS (SELECT 1 FROM alert_rules r WHERE r.id = NEW.rule_id
+                 AND r.environment_scope NOT IN ('', 'default') AND r.environment_scope_id IS NULL) THEN
+        RETURN NULL;
+    END IF;
+
     SELECT r.webhook_url INTO NEW.webhook_url FROM alert_rules r
      WHERE r.id = NEW.rule_id AND r.comparison IN ('above_baseline', 'below_baseline')
        AND r.updated_at <= NEW.fired_at;
@@ -870,6 +876,34 @@ $$;
 
 
 --
+-- Name: alert_rules_bind_anomaly_environment(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.alert_rules_bind_anomaly_environment() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF NEW.environment_scope IN ('', 'default') THEN
+        NEW.environment_scope_id = NULL;
+    ELSIF TG_OP = 'INSERT' OR NEW.environment_scope IS DISTINCT FROM OLD.environment_scope
+          OR NEW.environment_scope_id IS DISTINCT FROM OLD.environment_scope_id THEN
+        SELECT environment.id INTO NEW.environment_scope_id
+          FROM apps app JOIN project_environments environment
+            ON environment.project_id = app.project_id AND environment.account_id = app.account_id
+         WHERE app.id = NEW.app_id AND app.account_id = NEW.account_id AND environment.slug = NEW.environment_scope
+         FOR SHARE OF environment;
+    END IF;
+    IF NEW.environment_scope NOT IN ('', 'default') AND NEW.environment_scope_id IS NULL
+       AND (NEW.enabled OR NEW.observation_enabled) THEN
+        RAISE EXCEPTION 'alert environment must be selected again'
+            USING ERRCODE = '23514', CONSTRAINT = 'alert_rules_named_scope_bound';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+
+--
 -- Name: alert_rules_custom_metric_metric_base(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -907,13 +941,14 @@ BEGIN
                  AND d.fired_at BETWEEN s.episode_opened_at AND s.queued_at
                  AND f.leased_until > statement_timestamp()
           ) f
-         WHERE s.rule_id = OLD.id AND s.recovery_due_at IS NOT NULL
+         WHERE s.rule_id = OLD.id
            AND EXISTS (SELECT 1 FROM accounts a WHERE a.id = OLD.account_id)
     )
     UPDATE alert_webhook_stand_downs s
        SET recipient_accepted = s.recipient_accepted OR p.accepted, account_id = OLD.account_id,
            pending_fire_delivery_ids = p.ids,
-           recovery_due_at = greatest(s.recovery_due_at, p.deadline)
+           recovery_due_at = greatest(coalesce(s.recovery_due_at, s.next_attempt_at), p.deadline),
+           next_attempt_at = 'infinity'::timestamptz
       FROM pending p WHERE s.id = p.id;
     DELETE FROM alert_webhook_stand_downs s WHERE s.rule_id = OLD.id AND NOT s.recipient_accepted
         AND cardinality(s.pending_fire_delivery_ids) = 0;
@@ -23907,6 +23942,24 @@ $$;
 
 
 --
+-- Name: notification_channels_keep_pagerduty_recovery(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.notification_channels_keep_pagerduty_recovery() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM accounts a WHERE a.id = OLD.account_id)
+       AND EXISTS (SELECT 1 FROM alert_channel_stand_downs s WHERE s.channel_id = OLD.id) THEN
+        RAISE EXCEPTION 'PagerDuty channel has a queued recovery'
+            USING ERRCODE = '23514', CONSTRAINT = 'notification_channels_pagerduty_recovery';
+    END IF;
+    RETURN OLD;
+END;
+$$;
+
+
+--
 -- Name: notification_outbox_target_node(text, text); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -26003,22 +26056,6 @@ BEGIN
            AND NOT snapshots.stale AND snapshots.created_at <= changed;
     END IF;
     RETURN NULL;
-END;
-$$;
-
-
---
--- Name: project_environments_delete_scoped_anomaly_alerts(); Type: FUNCTION; Schema: public; Owner: -
---
-
-CREATE FUNCTION public.project_environments_delete_scoped_anomaly_alerts() RETURNS trigger
-    LANGUAGE plpgsql
-    AS $$
-BEGIN
-    DELETE FROM alert_rules AS rule USING apps AS app
-     WHERE app.id = rule.app_id AND app.account_id = OLD.account_id AND app.project_id = OLD.project_id
-       AND rule.environment_scope = OLD.slug;
-    RETURN OLD;
 END;
 $$;
 
@@ -33892,6 +33929,7 @@ CREATE TABLE public.alert_rules (
     observation_schedule_at timestamp with time zone,
     anomaly_checked_at timestamp with time zone,
     anomaly_episode_channels boolean,
+    environment_scope_id uuid,
     CONSTRAINT alert_rules_action_chk CHECK ((action = ANY (ARRAY['webhook'::text, 'rollback'::text, 'demote'::text, 'promote'::text]))),
     CONSTRAINT alert_rules_ai_budget_alerts_chk CHECK (((metric <> 'ai_budget_alerts'::text) OR ((app_id IS NOT NULL) AND (event_subscription_id IS NULL) AND (action = 'webhook'::text) AND (window_spec = ANY (ARRAY['5m'::text, '15m'::text, '1h'::text, '6h'::text, '24h'::text]))))),
     CONSTRAINT alert_rules_cache_metric_action_chk CHECK (((metric <> ALL (ARRAY['cache_memory_used_pct'::text, 'cache_evicted_keys'::text, 'cache_resets'::text])) OR (action = 'webhook'::text))),
@@ -84930,6 +84968,13 @@ CREATE INDEX alert_rules_environment_idx ON public.alert_rules USING btree (envi
 
 
 --
+-- Name: alert_rules_environment_scope_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX alert_rules_environment_scope_idx ON public.alert_rules USING btree (environment_scope_id) WHERE (environment_scope_id IS NOT NULL);
+
+
+--
 -- Name: alert_rules_org_id_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -97811,6 +97856,13 @@ CREATE TRIGGER alert_rule_environment_guard BEFORE INSERT OR UPDATE OF environme
 
 
 --
+-- Name: alert_rules alert_rules_bind_anomaly_environment; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER alert_rules_bind_anomaly_environment BEFORE INSERT OR UPDATE OF environment_scope, enabled, observation_enabled ON public.alert_rules FOR EACH ROW EXECUTE FUNCTION public.alert_rules_bind_anomaly_environment();
+
+
+--
 -- Name: alert_rules alert_rules_channel_stand_downs; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -102651,6 +102703,13 @@ CREATE TRIGGER notification_channels_change_pagerduty_route BEFORE UPDATE OF upd
 
 
 --
+-- Name: notification_channels notification_channels_keep_pagerduty_recovery; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER notification_channels_keep_pagerduty_recovery BEFORE DELETE ON public.notification_channels FOR EACH ROW WHEN ((old.kind = 'pagerduty'::text)) EXECUTE FUNCTION public.notification_channels_keep_pagerduty_recovery();
+
+
+--
 -- Name: object_storage_write_admissions object_aaa_write_key_fence; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -103810,13 +103869,6 @@ CREATE TRIGGER project_environment_secrets_follow_environment AFTER DELETE ON pu
 --
 
 CREATE TRIGGER project_environment_workload_head_changed AFTER INSERT OR UPDATE ON public.project_environment_workload_heads FOR EACH ROW EXECUTE FUNCTION public.notify_project_environment_workload_head();
-
-
---
--- Name: project_environments project_environments_delete_scoped_anomaly_alerts; Type: TRIGGER; Schema: public; Owner: -
---
-
-CREATE TRIGGER project_environments_delete_scoped_anomaly_alerts BEFORE DELETE ON public.project_environments FOR EACH ROW EXECUTE FUNCTION public.project_environments_delete_scoped_anomaly_alerts();
 
 
 --
@@ -106108,6 +106160,14 @@ ALTER TABLE ONLY public.alert_rules
 
 ALTER TABLE ONLY public.alert_rules
     ADD CONSTRAINT alert_rules_environment_fkey FOREIGN KEY (environment_id) REFERENCES public.project_environments(id) ON DELETE CASCADE NOT VALID;
+
+
+--
+-- Name: alert_rules alert_rules_environment_scope_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.alert_rules
+    ADD CONSTRAINT alert_rules_environment_scope_fkey FOREIGN KEY (environment_scope_id) REFERENCES public.project_environments(id) ON DELETE CASCADE;
 
 
 --

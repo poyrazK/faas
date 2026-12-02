@@ -6,6 +6,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/markers"
 	"github.com/onebox-faas/faas/pkg/sharedruntime"
+	"github.com/onebox-faas/faas/pkg/sharedruntime/nodetrace"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
@@ -57,6 +58,23 @@ func sharedSourceAppRuntime(app state.App, fw Framework, specs []string, dockerf
 // (ADR-20261124160000); FAAS_NEXT_STANDALONE=0 turns it off.
 func nextStandaloneBuild(sharedRuntime string, env func(string) string) bool {
 	return sharedRuntime != "" && sharedruntime.NextStandaloneEnabled(env(sharedruntime.NextStandaloneEnv))
+}
+
+// nodeTraceBuild reports whether a build on the shared runner base
+// sharedRuntime ("" for none) lists the node_modules files the app loads
+// (ADR-20261130205742); FAAS_NODE_TRACE=0 turns it off. guest-init applies
+// it only to Railpack Node builds.
+func nodeTraceBuild(sharedRuntime string, env func(string) string) bool {
+	return sharedRuntime != "" && !sharedruntime.PythonRuntime(sharedRuntime) && sharedruntime.NodeTraceEnabled(env(sharedruntime.NodeTraceEnv))
+}
+
+// nodeTraceScript is the trace a build with the trace on carries in its
+// manifest, or "".
+func nodeTraceScript(on bool) string {
+	if !on {
+		return ""
+	}
+	return nodetrace.Script
 }
 
 // artifactOverPlanCap returns why a build artifact of artifactBytes fails

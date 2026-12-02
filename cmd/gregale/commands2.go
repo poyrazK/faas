@@ -9110,14 +9110,31 @@ func startupCrashExcerpt(detail string) []string {
 // "permission denied for schema public"; the deploy showed only the generic
 // crash fix, so the agent spent turns finding MIGRATION_DATABASE_URL (agent
 // eval 2026-11-23).
+//
+// A Node app that cannot load a module may have lost it to the dependency
+// trace, which ships only the node_modules files the start and release
+// commands load (ADR-20261130205742): name the module and the opt-out.
 func startupCrashCauseHint(code, detail string) string {
-	if code != api.CodeAppStartupCrash || !postgresSchemaDenied.MatchString(detail) {
+	if code != api.CodeAppStartupCrash {
 		return ""
 	}
-	return "PostgreSQL refused a schema change: the serving DATABASE_URL cannot create or alter tables. " +
-		"Attach the database with `gregale postgres attach <db> <app> --env MIGRATION_DATABASE_URL --access migration` " +
-		"and run the change in release.command (gregale.yaml), which receives that credential."
+	if postgresSchemaDenied.MatchString(detail) {
+		return "PostgreSQL refused a schema change: the serving DATABASE_URL cannot create or alter tables. " +
+			"Attach the database with `gregale postgres attach <db> <app> --env MIGRATION_DATABASE_URL --access migration` " +
+			"and run the change in release.command (gregale.yaml), which receives that credential."
+	}
+	if m := nodeModuleMissing.FindStringSubmatch(detail); m != nil {
+		return fmt.Sprintf("Node could not load %q. If it is one of your dependencies, the app layer may have left it out: "+
+			"Gregale ships only the node_modules files your start and release commands load, and a module loaded by a name built at runtime can be missed. "+
+			"Set `trace_dependencies: false` in gregale.yaml and redeploy to ship all of node_modules. If it is not a dependency, add it to package.json.", m[1])
+	}
+	return ""
 }
+
+// nodeModuleMissing matches Node's error for a module it cannot find, from
+// require (`Cannot find module 'x'`) or import (`Cannot find package 'x'`,
+// `Cannot find module '/app/node_modules/x/y.mjs'`).
+var nodeModuleMissing = regexp.MustCompile(`Cannot find (?:module|package) '([^'\n]{1,200})'`)
 
 // postgresSchemaDenied matches PostgreSQL's wording for a refused schema
 // change: creating in a schema, or altering an object the role does not own.

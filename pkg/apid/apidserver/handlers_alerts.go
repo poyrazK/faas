@@ -548,13 +548,19 @@ func (s *server) updateAlertRule(w http.ResponseWriter, r *http.Request, acct st
 	if !s.checkUpdatedStageAlertRule(w, merged) {
 		return
 	}
-	scopeChanged := merged.EnvironmentScope != row.EnvironmentScope
+	namedScope := merged.EnvironmentScope != "" && merged.EnvironmentScope != api.DefaultEnvScope
+	rebind := namedScope && req.EnvironmentScope != nil && row.EnvironmentScopeID == ""
+	scopeChanged := merged.EnvironmentScope != row.EnvironmentScope || rebind
 	if scopeChanged && !row.ObserveOnly && !merged.ObserveOnly {
 		api.WriteProblem(w, api.ErrAlertRuleInvalid("switch to Observe only to change the environment"))
 		return
 	}
+	if namedScope && row.EnvironmentScopeID == "" && merged.Enabled && !scopeChanged {
+		api.WriteProblem(w, api.ErrAlertRuleInvalid("select the environment again in Observe only before enabling the rule"))
+		return
+	}
 	var environment state.ProjectEnvironment
-	if (scopeChanged || row.ObserveOnly && !merged.ObserveOnly) && merged.EnvironmentScope != "" && merged.EnvironmentScope != api.DefaultEnvScope {
+	if namedScope && (scopeChanged || row.ObserveOnly && !merged.ObserveOnly) {
 		app, err := s.store.AppByID(r.Context(), row.AppID)
 		if err != nil {
 			api.WriteProblem(w, api.ErrCapacity("could not resolve the alert app"))

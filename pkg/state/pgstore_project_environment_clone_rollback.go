@@ -53,8 +53,8 @@ func (s *PgStore) rollbackProjectEnvironmentCloneOnce(ctx context.Context, accou
 			   and (s.managed_postgres_binding_id is not null
 			        or s.managed_object_storage_credential_id is not null)
 		), exists (
-			select 1 from apps a join alert_rules r on r.app_id = a.id
-			 where a.account_id = $1 and a.project_id = $2 and r.environment_scope = $3
+			select 1 from project_environments e join alert_rules r on r.environment_scope_id = e.id
+			 where e.account_id = $1 and e.project_id = $2 and e.slug = $3
 		)
 	`, accountID, projectID, slug).Scan(&hasDeployments, &hasManagedSecrets, &hasAnomalyRules); err != nil {
 		return mapErr(err)

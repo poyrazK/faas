@@ -178,8 +178,9 @@ retried for a few seconds. After that a fire is retried while the rule is
 still firing (30 seconds, doubling, at most five minutes apart) until its
 cool-down ends, when the next fire takes over, and a resolve is retried with backoff (a
 minute, doubling, at most an hour apart) for up to a day, so a PagerDuty
-incident is not left open by a short outage; a new fire of the rule replaces
-the pending resolve. Every failed channel notice is recorded in the audit log
+incident is not left open by a short outage. For an anomaly rule, PagerDuty
+must accept the new fire before it replaces a pending resolve. Other channels
+replace pending resolves when the rule fires again. Every failed channel notice is recorded in the audit log
 as `notification_channel.delivery_failed`, and a resolve given up after a
 day as `notification_channel.resolve_abandoned`.
 
@@ -325,7 +326,10 @@ scheduler restart preserves the count.
 For an environment-scoped rule, **Notify** keeps the saved environment and
 sends to the configured channels and webhook. Switch to **Observe only** to
 change the environment of a notifying rule. Channel messages identify the
-environment. Scoped webhook fire and resolve events include
+environment. If an older scoped rule was paused because its original environment could not
+be verified, switch to **Observe only** and explicitly select the environment
+again before switching back to **Notify**. Scoped webhook fire and resolve
+events include
 `environment_scope`. Deleting a named environment removes its scoped anomaly
 rules. A replacement with the same name builds a baseline from its own
 traffic history.

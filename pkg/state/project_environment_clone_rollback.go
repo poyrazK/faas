@@ -45,7 +45,7 @@ func (m *MemStore) RollbackProjectEnvironmentClone(_ context.Context, accountID,
 	}
 
 	for _, rule := range m.alertRules {
-		if rule.EnvironmentScope == slug && m.apps[rule.AppID].ProjectID == projectID {
+		if rule.EnvironmentScopeID == environmentID {
 			return ErrConflict
 		}
 	}

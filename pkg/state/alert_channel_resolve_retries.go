@@ -38,7 +38,7 @@ type AlertChannelResolveRetryStore interface {
 	DeleteAlertChannelResolveRetry(ctx context.Context, ruleID, channelID string) error
 	// ClearAlertChannelResolveRetries forgets a rule's retries; a new fire
 	// supersedes the recovery it had not delivered.
-	ClearAlertChannelResolveRetries(ctx context.Context, ruleID string, now time.Time) error
+	ClearAlertChannelResolveRetries(ctx context.Context, ruleID string, now time.Time, preservePagerDuty bool) error
 	// DueAlertChannelResolveRetries lists up to maxRows eligible retries,
 	// the longest-waiting first.
 	DueAlertChannelResolveRetries(ctx context.Context, now time.Time, maxRows int) ([]AlertChannelResolveRetry, error)
@@ -75,13 +75,13 @@ func (s *PgStore) DeleteAlertChannelResolveRetry(ctx context.Context, ruleID, ch
 	return nil
 }
 
-func (s *PgStore) ClearAlertChannelResolveRetries(ctx context.Context, ruleID string, now time.Time) error {
+func (s *PgStore) ClearAlertChannelResolveRetries(ctx context.Context, ruleID string, now time.Time, preservePagerDuty bool) error {
 	rule, err := alertPgUUID(ruleID)
 	if err != nil || !rule.Valid {
 		return ErrInvalidArgument
 	}
 	if err := sqlc.New().ClearAlertChannelResolveRetries(ctx, s.pool, sqlc.ClearAlertChannelResolveRetriesParams{
-		RuleID: rule, Now: pgtype.Timestamptz{Time: now, Valid: true},
+		RuleID: rule, Now: pgtype.Timestamptz{Time: now, Valid: true}, PreservePagerduty: preservePagerDuty,
 	}); err != nil {
 		return fmt.Errorf("state: clear channel resolve retries: %w", err)
 	}
@@ -199,11 +199,12 @@ func (m *MemStore) DeleteAlertChannelResolveRetry(_ context.Context, ruleID, cha
 	return nil
 }
 
-func (m *MemStore) ClearAlertChannelResolveRetries(_ context.Context, ruleID string, now time.Time) error {
+func (m *MemStore) ClearAlertChannelResolveRetries(_ context.Context, ruleID string, now time.Time, preservePagerDuty bool) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.clearAlertChannelResolveRetriesLocked(func(k alertChannelRetryKey) bool {
-		return k.rule == ruleID && !m.alertChannelResolveRetries[k].LeaseUntil.After(now)
+		return k.rule == ruleID && !m.alertChannelResolveRetries[k].LeaseUntil.After(now) &&
+			(!preservePagerDuty || !m.isPagerDutyResolveChannelLocked(m.alertRules[ruleID], k.channel))
 	})
 	return nil
 }

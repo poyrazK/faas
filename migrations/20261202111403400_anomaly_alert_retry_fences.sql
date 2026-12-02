@@ -12,6 +12,7 @@ ALTER TABLE alert_episodes ADD COLUMN IF NOT EXISTS webhook_fire_receipts jsonb 
 ALTER TABLE alert_episodes ADD COLUMN IF NOT EXISTS delivered_pagerduty_channel_ids uuid[] NOT NULL DEFAULT '{}';
 ALTER TABLE alert_episodes ADD COLUMN IF NOT EXISTS legacy_pagerduty_channel_ids uuid[];
 ALTER TABLE notification_channels ADD COLUMN IF NOT EXISTS pagerduty_route_generation bigint NOT NULL DEFAULT 0;
+ALTER TABLE alert_rules ADD COLUMN IF NOT EXISTS environment_scope_id uuid;
 
 -- Customer route changes invalidate the old integration's fire receipts.
 -- The host seal rewrap does not write updated_at and keeps the same route.
@@ -35,6 +36,25 @@ CREATE OR REPLACE TRIGGER notification_channels_change_pagerduty_route
           IS DISTINCT FROM (NEW.target_sealed, NEW.pagerduty_region))
     EXECUTE FUNCTION notification_channels_change_pagerduty_route();
 
+-- Older API writers delete channels directly. Keep a queued terminal event
+-- from cascading away while its owning account is still live.
+-- +goose StatementBegin
+CREATE OR REPLACE FUNCTION notification_channels_keep_pagerduty_recovery() RETURNS trigger
+    LANGUAGE plpgsql AS $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM accounts a WHERE a.id = OLD.account_id)
+       AND EXISTS (SELECT 1 FROM alert_channel_stand_downs s WHERE s.channel_id = OLD.id) THEN
+        RAISE EXCEPTION 'PagerDuty channel has a queued recovery'
+            USING ERRCODE = '23514', CONSTRAINT = 'notification_channels_pagerduty_recovery';
+    END IF;
+    RETURN OLD;
+END;
+$$;
+-- +goose StatementEnd
+CREATE OR REPLACE TRIGGER notification_channels_keep_pagerduty_recovery
+    BEFORE DELETE ON notification_channels FOR EACH ROW WHEN (OLD.kind = 'pagerduty')
+    EXECUTE FUNCTION notification_channels_keep_pagerduty_recovery();
+
 -- An older meterd can still claim fires after the migration runs. Its claim
 -- holds the rule lock, sets alert_handoff_claim, and omits the webhook URL.
 -- Capture the route while the lock is held and reset any receipt mode left
@@ -43,6 +63,12 @@ CREATE OR REPLACE TRIGGER notification_channels_change_pagerduty_route
 CREATE OR REPLACE FUNCTION alert_deliveries_capture_legacy_route() RETURNS trigger
     LANGUAGE plpgsql AS $$
 BEGIN
+    -- A previous meterd may have already read an orphan before migration.
+    IF EXISTS (SELECT 1 FROM alert_rules r WHERE r.id = NEW.rule_id
+                 AND r.environment_scope NOT IN ('', 'default') AND r.environment_scope_id IS NULL) THEN
+        RETURN NULL;
+    END IF;
+
     SELECT r.webhook_url INTO NEW.webhook_url FROM alert_rules r
      WHERE r.id = NEW.rule_id AND r.comparison IN ('above_baseline', 'below_baseline')
        AND r.updated_at <= NEW.fired_at;
@@ -278,13 +304,14 @@ BEGIN
                  AND d.fired_at BETWEEN s.episode_opened_at AND s.queued_at
                  AND f.leased_until > statement_timestamp()
           ) f
-         WHERE s.rule_id = OLD.id AND s.recovery_due_at IS NOT NULL
+         WHERE s.rule_id = OLD.id
            AND EXISTS (SELECT 1 FROM accounts a WHERE a.id = OLD.account_id)
     )
     UPDATE alert_webhook_stand_downs s
        SET recipient_accepted = s.recipient_accepted OR p.accepted, account_id = OLD.account_id,
            pending_fire_delivery_ids = p.ids,
-           recovery_due_at = greatest(s.recovery_due_at, p.deadline)
+           recovery_due_at = greatest(coalesce(s.recovery_due_at, s.next_attempt_at), p.deadline),
+           next_attempt_at = 'infinity'::timestamptz
       FROM pending p WHERE s.id = p.id;
     DELETE FROM alert_webhook_stand_downs s WHERE s.rule_id = OLD.id AND NOT s.recipient_accepted
         AND cardinality(s.pending_fire_delivery_ids) = 0;
@@ -328,22 +355,102 @@ $$;
 
 ALTER TABLE alert_webhook_stand_downs DROP CONSTRAINT IF EXISTS alert_webhook_stand_downs_rule_id_fkey;
 
--- A rule scoped through the app alerts API may have no environment ID.
--- Enforce its ownership at deletion even when an older apid deletes the
--- environment or a database cascade removes it.
+-- Keep the environment selected for evaluation separate from environment_id,
+-- which owns a rule created through an environment-specific management API.
+
 -- +goose StatementBegin
-CREATE OR REPLACE FUNCTION project_environments_delete_scoped_anomaly_alerts() RETURNS trigger
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_index WHERE indexrelid = to_regclass('alert_rules_environment_scope_idx') AND NOT indisvalid) THEN
+        EXECUTE 'DROP INDEX alert_rules_environment_scope_idx';
+    END IF;
+END
+$$;
+-- +goose StatementEnd
+CREATE INDEX CONCURRENTLY IF NOT EXISTS alert_rules_environment_scope_idx
+    ON alert_rules (environment_scope_id) WHERE environment_scope_id IS NOT NULL;
+
+-- +goose StatementBegin
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'alert_rules'::regclass
+                   AND conname = 'alert_rules_environment_scope_fkey') THEN
+        ALTER TABLE alert_rules ADD CONSTRAINT alert_rules_environment_scope_fkey
+            FOREIGN KEY (environment_scope_id) REFERENCES project_environments(id) ON DELETE CASCADE NOT VALID;
+    END IF;
+END
+$$;
+-- +goose StatementEnd
+ALTER TABLE alert_rules VALIDATE CONSTRAINT alert_rules_environment_scope_fkey;
+
+-- Old API writers only provide the slug. Resolve new selections while the
+-- environment row is still live. Enabling a legacy orphan requires an
+-- explicit rebind, including when the slug happens to exist again.
+-- +goose StatementBegin
+CREATE OR REPLACE FUNCTION alert_rules_bind_anomaly_environment() RETURNS trigger
     LANGUAGE plpgsql AS $$
 BEGIN
-    DELETE FROM alert_rules AS rule USING apps AS app
-     WHERE app.id = rule.app_id AND app.account_id = OLD.account_id AND app.project_id = OLD.project_id
-       AND rule.environment_scope = OLD.slug;
-    RETURN OLD;
+    IF NEW.environment_scope IN ('', 'default') THEN
+        NEW.environment_scope_id = NULL;
+    ELSIF TG_OP = 'INSERT' OR NEW.environment_scope IS DISTINCT FROM OLD.environment_scope
+          OR NEW.environment_scope_id IS DISTINCT FROM OLD.environment_scope_id THEN
+        SELECT environment.id INTO NEW.environment_scope_id
+          FROM apps app JOIN project_environments environment
+            ON environment.project_id = app.project_id AND environment.account_id = app.account_id
+         WHERE app.id = NEW.app_id AND app.account_id = NEW.account_id AND environment.slug = NEW.environment_scope
+         FOR SHARE OF environment;
+    END IF;
+    IF NEW.environment_scope NOT IN ('', 'default') AND NEW.environment_scope_id IS NULL
+       AND (NEW.enabled OR NEW.observation_enabled) THEN
+        RAISE EXCEPTION 'alert environment must be selected again'
+            USING ERRCODE = '23514', CONSTRAINT = 'alert_rules_named_scope_bound';
+    END IF;
+    RETURN NEW;
 END;
 $$;
 -- +goose StatementEnd
-CREATE OR REPLACE TRIGGER project_environments_delete_scoped_anomaly_alerts
-    BEFORE DELETE ON project_environments FOR EACH ROW EXECUTE FUNCTION project_environments_delete_scoped_anomaly_alerts();
+CREATE OR REPLACE TRIGGER alert_rules_bind_anomaly_environment
+    BEFORE INSERT OR UPDATE OF environment_scope, enabled, observation_enabled
+    ON alert_rules FOR EACH ROW EXECUTE FUNCTION alert_rules_bind_anomaly_environment();
+
+-- Retain verifiable selections. Earlier rules without an environment
+-- predating the rule may be orphaned, so pause them until explicitly rebound.
+-- +goose StatementBegin
+DO $$
+DECLARE affected integer;
+BEGIN
+    LOOP
+        PERFORM set_config('lock_timeout', '5s', true);
+        WITH batch AS (
+            SELECT r.id, e.id AS scope_id
+              FROM alert_rules r
+              JOIN apps a ON a.id = r.app_id AND a.account_id = r.account_id
+              JOIN project_environments e ON e.project_id = a.project_id AND e.account_id = a.account_id
+               AND e.slug = r.environment_scope AND (e.created_at <= r.created_at OR e.id = r.environment_id)
+             WHERE r.environment_scope NOT IN ('', 'default') AND r.environment_scope_id IS NULL
+             ORDER BY r.id LIMIT 1000 FOR UPDATE OF r FOR SHARE OF e
+        )
+        UPDATE alert_rules r SET environment_scope_id = b.scope_id FROM batch b WHERE r.id = b.id;
+        GET DIAGNOSTICS affected = ROW_COUNT;
+        COMMIT;
+        EXIT WHEN affected = 0;
+    END LOOP;
+
+    LOOP
+        PERFORM set_config('lock_timeout', '5s', true);
+        UPDATE alert_rules r SET enabled = false, observation_enabled = false, updated_at = greatest(r.updated_at, clock_timestamp())
+          WHERE r.id IN (
+              SELECT id FROM alert_rules WHERE environment_scope NOT IN ('', 'default')
+               AND environment_scope_id IS NULL AND (enabled OR observation_enabled)
+               ORDER BY id LIMIT 1000 FOR UPDATE
+          );
+        GET DIAGNOSTICS affected = ROW_COUNT;
+        COMMIT;
+        EXIT WHEN affected = 0;
+    END LOOP;
+END
+$$;
+-- +goose StatementEnd
 
 RESET statement_timeout;
 RESET lock_timeout;
@@ -351,8 +458,12 @@ RESET lock_timeout;
 -- +goose Down
 SET lock_timeout = '5s';
 
-DROP TRIGGER project_environments_delete_scoped_anomaly_alerts ON project_environments;
-DROP FUNCTION project_environments_delete_scoped_anomaly_alerts();
+DROP TRIGGER alert_rules_bind_anomaly_environment ON alert_rules;
+DROP FUNCTION alert_rules_bind_anomaly_environment();
+ALTER TABLE alert_rules DROP CONSTRAINT alert_rules_environment_scope_fkey;
+DROP INDEX CONCURRENTLY alert_rules_environment_scope_idx;
+DROP TRIGGER notification_channels_keep_pagerduty_recovery ON notification_channels;
+DROP FUNCTION notification_channels_keep_pagerduty_recovery();
 DROP TRIGGER notification_channels_change_pagerduty_route ON notification_channels;
 DROP FUNCTION notification_channels_change_pagerduty_route();
 ALTER TABLE notification_channels DROP COLUMN pagerduty_route_generation;
@@ -389,6 +500,7 @@ DROP TRIGGER alert_episodes_capture_legacy_pagerduty ON alert_episodes;
 DROP FUNCTION alert_episodes_capture_legacy_pagerduty();
 DROP TRIGGER alert_deliveries_capture_legacy_route ON alert_deliveries;
 DROP FUNCTION alert_deliveries_capture_legacy_route();
+ALTER TABLE alert_rules DROP COLUMN environment_scope_id;
 DROP TRIGGER alert_webhook_stand_downs_capture_legacy_episode ON alert_webhook_stand_downs;
 DROP FUNCTION alert_webhook_stand_downs_capture_legacy_episode();
 ALTER TABLE alert_webhook_stand_downs DROP COLUMN pending_fire_delivery_ids, DROP COLUMN recipient_accepted, DROP COLUMN account_id, DROP COLUMN episode_opened_at;

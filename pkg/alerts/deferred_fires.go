@@ -40,7 +40,7 @@ func (e *Evaluator) dispatchClaimedAlertFire(ctx context.Context, rule state.Ale
 		return
 	}
 	if len(recipients.Channels) > 0 && !channelsOff(ctx) {
-		e.clearChannelResolves(ctx, rule.ID, now)
+		e.clearChannelResolves(ctx, rule.ID, now, true)
 	}
 	type channelOutcome struct {
 		fire      state.AlertDeferredFire
@@ -187,7 +187,7 @@ func (e *Evaluator) deliverDeferredChannelFire(ctx, batchCtx context.Context, st
 		return false
 	}
 	if fire.Ordinary {
-		e.clearChannelResolves(batchCtx, rule.ID, now)
+		e.clearChannelResolves(batchCtx, rule.ID, now, true)
 	}
 	sent := e.sendAlertChannelTransport(batchCtx, rule, channel, fire, now)
 	delivered := e.settleLeasedAlertChannel(ctx, store, rule, fire, channel, sent, now, stats)

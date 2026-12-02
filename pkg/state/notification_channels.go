@@ -468,7 +468,7 @@ func (m *MemStore) pagerDutyChannelIncidentsLocked(accountID, channelID string, 
 		}
 	}
 	for key, standDown := range m.alertChannelStandDowns {
-		if key.channel == channelID && standDown.AccountID == accountID && standDown.observationTransition &&
+		if key.channel == channelID && standDown.AccountID == accountID &&
 			(deleting || standDown.PagerDutyTargetSealed == nil) {
 			byID[key.rule] = standDown.RuleName
 		}

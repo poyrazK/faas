@@ -1027,6 +1027,7 @@
       "enabled",
       "environment_id",
       "environment_scope",
+      "environment_scope_id",
       "event_subscription_id",
       "failure_source",
       "id",

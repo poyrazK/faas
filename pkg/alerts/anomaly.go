@@ -121,6 +121,9 @@ func (e *Evaluator) anomalyScopeReadyAt(ctx context.Context, rule state.AlertRul
 	if rule.EnvironmentScope == "" || rule.EnvironmentScope == api.DefaultEnvScope {
 		return time.Time{}, true
 	}
+	if rule.EnvironmentScopeID == "" {
+		return time.Time{}, false
+	}
 	store, ok := e.store.(interface {
 		ProjectEnvironmentBySlug(context.Context, string, string, string) (state.ProjectEnvironment, error)
 	})
@@ -132,7 +135,7 @@ func (e *Evaluator) anomalyScopeReadyAt(ctx context.Context, rule state.AlertRul
 		return time.Time{}, false
 	}
 	env, err := store.ProjectEnvironmentBySlug(ctx, app.AccountID, app.ProjectID, rule.EnvironmentScope)
-	if err != nil {
+	if err != nil || env.ID != rule.EnvironmentScopeID {
 		return time.Time{}, false
 	}
 	return appmetrics.AnomalyScopeReadyAt(env.CreatedAt.UTC(), string(rule.WindowSpec)), true

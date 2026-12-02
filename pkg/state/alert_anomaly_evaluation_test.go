@@ -243,6 +243,42 @@ func TestAnomalyEnvironmentDeletionRemovesScopedRules(t *testing.T) {
 	}
 }
 
+func TestPgStore_AnomalyOrphanRequiresExplicitRebinding(t *testing.T) {
+	s, pool, ctx := pgStoreWithPool(t)
+	acct, _, _ := seedLiveDeploy(t, s, ctx)
+	app, _ := seedAlertScopeApp(t, ctx, s, acct)
+	// A legacy rule kept its slug after the original environment was lost.
+	input := pgSampleAlertRule(acct, app.ID)
+	input.Metric, input.Comparison, input.Threshold = state.AlertMetricRequestCount, state.AlertAboveBaseline, 3
+	input.EnvironmentScope, input.ObserveOnly, input.Enabled = "orphaned", true, false
+	orphan, err := s.CreateAlertRule(ctx, input)
+	if err != nil || orphan.EnvironmentScopeID != "" {
+		t.Fatalf("create paused legacy orphan: %+v, %v", orphan, err)
+	}
+	replacement, err := s.CreateProjectEnvironment(ctx, state.ProjectEnvironment{AccountID: acct, ProjectID: app.ProjectID, Slug: input.EnvironmentScope})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, "UPDATE alert_rules SET observation_enabled = true WHERE id = $1", orphan.ID); err == nil {
+		t.Fatal("an older API enabled the orphan by slug")
+	}
+	if _, err := s.UpdateAlertRule(ctx, orphan.ID, state.UpdateAlertRuleParams{Enabled: new(true)}); !errors.Is(err, state.ErrInvalidArgument) {
+		t.Fatalf("enable without reselecting the environment: %v", err)
+	}
+	rebound, err := s.UpdateAlertRule(state.WithAlertEnvironmentBinding(ctx, replacement), orphan.ID, state.UpdateAlertRuleParams{
+		EnvironmentScope: &replacement.Slug, Enabled: new(true),
+	})
+	if err != nil || rebound.EnvironmentScopeID != replacement.ID || !rebound.Enabled {
+		t.Fatalf("explicit binding: %+v, %v", rebound, err)
+	}
+	if _, err := pool.Exec(ctx, "DELETE FROM project_environments WHERE id = $1", replacement.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.AlertRuleByID(ctx, orphan.ID); !errors.Is(err, state.ErrNotFound) {
+		t.Fatalf("binding survived deletion of its selected environment: %v", err)
+	}
+}
+
 type alertAnomalyTestStore interface {
 	state.AlertAnomalyRecoveryStore
 	state.AlertObservationStore
@@ -254,12 +290,35 @@ type alertAnomalyTestStore interface {
 	SetAlertRuleState(context.Context, string, state.AlertState, time.Time) (bool, error)
 }
 
+// The scoped alert fixtures use the same project-owned environment as the API.
+func seedAlertScopeApp(t *testing.T, ctx context.Context, store interface {
+	CreateProject(context.Context, state.Project) (state.Project, error)
+	CreateApp(context.Context, state.App) (state.App, error)
+	CreateProjectEnvironment(context.Context, state.ProjectEnvironment) (state.ProjectEnvironment, error)
+}, accountID string) (state.App, state.ProjectEnvironment) {
+	t.Helper()
+	project, err := store.CreateProject(ctx, state.Project{AccountID: accountID, Slug: "alert-scope-fixture"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	app, err := store.CreateApp(ctx, state.App{AccountID: accountID, ProjectID: project.ID, Slug: "alert-scope-fixture", Type: state.AppTypeApp, RAMMB: 128, MaxConcurrency: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	env, err := store.CreateProjectEnvironment(ctx, state.ProjectEnvironment{AccountID: accountID, ProjectID: project.ID, Slug: "staging"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return app, env
+}
+
 func TestMemStoreAlertObservation(t *testing.T) {
 	s, ctx, acct, app := alertFixture(t)
 	checkAlertObservation(t, s, ctx, memSampleRule(acct.ID, app.ID))
 	checkObservedIncidentOpeningEvidence(t, s, ctx, memSampleRule(acct.ID, app.ID))
 	checkAlertObservationCoverage(t, s, ctx, memSampleRule(acct.ID, app.ID))
-	checkAlertObservationEnvironment(t, s, ctx, memSampleRule(acct.ID, app.ID))
+	scoped, env := seedAlertScopeApp(t, ctx, s, acct.ID)
+	checkAlertObservationEnvironment(t, s, ctx, memSampleRule(acct.ID, scoped.ID), env.ID)
 	checkAlertRecoveryConfirmation(t, s, ctx, memSampleRule(acct.ID, app.ID))
 }
 
@@ -269,7 +328,8 @@ func TestPgStore_AlertObservation(t *testing.T) {
 	checkAlertObservation(t, s, ctx, pgSampleAlertRule(acct, app))
 	checkObservedIncidentOpeningEvidence(t, s, ctx, pgSampleAlertRule(acct, app))
 	checkAlertObservationCoverage(t, s, ctx, pgSampleAlertRule(acct, app))
-	checkAlertObservationEnvironment(t, s, ctx, pgSampleAlertRule(acct, app))
+	scoped, env := seedAlertScopeApp(t, ctx, s, acct)
+	checkAlertObservationEnvironment(t, s, ctx, pgSampleAlertRule(acct, scoped.ID), env.ID)
 	checkAlertRecoveryConfirmation(t, s, ctx, pgSampleAlertRule(acct, app))
 }
 
@@ -572,7 +632,7 @@ func checkAlertRecoveryConfirmation(t *testing.T, s alertAnomalyTestStore, ctx c
 	}
 }
 
-func checkAlertObservationEnvironment(t *testing.T, s alertAnomalyTestStore, ctx context.Context, input state.AlertRule) {
+func checkAlertObservationEnvironment(t *testing.T, s alertAnomalyTestStore, ctx context.Context, input state.AlertRule, environmentID string) {
 	t.Helper()
 	input.Name = "Observe by environment"
 	input.Comparison, input.Threshold = state.AlertAboveBaseline, 3
@@ -594,7 +654,7 @@ func checkAlertObservationEnvironment(t *testing.T, s alertAnomalyTestStore, ctx
 		t.Fatalf("scoped Notify unexpectedly accepted a deployment action: %v", err)
 	}
 	edited, err := s.UpdateAlertRule(ctx, rule.ID, state.UpdateAlertRuleParams{EnvironmentScope: new("staging")})
-	if err != nil || edited.EnvironmentScope != "staging" || edited.AnomalyEvaluation.Reason != "" ||
+	if err != nil || edited.EnvironmentScope != "staging" || edited.EnvironmentScopeID != environmentID || edited.AnomalyEvaluation.Reason != "" ||
 		len(edited.ObservedIncidents) != 1 || edited.ObservedIncidents[0].Outcome != api.AlertObservationEnded ||
 		edited.ObservedIncidents[0].EnvironmentScope != api.DefaultEnvScope {
 		t.Fatalf("edit did not retain the closed default incident: %+v err=%v", edited, err)

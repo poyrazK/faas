@@ -259,20 +259,23 @@ func checkChannelUpdate(t *testing.T, ctx context.Context, s standDownStore, ch 
 }
 
 func TestMemStoreStandDowns(t *testing.T) {
-	m, ctx, acct, app := alertFixture(t)
+	m, ctx, acct, _ := alertFixture(t)
+	app, _ := seedAlertScopeApp(t, ctx, m, acct.ID)
 	checkStandDowns(t, ctx, m, memSampleRule(acct.ID, app.ID))
 }
 
 func TestPgStore_StandDowns(t *testing.T) {
 	s, ctx := pgStore(t)
-	acct, app, _ := seedLiveDeploy(t, s, ctx)
-	checkStandDowns(t, ctx, s, pgSampleAlertRule(acct, app))
+	acct, _, _ := seedLiveDeploy(t, s, ctx)
+	app, _ := seedAlertScopeApp(t, ctx, s, acct)
+	checkStandDowns(t, ctx, s, pgSampleAlertRule(acct, app.ID))
 }
 
 func TestPgStore_AlertScopeDeliveryGuard(t *testing.T) {
 	s, pool, ctx := pgStoreWithPool(t)
-	acct, app, _ := seedLiveDeploy(t, s, ctx)
-	rule := pgSampleAlertRule(acct, app)
+	acct, _, _ := seedLiveDeploy(t, s, ctx)
+	app, _ := seedAlertScopeApp(t, ctx, s, acct)
+	rule := pgSampleAlertRule(acct, app.ID)
 	rule.Metric, rule.Comparison, rule.Threshold = state.AlertMetricRequestCount, state.AlertAboveBaseline, 3
 	rule.EnvironmentScope, rule.NotifyResolved = "staging", true
 	rule, err := s.CreateAlertRule(ctx, rule)
@@ -554,6 +557,17 @@ func TestPgStore_AnomalyLegacyWebhookStandDownCapturesEpisode(t *testing.T) {
 	if err != nil || !leased || !slices.Equal(secret, input.WebhookSecretSealed) {
 		t.Fatalf("legacy notice: leased=%v original credential=%v err=%v", leased, slices.Equal(secret, input.WebhookSecretSealed), err)
 	}
+	next := at.Add(2 * time.Minute)
+	if err := s.FinishAlertWebhookStandDown(ctx, noticeID, at.Add(time.Minute), next, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeleteAlertRule(ctx, rule.ID); err != nil {
+		t.Fatal(err)
+	}
+	secret, leased, err = s.LeaseAlertWebhookStandDown(ctx, noticeID, next, next.Add(time.Minute))
+	if err != nil || !leased || !slices.Equal(secret, input.WebhookSecretSealed) {
+		t.Fatalf("deletion lost the acknowledged legacy recovery: leased=%v original credential=%v err=%v", leased, slices.Equal(secret, input.WebhookSecretSealed), err)
+	}
 }
 
 func TestPgStore_AnomalyStandDownLeases(t *testing.T) {
@@ -661,7 +675,7 @@ func TestPgStore_AnomalyStandDownLeases(t *testing.T) {
 }
 
 func TestPgStore_AnomalyDeletePreservesFireLease(t *testing.T) {
-	s, ctx := pgStore(t)
+	s, pool, ctx := pgStoreWithPool(t)
 	accountID, appID, _ := seedLiveDeploy(t, s, ctx)
 	input := pgSampleAlertRule(accountID, appID)
 	input.Metric, input.Comparison, input.Threshold = state.AlertMetricRequestCount, state.AlertAboveBaseline, 3
@@ -690,6 +704,13 @@ func TestPgStore_AnomalyDeletePreservesFireLease(t *testing.T) {
 	if err := s.DeleteAlertRule(ctx, rule.ID); err != nil {
 		t.Fatal(err)
 	}
+	var outstanding *state.PagerDutyOpenIncidentsError
+	if err := s.DeleteNotificationChannel(ctx, accountID, channel.ID); !errors.As(err, &outstanding) {
+		t.Fatalf("channel deletion with queued final recovery: %v", err)
+	}
+	if _, err := pool.Exec(ctx, "DELETE FROM notification_channels WHERE id = $1", channel.ID); err == nil {
+		t.Fatal("previous API channel deletion bypassed the recovery fence")
+	}
 	before, err := s.DueAlertChannelStandDowns(ctx, until.Add(-time.Second), 10)
 	if err != nil || len(before) != 0 {
 		t.Fatalf("deleted rule resolved before fire lease ended: notices=%v err=%v", before, err)
@@ -698,5 +719,15 @@ func TestPgStore_AnomalyDeletePreservesFireLease(t *testing.T) {
 	if err != nil || len(after) != 1 || after[0].RuleID != rule.ID || after[0].Reason != state.StandDownDeleted ||
 		!slices.Equal(after[0].PagerDutyTargetSealed, channel.TargetSealed) {
 		t.Fatalf("expected a snapshotted terminal notice after the fire lease: notices=%v err=%v", after, err)
+	}
+	lease := until.Add(time.Minute)
+	if leased, err := s.LeaseAlertChannelStandDown(ctx, after[0], until, lease); err != nil || !leased {
+		t.Fatalf("lease final recovery: leased=%v err=%v", leased, err)
+	}
+	if err := s.FinishAlertChannelStandDown(ctx, after[0], lease, time.Time{}, "", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeleteNotificationChannel(ctx, accountID, channel.ID); err != nil {
+		t.Fatalf("delete channel after final recovery: %v", err)
 	}
 }

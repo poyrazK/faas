@@ -35,12 +35,12 @@ func (e *Evaluator) trackChannelResolve(ctx context.Context, rule state.AlertRul
 	}
 }
 
-func (e *Evaluator) clearChannelResolves(ctx context.Context, ruleID string, now time.Time) {
+func (e *Evaluator) clearChannelResolves(ctx context.Context, ruleID string, now time.Time, preservePagerDuty bool) {
 	retries, ok := e.store.(state.AlertChannelResolveRetryStore)
 	if !ok {
 		return
 	}
-	if err := retries.ClearAlertChannelResolveRetries(ctx, ruleID, now); err != nil {
+	if err := retries.ClearAlertChannelResolveRetries(ctx, ruleID, now, preservePagerDuty); err != nil {
 		e.log.Warn("alerts: clear channel resolve retries", "rule", ruleID, "err", err)
 	}
 }

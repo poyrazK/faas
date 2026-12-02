@@ -31,6 +31,40 @@ func (m *MemStore) alertEnvironmentBindingCurrentLocked(ctx context.Context) boo
 	return ok && current.ProjectID == env.ProjectID && current.Slug == env.Slug
 }
 
+// An explicit re-selection of an unbound named scope must use the
+// environment validated by the API. Promotion alone cannot rebind it.
+func alertScopeRebinding(ctx context.Context, rule AlertRule, patch UpdateAlertRuleParams) (ProjectEnvironment, bool) {
+	env, bound := ctx.Value(alertEnvironmentBindingKey{}).(ProjectEnvironment)
+	if !bound || patch.EnvironmentScope == nil || env.Slug != *patch.EnvironmentScope ||
+		*patch.EnvironmentScope != rule.EnvironmentScope || rule.EnvironmentScopeID != "" {
+		return ProjectEnvironment{}, false
+	}
+	return env, true
+}
+
+// bindAlertScopeLocked mirrors the database trigger that resolves a selected
+// slug against the app's own project. The caller holds m.mu.
+func (m *MemStore) bindAlertScopeLocked(rule *AlertRule) {
+	rule.EnvironmentScopeID = ""
+	if rule.EnvironmentScope == "" || rule.EnvironmentScope == api.DefaultEnvScope {
+		return
+	}
+	app, ok := m.apps[rule.AppID]
+	if !ok || app.AccountID != rule.AccountID {
+		return
+	}
+	for _, env := range m.projectEnvironments {
+		if env.ProjectID == app.ProjectID && env.AccountID == app.AccountID && env.Slug == rule.EnvironmentScope {
+			rule.EnvironmentScopeID = env.ID
+			return
+		}
+	}
+}
+
+func enabledAlertScopeBound(rule AlertRule) bool {
+	return !rule.Enabled || rule.EnvironmentScope == "" || rule.EnvironmentScope == api.DefaultEnvScope || rule.EnvironmentScopeID != ""
+}
+
 type AlertObservationStore interface {
 	RecordAlertObservation(context.Context, AlertRule, time.Time, api.AlertAnomalyEvaluation) (bool, error)
 }

@@ -708,7 +708,8 @@ type Querier interface {
 	// (ADR 20261110120000).
 	ClearAccountMailSlot(ctx context.Context, db DBTX, arg ClearAccountMailSlotParams) error
 	ClearAccountOAuthUnlink(ctx context.Context, db DBTX, arg ClearAccountOAuthUnlinkParams) error
-	// A new fire supersedes retries that have no transport in flight.
+	// Anomaly fires retire a PagerDuty recovery only after the route accepts
+	// the new trigger. Other unleased retries are superseded by the new fire.
 	ClearAlertChannelResolveRetries(ctx context.Context, db DBTX, arg ClearAlertChannelResolveRetriesParams) error
 	// A new fire of the rule supersedes the recovery notices it still owed.
 	ClearAlertChannelStandDowns(ctx context.Context, db DBTX, ruleID pgtype.UUID) error

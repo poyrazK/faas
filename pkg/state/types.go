@@ -4299,6 +4299,8 @@ type AlertRule struct {
 	Enabled            bool
 	ObserveOnly        bool
 	EnvironmentScope   string
+	// EnvironmentScopeID identifies the named environment selected for anomaly evaluation.
+	EnvironmentScopeID string
 	Metric             AlertMetric
 	Comparison         AlertComparison
 	Threshold          float64

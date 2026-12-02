@@ -28464,6 +28464,10 @@ func mapErr(err error) error {
 	var admission *pgconn.PgError
 	if errors.As(err, &admission) {
 		switch admission.ConstraintName {
+		case "alert_rules_named_scope_bound":
+			return ErrInvalidArgument
+		case "notification_channels_pagerduty_recovery":
+			return &PagerDutyOpenIncidentsError{}
 		case "api_sandbox_fixed_egress":
 			return ErrAPISandboxEgressPolicy
 		case "api_sandbox_release_command_requires_admission":
