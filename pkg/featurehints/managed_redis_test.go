@@ -24,7 +24,7 @@ func TestProvidedRedisIsDescribedAsACache(t *testing.T) {
 			applied = h.Applied
 		}
 	}
-	if !strings.Contains(applied, "the managed Redis cache compose-cache") || strings.Contains(applied, "PostgreSQL") {
+	if !strings.Contains(applied, "the Redis-compatible cache compose-cache") || strings.Contains(applied, "PostgreSQL") {
 		t.Fatalf("provided redis hint = %q", applied)
 	}
 }

@@ -10662,6 +10662,12 @@ const (
 	// groups it returns (ADR-831 amendment 13).
 	EdgeWAFReviewMaxEvents = 5000
 	EdgeWAFReviewMaxGroups = 50
+	// EdgeWAFPromotionMinRuleAgeDays is how old an observe or warn WAF rule
+	// must be before suggestions offer to switch it to block
+	// (ADR-20261020105000 amendment 2). The review behind the offer reads
+	// the plan's event window (7 days on Pro and Scale), and the rule must
+	// be unchanged across all of it.
+	EdgeWAFPromotionMinRuleAgeDays = 14
 	// EdgeWAFReviewMinClients is how many distinct clients one CRS rule
 	// must flag on one path, none of them sending most of the detections,
 	// before the review says the group is spread like a false positive. It
@@ -12603,6 +12609,11 @@ var (
 	// (ADR-20261027090013): each is a platform-managed app that builds an
 	// image, counted in this pool instead of DeployedApps.
 	SandboxTemplatesMax = [4]int{0, 3, 20, 100}
+	// RedisCachesMax caps an account's managed Redis caches by plan
+	// (ADR-20261116192126): Free none, Hobby 1, Pro 3, Scale 10. Each is a
+	// platform-managed app counted in this pool instead of DeployedApps
+	// (amendment 4, owner 2026-12-01).
+	RedisCachesMax = [4]int{0, 1, 3, 10}
 	// SandboxTemplateReadyTimeoutSecMax bounds how long a template's ready
 	// command may hold a new session in starting.
 	SandboxTemplateReadyTimeoutSecMax = 600
