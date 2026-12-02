@@ -71,6 +71,7 @@ func newBrowserFixture(t *testing.T) (*callbackFixture, *fakeBrowse, *fakeBrowse
 	open := &fakeBrowse{}
 	sessions := &fakeBrowserSessions{delivered: map[string]bool{}, threads: map[string]agentstore.SandboxThread{
 		"sbx-1":     {State: "ready", EndpointID: "ep-1", ThreadID: "t-1", Actions: 1},
+		"sbx-desk":  {State: "ready", EndpointID: "ep-1", ThreadID: "t-1", Actions: 1, Desktop: true},
 		"sbx-other": {State: "ready", EndpointID: "ep-1", ThreadID: "t-2", Actions: 1},
 		"sbx-ended": {State: "expired", EndpointID: "ep-1", ThreadID: "t-1", Actions: 3},
 		"sbx-full":  {State: "ready", EndpointID: "ep-1", ThreadID: "t-1", Actions: api.SandboxBrowserActionsMax[api.PlanPro.PlanIndex()]},
@@ -143,6 +144,7 @@ func TestBrowserRefusalsAreToolResults(t *testing.T) {
 		{"a key it does not take", map[string]any{"action": "press", "session_id": "sbx-1", "key": "F12"}, "gregale_browser: key must be"},
 		{"a sideways scroll", map[string]any{"action": "scroll", "session_id": "sbx-1", "direction": "left"}, "gregale_browser: direction"},
 		{"another thread's session", map[string]any{"action": "snapshot", "session_id": "sbx-other"}, "gregale_browser: no browser session"},
+		{"a desktop session", map[string]any{"action": "snapshot", "session_id": "sbx-desk"}, `gregale_browser: session "sbx-desk" is a gregale_desktop session`},
 		{"an unknown session", map[string]any{"action": "back", "session_id": "sbx-none"}, "gregale_browser: no browser session"},
 		{"an ended session", map[string]any{"action": "snapshot", "session_id": "sbx-ended"}, "gregale_browser: the session ended"},
 		{"a full session", map[string]any{"action": "snapshot", "session_id": "sbx-full"}, "gregale_browser: the session ran its"},

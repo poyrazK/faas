@@ -24,6 +24,7 @@ $actions$;
 -- +goose StatementEnd
 
 -- +goose Down
+SET LOCAL lock_timeout = '5s';
 -- +goose StatementBegin
 DELETE FROM sandbox_actions WHERE kind LIKE 'desktop\_%';
 ALTER TABLE sandbox_actions DROP CONSTRAINT IF EXISTS sandbox_actions_kind_v3_check;

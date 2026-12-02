@@ -76,7 +76,7 @@ func (h *Handler) AdmitDesktopSession(ctx context.Context, acct state.Account, r
 // privately when previews are on (ADR-20261124075005 §1, §5). It runs after
 // validPreset and validPorts. A session that is not a desktop takes no
 // resolution.
-func validDesktop(acct state.Account, a *agentstore.SandboxAdmission, in api.CreateSandboxRequest, desktop bool, previews bool) *api.Problem {
+func validDesktop(acct state.Account, shape api.SandboxEphemeralShape, a *agentstore.SandboxAdmission, in api.CreateSandboxRequest, desktop bool, previews bool) *api.Problem {
 	if !desktop {
 		if in.Resolution != "" {
 			return api.ErrValidation("resolution goes with preset desktop")
@@ -97,7 +97,7 @@ func validDesktop(acct state.Account, a *agentstore.SandboxAdmission, in api.Cre
 	}
 	if in.RAMMB == 0 {
 		a.RAMMB = max(a.RAMMB, api.SandboxDesktopDefaultRAMMB)
-		if limit, max := ramLimit(acct.Plan, a.Kind); a.RAMMB > max {
+		if limit, max := ramLimit(acct.Plan, shape, a.Kind); a.RAMMB > max {
 			return api.ErrAgentLimit(acct.Plan, limit, max, a.RAMMB)
 		}
 	}
@@ -140,12 +140,13 @@ func parseResolution(s string) (width, height int, ok bool) {
 }
 
 // ramLimit names the RAM cap that applies to a session of kind and its
-// value on plan.
-func ramLimit(plan api.Plan, kind string) (string, int) {
+// value on plan: an ephemeral session's is the operator's ephemeral shape
+// (AgentRunRAMMBMax unless overridden), as validPreset checks.
+func ramLimit(plan api.Plan, shape api.SandboxEphemeralShape, kind string) (string, int) {
 	if kind == api.SandboxKindPersistent {
 		return "SandboxPersistentRAMMBMax", api.SandboxPersistentRAMMBMax[plan.PlanIndex()]
 	}
-	return "AgentRunRAMMBMax", api.AgentRunRAMMBMax[plan.PlanIndex()]
+	return shape.RAMLimitName(), shape.RAMMBMax
 }
 
 func hasPort(ports []agentstore.SandboxPort, port int) bool {

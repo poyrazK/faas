@@ -176,6 +176,15 @@ test('long text is typed in chunks', async () => {
   ]);
 });
 
+test('chunks never split a character outside the BMP', async () => {
+  const { fake, d } = await desktop();
+  await d.write('ab\u{1F600}cd', { chunkSize: 3 });
+  assert.deepEqual(argv(fake), [
+    ['type', '--', 'ab\u{1F600}'],
+    ['type', '--', 'cd'],
+  ]);
+});
+
 test('the stream is the noVNC page of a private port with its token', async () => {
   const { fake, d } = await desktop();
   const url = new URL(await d.stream.getUrl());

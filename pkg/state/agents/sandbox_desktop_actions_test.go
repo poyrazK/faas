@@ -34,7 +34,7 @@ func TestDesktopSessions(t *testing.T) {
 	if again, existing, err := s.CreateDesktopSession(ctx, desktop, agents.SandboxActionArgs{Screenshot: true}, call); err != nil || !existing || again.ID != sb.ID {
 		t.Fatalf("a retried open = %+v, %v, %v", again, existing, err)
 	}
-	if th, err := s.BrowserSessionThread(ctx, account, sb.ID); err != nil || th.ThreadID != "thread-d" || th.Actions != 1 {
+	if th, err := s.BrowserSessionThread(ctx, account, sb.ID); err != nil || th.ThreadID != "thread-d" || th.Actions != 1 || !th.Desktop {
 		t.Fatalf("thread = %+v, %v", th, err)
 	}
 	claim, found, err := s.ClaimSandbox(ctx, "agentd", "tok", ttl, maxLive(5))

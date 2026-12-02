@@ -210,6 +210,10 @@ func (h *Handler) startBrowser(ctx context.Context, grant CallbackToken, inv rap
 	if err != nil {
 		return h.problem(caller.Account, "browser session", err)
 	}
+	if th.Desktop {
+		return h.answerTool(ctx, grant, inv, toolBrowser+": session "+strconv.Quote(args.SessionID)+
+			" is a gregale_desktop session, not a browser; use gregale_desktop for it")
+	}
 	if browserSessionEnded(th.State) {
 		return h.answerTool(ctx, grant, inv, toolBrowser+": the session ended; open a new one")
 	}

@@ -40,8 +40,19 @@ func desktopInvocation(token, thread, id string, args any) map[string]any {
 
 func intp(v int) *int { return &v }
 
+// desktopSessions makes the browser fixture's sessions desktops, and adds
+// sbx-browser, a gregale_browser session of the same thread.
+func desktopSessions(s *fakeBrowserSessions) {
+	for id, th := range s.threads {
+		th.Desktop = true
+		s.threads[id] = th
+	}
+	s.threads["sbx-browser"] = agentstore.SandboxThread{State: "ready", EndpointID: "ep-1", ThreadID: "t-1", Actions: 1}
+}
+
 func TestDesktopOpensAndActsForItsThread(t *testing.T) {
 	f, _, sessions := newBrowserFixture(t)
+	desktopSessions(sessions)
 	desk := &fakeDesktop{}
 	f.h.DesktopOpen = desk.admit
 	token, _ := f.issue(t, callbackAccount, api.CreateAgentCallbackRequest{EndpointID: "ep-1", ThreadID: "t-1"})
@@ -90,6 +101,7 @@ func TestDesktopOpensAndActsForItsThread(t *testing.T) {
 
 func TestDesktopRefusalsAreToolResults(t *testing.T) {
 	f, _, sessions := newBrowserFixture(t)
+	desktopSessions(sessions)
 	f.h.DesktopOpen = (&fakeDesktop{}).admit
 	token, _ := f.issue(t, callbackAccount, api.CreateAgentCallbackRequest{EndpointID: "ep-1", ThreadID: "t-1"})
 	caller := keyCaller(callbackAccount)
@@ -112,6 +124,8 @@ func TestDesktopRefusalsAreToolResults(t *testing.T) {
 		{"another thread's session", map[string]any{"action": "screenshot", "session_id": "sbx-other"}, "gregale_desktop: no desktop session"},
 		{"an ended session", map[string]any{"action": "screenshot", "session_id": "sbx-ended"}, "gregale_desktop: the session ended"},
 		{"a full session", map[string]any{"action": "screenshot", "session_id": "sbx-full"}, "gregale_desktop: the session ran its"},
+		{"a browser session", map[string]any{"action": "screenshot", "session_id": "sbx-browser"}, `gregale_desktop: session "sbx-browser" is a gregale_browser session`},
+		{"closing a browser session", map[string]any{"action": "close", "session_id": "sbx-browser"}, `gregale_desktop: session "sbx-browser" is a gregale_browser session`},
 	} {
 		code := f.invokeAs(t, desktopInvocation(token, "t-1", fmt.Sprintf("c%d", i), tc.args), &caller)
 		if code != http.StatusOK || len(f.inbox.messages) != i+1 || !strings.HasPrefix(resultText(t, f.inbox.messages[i]), tc.want) {
@@ -122,8 +136,8 @@ func TestDesktopRefusalsAreToolResults(t *testing.T) {
 			t.Errorf("%s: invoke = %d, got %q, want a result starting %q", tc.name, code, got, tc.want)
 		}
 	}
-	if len(sessions.actions) != 0 {
-		t.Fatalf("a refused call acted: %+v", sessions.actions)
+	if len(sessions.actions) != 0 || len(sessions.closed) != 0 {
+		t.Fatalf("a refused call acted: %+v, closed %v", sessions.actions, sessions.closed)
 	}
 	f.h.DesktopOpen = nil
 	f.invokeAs(t, desktopInvocation(token, "t-1", "c-off", map[string]any{"action": "open"}), &caller)

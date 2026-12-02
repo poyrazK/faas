@@ -69,7 +69,7 @@ func ValidateDesktopAction(kind string, a SandboxActionArgs) string {
 			return "scroll needs direction up, down, left or right"
 		}
 		if a.Amount < 0 || a.Amount > api.SandboxDesktopScrollMax {
-			return fmt.Sprintf("amount must be 1-%d", api.SandboxDesktopScrollMax)
+			return fmt.Sprintf("amount must be from 1 to %d, or omitted for 3", api.SandboxDesktopScrollMax)
 		}
 		if a.X != nil || a.Y != nil {
 			return point(a.X, a.Y, "both x and y, or neither")

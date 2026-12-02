@@ -228,8 +228,12 @@ func (h *Handler) runTool(ctx context.Context, grant CallbackToken, inv rapInvoc
 	case toolDesktop:
 		return h.startDesktop(ctx, grant, inv, caller)
 	}
-	return h.answerTool(ctx, grant, inv, fmt.Sprintf("unknown operation %q; the gregale toolset has %s, %s, %s, %s and %s", inv.Operation,
-		toolSleep, toolRun, toolGitHubSubscribe, toolBrowse, toolBrowser))
+	tools := []string{toolSleep, toolRun, toolGitHubSubscribe, toolBrowse, toolBrowser}
+	if h.DesktopOpen != nil {
+		tools = append(tools, toolDesktop)
+	}
+	return h.answerTool(ctx, grant, inv, fmt.Sprintf("unknown operation %q; the gregale toolset has %s and %s", inv.Operation,
+		strings.Join(tools[:len(tools)-1], ", "), tools[len(tools)-1]))
 }
 
 // answerTool publishes the call's tool result now.

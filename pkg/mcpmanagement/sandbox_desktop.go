@@ -29,22 +29,25 @@ import (
 // they need nothing beyond the sandbox tools' data-plane access.
 
 const (
-	desktopCommand = "/usr/local/bin/gregale-desktop"
-	// desktopActionTimeout bounds one gregale-desktop run. type enters
-	// api.SandboxDesktopMCPTypeMaxChars at gregale-desktop's 8 ms a key
-	// within it.
-	desktopActionTimeout = 50 * time.Second
-	desktopQualityMin    = 30
-	desktopQualityMax    = 95
+	desktopCommand       = "/usr/local/bin/gregale-desktop"
 	desktopQualityDef    = 75
-	// desktopScreenshotMax bounds a screenshot's base64 stdout; 1920x1080
-	// as a quality-95 JPEG stays far below it.
-	desktopScreenshotMax = 3 << 20
 	desktopTextOutputMax = 64 << 10
-	desktopWindowsMax    = 100
 	// desktopNotADesktop is the exit code of an exec whose program is not
 	// on the session's image: the session is not a desktop.
 	desktopNotADesktop = 127
+)
+
+// The desktop tools' limits are in pkg/api/limits.go. desktopActionTimeout
+// bounds one gregale-desktop run: type enters
+// api.SandboxDesktopMCPTypeMaxChars at gregale-desktop's 8 ms a key within
+// it. desktopScreenshotMax bounds a screenshot's base64 stdout; 1920x1080 as
+// a quality-95 JPEG stays far below it.
+const (
+	desktopActionTimeout = time.Duration(api.SandboxDesktopMCPRunTimeoutSec) * time.Second
+	desktopQualityMin    = api.SandboxDesktopMCPQualityMin
+	desktopQualityMax    = api.SandboxDesktopMCPQualityMax
+	desktopScreenshotMax = api.SandboxDesktopMCPScreenshotMaxBytes
+	desktopWindowsMax    = api.SandboxDesktopMCPWindowsMax
 )
 
 // desktopActToolTimeout covers the act tool's runs: up to two for the action
@@ -429,7 +432,7 @@ func (m *management) desktopRun(ctx context.Context, id string, argv []string, m
 	stderr := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(res.Stderr), "gregale-desktop: "))
 	switch {
 	case res.TimedOut:
-		return "", invalid("desktop_timeout", "the desktop did not finish "+argv[0]+" within 50 s")
+		return "", invalid("desktop_timeout", fmt.Sprintf("the desktop did not finish %s within %d s", argv[0], api.SandboxDesktopMCPRunTimeoutSec))
 	case res.OutputTruncated:
 		return "", invalid("response_too_large", "the desktop's "+argv[0]+" answer is larger than this tool takes; use a jpeg screenshot with a lower quality")
 	case res.ExitCode == desktopNotADesktop:

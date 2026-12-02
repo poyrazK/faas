@@ -29,25 +29,12 @@ import (
 const (
 	sandboxCapability = "agents"
 
-	sandboxDefaultWait        = 20
-	sandboxMaxWait            = 45
-	sandboxForegroundDefault  = 30
-	sandboxForegroundMax      = 60
-	sandboxBackgroundMax      = 3600
-	sandboxOutputDefault      = 32 << 10
-	sandboxOutputMax          = 96 << 10
-	sandboxStreamDefault      = 16 << 10
-	sandboxStreamMax          = 48 << 10
-	sandboxReadDefault        = 64 << 10
-	sandboxReadMax            = 64 << 10
-	sandboxWriteMax           = 256 << 10
-	sandboxListEntriesMax     = 500
-	sandboxCodeValueMax       = 16 << 10
-	sandboxCommandMaxArgs     = 64
-	sandboxCommandMaxArgBytes = 4096
-	sandboxShellMaxBytes      = 16 << 10
-	sandboxCodeMaxBytes       = 64 << 10
-	sandboxPollInterval       = time.Second
+	sandboxDefaultWait       = 20
+	sandboxForegroundDefault = 30
+	sandboxOutputDefault     = 32 << 10
+	sandboxStreamDefault     = 16 << 10
+	sandboxReadDefault       = 64 << 10
+	sandboxPollInterval      = time.Second
 	// sandboxTokenMargin refreshes a cached token this long before it expires.
 	sandboxTokenMargin = 20 * time.Second
 	// sandboxToolTimeout covers a foreground command up to
@@ -56,6 +43,23 @@ const (
 	// sandboxPublicPortInput is the input request that asks the user to
 	// confirm a public port.
 	sandboxPublicPortInput = "public_port"
+)
+
+// The sandbox tools' limits are in pkg/api/limits.go (SandboxMCP*).
+const (
+	sandboxMaxWait            = api.SandboxMCPWaitMaxSec
+	sandboxForegroundMax      = api.SandboxMCPForegroundMaxSec
+	sandboxBackgroundMax      = api.SandboxMCPBackgroundMaxSec
+	sandboxOutputMax          = api.SandboxMCPOutputMaxBytes
+	sandboxStreamMax          = api.SandboxMCPStreamMaxBytes
+	sandboxReadMax            = api.SandboxMCPReadMaxBytes
+	sandboxWriteMax           = api.SandboxMCPWriteMaxBytes
+	sandboxListEntriesMax     = api.SandboxMCPListEntriesMax
+	sandboxCodeValueMax       = api.SandboxMCPCodeValueMaxBytes
+	sandboxCommandMaxArgs     = api.SandboxMCPCommandArgsMax
+	sandboxCommandMaxArgBytes = api.SandboxMCPCommandArgMaxBytes
+	sandboxShellMaxBytes      = api.SandboxMCPShellMaxBytes
+	sandboxCodeMaxBytes       = api.SandboxMCPCodeMaxBytes
 )
 
 // sandboxTools lists every sandbox tool, for toolsets, the capability

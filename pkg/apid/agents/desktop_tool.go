@@ -167,28 +167,14 @@ func (h *Handler) startDesktop(ctx context.Context, grant CallbackToken, inv rap
 	}
 	call := agentstore.SandboxTaskCall{EndpointID: grant.EndpointID, ThreadID: grant.ThreadID, ToolCallID: inv.ID, IssuedAt: grant.IssuedAt}
 	if args.Action == "open" {
-		sb, existing, problem := h.DesktopOpen(ctx, caller.Account, args.Resolution, act, call)
-		if problem != nil {
-			if problem.Status < http.StatusInternalServerError {
-				return h.answerTool(ctx, grant, inv, fmt.Sprintf("%s: %s: %s", toolDesktop, problem.Title, problem.Detail))
-			}
-			return problem
-		}
-		if !existing && h.Audit != nil {
-			h.Audit(ctx, "agent_desktop.opened", caller.Account.ID, map[string]any{"sandbox_id": sb.ID, "tool": toolDesktop,
-				"thread_id": grant.ThreadID})
-		}
-		return nil
+		return h.openDesktop(ctx, grant, inv, caller, args.Resolution, act, call)
 	}
 	th, err := h.BrowserSessions.BrowserSessionThread(ctx, caller.Account.ID, args.SessionID)
-	if errors.Is(err, agentstore.ErrNotFound) || err == nil && (th.EndpointID != grant.EndpointID || th.ThreadID != grant.ThreadID) {
-		return h.answerTool(ctx, grant, inv, toolDesktop+": no desktop session "+strconv.Quote(args.SessionID)+" in this thread; open one")
-	}
-	if err != nil {
+	if err != nil && !errors.Is(err, agentstore.ErrNotFound) {
 		return h.problem(caller.Account, "desktop session", err)
 	}
-	if browserSessionEnded(th.State) {
-		return h.answerTool(ctx, grant, inv, toolDesktop+": the session ended; open a new one")
+	if refusal := desktopSessionRefusal(th, err, grant, args.SessionID); refusal != "" {
+		return h.answerTool(ctx, grant, inv, toolDesktop+": "+refusal)
 	}
 	if args.Action == "close" {
 		if _, err := h.BrowserSessions.CloseSandbox(ctx, caller.Account.ID, args.SessionID); err != nil && !errors.Is(err, agentstore.ErrNotFound) {
@@ -205,6 +191,40 @@ func (h *Handler) startDesktop(ctx context.Context, grant CallbackToken, inv rap
 		return h.problem(caller.Account, "record desktop action", err)
 	}
 	return nil
+}
+
+// openDesktop admits the thread's desktop session; its first action is the
+// screenshot once the desktop is ready.
+func (h *Handler) openDesktop(ctx context.Context, grant CallbackToken, inv rapInvocation, caller *CallbackCaller, resolution string,
+	act agentstore.SandboxActionArgs, call agentstore.SandboxTaskCall) *api.Problem {
+	sb, existing, problem := h.DesktopOpen(ctx, caller.Account, resolution, act, call)
+	if problem != nil {
+		if problem.Status < http.StatusInternalServerError {
+			return h.answerTool(ctx, grant, inv, fmt.Sprintf("%s: %s: %s", toolDesktop, problem.Title, problem.Detail))
+		}
+		return problem
+	}
+	if !existing && h.Audit != nil {
+		h.Audit(ctx, "agent_desktop.opened", caller.Account.ID, map[string]any{"sandbox_id": sb.ID, "tool": toolDesktop,
+			"thread_id": grant.ThreadID})
+	}
+	return nil
+}
+
+// desktopSessionRefusal answers why id, read as th (err ErrNotFound when
+// there is none), is not a live desktop session of the grant's thread, or "".
+// A gregale_browser session of the same thread is refused: its actions and
+// its close belong to that tool.
+func desktopSessionRefusal(th agentstore.SandboxThread, err error, grant CallbackToken, id string) string {
+	switch {
+	case err != nil || th.EndpointID != grant.EndpointID || th.ThreadID != grant.ThreadID:
+		return "no desktop session " + strconv.Quote(id) + " in this thread; open one"
+	case !th.Desktop:
+		return "session " + strconv.Quote(id) + " is a gregale_browser session, not a desktop; use gregale_browser for it"
+	case browserSessionEnded(th.State):
+		return "the session ended; open a new one"
+	}
+	return ""
 }
 
 // desktopToolResult is the text of an ended desktop action's tool result.

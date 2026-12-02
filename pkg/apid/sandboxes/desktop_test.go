@@ -8,6 +8,7 @@ package sandboxes_test
 import (
 	"context"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -94,5 +95,26 @@ func TestCreateDesktopRefused(t *testing.T) {
 	}
 	if len(f.store.sessions) != 0 {
 		t.Fatalf("a refused request created %d sessions", len(f.store.sessions))
+	}
+}
+
+// TestCreateDesktopDefaultRAMWithinTheEphemeralShape: a desktop that names no
+// ram_mb gets SandboxDesktopDefaultRAMMB only within the operator's ephemeral
+// shape, the cap every other preset session is held to.
+func TestCreateDesktopDefaultRAMWithinTheEphemeralShape(t *testing.T) {
+	f := newFixture(t)
+	f.h.DesktopBase = true
+	policy, err := api.ParseSandboxEphemeralShapePolicy([]byte(`{"enabled":true,"plans":{"pro":{"ram_mb":1536,"vcpu":2}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.h.EphemeralShape = policy.For
+	var p api.Problem
+	if code := f.call(t, f.h.Create, pro(), http.MethodPost, "/v1/sandboxes", `{"preset":"desktop"}`, "", &p); code != http.StatusForbidden ||
+		p.Limit == nil || *p.Limit != 1536 || !strings.Contains(p.Detail, api.SandboxEphemeralShapeKey+".ram_mb") {
+		t.Fatalf("default desktop RAM over the shape = %d %+v", code, p)
+	}
+	if _, code := f.create(t, pro(), `{"preset":"desktop","ram_mb":1536}`); code != http.StatusCreated {
+		t.Fatalf("desktop within the shape = %d", code)
 	}
 }

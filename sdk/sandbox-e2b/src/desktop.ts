@@ -185,9 +185,12 @@ export class Desktop extends Sandbox {
    */
   async write(text: string, opts: { chunkSize?: number; delayInMs?: number } = {}): Promise<void> {
     const size = Math.max(1, opts.chunkSize ?? 4096);
-    for (let i = 0; i < text.length; i += size) {
+    // Chunk by code point: a UTF-16 slice could split a surrogate pair
+    // (an emoji) into two lone surrogates, typed as U+FFFD.
+    const chars = Array.from(text);
+    for (let i = 0; i < chars.length; i += size) {
       if (i > 0 && opts.delayInMs) await new Promise((r) => setTimeout(r, opts.delayInMs));
-      await this.#run(['type', '--', text.slice(i, i + size)], 120_000);
+      await this.#run(['type', '--', chars.slice(i, i + size).join('')], 120_000);
     }
   }
 

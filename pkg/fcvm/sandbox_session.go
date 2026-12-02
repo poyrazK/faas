@@ -187,6 +187,12 @@ func (m *Manager) WakeSandbox(ctx context.Context, req SandboxWakeRequest) (*Ins
 	if req.Browser && (req.ImageKey != "" || req.StartCmd != "" || req.ReadyCmd != "") {
 		return nil, errors.New("fcvm: the sandbox browser goes with a preset session, without commands of its own")
 	}
+	// Every session restored from a snapshot tracks dirty pages
+	// (ADR-20261124075005 amendment 6), ephemeral ones too: any running
+	// session can be forked, and a persistent session (it has a volume) never
+	// restores a warm snapshot, so tracking only persistent sessions would
+	// track no warm-started one. Tracking's cost was within run-to-run noise
+	// (ADR-20261122132055).
 	inst, err := m.Wake(ctx, WakeRequest{
 		Instance: req.Instance, ExecutionOnly: true, sandboxID: req.SandboxID, sandboxNetwork: network,
 		sandboxEgressAllow: req.EgressAllow, sandboxEgressDeny: req.EgressDeny,
