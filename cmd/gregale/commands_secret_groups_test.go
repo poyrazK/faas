@@ -78,6 +78,22 @@ func runSecretGroup(t *testing.T, args ...string) (int, string) {
 	return code, out.String()
 }
 
+// Under --json, link prints the created link as JSON and no prose.
+func TestSecretGroupCLIJSON(t *testing.T) {
+	secretGroupServer(t)
+	old := *main.JsonOutput
+	*main.JsonOutput = true
+	t.Cleanup(func() { *main.JsonOutput = old })
+	var out bytes.Buffer
+	code := main.CaptureStdoutSwap(t, &out, func() int {
+		return main.CmdSecretGroup([]string{"link", "stripe-live", "--project", "shop", "--env", "production", "--org", "acme"})
+	})
+	var link api.SecretGroupLink
+	if code != 0 || json.Unmarshal(out.Bytes(), &link) != nil || link.ID != "l-new" || link.Environment != "production" {
+		t.Fatalf("link --json = %d %q", code, out.String())
+	}
+}
+
 func TestSecretGroupCLI(t *testing.T) {
 	calls := secretGroupServer(t)
 	base := "/v1/orgs/acme/secret-groups/stripe-live"

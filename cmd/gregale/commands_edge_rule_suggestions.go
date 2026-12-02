@@ -88,7 +88,7 @@ func printEdgeRuleSuggestions(slug string, out api.EdgeRuleRecipeSuggestionsResp
 		if p.RuleName != "" {
 			name = p.RuleName + " (" + p.RuleID + ")"
 		}
-		_, _ = fmt.Fprintf(osStdout, "%s — %s mode\n  %s\n  Review: gregale edge rule waf-review --app %s\n  Switch to block: %s\n\n",
+		_, _ = fmt.Fprintf(osStdout, "%s — %s mode\n  %s\n  Review: gregale edge rule waf review --app %s\n  Switch to block: %s\n\n",
 			terminalSafe(name), p.Mode, terminalSafe(p.Reason), slug, terminalSafe(edgeWAFPromotionCommand(slug, p)))
 	}
 	_, _ = fmt.Fprint(osStdout, rateLimits)

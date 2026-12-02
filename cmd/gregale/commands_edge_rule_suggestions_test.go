@@ -79,7 +79,7 @@ func TestEdgeRulesSuggestWAFAdoption(t *testing.T) {
 		"WAF rules ready to block:",
 		"api waf (r1) — observe mode",
 		"Switch to block: gregale edge rule update r1 --app demo --kind waf --waf-mode block\n",
-		"Review: gregale edge rule waf-review --app demo",
+		"Review: gregale edge rule waf review --app demo",
 		"Switch to block: gregale edge rule update r2 --app demo --kind waf --waf-mode block --waf-paranoia-level 1",
 	} {
 		if !strings.Contains(out, want) {
