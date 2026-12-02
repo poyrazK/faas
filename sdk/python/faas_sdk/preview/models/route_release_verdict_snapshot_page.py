@@ -17,6 +17,8 @@ T = TypeVar("T", bound="RouteReleaseVerdictSnapshotPage")
 
 @_attrs_define
 class RouteReleaseVerdictSnapshotPage:
+    """One page of saved verdicts for a candidate release, with a cursor to older records when available."""
+
     items: list[RouteReleaseVerdictSnapshot]
     next_before: str | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)

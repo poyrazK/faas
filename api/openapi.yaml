@@ -29598,6 +29598,7 @@ paths:
         - name: method
           in: query
           required: true
+          description: HTTP method of the route whose request traffic is being read.
           schema: { type: string }
         - name: path
           in: query
@@ -29652,27 +29653,28 @@ paths:
         - name: method
           in: query
           required: true
+          description: HTTP method of the gateway route selected for release history.
           schema: { type: string }
         - name: path
           in: query
           required: true
-          description: Exact gateway route label without its method prefix.
+          description: Gateway path label selected for the release comparison.
           schema: { type: string, maxLength: 256 }
         - name: since
           in: query
-          description: Lookback duration (default 24h) or RFC3339 timestamp.
+          description: Start of the release traffic window as a lookback duration or an RFC3339 timestamp. Defaults to 24h.
           schema: { type: string }
         - name: until
           in: query
-          description: Exclusive upper bound. Recent traffic is bounded by telemetry settlement.
+          description: Exclusive end of the release traffic window. The service bounds recent data to settled telemetry.
           schema: { type: string, format: date-time }
         - name: environment
           in: query
-          description: Registered environment slug. Mutually exclusive with scope.
+          description: Registered environment slug for the release history and any comparison. Mutually exclusive with scope.
           schema: { type: string }
         - name: scope
           in: query
-          description: Select the default lane. Mutually exclusive with environment.
+          description: Use the default release lane for comparison or marker history. Mutually exclusive with environment.
           schema: { type: string, enum: [default] }
         - name: baseline
           in: query
@@ -29710,11 +29712,12 @@ paths:
         - name: method
           in: query
           required: true
+          description: HTTP method from the comparison whose verdict is being saved.
           schema: { type: string }
         - name: path
           in: query
           required: true
-          description: Exact gateway route label without its method prefix.
+          description: Exact gateway path from the comparison being saved, with its method supplied separately.
           schema: { type: string, maxLength: 256 }
         - name: since
           in: query
@@ -29728,11 +29731,11 @@ paths:
           schema: { type: string, format: date-time }
         - name: environment
           in: query
-          description: Registered environment slug. Mutually exclusive with scope.
+          description: Registered environment slug bound to the saved comparison. Mutually exclusive with scope.
           schema: { type: string }
         - name: scope
           in: query
-          description: Select the default lane. Mutually exclusive with environment.
+          description: Use the default lane for the verdict being saved. Mutually exclusive with environment.
           schema: { type: string, enum: [default] }
         - name: baseline
           in: query
@@ -29779,6 +29782,7 @@ paths:
         - name: id
           in: path
           required: true
+          description: UUID of the candidate deployment whose budgeted routes are evaluated.
           schema: { type: string, format: uuid }
         - name: baseline
           in: query
@@ -29786,15 +29790,15 @@ paths:
           schema: { type: string, format: uuid }
         - name: environment
           in: query
-          description: Registered environment slug. Mutually exclusive with scope.
+          description: Registered environment slug for the budgeted route review. Mutually exclusive with scope.
           schema: { type: string }
         - name: scope
           in: query
-          description: Select the default lane. Mutually exclusive with environment.
+          description: Read budgets and release evidence from the default lane. Mutually exclusive with environment.
           schema: { type: string, enum: [default] }
         - name: since
           in: query
-          description: Lookback duration (default 24h) or RFC3339 timestamp.
+          description: Lookback duration for the budgeted review, or an RFC3339 start time. Defaults to 24h.
           schema: { type: string }
         - name: until
           in: query
@@ -29828,6 +29832,7 @@ paths:
         - name: id
           in: path
           required: true
+          description: UUID of the candidate deployment associated with the stored verdicts.
           schema: { type: string, format: uuid }
         - name: before
           in: query
@@ -139087,6 +139092,7 @@ components:
 
     RouteTraffic:
       type: object
+      description: Observed traffic and delivery coverage for one gateway route in the effective window.
       required: [app_id, method, path, from, until]
       properties:
         app_id: { type: string }
@@ -139124,6 +139130,7 @@ components:
 
     RouteTrafficRelease:
       type: object
+      description: A deployment release marker with its configured traffic weight when the deployment is live.
       required: [deployment_id, status, marker_at, marker_kind]
       properties:
         deployment_id: { type: string, format: uuid }
@@ -139136,6 +139143,7 @@ components:
 
     RouteReleaseComparison:
       type: object
+      description: Observed traffic and an optional advisory verdict for an exact baseline and candidate deployment pair.
       required: [baseline_deployment_id, candidate_deployment_id, baseline, candidate]
       properties:
         baseline_deployment_id: { type: string, format: uuid }
@@ -139184,6 +139192,7 @@ components:
 
     RouteReleaseReview:
       type: object
+      description: Advisory results for budgeted routes evaluated across one scoped release pair and settled window.
       required: [app_id, scope, candidate_deployment_id, from, until, releases, routes]
       properties:
         app_id: { type: string, format: uuid }
@@ -139203,6 +139212,7 @@ components:
 
     RouteReleaseReviewRow:
       type: object
+      description: A budgeted route verdict with measured changes when the shared request samples are sufficient.
       required: [method, path, verdict]
       properties:
         method: { type: string }
@@ -139213,6 +139223,7 @@ components:
 
     RouteReleaseVerdictEvidence:
       type: object
+      description: Versioned route, scope, window, and comparison data captured for a saved verdict.
       required: [version, app_id, scope, method, path, from, until, comparison]
       properties:
         version: { type: integer }
@@ -139236,6 +139247,7 @@ components:
 
     RouteReleaseVerdictSnapshotPage:
       type: object
+      description: One page of saved verdicts for a candidate release, with a cursor to older records when available.
       required: [items]
       properties:
         items:
@@ -139245,12 +139257,14 @@ components:
 
     SaveRouteReleaseVerdictRequest:
       type: object
+      description: Digest returned by the exact settled comparison to save.
       required: [evidence_sha256]
       properties:
         evidence_sha256: { type: string, pattern: '^[a-f0-9]{64}$' }
 
     RouteReleaseTraffic:
       type: object
+      description: Release markers for a scoped route window and an optional comparison of two selected deployments.
       required: [app_id, scope, method, path, from, until, minimum_requests, minimum_latency_requests, releases]
       properties:
         app_id: { type: string }

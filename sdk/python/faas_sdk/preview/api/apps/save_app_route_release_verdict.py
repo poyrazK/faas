@@ -170,7 +170,8 @@ def sync_detailed(
         scope (SaveAppRouteReleaseVerdictScope | Unset):
         baseline (UUID):
         candidate (UUID):
-        body (SaveRouteReleaseVerdictRequest):
+        body (SaveRouteReleaseVerdictRequest): Digest returned by the exact settled comparison to
+            save.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -229,7 +230,8 @@ def sync(
         scope (SaveAppRouteReleaseVerdictScope | Unset):
         baseline (UUID):
         candidate (UUID):
-        body (SaveRouteReleaseVerdictRequest):
+        body (SaveRouteReleaseVerdictRequest): Digest returned by the exact settled comparison to
+            save.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -283,7 +285,8 @@ async def asyncio_detailed(
         scope (SaveAppRouteReleaseVerdictScope | Unset):
         baseline (UUID):
         candidate (UUID):
-        body (SaveRouteReleaseVerdictRequest):
+        body (SaveRouteReleaseVerdictRequest): Digest returned by the exact settled comparison to
+            save.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -340,7 +343,8 @@ async def asyncio(
         scope (SaveAppRouteReleaseVerdictScope | Unset):
         baseline (UUID):
         candidate (UUID):
-        body (SaveRouteReleaseVerdictRequest):
+        body (SaveRouteReleaseVerdictRequest): Digest returned by the exact settled comparison to
+            save.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

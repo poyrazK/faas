@@ -4,6 +4,9 @@
 /* eslint-disable */
 import type { RouteReleaseReviewRow } from './RouteReleaseReviewRow.js';
 import type { RouteTrafficRelease } from './RouteTrafficRelease.js';
+/**
+ * Advisory results for budgeted routes evaluated across one scoped release pair and settled window.
+ */
 export type RouteReleaseReview = {
   app_id: string;
   scope: string;

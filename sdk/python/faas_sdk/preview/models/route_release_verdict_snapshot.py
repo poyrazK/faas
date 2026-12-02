@@ -21,6 +21,7 @@ class RouteReleaseVerdictSnapshot:
     evidence_sha256: str
     saved_at: datetime.datetime
     evidence: RouteReleaseVerdictEvidence
+    """Versioned route, scope, window, and comparison data captured for a saved verdict."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

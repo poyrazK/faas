@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { RouteReleaseComparison } from './RouteReleaseComparison.js';
+/**
+ * Versioned route, scope, window, and comparison data captured for a saved verdict.
+ */
 export type RouteReleaseVerdictEvidence = {
   version: number;
   app_id: string;

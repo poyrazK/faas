@@ -21,6 +21,8 @@ T = TypeVar("T", bound="RouteReleaseReview")
 
 @_attrs_define
 class RouteReleaseReview:
+    """Advisory results for budgeted routes evaluated across one scoped release pair and settled window."""
+
     app_id: UUID
     scope: str
     candidate_deployment_id: UUID

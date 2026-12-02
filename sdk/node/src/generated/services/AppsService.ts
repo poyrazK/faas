@@ -4750,6 +4750,9 @@ export class AppsService {
      * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
      */
     slug: string,
+    /**
+     * HTTP method of the route whose request traffic is being read.
+     */
     method: string,
     /**
      * Exact gateway route label without its method prefix.
@@ -4833,25 +4836,28 @@ export class AppsService {
      * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
      */
     slug: string,
+    /**
+     * HTTP method of the gateway route selected for release history.
+     */
     method: string,
     /**
-     * Exact gateway route label without its method prefix.
+     * Gateway path label selected for the release comparison.
      */
     path: string,
     /**
-     * Lookback duration (default 24h) or RFC3339 timestamp.
+     * Start of the release traffic window as a lookback duration or an RFC3339 timestamp. Defaults to 24h.
      */
     since?: string,
     /**
-     * Exclusive upper bound. Recent traffic is bounded by telemetry settlement.
+     * Exclusive end of the release traffic window. The service bounds recent data to settled telemetry.
      */
     until?: string,
     /**
-     * Registered environment slug. Mutually exclusive with scope.
+     * Registered environment slug for the release history and any comparison. Mutually exclusive with scope.
      */
     environment?: string,
     /**
-     * Select the default lane. Mutually exclusive with environment.
+     * Use the default release lane for comparison or marker history. Mutually exclusive with environment.
      */
     scope?: 'default',
     /**
@@ -4922,9 +4928,12 @@ export class AppsService {
      * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
      */
     slug: string,
+    /**
+     * HTTP method from the comparison whose verdict is being saved.
+     */
     method: string,
     /**
-     * Exact gateway route label without its method prefix.
+     * Exact gateway path from the comparison being saved, with its method supplied separately.
      */
     path: string,
     /**
@@ -4945,11 +4954,11 @@ export class AppsService {
     candidate: string,
     requestBody: SaveRouteReleaseVerdictRequest,
     /**
-     * Registered environment slug. Mutually exclusive with scope.
+     * Registered environment slug bound to the saved comparison. Mutually exclusive with scope.
      */
     environment?: string,
     /**
-     * Select the default lane. Mutually exclusive with environment.
+     * Use the default lane for the verdict being saved. Mutually exclusive with environment.
      */
     scope?: 'default',
   }): CancelablePromise<RouteReleaseVerdictSnapshot> {
@@ -5011,21 +5020,24 @@ export class AppsService {
      * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
      */
     slug: string,
+    /**
+     * UUID of the candidate deployment whose budgeted routes are evaluated.
+     */
     id: string,
     /**
      * Override the baseline deployment UUID.
      */
     baseline?: string,
     /**
-     * Registered environment slug. Mutually exclusive with scope.
+     * Registered environment slug for the budgeted route review. Mutually exclusive with scope.
      */
     environment?: string,
     /**
-     * Select the default lane. Mutually exclusive with environment.
+     * Read budgets and release evidence from the default lane. Mutually exclusive with environment.
      */
     scope?: 'default',
     /**
-     * Lookback duration (default 24h) or RFC3339 timestamp.
+     * Lookback duration for the budgeted review, or an RFC3339 start time. Defaults to 24h.
      */
     since?: string,
     /**
@@ -5083,6 +5095,9 @@ export class AppsService {
      * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
      */
     slug: string,
+    /**
+     * UUID of the candidate deployment associated with the stored verdicts.
+     */
     id: string,
     /**
      * Cursor returned by the preceding page.

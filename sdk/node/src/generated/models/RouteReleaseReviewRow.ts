@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { RouteReleaseVerdict } from './RouteReleaseVerdict.js';
+/**
+ * A budgeted route verdict with measured changes when the shared request samples are sufficient.
+ */
 export type RouteReleaseReviewRow = {
   method: string;
   path: string;

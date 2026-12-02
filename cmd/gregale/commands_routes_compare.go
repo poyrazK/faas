@@ -225,9 +225,10 @@ func renderRouteReleaseVerdict(w io.Writer, verdict *api.RouteReleaseVerdict) {
 			verdict.SharedMinutes, comparisonMetric(true, verdict.BaselineRequests, "%d"),
 			comparisonMetric(true, verdict.CandidateRequests, "%d"))
 	}
-	if verdict.Reason == "telemetry_unavailable" {
+	switch verdict.Reason {
+	case "telemetry_unavailable":
 		renderRouteVerdictCoverage(w, verdict.TelemetryGaps)
-	} else if verdict.Reason == "telemetry_unattributed" {
+	case "telemetry_unattributed":
 		_, _ = fmt.Fprintln(w, "Some requests lack a deployment ID. Check deployment attribution for this route.")
 	}
 	for _, signal := range verdict.Signals {

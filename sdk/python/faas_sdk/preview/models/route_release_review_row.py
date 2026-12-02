@@ -17,6 +17,8 @@ T = TypeVar("T", bound="RouteReleaseReviewRow")
 
 @_attrs_define
 class RouteReleaseReviewRow:
+    """A budgeted route verdict with measured changes when the shared request samples are sufficient."""
+
     method: str
     path: str
     verdict: RouteReleaseVerdict

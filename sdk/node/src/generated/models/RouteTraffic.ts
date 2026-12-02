@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { RouteTrafficWindow } from './RouteTrafficWindow.js';
+/**
+ * Observed traffic and delivery coverage for one gateway route in the effective window.
+ */
 export type RouteTraffic = {
   app_id: string;
   scope?: string;

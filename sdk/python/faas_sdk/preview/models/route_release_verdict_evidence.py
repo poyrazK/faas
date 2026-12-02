@@ -19,6 +19,8 @@ T = TypeVar("T", bound="RouteReleaseVerdictEvidence")
 
 @_attrs_define
 class RouteReleaseVerdictEvidence:
+    """Versioned route, scope, window, and comparison data captured for a saved verdict."""
+
     version: int
     app_id: UUID
     scope: str
@@ -27,6 +29,7 @@ class RouteReleaseVerdictEvidence:
     from_: datetime.datetime
     until: datetime.datetime
     comparison: RouteReleaseComparison
+    """Observed traffic and an optional advisory verdict for an exact baseline and candidate deployment pair."""
     environment_id: UUID | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 

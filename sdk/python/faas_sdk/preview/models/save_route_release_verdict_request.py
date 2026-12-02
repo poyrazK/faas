@@ -11,6 +11,8 @@ T = TypeVar("T", bound="SaveRouteReleaseVerdictRequest")
 
 @_attrs_define
 class SaveRouteReleaseVerdictRequest:
+    """Digest returned by the exact settled comparison to save."""
+
     evidence_sha256: str
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 

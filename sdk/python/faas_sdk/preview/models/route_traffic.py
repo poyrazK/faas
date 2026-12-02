@@ -18,6 +18,8 @@ T = TypeVar("T", bound="RouteTraffic")
 
 @_attrs_define
 class RouteTraffic:
+    """Observed traffic and delivery coverage for one gateway route in the effective window."""
+
     app_id: str
     method: str
     path: str

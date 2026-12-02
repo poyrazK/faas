@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * A deployment release marker with its configured traffic weight when the deployment is live.
+ */
 export type RouteTrafficRelease = {
   deployment_id: string;
   revision?: number;
