@@ -15,6 +15,7 @@ import (
 type fakePostgresChangesClient struct {
 	put       []api.PutPostgresChangesRequest
 	putErr    error
+	deleted   []string
 	response  api.PostgresChangesResponse
 	connected []string
 }
@@ -26,7 +27,8 @@ func (f *fakePostgresChangesClient) PutPostgresChanges(_ context.Context, _ stri
 func (f *fakePostgresChangesClient) GetPostgresChanges(context.Context, string) (api.PostgresChangesResponse, error) {
 	return f.response, nil
 }
-func (f *fakePostgresChangesClient) DeletePostgresChanges(context.Context, string, ...string) error {
+func (f *fakePostgresChangesClient) DeletePostgresChanges(_ context.Context, _ string, deployment ...string) error {
+	f.deleted = append(f.deleted, deployment...)
 	return nil
 }
 func (f *fakePostgresChangesClient) CompletePostgresChangesInstall(_ context.Context, _, _ string, raw string) error {
@@ -45,54 +47,63 @@ func writePostgresChangesManifest(t *testing.T, block string) string {
 }
 
 func TestDeployManifestPostgresChanges(t *testing.T) {
-	ctx := context.Background()
-	// No block: nothing is sent.
-	none := &fakePostgresChangesClient{}
-	if err := deployManifestPostgresChanges(ctx, none, "app", writePostgresChangesManifest(t, "")); err != nil || len(none.put) != 0 {
-		t.Fatalf("no block: %v %d", err, len(none.put))
-	}
-
+	ctx := t.Context()
 	managed := writePostgresChangesManifest(t, `postgres_changes:
   database: shop
   queue_name: order-changes
   poll_interval: 5m
   feeds: [{name: orders, table: public.orders, columns: [id, status]}]
 `)
-	client := &fakePostgresChangesClient{response: api.PostgresChangesResponse{Managed: true, Database: "shop", QueueName: "order-changes"}}
-	if err := deployManifestPostgresChanges(ctx, client, "app", managed); err != nil {
+	step, err := readDeployPostgresChanges(managed)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if len(client.put) != 1 || client.put[0].Database != "shop" || client.put[0].PollIntervalSeconds != 300 {
+	session := &savedDeploySession{path: filepath.Join(t.TempDir(), "deploy.json"), record: deploySessionRecord{
+		AppID: "app-id", AppSlug: "app", DeploymentID: "dep", PostgresChanges: step,
+	}}
+	client := &fakePostgresChangesClient{response: api.PostgresChangesResponse{Managed: true, Database: "shop", QueueName: "order-changes"}}
+	deployment := api.DeploymentResponse{ID: "dep", AppID: "app-id", Status: "building", TrafficPercent: 100}
+	if err := session.applyActivatedPostgresChanges(ctx, client, deployment); err != nil || len(client.put) != 0 {
+		t.Fatalf("building deployment changed capture: %v %+v", err, client.put)
+	}
+	deployment.Status = statusLive
+	client.putErr = errors.New("configuration temporarily unavailable")
+	if err := session.applyActivatedPostgresChanges(ctx, client, deployment); err == nil || step.Done {
+		t.Fatalf("failed capture was marked complete: %v", err)
+	}
+	client.putErr = nil
+	if err := session.applyActivatedPostgresChanges(ctx, client, deployment); err != nil || !step.Done {
+		t.Fatalf("capture did not complete on retry: %v", err)
+	}
+	if len(client.put) != 2 || client.put[1].Database != "shop" || client.put[1].PollIntervalSeconds != 300 {
 		t.Fatalf("sent %+v", client.put)
 	}
 
-	// Unreleased accounts deploy with a warning.
-	dark := &fakePostgresChangesClient{putErr: &api.APIError{Problem: api.Problem{Code: "postgres_changes_unavailable"}}}
-	if err := deployManifestPostgresChanges(ctx, dark, "app", managed); err != nil {
-		t.Fatalf("unreleased account failed the deploy: %v", err)
+	absent, err := readDeployPostgresChanges(writePostgresChangesManifest(t, ""))
+	if err != nil {
+		t.Fatal(err)
 	}
-	// Other failures fail the deploy.
-	broken := &fakePostgresChangesClient{putErr: errors.New("boom")}
-	if err := deployManifestPostgresChanges(ctx, broken, "app", managed); err == nil {
-		t.Fatal("a failed apply passed the deploy")
+	if done, err := absent.apply(ctx, client, "app", "dep"); err != nil || !done || len(client.deleted) != 1 {
+		t.Fatalf("removal: done=%t calls=%v err=%v", done, client.deleted, err)
 	}
 
-	// BYO without the local owner URL declares and waits for install.
-	byo := writePostgresChangesManifest(t, `postgres_changes:
+	selfManaged := writePostgresChangesManifest(t, `postgres_changes:
   connection_url_env: GREGALE_TEST_ORDERS_URL_UNSET
   queue_name: order-changes
   feeds: [{name: orders, table: orders, columns: [id]}]
 `)
 	t.Setenv("GREGALE_TEST_ORDERS_URL_UNSET", "")
-	pending := &fakePostgresChangesClient{response: api.PostgresChangesResponse{SourceID: "00000000-0000-0000-0000-000000000001"}}
-	if err := deployManifestPostgresChanges(ctx, pending, "app", byo); err != nil {
+	local, err := readDeployPostgresChanges(selfManaged)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if len(pending.put) != 1 || len(pending.connected) != 0 {
-		t.Fatalf("byo without owner url: put=%d connected=%d", len(pending.put), len(pending.connected))
+	pending := &fakePostgresChangesClient{response: api.PostgresChangesResponse{
+		PendingInstall: &api.PostgresChangesPendingInstall{CaptureID: "00000000-0000-0000-0000-000000000001"},
+	}}
+	if done, err := local.apply(ctx, pending, "app", "dep"); err != nil || done || len(pending.connected) != 0 {
+		t.Fatalf("self-managed without owner URL: done=%t err=%v", done, err)
 	}
 }
-
 func TestRedactPostgresError(t *testing.T) {
 	err := redactPostgresError(errors.New(`failed to connect to user=postgres password=s3cr3t host=db`), "postgres://postgres:s3cr3t@db/shop")
 	if strings.Contains(err.Error(), "s3cr3t") {

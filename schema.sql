@@ -2003,6 +2003,9 @@ CREATE TABLE public.deployments (
     rollback_release_review jsonb DEFAULT '{}'::jsonb NOT NULL,
     before_checkpoint_hook boolean,
     build_registry_scope text[],
+    commit_changes_intent jsonb,
+    commit_changes_reconciled_at timestamp with time zone,
+    commit_changes_attempt_at timestamp with time zone,
     CONSTRAINT deployments_canary_preset_chk CHECK (((canary_preset = ANY (ARRAY['none'::text, 'slow'::text, 'balanced'::text, 'aggressive'::text, '1-10-50-100'::text, 'custom'::text])) OR (canary_preset = 'adaptive'::text))),
     CONSTRAINT deployments_canary_stages_shape CHECK (((canary_preset <> 'custom'::text) OR ((canary_stages IS NOT NULL) AND (jsonb_typeof(canary_stages) = 'array'::text) AND (jsonb_array_length(canary_stages) > 0)))),
     CONSTRAINT deployments_canary_step_nonneg_chk CHECK ((canary_step >= 0)),
@@ -7491,46 +7494,44 @@ $$;
 
 
 --
--- Name: commit_account_receipt_capacity(); Type: FUNCTION; Schema: public; Owner: -
+-- Name: commit_adjust_receipt_capacity(); Type: FUNCTION; Schema: public; Owner: -
 --
 
-CREATE FUNCTION public.commit_account_receipt_capacity() RETURNS trigger
+CREATE FUNCTION public.commit_adjust_receipt_capacity() RETURNS trigger
     LANGUAGE plpgsql
+    SET search_path TO 'pg_catalog', 'pg_temp'
     AS $$
 BEGIN
  IF TG_OP = 'INSERT' THEN
   INSERT INTO public.commit_receipt_account_usage AS usage(account_id,receipt_count)
    SELECT account_id,count(*) FROM inserted WHERE counts_toward_commit_limit GROUP BY account_id ORDER BY account_id
    ON CONFLICT(account_id) DO UPDATE SET receipt_count=usage.receipt_count+excluded.receipt_count;
- ELSE
-  UPDATE public.commit_receipt_account_usage usage SET receipt_count=usage.receipt_count-deleted.count
-  FROM (SELECT account_id,count(*) FROM removed WHERE counts_toward_commit_limit GROUP BY account_id) deleted
-  WHERE usage.account_id=deleted.account_id;
- END IF;
- RETURN NULL;
-END;
-$$;
-
-
---
--- Name: commit_changes_receipt_capacity(); Type: FUNCTION; Schema: public; Owner: -
---
-
-CREATE FUNCTION public.commit_changes_receipt_capacity() RETURNS trigger
-    LANGUAGE plpgsql
-    SET search_path TO 'pg_catalog', 'pg_temp'
-    AS $$
-BEGIN
- IF TG_OP = 'INSERT' THEN
   INSERT INTO public.commit_changes_receipt_usage AS usage(account_id,receipt_count,payload_bytes)
-   SELECT account_id,count(*),sum(octet_length(convert_to(payload::text,'UTF8'))) FROM inserted WHERE NOT counts_toward_commit_limit GROUP BY account_id ORDER BY account_id
+   SELECT account_id,count(*),sum(octet_length(convert_to(payload::text,'UTF8')))
+    FROM inserted WHERE NOT counts_toward_commit_limit GROUP BY account_id ORDER BY account_id
+   ON CONFLICT(account_id) DO UPDATE SET receipt_count=usage.receipt_count+excluded.receipt_count,
+     payload_bytes=usage.payload_bytes+excluded.payload_bytes;
+ ELSIF TG_OP='UPDATE' THEN
+  INSERT INTO public.commit_receipt_account_usage AS usage(account_id,receipt_count)
+   SELECT n.account_id,count(*) FROM inserted n WHERE n.counts_toward_commit_limit
+     AND EXISTS (SELECT 1 FROM removed o WHERE o.id=n.id AND o.counts_toward_commit_limit IS NULL)
+   GROUP BY n.account_id ORDER BY n.account_id
+   ON CONFLICT(account_id) DO UPDATE SET receipt_count=usage.receipt_count+excluded.receipt_count;
+  INSERT INTO public.commit_changes_receipt_usage AS usage(account_id,receipt_count,payload_bytes)
+   SELECT n.account_id,count(*),sum(octet_length(convert_to(n.payload::text,'UTF8')))
+    FROM inserted n WHERE NOT n.counts_toward_commit_limit
+     AND EXISTS (SELECT 1 FROM removed o WHERE o.id=n.id AND o.counts_toward_commit_limit IS NULL)
+   GROUP BY n.account_id ORDER BY n.account_id
    ON CONFLICT(account_id) DO UPDATE SET receipt_count=usage.receipt_count+excluded.receipt_count,
      payload_bytes=usage.payload_bytes+excluded.payload_bytes;
  ELSE
+  UPDATE public.commit_receipt_account_usage usage SET receipt_count=usage.receipt_count-deleted.n
+   FROM (SELECT account_id,count(*) AS n FROM removed WHERE counts_toward_commit_limit GROUP BY account_id) deleted
+   WHERE usage.account_id=deleted.account_id;
   UPDATE public.commit_changes_receipt_usage usage SET receipt_count=usage.receipt_count-deleted.n,payload_bytes=usage.payload_bytes-deleted.bytes
-  FROM (SELECT account_id,count(*) AS n,sum(octet_length(convert_to(payload::text,'UTF8'))) AS bytes
-        FROM removed WHERE NOT counts_toward_commit_limit GROUP BY account_id) deleted
-  WHERE usage.account_id=deleted.account_id;
+   FROM (SELECT account_id,count(*) AS n,sum(octet_length(convert_to(payload::text,'UTF8'))) AS bytes
+     FROM removed WHERE NOT counts_toward_commit_limit GROUP BY account_id) deleted
+   WHERE usage.account_id=deleted.account_id;
  END IF;
  RETURN NULL;
 END;
@@ -7543,15 +7544,21 @@ $$;
 
 CREATE FUNCTION public.commit_classify_receipt_capacity() RETURNS trigger
     LANGUAGE plpgsql
+    SET search_path TO 'pg_catalog', 'pg_temp'
     AS $$
 BEGIN
- IF TG_OP = 'INSERT' THEN
-  NEW.counts_toward_commit_limit := COALESCE((SELECT queue_name IS NULL FROM public.commit_sources
-   WHERE account_id=NEW.account_id AND id=NEW.source_id), true);
- ELSIF (NEW.account_id,NEW.source_id,NEW.counts_toward_commit_limit)
-    IS DISTINCT FROM (OLD.account_id,OLD.source_id,OLD.counts_toward_commit_limit) THEN
-  RAISE EXCEPTION 'Commit receipt quota scope is immutable';
+ IF TG_OP = 'UPDATE' THEN
+  IF (NEW.account_id,NEW.source_id) IS DISTINCT FROM (OLD.account_id,OLD.source_id)
+    OR (OLD.counts_toward_commit_limit IS NOT NULL
+      AND NEW.counts_toward_commit_limit IS DISTINCT FROM OLD.counts_toward_commit_limit) THEN
+   RAISE EXCEPTION 'Commit receipt quota scope is immutable';
+  END IF;
+  IF NEW.counts_toward_commit_limit IS NOT DISTINCT FROM OLD.counts_toward_commit_limit THEN
+   RETURN NEW;
+  END IF;
  END IF;
+ NEW.counts_toward_commit_limit := COALESCE((SELECT queue_name IS NULL FROM public.commit_sources
+   WHERE account_id=NEW.account_id AND id=NEW.source_id), true);
  RETURN NEW;
 END;
 $$;
@@ -38801,7 +38808,7 @@ CREATE TABLE public.commit_receipts (
     publication_source text,
     publication_event_id text,
     schema_version text DEFAULT ''::text NOT NULL,
-    counts_toward_commit_limit boolean DEFAULT true NOT NULL,
+    counts_toward_commit_limit boolean,
     CONSTRAINT commit_receipt_one_operation CHECK ((((((invocation_id IS NOT NULL))::integer + ((operation_id IS NOT NULL))::integer) + ((publication_acceptance_id IS NOT NULL))::integer) = 1)),
     CONSTRAINT commit_receipt_publication_identity CHECK ((((publication_acceptance_id IS NULL) AND (publication_source IS NULL) AND (publication_event_id IS NULL)) OR ((publication_acceptance_id IS NOT NULL) AND (publication_source IS NOT NULL) AND (publication_event_id IS NOT NULL) AND (routing IS NULL) AND (length(publication_source) > 0) AND (length(publication_event_id) > 0)))),
     CONSTRAINT commit_receipts_operation_state_check CHECK ((operation_state = ANY (ARRAY['accepted'::text, 'running'::text, 'completed'::text, 'cancelled'::text, 'failed'::text, 'unknown'::text]))),
@@ -38868,7 +38875,7 @@ CREATE TABLE public.commit_sources (
     CONSTRAINT commit_sources_destination_check CHECK ((destination = ANY (ARRAY['operation'::text, 'event'::text]))),
     CONSTRAINT commit_sources_detached_paused CHECK (((app_id IS NOT NULL) OR ((NOT enabled) AND (sealed_connection IS NULL) AND (relay_poll_token IS NULL)))),
     CONSTRAINT commit_sources_name_check CHECK (((length(name) >= 1) AND (length(name) <= 128))),
-    CONSTRAINT commit_sources_relay_status_check CHECK ((relay_status = ANY (ARRAY['unconfigured'::text, 'healthy'::text, 'credential_unavailable'::text, 'database_unavailable'::text, 'capability_paused'::text, 'schema_unqualified'::text, 'source_binding_unqualified'::text, 'replay_pending'::text, 'retention_unqualified'::text, 'cleanup_pending'::text, 'blocked_scan_pending'::text, 'blocked_status_pending'::text, 'handoff_pending'::text, 'status_unavailable'::text, 'blocked_events'::text, 'receipt_capacity'::text, 'realtime_polling_upgrade_required'::text])))
+    CONSTRAINT commit_sources_relay_status_v2_check CHECK ((relay_status = ANY (ARRAY['unconfigured'::text, 'healthy'::text, 'credential_unavailable'::text, 'database_unavailable'::text, 'capability_paused'::text, 'schema_unqualified'::text, 'source_binding_unqualified'::text, 'replay_pending'::text, 'retention_unqualified'::text, 'cleanup_pending'::text, 'blocked_scan_pending'::text, 'blocked_status_pending'::text, 'handoff_pending'::text, 'status_unavailable'::text, 'blocked_events'::text, 'receipt_capacity'::text, 'realtime_polling_upgrade_required'::text])))
 );
 
 
@@ -88021,6 +88028,13 @@ CREATE INDEX deployments_canary_step_started_at_idx ON public.deployments USING 
 
 
 --
+-- Name: deployments_commit_changes_unreconciled; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX deployments_commit_changes_unreconciled ON public.deployments USING btree (revision, id) WHERE ((status = 'live'::text) AND (commit_changes_intent IS NOT NULL) AND (commit_changes_reconciled_at IS NULL));
+
+
+--
 -- Name: deployments_environment_workload_candidate_input; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -99732,34 +99746,6 @@ CREATE TRIGGER cluster_signing_keys_changed_trg AFTER INSERT OR DELETE OR UPDATE
 
 
 --
--- Name: commit_receipts commit_account_receipt_capacity_add; Type: TRIGGER; Schema: public; Owner: -
---
-
-CREATE TRIGGER commit_account_receipt_capacity_add AFTER INSERT ON public.commit_receipts REFERENCING NEW TABLE AS inserted FOR EACH STATEMENT EXECUTE FUNCTION public.commit_account_receipt_capacity();
-
-
---
--- Name: commit_receipts commit_account_receipt_capacity_remove; Type: TRIGGER; Schema: public; Owner: -
---
-
-CREATE TRIGGER commit_account_receipt_capacity_remove AFTER DELETE ON public.commit_receipts REFERENCING OLD TABLE AS removed FOR EACH STATEMENT EXECUTE FUNCTION public.commit_account_receipt_capacity();
-
-
---
--- Name: commit_receipts commit_changes_receipt_capacity_add; Type: TRIGGER; Schema: public; Owner: -
---
-
-CREATE TRIGGER commit_changes_receipt_capacity_add AFTER INSERT ON public.commit_receipts REFERENCING NEW TABLE AS inserted FOR EACH STATEMENT EXECUTE FUNCTION public.commit_changes_receipt_capacity();
-
-
---
--- Name: commit_receipts commit_changes_receipt_capacity_remove; Type: TRIGGER; Schema: public; Owner: -
---
-
-CREATE TRIGGER commit_changes_receipt_capacity_remove AFTER DELETE ON public.commit_receipts REFERENCING OLD TABLE AS removed FOR EACH STATEMENT EXECUTE FUNCTION public.commit_changes_receipt_capacity();
-
-
---
 -- Name: commit_receipts commit_classify_receipt_capacity; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -99785,6 +99771,27 @@ CREATE TRIGGER commit_operation_state AFTER UPDATE OF state, completed_at ON pub
 --
 
 CREATE TRIGGER commit_pause_detached_source BEFORE UPDATE OF app_id ON public.commit_sources FOR EACH ROW WHEN (((old.app_id IS NOT NULL) AND (new.app_id IS NULL))) EXECUTE FUNCTION public.commit_pause_detached_source();
+
+
+--
+-- Name: commit_receipts commit_receipt_capacity_add; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER commit_receipt_capacity_add AFTER INSERT ON public.commit_receipts REFERENCING NEW TABLE AS inserted FOR EACH STATEMENT EXECUTE FUNCTION public.commit_adjust_receipt_capacity();
+
+
+--
+-- Name: commit_receipts commit_receipt_capacity_backfill; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER commit_receipt_capacity_backfill AFTER UPDATE ON public.commit_receipts REFERENCING OLD TABLE AS removed NEW TABLE AS inserted FOR EACH STATEMENT EXECUTE FUNCTION public.commit_adjust_receipt_capacity();
+
+
+--
+-- Name: commit_receipts commit_receipt_capacity_remove; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER commit_receipt_capacity_remove AFTER DELETE ON public.commit_receipts REFERENCING OLD TABLE AS removed FOR EACH STATEMENT EXECUTE FUNCTION public.commit_adjust_receipt_capacity();
 
 
 --
@@ -109169,11 +109176,11 @@ ALTER TABLE ONLY public.commit_sources
 
 
 --
--- Name: commit_sources commit_sources_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+-- Name: commit_sources commit_sources_app_retained_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.commit_sources
-    ADD CONSTRAINT commit_sources_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE SET NULL;
+    ADD CONSTRAINT commit_sources_app_retained_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE SET NULL;
 
 
 --

@@ -77,17 +77,17 @@ BEGIN
         INSERT INTO public.gregale_changes_heads(group_key) VALUES(lane) ON CONFLICT DO NOTHING;
         EXIT WHEN FOUND;
     END LOOP;
-    SELECT event_id,created_at,next_attempt_at,lease_until,blocked_code INTO head
+    SELECT event_id,created_at,next_attempt_at,blocked_code INTO head
       FROM public.gregale_outbox WHERE group_key=lane AND accepted_at IS NULL ORDER BY created_at,event_id LIMIT 1;
     IF NOT FOUND THEN
         DELETE FROM public.gregale_changes_heads WHERE group_key=lane;
     ELSE
         UPDATE public.gregale_changes_heads SET event_id=head.event_id,created_at=head.created_at,
-               next_attempt_at=head.next_attempt_at,ready_at=greatest(head.next_attempt_at,head.lease_until),
+               next_attempt_at=head.next_attempt_at,ready_at=head.next_attempt_at,
                blocked=head.blocked_code IS NOT NULL
          WHERE group_key=lane
            AND (event_id,created_at,next_attempt_at,ready_at,blocked) IS DISTINCT FROM
-               (head.event_id,head.created_at,head.next_attempt_at,greatest(head.next_attempt_at,head.lease_until),
+               (head.event_id,head.created_at,head.next_attempt_at,head.next_attempt_at,
                 head.blocked_code IS NOT NULL);
     END IF;
 END;
@@ -116,19 +116,27 @@ END;
 $head$;
 REVOKE ALL ON FUNCTION public.gregale_changes_sync_head() FROM PUBLIC;
 
+-- Claiming a batch changes leases only. Check those on the outbox row rather
+-- than locking several ordering groups in a single lease transaction.
+-- Rebuild this derived index on reinstall, including after a replication or
+-- restore that loaded outbox rows with ordinary triggers disabled.
+DROP TRIGGER IF EXISTS gregale_outbox_sync_changes_head ON public.gregale_outbox;
+DELETE FROM public.gregale_changes_heads h
+ WHERE NOT EXISTS (SELECT 1 FROM public.gregale_outbox o WHERE o.group_key=h.group_key AND o.accepted_at IS NULL);
+INSERT INTO public.gregale_changes_heads AS h(group_key,event_id,created_at,next_attempt_at,ready_at,blocked)
+SELECT DISTINCT ON (group_key) group_key,event_id,created_at,next_attempt_at,next_attempt_at,blocked_code IS NOT NULL
+  FROM public.gregale_outbox WHERE accepted_at IS NULL AND group_key IS NOT NULL
+ ORDER BY group_key,created_at,event_id
+ON CONFLICT (group_key) DO UPDATE SET event_id=excluded.event_id,created_at=excluded.created_at,
+  next_attempt_at=excluded.next_attempt_at,ready_at=excluded.ready_at,blocked=excluded.blocked
+ WHERE (h.event_id,h.created_at,h.next_attempt_at,h.ready_at,h.blocked)
+    IS DISTINCT FROM (excluded.event_id,excluded.created_at,excluded.next_attempt_at,excluded.ready_at,excluded.blocked);
+CREATE TRIGGER gregale_outbox_sync_changes_head
+ AFTER INSERT OR DELETE OR UPDATE OF group_key,accepted_at,next_attempt_at,blocked_code
+ ON public.gregale_outbox FOR EACH ROW EXECUTE FUNCTION public.gregale_changes_sync_head();
+
 DO $head$
 BEGIN
-    IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_trigger WHERE tgrelid='public.gregale_outbox'::regclass
-                    AND tgname='gregale_outbox_sync_changes_head' AND NOT tgisinternal) THEN
-        INSERT INTO public.gregale_changes_heads(group_key,event_id,created_at,next_attempt_at,ready_at,blocked)
-        SELECT DISTINCT ON (group_key) group_key,event_id,created_at,next_attempt_at,
-               greatest(next_attempt_at,lease_until),blocked_code IS NOT NULL
-          FROM public.gregale_outbox WHERE accepted_at IS NULL AND group_key IS NOT NULL
-         ORDER BY group_key,created_at,event_id;
-        CREATE TRIGGER gregale_outbox_sync_changes_head
-        AFTER INSERT OR DELETE OR UPDATE OF group_key,accepted_at,lease_until,next_attempt_at,blocked_code
-        ON public.gregale_outbox FOR EACH ROW EXECUTE FUNCTION public.gregale_changes_sync_head();
-    END IF;
     IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_trigger WHERE tgrelid='public.gregale_outbox'::regclass
                     AND tgname='gregale_outbox_truncate_changes_heads' AND NOT tgisinternal) THEN
         CREATE TRIGGER gregale_outbox_truncate_changes_heads AFTER TRUNCATE ON public.gregale_outbox
@@ -235,9 +243,10 @@ BEGIN
     IF TG_OP = 'INSERT' THEN
         DELETE FROM public.gregale_changes_row_lanes
          WHERE feed=cfg->>'name' AND gregale_changes_row_lanes.row_key=key_lane;
-        -- A row that moved away from this key can still own the natural lane.
-        -- Give the new row an independent lane and keep it for its lifetime.
-        IF EXISTS (SELECT 1 FROM public.gregale_changes_row_lanes WHERE feed=cfg->>'name' AND lane=key_lane) THEN
+        -- A live alias or an older row's undelivered events can still own
+        -- the natural lane after its primary key becomes available again.
+        IF EXISTS (SELECT 1 FROM public.gregale_changes_row_lanes WHERE feed=cfg->>'name' AND lane=key_lane)
+           OR EXISTS (SELECT 1 FROM public.gregale_outbox WHERE group_key=key_lane AND accepted_at IS NULL) THEN
             change_group := (cfg->>'name') || ':row:' || pg_catalog.gen_random_uuid()::text;
             INSERT INTO public.gregale_changes_row_lanes(feed,row_key,lane)
             VALUES(cfg->>'name',key_lane,change_group);

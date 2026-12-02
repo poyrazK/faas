@@ -83,22 +83,7 @@ WHERE a.id = :'account_id'::uuid
 GROUP BY o.receipt_limit;
 ```
 
-If the platform storage budget allows an increase, bind the approved account
-limit as the integer psql variable `approved_limit` (10,001 through 50,000).
-Use an operator role with control-plane access. The account lock serializes the
-change with new Commit admission.
-
-```sql
-BEGIN;
-WITH account_to_update AS (
-  SELECT id FROM public.accounts WHERE id = :'account_id'::uuid FOR UPDATE
-)
-INSERT INTO public.commit_receipt_limit_overrides (account_id, receipt_limit)
-SELECT id, :'approved_limit'::integer FROM account_to_update
-ON CONFLICT (account_id) DO UPDATE SET receipt_limit = EXCLUDED.receipt_limit
-WHERE commit_receipt_limit_overrides.receipt_limit < EXCLUDED.receipt_limit;
-COMMIT;
-```
+Use the [break-glass procedure to raise the ordinary commit receipt limit](../break-glass/database-repair.md#raise-the-ordinary-commit-receipt-limit) with the approved account UUID and limit values.
 
 Verify that a fresh source poll clears `receipt_capacity`, a pending event
 gets a receipt, and an already accepted event still returns its original
@@ -123,23 +108,7 @@ LEFT JOIN public.commit_changes_receipt_limit_overrides o ON o.account_id=a.id
 WHERE a.id=:'account_id'::uuid;
 ```
 
-Set both approved limits under the same account lock used by admission. Retain
-the existing limits in any dimension without a newly approved increase.
-
-```sql
-BEGIN;
-WITH account_to_update AS (
-  SELECT id FROM public.accounts WHERE id=:'account_id'::uuid FOR UPDATE
-)
-INSERT INTO public.commit_changes_receipt_limit_overrides AS previous
-       (account_id,receipt_limit,payload_bytes_limit)
-SELECT id,:'approved_receipt_limit'::bigint,:'approved_payload_bytes_limit'::bigint
-FROM account_to_update
-ON CONFLICT (account_id) DO UPDATE
-SET receipt_limit=greatest(previous.receipt_limit,excluded.receipt_limit),
-    payload_bytes_limit=greatest(previous.payload_bytes_limit,excluded.payload_bytes_limit);
-COMMIT;
-```
+Use the [break-glass procedure to raise the postgres changes receipt limits](../break-glass/database-repair.md#raise-the-postgres-changes-receipt-limits) with the approved account UUID and limit values.
 
 Verify a fresh poll accepts a pending change and an existing event returns its
 original receipt. Keep pending events in the outbox if approval or platform

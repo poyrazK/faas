@@ -54,23 +54,23 @@ postgres_changes:
 | `feeds[].columns` | The only columns an event carries. The primary key must be listed. |
 | `feeds[].operations` | Any of `insert`, `update`, `delete` (default all three). |
 
-Postgres Changes is app-wide. A production deploy applies the block after its
-queue bindings. Environment and workload-only deploys leave live capture
-settings in place. A source-ref deploy must still be current when it applies
-capture, before its build enters the queue. Removing a feed from the production
-manifest and deploying again removes its trigger. Removing the whole block
-retires capture declared by this production deployment workflow. Gregale removes
-managed database triggers and pauses self-managed delivery. Use the current CLI
-with the database owner connection to remove self-managed triggers. Existing
-capture takes on manifest ownership the next time a production deployment
-declares it. Capture uses UTC for
+Postgres Changes is app-wide. Source deployments save the desired capture
+settings with the candidate release. Gregale applies them after that release
+takes all production traffic. Scheduled, failed, preview, and
+`--no-triggers` deployments leave the existing capture in place. Removing a
+feed from the production manifest removes its trigger after rollout. Removing
+the whole block retires capture previously declared by a production
+deployment. Gregale removes managed database triggers and pauses self-managed
+delivery. Use the current CLI with the database owner connection to remove
+self-managed triggers. An active production manifest can take ownership of
+capture originally installed by hand. Capture uses UTC for
 timestamps with a time zone. Reapplying capture normalizes numeric and
 timestamp primary-key ordering keys on pending outbox rows while preserving
 their event IDs and payloads. Changes that move a primary key keep the
 same ordering group for the lifetime of that row. A new row can reuse its old
 primary key with an independent ordering group. Reapply the installation to
 enable indexed ordering groups and portable ordering aliases on an existing
-customer outbox.
+customer outbox. Reinstall also repairs the ordering index after an import that bypassed capture triggers.
 
 ### Managed databases
 
@@ -85,8 +85,10 @@ its source ID inactive so a retry can recover a customer-side binding.
 
 ### A database you run
 
-With `connection_url_env`, the install runs on your machine. Set the variable
-to an owner connection URL and deploy, or run the install yourself:
+With `connection_url_env`, installation runs on your machine after the release
+takes production traffic. Set the variable to an owner connection URL.
+If you deploy without waiting or capture setup needs a retry, use the deploy
+receipt’s resume command after rollout. You can also install capture directly:
 
 ```bash
 export ORDERS_DATABASE_URL='postgres://owner:…@db.example.com/shop?sslmode=verify-full'

@@ -33468,16 +33468,10 @@ paths:
             code: source_ref_stale. source_branch no longer points at the
             requested immutable commit SHA. A service awaiting inherited
             controls instead returns code: application_standards_pending.
-            A conflicting Postgres Changes database binding can also prevent queueing.
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
         '413': { $ref: '#/components/responses/SourceTooLarge' }
-        '422':
-          description: Postgres Changes capture could not be installed.
-          content:
-            application/problem+json:
-              schema: { $ref: '#/components/schemas/Problem' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '503':
           description: |

@@ -1,0 +1,99 @@
+package state
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/onebox-faas/faas/pkg/state/sqlc"
+)
+
+// CommitChangesDeploymentIntent is a manifest's capture change for one deployment.
+// A JSON null request retires capture previously owned by a deployment.
+type CommitChangesDeploymentIntent struct {
+	DeploymentID string
+	AppID        string
+	AccountID    string
+	Request      json.RawMessage
+}
+
+type CommitChangesDeploymentStore interface {
+	StageCommitChangesDeployment(context.Context, string, string, string, json.RawMessage, bool) (bool, error)
+	ClaimCommitChangesDeployments(context.Context) ([]CommitChangesDeploymentIntent, error)
+	ReconcileCommitChangesDeployment(context.Context, string) error
+}
+
+const servingCommitChangesDeployment = `d.status='live' AND d.traffic_percent=100
+ AND d.rollout_state NOT IN ('aborted','rolling_out')
+ AND (d.canary_total_steps=0 OR d.rollout_state='complete')
+ AND NOT EXISTS (
+   SELECT 1 FROM deployments serving WHERE serving.app_id=d.app_id AND serving.id<>d.id
+     AND COALESCE(NULLIF(serving.scope,''),'default')=COALESCE(NULLIF(d.scope,''),'default')
+     AND serving.status='live' AND serving.traffic_percent>0
+ )`
+
+// A later release only replaces capture if it participates and has reached
+// production. A release submitted with --no-triggers has no intent.
+const latestCommitChangesDeployment = `NOT EXISTS (SELECT 1 FROM deployments newer
+    WHERE newer.app_id=d.app_id AND newer.scope IN ('','default','production') AND newer.revision>d.revision
+    AND newer.commit_changes_intent IS NOT NULL AND (newer.commit_changes_reconciled_at IS NOT NULL OR
+     (newer.deleted_at IS NULL AND newer.status='live' AND newer.traffic_percent=100
+      AND newer.rollout_state NOT IN ('aborted','rolling_out')
+      AND (newer.canary_total_steps=0 OR newer.rollout_state='complete'))))`
+
+func (s *PgStore) StageCommitChangesDeployment(ctx context.Context, account, app, deployment string, request json.RawMessage, servingOnly bool) (bool, error) {
+	var reconciled bool
+	err := s.pool.QueryRow(ctx, `UPDATE deployments d SET commit_changes_intent=$4::jsonb
+ FROM apps a WHERE a.id=d.app_id AND a.account_id=$1::uuid AND a.status<>'deleted'
+ AND d.app_id=$2::uuid AND d.id=$3::uuid AND d.deleted_at IS NULL AND d.scope IN ('','default','production')
+ AND NOT (d.traffic_percent_explicit AND d.traffic_percent=0 AND d.canary_total_steps=0)
+ AND d.status IN ('pending','building','imaging','snapshotting','live')
+ AND (NOT $5::boolean OR (`+servingCommitChangesDeployment+`))
+ AND (d.commit_changes_intent IS NULL OR d.commit_changes_intent=$4::jsonb)
+ RETURNING d.commit_changes_reconciled_at IS NOT NULL`, account, app, deployment, []byte(request), servingOnly).Scan(&reconciled)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, ErrCommitChangesDeploymentStale
+	}
+	return reconciled, mapErr(err)
+}
+
+func (s *PgStore) ClaimCommitChangesDeployments(ctx context.Context) ([]CommitChangesDeploymentIntent, error) {
+	rows, err := s.pool.Query(ctx, `WITH eligible AS (
+ SELECT d.id,a.account_id FROM deployments d JOIN apps a ON a.id=d.app_id
+ WHERE d.commit_changes_intent IS NOT NULL AND d.commit_changes_reconciled_at IS NULL
+ AND (d.commit_changes_attempt_at IS NULL OR d.commit_changes_attempt_at<statement_timestamp()-interval '1 minute')
+ AND d.deleted_at IS NULL AND a.status<>'deleted'
+ AND d.scope IN ('','default','production') AND `+servingCommitChangesDeployment+`
+ AND `+latestCommitChangesDeployment+`
+ ORDER BY d.revision,d.id FOR UPDATE OF d SKIP LOCKED LIMIT 4
+ ) UPDATE deployments d SET commit_changes_attempt_at=statement_timestamp()
+ FROM eligible WHERE d.id=eligible.id
+ RETURNING d.id::text,d.app_id::text,eligible.account_id::text,d.commit_changes_intent`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var intents []CommitChangesDeploymentIntent
+	for rows.Next() {
+		var intent CommitChangesDeploymentIntent
+		if err := rows.Scan(&intent.DeploymentID, &intent.AppID, &intent.AccountID, &intent.Request); err != nil {
+			return nil, err
+		}
+		intents = append(intents, intent)
+	}
+	return intents, rows.Err()
+}
+
+func (s *PgStore) ReconcileCommitChangesDeployment(ctx context.Context, deployment string) error {
+	return markCommitChangesDeploymentReconciled(ctx, s.pool, deployment)
+}
+
+func markCommitChangesDeploymentReconciled(ctx context.Context, db sqlc.DBTX, deployment string) error {
+	if deployment == "" {
+		return nil
+	}
+	_, err := db.Exec(ctx, `UPDATE deployments SET commit_changes_reconciled_at=statement_timestamp()
+ WHERE id=$1::uuid AND commit_changes_reconciled_at IS NULL`, deployment)
+	return err
+}

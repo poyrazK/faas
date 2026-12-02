@@ -11,6 +11,7 @@ import (
 
 	"filippo.io/age"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/onebox-faas/faas/pkg/api"
 	commitwork "github.com/onebox-faas/faas/pkg/commit"
@@ -470,74 +471,108 @@ func TestChangesRejectsStaleProductionDeployment(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	older, err := e.store.CreateDeployment(ctx, state.Deployment{AppID: e.app.ID, Kind: state.DeploymentKindTarball, Status: state.DeployPending, Scope: state.DefaultEnvScope})
-	if err != nil {
-		t.Fatal(err)
+	create := func() state.Deployment {
+		t.Helper()
+		d, err := e.store.CreateDeployment(ctx, state.Deployment{
+			AppID: e.app.ID, Kind: state.DeploymentKindTarball, Status: state.DeployPending, Scope: "production",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return d
 	}
-	newer, err := e.store.CreateDeployment(ctx, state.Deployment{AppID: e.app.ID, Kind: state.DeploymentKindTarball, Status: state.DeployPending, Scope: "production"})
-	if err != nil {
-		t.Fatal(err)
+	serve := func(d state.Deployment) {
+		t.Helper()
+		if _, err := e.control.Exec(ctx, `UPDATE deployments SET status='superseded',traffic_percent=0
+ WHERE app_id=$1 AND id<>$2 AND status='live'`, d.AppID, d.ID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.control.Exec(ctx, `UPDATE deployments SET status='live',traffic_percent=100 WHERE id=$1`, d.ID); err != nil {
+			t.Fatal(err)
+		}
 	}
-	cfg.DeploymentID, cfg.QueueName = older.ID, "stale-queue"
+	stage := func(d state.Deployment) {
+		t.Helper()
+		if _, err := e.store.StageCommitChangesDeployment(ctx, e.account.ID, e.app.ID, d.ID, json.RawMessage("null"), false); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	candidate := create()
+	stage(candidate)
+	if claims, err := e.store.ClaimCommitChangesDeployments(ctx); err != nil || len(claims) != 0 {
+		t.Fatalf("pending capture was claimed: %+v %v", claims, err)
+	}
+	cfg.DeploymentID, cfg.QueueName = candidate.ID, "candidate-queue"
 	if err := e.store.ConfigureCommitChangesSource(ctx, e.account.ID, e.app.ID, e.source.Name, cfg, nil); !errors.Is(err, state.ErrCommitChangesDeploymentStale) {
-		t.Fatalf("older production deployment: %v", err)
+		t.Fatalf("pending deployment setup: %v", err)
 	}
-	_, active, err := e.store.CommitChangesSourceForApp(ctx, e.account.ID, e.app.ID)
-	if err != nil || active.PendingInstall != nil || active.QueueName == cfg.QueueName {
-		t.Fatalf("stale deployment changed capture: %+v %v", active, err)
+	if _, active, err := e.store.CommitChangesSourceForApp(ctx, e.account.ID, e.app.ID); err != nil || active.PendingInstall != nil {
+		t.Fatalf("pending deployment modified capture: %+v %v", active, err)
 	}
-	cfg.DeploymentID, cfg.QueueName = newer.ID, "current-queue"
+	serve(candidate)
+	if claims, err := e.store.ClaimCommitChangesDeployments(ctx); err != nil || len(claims) != 1 || claims[0].DeploymentID != candidate.ID {
+		t.Fatalf("did not claim the serving deployment: %+v %v", claims, err)
+	}
 	if err := e.store.ConfigureCommitChangesSource(ctx, e.account.ID, e.app.ID, e.source.Name, cfg, nil); err != nil {
-		t.Fatalf("current deployment: %v", err)
+		t.Fatal(err)
 	}
 	_, staged, err := e.store.CommitChangesSourceForApp(ctx, e.account.ID, e.app.ID)
-	if err != nil || staged.PendingInstall == nil || staged.PendingInstall.QueueName != cfg.QueueName {
-		t.Fatalf("current deployment did not stage capture: %+v %v", staged, err)
+	if err != nil || staged.PendingInstall == nil {
+		t.Fatalf("missing pending installation: %+v %v", staged, err)
 	}
-	dark, err := e.store.CreateDeployment(ctx, state.Deployment{
-		AppID: e.app.ID, Kind: state.DeploymentKindTarball, Status: state.DeployPending, Scope: "production",
-		TrafficPercent: 0, TrafficPercentExplicit: true,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	withoutTriggers := create()
+	serve(withoutTriggers)
 	if err := e.store.CompleteCommitChangesInstall(ctx, e.account.ID, e.source.ID, staged.PendingInstall.CaptureID, nil); err != nil {
-		t.Fatalf("a zero-traffic deployment stranded capture: %v", err)
+		t.Fatalf("a full-traffic deployment without trigger intent stranded capture: %v", err)
 	}
-	cfg.DeploymentID = dark.ID
-	if err := e.store.ConfigureCommitChangesSource(ctx, e.account.ID, e.app.ID, e.source.Name, cfg, nil); !errors.Is(err, state.ErrCommitChangesDeploymentStale) {
-		t.Fatalf("zero-traffic deployment applied capture: %v", err)
-	}
-	retry, err := e.store.CreateDeployment(ctx, state.Deployment{
-		AppID: e.app.ID, Kind: state.DeploymentKindTarball, Status: state.DeployPending, Scope: "production",
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	cfg.DeploymentID = retry.ID
+
+	installer := create()
+	stage(installer)
+	serve(installer)
+	cfg.DeploymentID = installer.ID
 	if err := e.store.ConfigureCommitChangesSource(ctx, e.account.ID, e.app.ID, e.source.Name, cfg, nil); err != nil {
 		t.Fatal(err)
 	}
 	_, staged, err = e.store.CommitChangesSourceForApp(ctx, e.account.ID, e.app.ID)
 	if err != nil || staged.PendingInstall == nil {
-		t.Fatalf("re-stage before real supersession: %+v %v", staged, err)
+		t.Fatalf("missing next installation: %+v %v", staged, err)
 	}
+	retirement := create()
+	stage(retirement)
+	serve(retirement)
+	if err := e.store.CompleteCommitChangesInstall(ctx, e.account.ID, e.source.ID, staged.PendingInstall.CaptureID, nil); !errors.Is(err, state.ErrCommitChangesDeploymentStale) {
+		t.Fatalf("a replaced installation activated: %v", err)
+	}
+	if err := e.store.ReconcileMissingCommitChanges(ctx, e.account.ID, e.app.ID, retirement.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	if source, cfg, err := e.store.CommitChangesSourceForApp(ctx, e.account.ID, e.app.ID); err != nil || source.Enabled || cfg.PendingInstall != nil {
+		t.Fatalf("retired capture survived: %+v %+v %v", source, cfg, err)
+	}
+}
 
-	latest, err := e.store.CreateDeployment(ctx, state.Deployment{
-		AppID: e.app.ID, Kind: state.DeploymentKindTarball, Status: state.DeployPending, Scope: "production",
-	})
+func TestChangesAdmissionRetriesWhileCaptureInstallHoldsSource(t *testing.T) {
+	t.Setenv(pgtest.UseTemplateDatabase, "1")
+	e := newChangesEnv(t, true)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	install, err := e.control.Begin(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := e.store.CompleteCommitChangesInstall(ctx, e.account.ID, e.source.ID, staged.PendingInstall.CaptureID, nil); !errors.Is(err, state.ErrCommitChangesDeploymentStale) {
-		t.Fatalf("superseded local installation activated: %v", err)
-	}
-	if err := e.store.ReconcileMissingCommitChanges(ctx, e.account.ID, e.app.ID, latest.ID, false, nil); err != nil {
+	defer func() { _ = install.Rollback(context.WithoutCancel(ctx)) }()
+	if _, err := install.Exec(ctx, `SELECT id FROM commit_sources WHERE id=$1 FOR UPDATE`, e.source.ID); err != nil {
 		t.Fatal(err)
 	}
-	source, cfgAfter, err := e.store.CommitChangesSourceForApp(ctx, e.account.ID, e.app.ID)
-	if err != nil || source.Enabled || cfgAfter.PendingInstall != nil {
-		t.Fatalf("omitted manifest capture survived: %+v %+v %v", source, cfgAfter, err)
+	_, err = e.store.AcceptCommitChange(ctx, e.account.ID, e.source.ID, uuid.NewString(),
+		"database.orders.insert", json.RawMessage(`{}`), state.Invocation{}, nil)
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) || pgErr.Code != "55P03" {
+		t.Fatalf("held source did not yield a retryable lock conflict: %v", err)
+	}
+	if _, err := e.control.Exec(ctx, `SELECT id FROM accounts WHERE id=$1 FOR UPDATE NOWAIT`, e.account.ID); err != nil {
+		t.Fatalf("source installation kept the account unavailable: %v", err)
 	}
 }
 

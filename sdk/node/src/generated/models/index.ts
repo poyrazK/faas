@@ -3063,6 +3063,9 @@ export type { ProjectEnvironmentStateWorkloadResponse } from './ProjectEnvironme
 export type { ProjectEnvironmentVariableChangeResponse } from './ProjectEnvironmentVariableChangeResponse.js';
 export type { ProjectEnvironmentVariableResponse } from './ProjectEnvironmentVariableResponse.js';
 export type { ProjectEnvironmentWorkloadDiffResponse } from './ProjectEnvironmentWorkloadDiffResponse.js';
+export type { ProjectImageUploadID } from './ProjectImageUploadID.js';
+export type { ProjectImageUploadOffset } from './ProjectImageUploadOffset.js';
+export type { ProjectImageUploadRequest } from './ProjectImageUploadRequest.js';
 export type { ProjectInitialSecrets } from './ProjectInitialSecrets.js';
 export type { ProjectMigration } from './ProjectMigration.js';
 export type { ProjectMigrationBaselineVerification } from './ProjectMigrationBaselineVerification.js';

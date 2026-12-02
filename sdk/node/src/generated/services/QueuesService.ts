@@ -767,6 +767,7 @@ export class QueuesService {
   }
   /**
    * Request durable replay after correcting an unaccepted source event.
+   * The event UUID may be outside the latest blocked-event snapshot. The relay releases only a currently blocked, unaccepted event in the bound database. Missing and already released events are safe no-ops.
    * @returns any Replay request persisted; this is not downstream acceptance or completion.
    * @throws ApiError
    */
@@ -803,6 +804,7 @@ export class QueuesService {
       errors: {
         401: `code: unauthorized`,
         404: `code: not_found`,
+        429: `The source has reached its pending replay request limit (commit_replay_capacity).`,
         503: `Generic 503 envelope. Used by the API capacity gate (e.g.
         host age recipient not loaded → registry credential PUT
         returns 503 instead of accepting plaintext).

@@ -29,15 +29,14 @@ var ErrCommitChangesDeploymentStale = errors.New("state: Postgres Changes deploy
 // CommitChangesConfig is a changes source's declared delivery and capture
 // (ADR-20261112140000). QueueName is empty for every other Commit source.
 type CommitChangesConfig struct {
-	QueueName                string                       `json:"queue_name,omitempty"`
-	Feeds                    json.RawMessage              `json:"feeds,omitempty"`
-	ManagedDatabaseID        string                       `json:"managed_database_id,omitempty"`
-	PollIntervalMS           int                          `json:"poll_interval_ms,omitempty"`
-	RestoreSourceID          string                       `json:"-"`
-	DeploymentID             string                       `json:"-"`
-	RequirePendingDeployment bool                         `json:"-"`
-	CaptureID                string                       `json:"capture_id,omitempty"`
-	PendingInstall           *CommitChangesPendingInstall `json:"pending_install,omitempty"`
+	QueueName         string                       `json:"queue_name,omitempty"`
+	Feeds             json.RawMessage              `json:"feeds,omitempty"`
+	ManagedDatabaseID string                       `json:"managed_database_id,omitempty"`
+	PollIntervalMS    int                          `json:"poll_interval_ms,omitempty"`
+	RestoreSourceID   string                       `json:"-"`
+	DeploymentID      string                       `json:"-"`
+	CaptureID         string                       `json:"capture_id,omitempty"`
+	PendingInstall    *CommitChangesPendingInstall `json:"pending_install,omitempty"`
 	// Connected reports whether a relay connection has been sealed.
 	Connected bool `json:"connected"`
 }
@@ -63,7 +62,7 @@ type CommitChangesStore interface {
 	SetCommitSourceConnection(ctx context.Context, account, id string, blob []byte) error
 	CompleteCommitChangesInstall(ctx context.Context, account, source, captureID string, blob []byte) error
 	UninstallCommitChangesSource(ctx context.Context, account, app string, remove CommitChangesRemove) error
-	ReconcileMissingCommitChanges(ctx context.Context, account, app, deployment string, pendingOnly bool, remove CommitChangesRemove) error
+	ReconcileMissingCommitChanges(ctx context.Context, account, app, deployment string, remove CommitChangesRemove) error
 }
 
 // CommitChangesInstall installs the managed database configuration and returns
@@ -82,7 +81,7 @@ func validCommitChangesConfig(cfg CommitChangesConfig) bool {
 
 // lockCommitChangesDeployment serializes with cancellation and same-scope
 // supersession. Both production scopes share the app's capture configuration.
-func lockCommitChangesDeployment(ctx context.Context, tx pgx.Tx, app, deployment string, pendingOnly, stagedActivation bool) error {
+func lockCommitChangesDeployment(ctx context.Context, tx pgx.Tx, app, deployment string, stagedActivation bool) error {
 	// Match deployment creation's app-then-deployment lock order. A source
 	// reservation can take a foreign-key lock on the app after this check.
 	var current bool
@@ -94,15 +93,10 @@ func lockCommitChangesDeployment(ctx context.Context, tx pgx.Tx, app, deployment
 		return err
 	}
 	err = tx.QueryRow(ctx, `SELECT true FROM deployments d
- WHERE d.id=$1 AND d.app_id=$2 AND d.scope IN ('','default','production')
- AND (d.status='pending' OR (NOT $3::boolean AND d.status IN ('building','imaging','snapshotting','live'))
-      OR ($4::boolean AND d.status='superseded'))
- AND ($4::boolean OR NOT (d.traffic_percent_explicit AND d.traffic_percent=0 AND d.canary_total_steps=0))
- AND NOT EXISTS (SELECT 1 FROM deployments newer
-    WHERE newer.app_id=d.app_id AND newer.scope IN ('','default','production') AND newer.revision>d.revision
-    AND newer.status NOT IN ('failed','cancelled')
-    AND NOT (newer.traffic_percent_explicit AND newer.traffic_percent=0 AND newer.canary_total_steps=0))
- FOR UPDATE OF d`, deployment, app, pendingOnly, stagedActivation).Scan(&current)
+ WHERE d.id=$1 AND d.app_id=$2 AND d.scope IN ('','default','production') AND d.deleted_at IS NULL
+ AND ((`+servingCommitChangesDeployment+`) OR ($3::boolean AND d.status='superseded' AND d.commit_changes_reconciled_at IS NOT NULL))
+ AND `+latestCommitChangesDeployment+`
+ FOR UPDATE OF d`, deployment, app, stagedActivation).Scan(&current)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrCommitChangesDeploymentStale
 	}
@@ -146,7 +140,7 @@ func (s *PgStore) ConfigureCommitChangesSource(ctx context.Context, account, app
 			if _, err := reservation.Exec(ctx, `SELECT 1 FROM accounts WHERE id=$1::uuid FOR KEY SHARE`, account); err != nil {
 				return err
 			}
-			if err := lockCommitChangesDeployment(ctx, reservation, app, cfg.DeploymentID, cfg.RequirePendingDeployment, false); err != nil {
+			if err := lockCommitChangesDeployment(ctx, reservation, app, cfg.DeploymentID, false); err != nil {
 				return err
 			}
 			if err := reserve(reservation); err != nil {
@@ -167,8 +161,15 @@ func (s *PgStore) ConfigureCommitChangesSource(ctx context.Context, account, app
 		return err
 	}
 	if cfg.DeploymentID != "" {
-		if err := lockCommitChangesDeployment(ctx, tx, app, cfg.DeploymentID, cfg.RequirePendingDeployment, false); err != nil {
+		if err := lockCommitChangesDeployment(ctx, tx, app, cfg.DeploymentID, false); err != nil {
 			return err
+		}
+		var reconciled bool
+		if err := tx.QueryRow(ctx, `SELECT commit_changes_reconciled_at IS NOT NULL FROM deployments WHERE id=$1::uuid`, cfg.DeploymentID).Scan(&reconciled); err != nil {
+			return err
+		}
+		if reconciled {
+			return nil
 		}
 	}
 	if cfg.RestoreSourceID != "" {
@@ -210,6 +211,9 @@ func (s *PgStore) ConfigureCommitChangesSource(ctx context.Context, account, app
 		if tag.RowsAffected() == 0 {
 			return ErrConflict
 		}
+		if err := markCommitChangesDeploymentReconciled(ctx, tx, cfg.DeploymentID); err != nil {
+			return err
+		}
 		return tx.Commit(ctx)
 	}
 	src, err := upsertCommitChangesSource(ctx, tx, account, app, name, cfg)
@@ -246,6 +250,10 @@ func (s *PgStore) ConfigureCommitChangesSource(ctx context.Context, account, app
  AND changes_manifest_managed IS DISTINCT FROM $3`, account, src.ID, cfg.DeploymentID != ""); err != nil {
 		return err
 	}
+	if err := markCommitChangesDeploymentReconciled(ctx, tx, cfg.DeploymentID); err != nil {
+		return err
+	}
+
 	return tx.Commit(ctx)
 }
 
@@ -272,7 +280,7 @@ func (s *PgStore) CompleteCommitChangesInstall(ctx context.Context, account, sou
 		// A nonparticipating deployment may supersede the original's build
 		// without replacing this already staged capture. The marker must
 		// still match when the UPDATE below promotes it.
-		if err := lockCommitChangesDeployment(ctx, tx, app, deployment, false, true); err != nil {
+		if err := lockCommitChangesDeployment(ctx, tx, app, deployment, true); err != nil {
 			return err
 		}
 	}
@@ -335,18 +343,18 @@ func restoreCommitChangesSource(ctx context.Context, tx pgx.Tx, account, app, na
 // database. A successor can supersede the pause while cleanup is waiting, but
 // cannot install new capture while the matching cleanup holds the source lock.
 func (s *PgStore) UninstallCommitChangesSource(ctx context.Context, account, app string, remove CommitChangesRemove) error {
-	return s.uninstallCommitChangesSource(ctx, account, app, "", false, remove)
+	return s.uninstallCommitChangesSource(ctx, account, app, "", remove)
 }
 
 // ReconcileMissingCommitChanges stops capture previously owned by a production manifest.
-func (s *PgStore) ReconcileMissingCommitChanges(ctx context.Context, account, app, deployment string, pendingOnly bool, remove CommitChangesRemove) error {
+func (s *PgStore) ReconcileMissingCommitChanges(ctx context.Context, account, app, deployment string, remove CommitChangesRemove) error {
 	if deployment == "" {
 		return ErrInvalidArgument
 	}
-	return s.uninstallCommitChangesSource(ctx, account, app, deployment, pendingOnly, remove)
+	return s.uninstallCommitChangesSource(ctx, account, app, deployment, remove)
 }
 
-func (s *PgStore) uninstallCommitChangesSource(ctx context.Context, account, app, deployment string, pendingOnly bool, remove CommitChangesRemove) error {
+func (s *PgStore) uninstallCommitChangesSource(ctx context.Context, account, app, deployment string, remove CommitChangesRemove) error {
 	var id, database string
 	var revision int64
 	tx, err := s.pool.Begin(ctx)
@@ -355,7 +363,7 @@ func (s *PgStore) uninstallCommitChangesSource(ctx context.Context, account, app
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	if deployment != "" {
-		if err := lockCommitChangesDeployment(ctx, tx, app, deployment, pendingOnly, false); err != nil {
+		if err := lockCommitChangesDeployment(ctx, tx, app, deployment, false); err != nil {
 			return err
 		}
 	}
@@ -481,20 +489,27 @@ func (s *PgStore) AcceptCommitChange(ctx context.Context, account, source, event
 	if err := owner.lockAccount(account); err != nil {
 		return CommitReceipt{}, commitAdmissionAccountError(ctx, account, source, exclusiveSQLError(err))
 	}
-	if inv.AppID != "" {
-		if err := lockInvocationAdmissionAppDB(ctx, tx, inv); err != nil {
-			return CommitReceipt{}, err
+	// An install can hold these locks while using a customer database.
+	// Retry this source immediately if either is busy so we release the
+	// account admission lock for other apps.
+	if inv.AppID != "" && inv.AdmissionMaxPending > 0 && !inv.AdmissionUnlocked {
+		var locked string
+		err := tx.QueryRow(ctx, `SELECT id::text FROM apps
+ WHERE id=$1::uuid AND account_id=$2::uuid AND status<>'deleted' FOR UPDATE NOWAIT`,
+			inv.AppID, inv.AccountID).Scan(&locked)
+		if err != nil {
+			return CommitReceipt{}, mapErr(err)
 		}
-	}
-	if err := checkCommitRelayAdmission(ctx, tx, account, source); err != nil {
-		return CommitReceipt{}, err
 	}
 	var app, queue string
 	var enabled bool
 	err = tx.QueryRow(ctx, `SELECT COALESCE(app_id::text,''), enabled, COALESCE(queue_name, '') FROM commit_sources
- WHERE account_id = $1::uuid AND id = $2::uuid FOR UPDATE`, account, source).Scan(&app, &enabled, &queue)
+ WHERE account_id = $1::uuid AND id = $2::uuid FOR UPDATE NOWAIT`, account, source).Scan(&app, &enabled, &queue)
 	if err != nil {
 		return CommitReceipt{}, mapErr(err)
+	}
+	if err := checkCommitRelayAdmission(ctx, tx, account, source); err != nil {
+		return CommitReceipt{}, err
 	}
 	if queue == "" {
 		return CommitReceipt{}, ErrInvalidArgument

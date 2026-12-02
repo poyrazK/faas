@@ -3629,7 +3629,7 @@ type CommitReceipt struct {
 	PublicationSource       pgtype.Text
 	PublicationEventID      pgtype.Text
 	SchemaVersion           string
-	CountsTowardCommitLimit bool
+	CountsTowardCommitLimit pgtype.Bool
 }
 
 type CommitReceiptAccountUsage struct {
@@ -4969,6 +4969,9 @@ type Deployment struct {
 	RollbackReleaseReview      []byte
 	BeforeCheckpointHook       pgtype.Bool
 	BuildRegistryScope         []string
+	CommitChangesIntent        []byte
+	CommitChangesReconciledAt  pgtype.Timestamptz
+	CommitChangesAttemptAt     pgtype.Timestamptz
 }
 
 type DeploymentAlias struct {

@@ -104,13 +104,19 @@ func (r *Relay) Tick(ctx context.Context) (int, error) {
 	accepted, claimedTotal := 0, 0
 	var failures []error
 	for claimedTotal < batch {
-		claimed, n, err := r.tickRound(ctx, batch-claimedTotal, lease, delay, source, columns)
+		roundSize := batch - claimedTotal
+		if columns.leaseRefreshesHead {
+			// Older customer schemas write the group head on a lease update.
+			// Claim one group per transaction until capture is reinstalled.
+			roundSize = 1
+		}
+		claimed, n, err := r.tickRound(ctx, roundSize, lease, delay, source, columns)
 		claimedTotal += claimed
 		accepted += n
 		if err != nil {
 			failures = append(failures, err)
 		}
-		if !columns.groupKey || claimed == 0 || n == 0 {
+		if !columns.groupKey || claimed == 0 || (n == 0 && !columns.leaseRefreshesHead) {
 			break
 		}
 	}
@@ -324,7 +330,7 @@ func (r *Relay) retainedPayload(ctx context.Context, id, token string, source an
 }
 
 type outboxColumns struct {
-	routing, schemaVersion, groupKey, groupHeads bool
+	routing, schemaVersion, groupKey, groupHeads, leaseRefreshesHead bool
 }
 
 // Optional columns distinguish old installs and the routing, publication and
@@ -333,9 +339,12 @@ func readOutboxColumns(ctx context.Context, pool *pgxpool.Pool) (outboxColumns, 
 	var columns outboxColumns
 	err := pool.QueryRow(ctx, `SELECT count(*) FILTER(WHERE attname='routing')>0,
  count(*) FILTER(WHERE attname='schema_version')>0,COALESCE(bool_or(attname='group_key'),false),
- COALESCE(has_table_privilege(to_regclass('public.gregale_changes_heads'),'SELECT'),false)
+ COALESCE(has_table_privilege(to_regclass('public.gregale_changes_heads'),'SELECT'),false),
+ EXISTS(SELECT 1 FROM pg_catalog.pg_trigger t JOIN pg_catalog.pg_attribute a ON a.attrelid=t.tgrelid
+   WHERE t.tgrelid='public.gregale_outbox'::regclass AND t.tgname='gregale_outbox_sync_changes_head'
+   AND a.attname='lease_until' AND a.attnum=ANY(t.tgattr))
  FROM pg_catalog.pg_attribute WHERE attrelid='public.gregale_outbox'::regclass AND NOT attisdropped`).
-		Scan(&columns.routing, &columns.schemaVersion, &columns.groupKey, &columns.groupHeads)
+		Scan(&columns.routing, &columns.schemaVersion, &columns.groupKey, &columns.groupHeads, &columns.leaseRefreshesHead)
 	if err != nil {
 		return outboxColumns{}, fmt.Errorf("commit: read outbox columns: %w", err)
 	}

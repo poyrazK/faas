@@ -391,6 +391,7 @@ func TestPostgresChangesKeepsEquivalentNumericKeysInOneLane(t *testing.T) {
 	if _, err := pool.Exec(ctx, Schema+`
  ALTER TABLE public.gregale_outbox ADD COLUMN group_key text;
  CREATE TABLE public.numeric_orders(id numeric, metadata jsonb, status text, PRIMARY KEY(id,metadata));
+ INSERT INTO public.numeric_orders VALUES (1.00,'[2.0,{"x":3.00}]','original');
  INSERT INTO public.gregale_outbox(event_id,event_type,payload,group_key) VALUES
    (gen_random_uuid(), 'database.orders.insert', '{"feed":"orders","operation":"insert","key":{"id":1.00,"metadata":[2.0,{"x":3.00}]}}',
     'orders:{"id": 1.00, "metadata": [2.0, {"x": 3.00}]}');`); err != nil {
@@ -402,7 +403,7 @@ func TestPostgresChangesKeepsEquivalentNumericKeysInOneLane(t *testing.T) {
 	if _, err := install(t, pool, in); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := pool.Exec(ctx, `INSERT INTO public.numeric_orders VALUES (1,'[2,{"x":3}]','first');
+	if _, err := pool.Exec(ctx, `UPDATE public.numeric_orders SET id=1,metadata='[2,{"x":3}]',status='first' WHERE id=1;
  UPDATE public.numeric_orders SET id=1.0,metadata='[2.000,{"x":3.0}]',status='second' WHERE id=1;`); err != nil {
 		t.Fatal(err)
 	}
@@ -563,6 +564,33 @@ func TestPostgresChangesKeepsReusedKeyIndependent(t *testing.T) {
 	}
 }
 
+func TestPostgresChangesReusesKeyAfterMovedRowWasDeleted(t *testing.T) {
+	pool, _ := changesFixture(t)
+	ctx := t.Context()
+	in := ChangesInstall{SourceID: uuid.NewString(), Feeds: []ChangeFeed{
+		{Name: "orders", Table: "public.orders", Columns: []string{"id", "status"}},
+	}}
+	if _, err := install(t, pool, in); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO public.orders(id,status) VALUES(1,'first incarnation');
+ UPDATE public.orders SET id=2 WHERE id=1;
+ DELETE FROM public.orders WHERE id=2;
+ UPDATE public.gregale_outbox SET blocked_code='invalid_event' WHERE event_type='database.orders.insert';
+ INSERT INTO public.orders(id,status) VALUES(1,'second incarnation');`); err != nil {
+		t.Fatal(err)
+	}
+	relay := Relay{Pool: pool, SourceID: in.SourceID, Acceptor: acceptFunc(func(_ context.Context, event Event) (Receipt, error) {
+		if !strings.HasPrefix(event.GroupKey, "orders:row:") {
+			t.Errorf("replacement row inherited ordering group %q", event.GroupKey)
+		}
+		return Receipt{ID: uuid.NewString(), OperationID: uuid.NewString()}, nil
+	})}
+	if delivered, err := relay.Tick(ctx); err != nil || delivered != 1 {
+		t.Fatalf("replacement row blocked by old row: delivered=%d err=%v", delivered, err)
+	}
+}
+
 func TestPostgresChangesUnqualifiedTableAndRemove(t *testing.T) {
 	pool, writer := changesFixture(t)
 	ctx := t.Context()
@@ -699,4 +727,106 @@ type recordingAcceptor struct{ events []Event }
 func (a *recordingAcceptor) Accept(_ context.Context, e Event) (Receipt, error) {
 	a.events = append(a.events, e)
 	return Receipt{ID: uuid.NewString(), InvocationID: uuid.NewString()}, nil
+}
+
+func TestPostgresChangesReinstallRepairsOrderingIndex(t *testing.T) {
+	pool, _ := changesFixture(t)
+	ctx := t.Context()
+	in := ChangesInstall{SourceID: uuid.NewString(), Feeds: []ChangeFeed{
+		{Name: "orders", Table: "public.orders", Columns: []string{"id", "status"}},
+	}}
+	if _, err := install(t, pool, in); err != nil {
+		t.Fatal(err)
+	}
+	id := uuid.NewString()
+	importTx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = importTx.Rollback(ctx) }()
+	if _, err := importTx.Exec(ctx, "SET LOCAL session_replication_role=replica"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := importTx.Exec(ctx, `INSERT INTO public.gregale_outbox(event_id,event_type,payload,group_key)
+ VALUES ($1,'database.orders.insert','{}','orders:imported')`, id); err != nil {
+		t.Fatal(err)
+	}
+	if err := importTx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var heads int
+	if err := pool.QueryRow(ctx, "SELECT count(*) FROM public.gregale_changes_heads").Scan(&heads); err != nil || heads != 0 {
+		t.Fatalf("import should bypass the ordering index: heads=%d err=%v", heads, err)
+	}
+	in.PreserveRelayPassword = true
+	if _, err := install(t, pool, in); err != nil {
+		t.Fatal(err)
+	}
+	relay := Relay{Pool: pool, SourceID: in.SourceID, Acceptor: acceptFunc(func(_ context.Context, event Event) (Receipt, error) {
+		if event.ID != id {
+			t.Errorf("received %s, want %s", event.ID, id)
+		}
+		return Receipt{ID: uuid.NewString(), OperationID: uuid.NewString()}, nil
+	})}
+	if delivered, err := relay.Tick(ctx); err != nil || delivered != 1 {
+		t.Fatalf("imported event remained invisible: delivered=%d err=%v", delivered, err)
+	}
+}
+
+func TestPostgresChangesBatchLeaseDoesNotWaitForWriterGroups(t *testing.T) {
+	pool, _ := changesFixture(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	defer cancel()
+	in := ChangesInstall{SourceID: uuid.NewString(), Feeds: []ChangeFeed{
+		{Name: "orders", Table: "public.orders", Columns: []string{"id", "status"}},
+	}}
+	if _, err := install(t, pool, in); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO public.orders(id,status) VALUES (2,'initial'); INSERT INTO public.orders(id,status) VALUES (1,'initial');`); err != nil {
+		t.Fatal(err)
+	}
+	writer, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = writer.Rollback(context.WithoutCancel(ctx)) }()
+	if _, err := writer.Exec(ctx, `UPDATE public.orders SET status='writer' WHERE id=1`); err != nil {
+		t.Fatal(err)
+	}
+	accepting, resume, done := make(chan struct{}, 1), make(chan struct{}), make(chan error, 1)
+	relay := Relay{Pool: pool, SourceID: in.SourceID, Batch: 2, Acceptor: acceptFunc(func(ctx context.Context, _ Event) (Receipt, error) {
+		select {
+		case accepting <- struct{}{}:
+		default:
+		}
+		select {
+		case <-resume:
+		case <-ctx.Done():
+			return Receipt{}, ctx.Err()
+		}
+		return Receipt{ID: uuid.NewString(), OperationID: uuid.NewString()}, nil
+	})}
+	go func() {
+		count, err := relay.Tick(ctx)
+		if err == nil && count != 2 {
+			err = errors.New("relay did not drain the leased batch")
+		}
+		done <- err
+	}()
+	select {
+	case <-accepting:
+	case <-ctx.Done():
+		t.Fatal("leasing waited on a group held by a customer writer")
+	}
+	if _, err := writer.Exec(ctx, `UPDATE public.orders SET status='writer' WHERE id=2`); err != nil {
+		t.Fatalf("capture aborted the writer's second row: %v", err)
+	}
+	if err := writer.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	close(resume)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
 }

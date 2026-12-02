@@ -104,34 +104,6 @@ func cmdPostgresChanges(args []string) int {
 	}
 }
 
-// deployManifestPostgresChanges applies the manifest's postgres_changes block
-// after queue bindings. An account the feature is not released to gets a
-// warning, not a failed deploy.
-func deployManifestPostgresChanges(ctx context.Context, client postgresChangesClient, slug, cwd string, deployment ...string) error {
-	if cwd == "" {
-		return nil
-	}
-	m, ok, err := gregalemanifest.Load(cwd)
-	if err != nil {
-		return err
-	}
-	if !ok || m == nil || m.PostgresChanges == nil {
-		if len(deployment) == 0 || deployment[0] == "" {
-			return nil
-		}
-		err := client.DeletePostgresChanges(ctx, slug, deployment[0])
-		var apiErr *api.APIError
-		if errors.As(err, &apiErr) && apiErr.Problem.Code == "postgres_changes_unavailable" {
-			return nil
-		}
-		return err
-	}
-	if err := m.Validate(); err != nil {
-		return err
-	}
-	return applyPostgresChanges(ctx, client, slug, m.PostgresChanges, "", false, deployment...)
-}
-
 func applyPostgresChanges(ctx context.Context, client postgresChangesClient, slug string, spec *gregalemanifest.PostgresChangesSpec, urlEnv string, explicit bool, deployment ...string) error {
 	req, err := spec.Request()
 	if err != nil {
@@ -240,10 +212,14 @@ func installPostgresChanges(ctx context.Context, client postgresChangesClient, s
 	if err := client.CompletePostgresChangesInstall(ctx, slug, captureID, relayURL); err != nil {
 		return fmt.Errorf("capture installed but activation failed; retry install: %w", err)
 	}
-	for _, removed := range res.Removed {
-		PrintOK(osStdout, "Removed capture %s (no longer declared).", removed)
+	statusOutput := osStdout
+	if jsonOutput {
+		statusOutput = osStderr
 	}
-	PrintOK(osStdout, "Postgres changes installed; relay login %s connected. Changes go to queue %s.", res.RelayRole, queue)
+	for _, removed := range res.Removed {
+		PrintOK(statusOutput, "Removed capture %s (no longer declared).", removed)
+	}
+	PrintOK(statusOutput, "Postgres changes installed; relay login %s connected. Changes go to queue %s.", res.RelayRole, queue)
 	return nil
 }
 

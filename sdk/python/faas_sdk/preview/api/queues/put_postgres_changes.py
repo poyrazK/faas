@@ -31,11 +31,11 @@ def _get_kwargs(
     params = {k: v for k, v in params.items() if v is not UNSET and v is not None}
 
     _kwargs: dict[str, Any] = {
-        "params": params,
         "method": "put",
         "url": "/v1/apps/{slug}/postgres-changes".format(
             slug=quote(str(slug), safe=""),
         ),
+        "params": params,
     }
 
     _kwargs["json"] = body.to_dict()
@@ -144,8 +144,8 @@ def sync_detailed(
 
     kwargs = _get_kwargs(
         slug=slug,
-        deployment_id=deployment_id,
         body=body,
+        deployment_id=deployment_id,
     )
 
     response = client.get_httpx_client().request(
@@ -217,8 +217,8 @@ async def asyncio_detailed(
 
     kwargs = _get_kwargs(
         slug=slug,
-        deployment_id=deployment_id,
         body=body,
+        deployment_id=deployment_id,
     )
 
     response = await client.get_async_httpx_client().request(**kwargs)

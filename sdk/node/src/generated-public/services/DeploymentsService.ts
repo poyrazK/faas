@@ -878,10 +878,8 @@ export class DeploymentsService {
         409: `code: source_ref_stale. source_branch no longer points at the
         requested immutable commit SHA. A service awaiting inherited
         controls instead returns code: application_standards_pending.
-        A conflicting Postgres Changes database binding can also prevent queueing.
         `,
         413: `code: source_too_large`,
-        422: `Postgres Changes capture could not be installed.`,
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and

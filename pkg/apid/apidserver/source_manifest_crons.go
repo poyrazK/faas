@@ -49,8 +49,8 @@ func (s *server) stageSourceDeploymentManifest(r *http.Request, acct state.Accou
 	staged.cronIntent = intent
 	// Capture feeds the app-wide queue and is only a production concern.
 	if problem == nil && !dark && applyTriggers && state.IsProductionScope(rollout.Scope) &&
-		s.platformFlagEnabled(platformflags.PostgresChanges, acct) && api.MustLimitsFor(acct.Plan).MaxQueueDepth > 0 {
-		_, staged.reconcilePostgresChanges = s.store.(state.CommitChangesStore)
+		s.platformFlagFor(platformflags.PostgresChanges, appFlagSubject(acct, app)) && api.MustLimitsFor(acct.Plan).MaxQueueDepth > 0 {
+		_, staged.reconcilePostgresChanges = s.store.(state.CommitChangesDeploymentStore)
 		if m != nil {
 			staged.postgresChanges, problem = s.stageSourcePostgresChanges(ctx, acct, m.PostgresChanges)
 		}

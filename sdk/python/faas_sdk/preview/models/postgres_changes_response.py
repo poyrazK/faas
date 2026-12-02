@@ -124,9 +124,7 @@ class PostgresChangesResponse:
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.postgres_change_feed import PostgresChangeFeed
-        from ..models.postgres_changes_pending_install import (
-            PostgresChangesPendingInstall,
-        )
+        from ..models.postgres_changes_pending_install import PostgresChangesPendingInstall
 
         d = dict(src_dict)
         source_id = UUID(d.pop("source_id"))

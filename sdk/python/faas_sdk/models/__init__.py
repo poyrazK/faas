@@ -2332,6 +2332,7 @@ from .plan_workload_action import PlanWorkloadAction
 from .plan_workload_class import PlanWorkloadClass
 from .plan_workload_depends_on_conditions import PlanWorkloadDependsOnConditions
 from .plan_workload_depends_on_conditions_additional_property import PlanWorkloadDependsOnConditionsAdditionalProperty
+from .plan_workload_image_source import PlanWorkloadImageSource
 from .plan_workload_tier import PlanWorkloadTier
 from .plan_workload_unset_env_key_reasons import PlanWorkloadUnsetEnvKeyReasons
 from .plan_workload_unset_env_key_reasons_additional_property import PlanWorkloadUnsetEnvKeyReasonsAdditionalProperty
@@ -2444,6 +2445,7 @@ from .programmatic_signup_magic_link_response_200 import ProgrammaticSignupMagic
 from .programmatic_signup_magic_link_response_200_status import ProgrammaticSignupMagicLinkResponse200Status
 from .project_apply_request import ProjectApplyRequest
 from .project_apply_request_app_slugs import ProjectApplyRequestAppSlugs
+from .project_apply_request_local_images import ProjectApplyRequestLocalImages
 from .project_delete_preview_response import ProjectDeletePreviewResponse
 from .project_deployment_check import ProjectDeploymentCheck
 from .project_deployment_check_request import ProjectDeploymentCheckRequest
@@ -2460,6 +2462,7 @@ from .project_environment_config_response_values import ProjectEnvironmentConfig
 from .project_environment_shared_secret import ProjectEnvironmentSharedSecret
 from .project_environment_shared_secret_response import ProjectEnvironmentSharedSecretResponse
 from .project_environment_shared_secrets_response import ProjectEnvironmentSharedSecretsResponse
+from .project_image_upload_request import ProjectImageUploadRequest
 from .project_initial_secrets import ProjectInitialSecrets
 from .project_initial_secrets_additional_property import ProjectInitialSecretsAdditionalProperty
 from .project_migration_baseline_verification import ProjectMigrationBaselineVerification
@@ -2524,6 +2527,7 @@ from .project_safe_release import ProjectSafeRelease
 from .project_safe_release_status import ProjectSafeReleaseStatus
 from .project_scan_request import ProjectScanRequest
 from .project_scan_request_app_slugs import ProjectScanRequestAppSlugs
+from .project_scan_request_local_images import ProjectScanRequestLocalImages
 from .project_source_ref_scan_request import ProjectSourceRefScanRequest
 from .project_source_ref_scan_request_app_slugs import ProjectSourceRefScanRequestAppSlugs
 from .project_submission_receipt import ProjectSubmissionReceipt
@@ -5603,6 +5607,7 @@ __all__ = (
     "PlanWorkloadClass",
     "PlanWorkloadDependsOnConditions",
     "PlanWorkloadDependsOnConditionsAdditionalProperty",
+    "PlanWorkloadImageSource",
     "PlanWorkloadTier",
     "PlanWorkloadUnsetEnvKeyReasons",
     "PlanWorkloadUnsetEnvKeyReasonsAdditionalProperty",
@@ -5703,6 +5708,7 @@ __all__ = (
     "ProgrammaticSignupMagicLinkResponse200Status",
     "ProjectApplyRequest",
     "ProjectApplyRequestAppSlugs",
+    "ProjectApplyRequestLocalImages",
     "ProjectDeletePreviewResponse",
     "ProjectDeploymentCheck",
     "ProjectDeploymentCheckRequest",
@@ -5719,6 +5725,7 @@ __all__ = (
     "ProjectEnvironmentSharedSecret",
     "ProjectEnvironmentSharedSecretResponse",
     "ProjectEnvironmentSharedSecretsResponse",
+    "ProjectImageUploadRequest",
     "ProjectInitialSecrets",
     "ProjectInitialSecretsAdditionalProperty",
     "ProjectMigrationBaselineVerification",
@@ -5781,6 +5788,7 @@ __all__ = (
     "ProjectSafeReleaseStatus",
     "ProjectScanRequest",
     "ProjectScanRequestAppSlugs",
+    "ProjectScanRequestLocalImages",
     "ProjectSourceRefScanRequest",
     "ProjectSourceRefScanRequestAppSlugs",
     "ProjectSubmissionReceipt",
