@@ -3086,6 +3086,7 @@ export type { ProjectMigrationList } from './ProjectMigrationList.js';
 export type { ProjectMigrationRecovery } from './ProjectMigrationRecovery.js';
 export type { ProjectMigrationRecoveryRequest } from './ProjectMigrationRecoveryRequest.js';
 export type { ProjectMigrationService } from './ProjectMigrationService.js';
+export type { ProjectPostgresChangesInstall } from './ProjectPostgresChangesInstall.js';
 export type { ProjectPromotionAdmission } from './ProjectPromotionAdmission.js';
 export type { ProjectPromotionControl } from './ProjectPromotionControl.js';
 export type { ProjectPromotionControlRequest } from './ProjectPromotionControlRequest.js';

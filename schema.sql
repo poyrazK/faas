@@ -7573,6 +7573,21 @@ $$;
 
 
 --
+-- Name: commit_changes_record_activation(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.commit_changes_record_activation() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+ INSERT INTO commit_changes_activated_captures(source_id,capture_id)
+ VALUES (NEW.id,NEW.changes_capture_id) ON CONFLICT DO NOTHING;
+ RETURN NEW;
+END;
+$$;
+
+
+--
 -- Name: commit_classify_receipt_capacity(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -38763,6 +38778,16 @@ CREATE TABLE public.commit_blocked_events (
 
 
 --
+-- Name: commit_changes_activated_captures; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.commit_changes_activated_captures (
+    source_id uuid NOT NULL,
+    capture_id uuid NOT NULL
+);
+
+
+--
 -- Name: commit_changes_receipt_limit_overrides; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -38914,6 +38939,7 @@ CREATE TABLE public.commit_sources (
     changes_capture_id uuid,
     changes_manifest_managed boolean DEFAULT false NOT NULL,
     changes_manifest_paused boolean DEFAULT false NOT NULL,
+    changes_operator_paused boolean DEFAULT false NOT NULL,
     CONSTRAINT commit_source_operation_policy_name CHECK (((operation_policy IS NULL) OR (operation_policy ~ '^[a-z][a-z0-9-]{0,62}$'::text))),
     CONSTRAINT commit_sources_contract_version_check CHECK ((((destination = 'operation'::text) AND (contract_version = ANY (ARRAY[1, 2])) AND ((NOT allow_tenant_selection) OR (contract_version = 2))) OR ((destination = 'event'::text) AND (contract_version = 3) AND (NOT allow_tenant_selection) AND (operation_policy IS NULL)))),
     CONSTRAINT commit_sources_destination_check CHECK ((destination = ANY (ARRAY['operation'::text, 'event'::text]))),
@@ -71413,6 +71439,14 @@ ALTER TABLE ONLY public.commit_blocked_events
 
 
 --
+-- Name: commit_changes_activated_captures commit_changes_activated_captures_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.commit_changes_activated_captures
+    ADD CONSTRAINT commit_changes_activated_captures_pkey PRIMARY KEY (source_id, capture_id);
+
+
+--
 -- Name: commit_changes_receipt_limit_overrides commit_changes_receipt_limit_overrides_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -99865,6 +99899,13 @@ CREATE TRIGGER cluster_signing_keys_changed_trg AFTER INSERT OR DELETE OR UPDATE
 
 
 --
+-- Name: commit_sources commit_changes_record_activation; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER commit_changes_record_activation AFTER INSERT OR UPDATE OF changes_capture_id ON public.commit_sources FOR EACH ROW WHEN ((new.changes_capture_id IS NOT NULL)) EXECUTE FUNCTION public.commit_changes_record_activation();
+
+
+--
 -- Name: commit_receipts commit_classify_receipt_capacity; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -109235,6 +109276,14 @@ ALTER TABLE ONLY public.project_environment_clone_postgres_snapshot_restores
 
 ALTER TABLE ONLY public.commit_blocked_events
     ADD CONSTRAINT commit_blocked_events_account_id_source_id_fkey FOREIGN KEY (account_id, source_id) REFERENCES public.commit_sources(account_id, id) ON DELETE CASCADE;
+
+
+--
+-- Name: commit_changes_activated_captures commit_changes_activated_captures_source_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.commit_changes_activated_captures
+    ADD CONSTRAINT commit_changes_activated_captures_source_id_fkey FOREIGN KEY (source_id) REFERENCES public.commit_sources(id) ON DELETE CASCADE;
 
 
 --

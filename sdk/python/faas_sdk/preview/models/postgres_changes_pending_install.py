@@ -7,6 +7,8 @@ from uuid import UUID
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..types import UNSET, Unset
+
 if TYPE_CHECKING:
     from ..models.postgres_change_feed import PostgresChangeFeed
 
@@ -22,6 +24,8 @@ class PostgresChangesPendingInstall:
     queue_name: str
     poll_interval_seconds: int
     feeds: list[PostgresChangeFeed]
+    deployment_id: str | Unset = UNSET
+    """Production deployment that staged this installation."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -36,6 +40,8 @@ class PostgresChangesPendingInstall:
             feeds_item = feeds_item_data.to_dict()
             feeds.append(feeds_item)
 
+        deployment_id = self.deployment_id
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -46,6 +52,8 @@ class PostgresChangesPendingInstall:
                 "feeds": feeds,
             }
         )
+        if deployment_id is not UNSET:
+            field_dict["deployment_id"] = deployment_id
 
         return field_dict
 
@@ -67,11 +75,14 @@ class PostgresChangesPendingInstall:
 
             feeds.append(feeds_item)
 
+        deployment_id = d.pop("deployment_id", UNSET)
+
         postgres_changes_pending_install = cls(
             capture_id=capture_id,
             queue_name=queue_name,
             poll_interval_seconds=poll_interval_seconds,
             feeds=feeds,
+            deployment_id=deployment_id,
         )
 
         postgres_changes_pending_install.additional_properties = d

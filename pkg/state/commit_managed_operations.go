@@ -65,6 +65,10 @@ func (s *PgStore) setCommitSourceEnabled(ctx context.Context, account, id string
 	if err := owner.q.SetCommitSourceEnabled(ctx, tx, sqlc.SetCommitSourceEnabledParams{AccountID: account, SourceID: id, Enabled: enabled}); err != nil {
 		return CommitSource{}, fmt.Errorf("state: update Commit source: %w", err)
 	}
+	if _, err := tx.Exec(ctx, `UPDATE commit_sources SET changes_operator_paused=NOT $3::boolean
+ WHERE account_id=$1::uuid AND id=$2::uuid AND queue_name IS NOT NULL`, account, id, enabled); err != nil {
+		return CommitSource{}, fmt.Errorf("state: record Postgres Changes pause: %w", err)
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return CommitSource{}, fmt.Errorf("state: commit source update: %w", err)
 	}

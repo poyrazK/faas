@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
 )
 
@@ -57,17 +58,41 @@ var productionServingCommitChanges = `EXISTS (SELECT 1 FROM deployments active W
 
 func (s *PgStore) StageCommitChangesDeployment(ctx context.Context, account, app, deployment string, request json.RawMessage, servingOnly bool) (bool, error) {
 	var reconciled bool
-	err := s.pool.QueryRow(ctx, `UPDATE deployments d SET commit_changes_intent=$4::jsonb
+	err := s.pool.QueryRow(ctx, `UPDATE deployments d SET commit_changes_intent=COALESCE(d.commit_changes_intent,$4::jsonb)
  FROM apps a WHERE a.id=d.app_id AND a.account_id=$1::uuid AND a.status<>'deleted'
  AND d.app_id=$2::uuid AND d.id=$3::uuid AND d.deleted_at IS NULL AND d.scope IN ('','default','production')
  AND d.status IN ('pending','building','imaging','snapshotting','live')
  AND (NOT $5::boolean OR (`+servingCommitChangesDeployment+`))
- AND (d.commit_changes_intent IS NULL OR d.commit_changes_intent=$4::jsonb)
+ AND (d.commit_changes_intent IS NULL OR d.commit_changes_intent=$4::jsonb
+ OR ($5::boolean AND CASE WHEN jsonb_typeof(d.commit_changes_intent)='object' THEN
+     COALESCE(NULLIF(d.commit_changes_intent - 'queue_bindings' - 'owner_env','{}'::jsonb),'null'::jsonb)=$4::jsonb ELSE false END))
  RETURNING d.commit_changes_reconciled_at IS NOT NULL`, account, app, deployment, []byte(request), servingOnly).Scan(&reconciled)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, ErrCommitChangesDeploymentStale
 	}
 	return reconciled, mapErr(err)
+}
+
+// projectPostgresChangesInstall recovers a workload's install step if the
+// project request stopped after enqueue but before checkpointing its receipt.
+func (s *PgStore) projectPostgresChangesInstall(ctx context.Context, deployment string) (*api.ProjectPostgresChangesInstall, error) {
+	var body []byte
+	err := s.pool.QueryRow(ctx, `SELECT commit_changes_intent FROM deployments
+ WHERE id=$1::uuid AND commit_changes_intent->>'owner_env' IS NOT NULL`, deployment).Scan(&body)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var staged struct {
+		api.PutPostgresChangesRequest
+		OwnerEnv string `json:"owner_env"`
+	}
+	if err := json.Unmarshal(body, &staged); err != nil {
+		return nil, err
+	}
+	return &api.ProjectPostgresChangesInstall{OwnerEnv: staged.OwnerEnv, Request: staged.PutPostgresChangesRequest}, nil
 }
 
 func (s *PgStore) ClaimCommitChangesDeployments(ctx context.Context) ([]CommitChangesDeploymentIntent, error) {

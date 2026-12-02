@@ -19,6 +19,13 @@ func (s *server) stageSourceDeploymentManifest(r *http.Request, acct state.Accou
 		return sourceRefManifestStaged{}, budgetProblem
 	}
 	ctx := r.Context()
+	deferQueueBindings, problem := s.deferPostgresQueueBindings(ctx, acct, app, m, rollout.Scope)
+	if problem != nil {
+		return sourceRefManifestStaged{}, problem
+	}
+	if deferQueueBindings {
+		ctx = context.WithValue(ctx, deferPostgresQueueBindingsKey{}, true)
+	}
 	var intent *api.DeploymentCronStagingRequest
 	dark := rollout.TrafficPercentExplicit && rollout.TrafficPercent == 0 && rollout.CanaryTotalSteps == 0
 	if dark || rollout.Scope != state.DefaultEnvScope {

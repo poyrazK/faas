@@ -3092,6 +3092,7 @@ export type { ProjectMigrationList } from './models/ProjectMigrationList.js';
 export type { ProjectMigrationRecovery } from './models/ProjectMigrationRecovery.js';
 export type { ProjectMigrationRecoveryRequest } from './models/ProjectMigrationRecoveryRequest.js';
 export type { ProjectMigrationService } from './models/ProjectMigrationService.js';
+export type { ProjectPostgresChangesInstall } from './models/ProjectPostgresChangesInstall.js';
 export type { ProjectPromotionAdmission } from './models/ProjectPromotionAdmission.js';
 export type { ProjectPromotionControl } from './models/ProjectPromotionControl.js';
 export type { ProjectPromotionControlRequest } from './models/ProjectPromotionControlRequest.js';

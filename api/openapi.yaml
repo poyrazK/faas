@@ -100714,6 +100714,7 @@ components:
       required: [capture_id, queue_name, poll_interval_seconds, feeds]
       properties:
         capture_id: { type: string, format: uuid }
+        deployment_id: { type: string, description: "Production deployment that staged this installation." }
         queue_name: { type: string }
         poll_interval_seconds: { type: integer }
         feeds:
@@ -132768,7 +132769,18 @@ components:
         build_status: { type: string, description: "Terminal build status added by wait-aware CLI responses." }
         configuration:
           $ref: '#/components/schemas/DeploymentConfigurationStatus'
+        postgres_changes:
+          $ref: '#/components/schemas/ProjectPostgresChangesInstall'
         error: { type: string, description: "Staging or enqueue error message; partial-failure rows carry this in lieu of IDs." }
+
+    ProjectPostgresChangesInstall:
+      description: Information the CLI uses to finish a workload’s self-managed capture after rollout.
+      type: object
+      required: [owner_env, request]
+      properties:
+        owner_env: { type: string, description: "Name of the local environment variable containing the owner connection URL." }
+        request:
+          $ref: '#/components/schemas/PutPostgresChangesRequest'
 
     # ─── Alert rules (issue #396 / ADR-045 PR 3) ──────────────────────────
     # Wire shape mirrors pkg/api/alerts.go. Plaintext webhook_secret is

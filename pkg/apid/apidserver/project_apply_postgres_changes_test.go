@@ -49,6 +49,12 @@ func TestProjectApplyStagesWorkloadPostgresChanges(t *testing.T) {
 		t.Fatalf("project apps = %+v, err = %v", apps, err)
 	}
 	app := apps[0]
+	manifest := app.Manifest
+	manifest.ExecutionMode = api.ExecutionModeWorker
+	app, err = base.MemStore.UpdateApp(t.Context(), app.ID, state.UpdateAppParams{Manifest: &manifest})
+	if err != nil {
+		t.Fatal(err)
+	}
 	store := &projectCaptureStore{Store: s.store, intents: make(map[string]json.RawMessage)}
 	s.store = store
 	s.EnablePlatformFlagForAll(platformflags.PostgresChanges)
@@ -61,7 +67,7 @@ func TestProjectApplyStagesWorkloadPostgresChanges(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "Dockerfile"), []byte("FROM alpine\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	spec := "postgres_changes:\n  connection_url_env: ORDERS_DB\n  queue_name: orders\n  feeds: [{name: orders, table: public.orders, columns: [id]}]\n"
+	spec := "queue_bindings:\n  - {name: orders, queue_name: orders}\npostgres_changes:\n  connection_url_env: ORDERS_DB\n  queue_name: orders\n  feeds: [{name: orders, table: public.orders, columns: [id]}]\n"
 	if err := os.WriteFile(filepath.Join(dir, "gregale.yaml"), []byte(spec), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -77,10 +83,17 @@ func TestProjectApplyStagesWorkloadPostgresChanges(t *testing.T) {
 			t.Fatalf("staged = %t with noTriggers = %t", staged, noTriggers)
 		}
 		if staged {
-			var got api.PutPostgresChangesRequest
-			if err := json.Unmarshal(desired, &got); err != nil || got.QueueName != "orders" || len(got.Feeds) != 1 {
+			var got deploymentPostgresChanges
+			if err := json.Unmarshal(desired, &got); err != nil || got.PutPostgresChangesRequest == nil || got.QueueName != "orders" ||
+				len(got.Feeds) != 1 || got.QueueBindings == nil || len(*got.QueueBindings) != 1 ||
+				(*got.QueueBindings)[0].QueueName != "orders" || got.OwnerEnv != "ORDERS_DB" {
 				t.Fatalf("staged intent = %s, err = %v", desired, err)
 			}
+			if install := result[0].PostgresChanges; install == nil || install.OwnerEnv != "ORDERS_DB" || install.Request.QueueName != "orders" {
+				t.Fatalf("project owner install = %+v", install)
+			}
+		} else if result[0].PostgresChanges != nil {
+			t.Fatal("no-triggers returned an owner install step")
 		}
 	}
 }

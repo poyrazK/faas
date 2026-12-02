@@ -69,7 +69,7 @@ type sourceRefManifestStaged struct {
 	appliedLifecycle      state.AppManifest
 	// postgresChanges is the validated gregale.yaml postgres_changes block,
 	// stored with the deployment and reconciled when it serves production.
-	postgresChanges          *api.PutPostgresChangesRequest
+	postgresChanges          *deploymentPostgresChanges
 	reconcilePostgresChanges bool
 	// accessRestore is the app's access before the deploy applied its
 	// gregale.yaml access key (ADR-20261124090000 amendment 1).
@@ -446,8 +446,10 @@ func (s *server) applySourceRefManifest(ctx context.Context, acct state.Account,
 	if problem := s.applySourceManifestSettings(ctx, acct, app, m, &staged); problem != nil {
 		return staged, problem
 	}
-	if problem := s.applySourceRefQueueBindings(ctx, acct, app, m.QueueBindings, deploymentScope, &staged); problem != nil {
-		return staged, problem
+	if ctx.Value(deferPostgresQueueBindingsKey{}) != true {
+		if problem := s.applySourceRefQueueBindings(ctx, acct, app, m.QueueBindings, deploymentScope, &staged); problem != nil {
+			return staged, problem
+		}
 	}
 	if len(m.WorkPolicies) > 0 {
 		policyStore, ok := s.store.(state.AppWorkPolicyStore)

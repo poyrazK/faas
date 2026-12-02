@@ -13,23 +13,89 @@ import (
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
+// A deployment can stage shared queue bindings alongside its capture. The
+// public configuration request stays unchanged, including older saved intents.
+type deploymentPostgresChanges struct {
+	*api.PutPostgresChangesRequest
+	QueueBindings *[]state.QueueBinding `json:"queue_bindings,omitempty"`
+	OwnerEnv      string                `json:"owner_env,omitempty"`
+}
+
+type deferPostgresQueueBindingsKey struct{}
+
+func (s *server) postgresChangesEnabled(acct state.Account, app state.App, scope string) bool {
+	return state.IsProductionScope(scope) &&
+		s.platformFlagFor(platformflags.PostgresChanges, appFlagSubject(acct, app)) &&
+		api.MustLimitsFor(acct.Plan).MaxQueueDepth > 0
+}
+
+func (s *server) deferPostgresQueueBindings(ctx context.Context, acct state.Account, app state.App, manifest *gregalemanifest.Manifest, scope string) (bool, *api.Problem) {
+	if manifest == nil || manifest.QueueBindings == nil || !s.postgresChangesEnabled(acct, app, scope) {
+		return false, nil
+	}
+	if _, ok := s.store.(state.CommitChangesDeploymentStore); !ok {
+		return false, nil
+	}
+	if manifest.PostgresChanges != nil {
+		return true, nil
+	}
+	store, ok := s.store.(state.CommitChangesStore)
+	if !ok {
+		return false, nil
+	}
+	_, _, err := store.CommitChangesSourceForApp(ctx, acct.ID, app.ID)
+	if err != nil && !errors.Is(err, state.ErrNotFound) {
+		return false, api.ErrCapacity("read active Postgres Changes before staging queue bindings")
+	}
+	return err == nil, nil
+}
+
 func (s *server) prepareSourcePostgresChanges(ctx context.Context, acct state.Account, app state.App, manifest *gregalemanifest.Manifest, scope string) (sourceRefManifestStaged, *api.Problem) {
 	var staged sourceRefManifestStaged
-	if !state.IsProductionScope(scope) ||
-		!s.platformFlagFor(platformflags.PostgresChanges, appFlagSubject(acct, app)) ||
-		api.MustLimitsFor(acct.Plan).MaxQueueDepth == 0 {
+	if !s.postgresChangesEnabled(acct, app, scope) {
 		return staged, nil
 	}
 	_, staged.reconcilePostgresChanges = s.store.(state.CommitChangesDeploymentStore)
-	if manifest == nil {
+	if manifest == nil || !staged.reconcilePostgresChanges {
 		return staged, nil
 	}
 	// Resolve database references in the same app ownership scope at staging
 	// and activation, including apps in shared organizations.
 	ctx = managedpostgres.WithOwnership(ctx, app.OrgID, acct.ID)
-	var problem *api.Problem
-	staged.postgresChanges, problem = s.stageSourcePostgresChanges(ctx, acct, manifest.PostgresChanges)
-	return staged, problem
+	desired, problem := s.stageSourcePostgresChanges(ctx, acct, manifest.PostgresChanges)
+	if problem != nil {
+		return staged, problem
+	}
+	deferBindings, problem := s.deferPostgresQueueBindings(ctx, acct, app, manifest, scope)
+	if problem != nil {
+		return staged, problem
+	}
+	if desired == nil && !deferBindings {
+		return staged, nil
+	}
+	staged.postgresChanges = &deploymentPostgresChanges{PutPostgresChangesRequest: desired}
+	if deferBindings {
+		if !s.capabilityEnabledFor("queue-bindings", acct, app) {
+			return staged, api.ErrValidation("queue_bindings are not available to this account")
+		}
+		fresh, err := s.store.AppByID(ctx, app.ID)
+		if err != nil {
+			return staged, api.ErrCapacity("could not read the app before staging queue bindings")
+		}
+		bindings := make([]state.QueueBinding, 0, len(manifest.QueueBindings))
+		for _, binding := range manifest.QueueBindings {
+			want, problem := sourceRefQueueBindingSpec(acct, fresh, binding)
+			if problem != nil {
+				return staged, problem
+			}
+			if binding.RetryPolicy == nil {
+				want.RetryPolicyJSON = nil
+			}
+			bindings = append(bindings, want)
+		}
+		staged.postgresChanges.QueueBindings = &bindings
+	}
+	return staged, nil
 }
 
 func (s *server) prepareBridgePostgresChanges(ctx context.Context, acct state.Account, app state.App, manifest *gregalemanifest.Manifest, scope string) (func(context.Context, state.Deployment) error, *api.Problem) {
@@ -47,7 +113,7 @@ func (s *server) stagePostgresChangesForBuild(acct state.Account, app state.App,
 	}
 }
 
-func (s *server) stagePostgresChangesIntent(ctx context.Context, account, app, deployment string, desired *api.PutPostgresChangesRequest, servingOnly bool) (bool, error) {
+func (s *server) stagePostgresChangesIntent(ctx context.Context, account, app, deployment string, desired any, servingOnly bool) (bool, error) {
 	intents, ok := s.store.(state.CommitChangesDeploymentStore)
 	if !ok {
 		return false, api.ErrCapacity("postgres changes deployment store unavailable")
@@ -143,13 +209,13 @@ func (s *server) activatePostgresChanges(ctx context.Context, store state.Commit
 		!s.platformFlagFor(platformflags.PostgresChanges, appFlagSubject(acct, app)) {
 		return
 	}
-	var desired *api.PutPostgresChangesRequest
-	if err := json.Unmarshal(intent.Request, &desired); err != nil {
+	var staged deploymentPostgresChanges
+	if err := json.Unmarshal(intent.Request, &staged); err != nil {
 		s.log.Warn("could not read deployment Postgres Changes", "deployment", intent.DeploymentID)
 		return
 	}
 	ctx = managedpostgres.WithOwnership(ctx, app.OrgID, acct.ID)
-	if problem := s.reconcilePostgresChangesIntent(ctx, store, acct, app, intent.DeploymentID, desired); problem != nil {
+	if problem := s.reconcilePostgresChangesIntent(ctx, store, acct, app, intent.DeploymentID, staged.PutPostgresChangesRequest); problem != nil {
 		s.log.Warn("deployment Postgres Changes activation pending", "deployment", intent.DeploymentID, "code", problem.Code)
 	}
 }

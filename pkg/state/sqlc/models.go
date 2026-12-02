@@ -3602,6 +3602,11 @@ type CommitBlockedEvent struct {
 	ObservedAt  pgtype.Timestamptz
 }
 
+type CommitChangesActivatedCapture struct {
+	SourceID  pgtype.UUID
+	CaptureID pgtype.UUID
+}
+
 type CommitChangesReceiptLimitOverride struct {
 	AccountID         pgtype.UUID
 	ReceiptLimit      int64
@@ -3702,6 +3707,7 @@ type CommitSource struct {
 	ChangesCaptureID             pgtype.UUID
 	ChangesManifestManaged       bool
 	ChangesManifestPaused        bool
+	ChangesOperatorPaused        bool
 }
 
 // Accounts given a paid plan without a subscription; not billed, held to the plan allowance; written only by apid (ADR-20261111140000).

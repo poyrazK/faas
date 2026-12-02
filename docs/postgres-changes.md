@@ -57,8 +57,10 @@ postgres_changes:
 Postgres Changes is app-wide. Source deployments, including production
 GitHub pushes and project source deployments, save the desired capture
 settings with the candidate release. Gregale applies those settings after the
-release takes all production traffic. Rolling back reapplies the restored
-release's saved capture settings. An unchanged self-managed installation can
+release takes all production traffic. The release publishes its shared queue
+bindings with capture. A self-managed change that needs owner setup keeps its
+previous queue until the new installation activates. Rolling back restores the
+previous capture and queue declaration. An unchanged self-managed installation can
 resume with its retained relay login. If the installed feeds differ or the
 login is unavailable, run the owner install to finish the rollback.
 Scheduled, failed, and preview deployments leave capture in place. A
@@ -66,7 +68,7 @@ Scheduled, failed, and preview deployments leave capture in place. A
 settings, including a pending change after its release is cleared. Removing a
 feed from the production manifest removes its trigger after rollout. Removing
 the whole block retires capture previously declared by a production
-deployment. Gregale removes managed database triggers and pauses self-managed
+deployment. An explicit `gregale commit pause` also survives a rollback. Gregale removes managed database triggers and pauses self-managed
 delivery. Use the current CLI with the database owner connection to remove
 self-managed triggers. An active production manifest can take ownership of
 capture originally installed by hand. Capture uses UTC for
@@ -93,13 +95,22 @@ its source ID inactive so a retry can recover a customer-side binding.
 
 With `connection_url_env`, installation runs on your machine after the release
 takes production traffic. Set the variable to an owner connection URL.
-If you deploy without waiting or capture setup needs a retry, use the deploy
-receipt’s resume command after rollout. You can also install capture directly:
+Project deploy receipts carry this step for each affected workload. If you
+deploy without waiting, the variable is missing, or capture setup needs a
+retry, use the receipt’s resume command after rollout. You can also install
+capture directly:
 
 ```bash
 export ORDERS_DATABASE_URL='postgres://owner:…@db.example.com/shop?sslmode=verify-full'
 gregale postgres-changes install --connection-url-env ORDERS_DATABASE_URL
 ```
+
+The current installer stamps outbox rows with their capture ID. The relay
+keeps rows from a superseded, never-activated install in the outbox with
+`capture_superseded` and continues delivering later rows for the same key.
+Reapply capture with the current CLI to add stamping to an existing
+self-managed outbox. Rows written before stamping retain their existing
+delivery behavior.
 
 The install creates the outbox, the triggers and a login named
 `gregale_changes_<id>` with a random password. Only that login's URL is sent

@@ -49,13 +49,15 @@ type Relay struct {
 	SourceID        string
 	// CaptureID fences self-managed activation. An empty pointed-to string
 	// means a legacy installation. Nil means capture markers are unused.
-	CaptureID    *string
-	Pool         *pgxpool.Pool
-	Acceptor     Acceptor
-	Batch        int
-	PayloadLimit int // PostgreSQL JSON text bytes per new event; zero uses the acceptor's own limit
-	Lease        time.Duration
-	RetryDelay   time.Duration
+	CaptureID *string
+	// CaptureActivated checks whether a stamped row's installation ever activated.
+	CaptureActivated func(ctx context.Context, captureID string) (bool, error)
+	Pool             *pgxpool.Pool
+	Acceptor         Acceptor
+	Batch            int
+	PayloadLimit     int // PostgreSQL JSON text bytes per new event; zero uses the acceptor's own limit
+	Lease            time.Duration
+	RetryDelay       time.Duration
 }
 
 // Tick leases committed rows in a short transaction, then performs remote work
@@ -136,6 +138,7 @@ func (r *Relay) tickRound(ctx context.Context, batch int, lease, delay time.Dura
 		headOnly = `
  AND (group_key IS NULL OR NOT EXISTS(SELECT 1 FROM public.gregale_outbox p
    WHERE p.group_key=gregale_outbox.group_key AND p.accepted_at IS NULL
+   AND p.blocked_code IS DISTINCT FROM 'capture_superseded'
    AND (p.created_at,p.event_id)<(gregale_outbox.created_at,gregale_outbox.event_id)))`
 	}
 	routing, schemaVersion, groupKey := "NULL::jsonb", "''::text", "''::text"
@@ -147,6 +150,10 @@ func (r *Relay) tickRound(ctx context.Context, batch int, lease, delay time.Dura
 	}
 	if columns.groupKey {
 		groupKey = "COALESCE(o.group_key,'')"
+	}
+	captureColumn := "''::text"
+	if columns.captureID && r.CaptureActivated != nil {
+		captureColumn = "COALESCE(o.changes_capture_id::text,'')"
 	}
 	token := uuid.NewString()
 	binding := `($4::uuid IS NULL OR EXISTS(SELECT 1 FROM public.gregale_commit_binding b WHERE singleton AND source_id=$4::uuid
@@ -182,9 +189,9 @@ func (r *Relay) tickRound(ctx context.Context, batch int, lease, delay time.Dura
  FROM candidates c WHERE o.event_id=c.event_id
  RETURNING o.event_id,CASE WHEN $5::int > 0 AND char_length(o.event_type) > 256 THEN '' ELSE o.event_type END AS event_type,
  CASE WHEN $5::int = 0 OR octet_length(convert_to(o.payload::text,'UTF8')) <= $5 THEN o.payload END AS payload,
- `+routing+` AS routing,`+schemaVersion+` AS schema_version,`+groupKey+` AS group_key,o.next_attempt_at,o.created_at
+ `+routing+` AS routing,`+schemaVersion+` AS schema_version,`+groupKey+` AS group_key,`+captureColumn+` AS capture_id,o.next_attempt_at,o.created_at
  )
- SELECT event_id::text,event_type,payload,routing,schema_version,group_key
+ SELECT event_id::text,event_type,payload,routing,schema_version,group_key,capture_id
  FROM claimed
  ORDER BY claimed.next_attempt_at,claimed.created_at,claimed.event_id`, batch, token, lease.Milliseconds(), source, r.PayloadLimit, r.CaptureID)
 	if err != nil {
@@ -193,12 +200,14 @@ func (r *Relay) tickRound(ctx context.Context, batch int, lease, delay time.Dura
 	type claimedEvent struct {
 		event          Event
 		invalidRouting bool
+		captureID      string
 	}
 	var events []claimedEvent
 	for rows.Next() {
 		var e Event
 		var routing json.RawMessage
-		if err := rows.Scan(&e.ID, &e.Type, &e.Data, &routing, &e.SchemaVersion, &e.GroupKey); err != nil {
+		var captureID string
+		if err := rows.Scan(&e.ID, &e.Type, &e.Data, &routing, &e.SchemaVersion, &e.GroupKey, &captureID); err != nil {
 			rows.Close()
 			return 0, 0, err
 		}
@@ -213,7 +222,7 @@ func (r *Relay) tickRound(ctx context.Context, batch int, lease, delay time.Dura
 				invalid = true
 			}
 		}
-		events = append(events, claimedEvent{event: e, invalidRouting: invalid})
+		events = append(events, claimedEvent{event: e, invalidRouting: invalid, captureID: captureID})
 	}
 	err = rows.Err()
 	rows.Close()
@@ -227,9 +236,17 @@ func (r *Relay) tickRound(ctx context.Context, batch int, lease, delay time.Dura
 		ordered := columns.groupHeads && e.GroupKey != ""
 		var receipt Receipt
 		var acceptErr error
-		if claimed.invalidRouting {
+		if claimed.captureID != "" {
+			var activated bool
+			activated, acceptErr = r.CaptureActivated(ctx, claimed.captureID)
+			if acceptErr == nil && !activated {
+				acceptErr = &PermanentError{Code: "capture_superseded"}
+			}
+		}
+		if acceptErr == nil && claimed.invalidRouting {
 			acceptErr = &PermanentError{Code: "invalid_routing"}
-		} else {
+		}
+		if acceptErr == nil {
 			if e.Data == nil && r.PayloadLimit > 0 {
 				e.Data, acceptErr = r.retainedPayload(ctx, e.ID, token, source)
 			}
@@ -353,7 +370,7 @@ func (r *Relay) retainedPayload(ctx context.Context, id, token string, source an
 }
 
 type outboxColumns struct {
-	routing, schemaVersion, groupKey, groupHeads, leaseRefreshesHead bool
+	routing, schemaVersion, groupKey, groupHeads, leaseRefreshesHead, captureID bool
 }
 
 // Optional columns distinguish old installs and the routing, publication and
@@ -365,9 +382,9 @@ func readOutboxColumns(ctx context.Context, pool *pgxpool.Pool) (outboxColumns, 
  COALESCE(has_table_privilege(to_regclass('public.gregale_changes_heads'),'SELECT'),false),
  EXISTS(SELECT 1 FROM pg_catalog.pg_trigger t JOIN pg_catalog.pg_attribute a ON a.attrelid=t.tgrelid
    WHERE t.tgrelid='public.gregale_outbox'::regclass AND t.tgname='gregale_outbox_sync_changes_head'
-   AND a.attname='lease_until' AND a.attnum=ANY(t.tgattr))
+   AND a.attname='lease_until' AND a.attnum=ANY(t.tgattr)), count(*) FILTER(WHERE attname='changes_capture_id')>0
  FROM pg_catalog.pg_attribute WHERE attrelid='public.gregale_outbox'::regclass AND NOT attisdropped`).
-		Scan(&columns.routing, &columns.schemaVersion, &columns.groupKey, &columns.groupHeads, &columns.leaseRefreshesHead)
+		Scan(&columns.routing, &columns.schemaVersion, &columns.groupKey, &columns.groupHeads, &columns.leaseRefreshesHead, &columns.captureID)
 	if err != nil {
 		return outboxColumns{}, fmt.Errorf("commit: read outbox columns: %w", err)
 	}

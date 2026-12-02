@@ -5819,6 +5819,7 @@ from .project_migration_service_public_build_urls import ProjectMigrationService
 from .project_migration_service_public_service_connections import ProjectMigrationServicePublicServiceConnections
 from .project_migration_service_service_connections import ProjectMigrationServiceServiceConnections
 from .project_migration_status import ProjectMigrationStatus
+from .project_postgres_changes_install import ProjectPostgresChangesInstall
 from .project_promotion_admission import ProjectPromotionAdmission
 from .project_promotion_control import ProjectPromotionControl
 from .project_promotion_control_action import ProjectPromotionControlAction
@@ -13355,6 +13356,7 @@ __all__ = (
     "ProjectMigrationServicePublicServiceConnections",
     "ProjectMigrationServiceServiceConnections",
     "ProjectMigrationStatus",
+    "ProjectPostgresChangesInstall",
     "ProjectPromotionAdmission",
     "ProjectPromotionControl",
     "ProjectPromotionControlAction",

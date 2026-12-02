@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/gregalemanifest"
 )
@@ -51,8 +52,12 @@ func (s *savedDeploySession) applyActivatedPostgresChanges(ctx context.Context, 
 		return deployRecoveryConflict("saved Postgres Changes deployment identity changed")
 	}
 	complete, err := step.apply(ctx, client, s.record.AppSlug, deployment.ID)
-	if err != nil || !complete {
+	if err != nil {
 		return err
+	}
+	if !complete {
+		PrintWarn(os.Stderr, "Postgres Changes installation pending. Set %s and resume this deployment or run gregale postgres-changes install --app %s.", step.OwnerEnv, s.record.AppSlug)
+		return nil
 	}
 	step.Done = true
 	if err := s.save(); err != nil {
@@ -83,8 +88,14 @@ func (step deployPostgresChangesStep) apply(ctx context.Context, client postgres
 	if status.PendingInstall == nil {
 		return false, errors.New("Postgres Changes declaration returned no pending installation")
 	}
+	if pending := status.PendingInstall.DeploymentID; pending != "" && pending != deployment {
+		pendingID, pendingErr := uuid.Parse(pending)
+		deploymentID, deploymentErr := uuid.Parse(deployment)
+		if pendingErr != nil || deploymentErr != nil || pendingID != deploymentID {
+			return false, errors.New("Postgres Changes installation belongs to another deployment")
+		}
+	}
 	if os.Getenv(step.OwnerEnv) == "" {
-		PrintWarn(os.Stderr, "Postgres Changes installation pending. Set %s and resume this deployment or run gregale postgres-changes install --app %s.", step.OwnerEnv, slug)
 		return false, nil
 	}
 	err = installPostgresChanges(ctx, client, slug, step.OwnerEnv, status.PendingInstall.CaptureID)

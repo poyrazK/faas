@@ -1189,6 +1189,7 @@ export type { PlatformTenantHostnameVerifiedWebhookPayload } from './models/Plat
 export type { PlatformTenantReconciliationAppliedWebhookPayload } from './models/PlatformTenantReconciliationAppliedWebhookPayload.js';
 export type { PlatformTenantSurfaceCertificateChangedWebhookPayload } from './models/PlatformTenantSurfaceCertificateChangedWebhookPayload.js';
 export type { PlatformTenantSurfaceDeploymentChangedWebhookPayload } from './models/PlatformTenantSurfaceDeploymentChangedWebhookPayload.js';
+export type { PostgresChangeFeed } from './models/PostgresChangeFeed.js';
 export type { PreAuthEnforcementSuggestion } from './models/PreAuthEnforcementSuggestion.js';
 export type { PreAuthFailedResponseLimit } from './models/PreAuthFailedResponseLimit.js';
 export type { PreAuthObservationsResponse } from './models/PreAuthObservationsResponse.js';
@@ -1260,6 +1261,7 @@ export type { ProjectMigrationBaselineVerification } from './models/ProjectMigra
 export type { ProjectMigrationContract } from './models/ProjectMigrationContract.js';
 export type { ProjectMigrationRecovery } from './models/ProjectMigrationRecovery.js';
 export type { ProjectMigrationRecoveryRequest } from './models/ProjectMigrationRecoveryRequest.js';
+export type { ProjectPostgresChangesInstall } from './models/ProjectPostgresChangesInstall.js';
 export type { ProjectReleaseAddition } from './models/ProjectReleaseAddition.js';
 export type { ProjectReleaseCommand } from './models/ProjectReleaseCommand.js';
 export type { ProjectReleaseConfigRequest } from './models/ProjectReleaseConfigRequest.js';
@@ -1326,6 +1328,7 @@ export type { PutOutboundCredentialRequest } from './models/PutOutboundCredentia
 export type { PutOutboundDailyRequestBudgetRequest } from './models/PutOutboundDailyRequestBudgetRequest.js';
 export type { PutOutboundRequestPolicyRequest } from './models/PutOutboundRequestPolicyRequest.js';
 export type { PutOutboundRunsBindingRequest } from './models/PutOutboundRunsBindingRequest.js';
+export type { PutPostgresChangesRequest } from './models/PutPostgresChangesRequest.js';
 export type { PutWebhookWorkflowBindingRequest } from './models/PutWebhookWorkflowBindingRequest.js';
 export type { QueueBindingCanary } from './models/QueueBindingCanary.js';
 export type { QueueReleaseRequirements } from './models/QueueReleaseRequirements.js';

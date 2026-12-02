@@ -598,6 +598,31 @@ func TestChangesRejectsStaleProductionDeployment(t *testing.T) {
 		t.Fatalf("rollback left %d events undelivered", pending)
 	}
 
+	// An explicit pause during retirement survives the same rollback.
+	pausedRelease := create()
+	stage(pausedRelease)
+	serve(pausedRelease)
+	if err := e.store.ReconcileMissingCommitChanges(ctx, e.account.ID, e.app.ID, pausedRelease.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.store.SetCommitSourceEnabled(ctx, e.account.ID, e.source.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.store.ReconcileCommitChangesDeployment(ctx, pausedRelease.ID); err != nil {
+		t.Fatal(err)
+	}
+	serve(unchanged)
+	if err := e.store.ConfigureCommitChangesSource(ctx, e.account.ID, e.app.ID, e.source.Name, cfg, nil); err != nil {
+		t.Fatal(err)
+	}
+	src, active, err = e.store.CommitChangesSourceForApp(ctx, e.account.ID, e.app.ID)
+	if err != nil || src.Enabled || active.CaptureID != captureID || active.PendingInstall != nil {
+		t.Fatalf("rollback overrode the explicit pause: %+v %+v %v", src, active, err)
+	}
+	if src, err := e.store.SetCommitSourceEnabled(ctx, e.account.ID, e.source.ID, true); err != nil || !src.Enabled {
+		t.Fatalf("operator could not resume the restored capture: %+v %v", src, err)
+	}
+
 	installer := create()
 	stage(installer)
 	serve(installer)
@@ -1116,4 +1141,149 @@ func TestChangesSourceWaitsForQueueBindingAndRefusesGenericEvents(t *testing.T) 
 	if _, err := e.store.AcceptCommitChange(ctx, e.account.ID, e.source.ID, event, kind, json.RawMessage(`{"changed":true}`), state.Invocation{}, nil); err == nil {
 		t.Fatal("a changed payload replayed under the same event id")
 	}
+}
+
+func TestChangesQueueAndCaptureFollowProductionActivation(t *testing.T) {
+	t.Setenv(pgtest.UseTemplateDatabase, "1")
+	e := newChangesEnv(t, false)
+	ctx := t.Context()
+	manifest := e.app.Manifest
+	manifest.ExecutionMode = api.ExecutionModeWorker
+	if _, err := e.store.UpdateApp(ctx, e.app.ID, state.UpdateAppParams{Manifest: &manifest}); err != nil {
+		t.Fatal(err)
+	}
+	_, initial, err := e.store.CommitChangesSourceForApp(ctx, e.account.ID, e.app.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stage := func(cfg state.CommitChangesConfig) state.Deployment {
+		t.Helper()
+		d, err := e.store.CreateDeployment(ctx, state.Deployment{AppID: e.app.ID, Kind: state.DeploymentKindTarball,
+			Status: state.DeployPending, Scope: "production", TrafficPercentExplicit: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := json.Marshal(map[string]any{"queue_name": cfg.QueueName, "queue_bindings": []state.QueueBinding{
+			{Name: "orders", QueueName: cfg.QueueName, Mode: "pull", WorkloadClass: state.WorkloadClassWorker, Enabled: true, MaxConcurrency: 1},
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.store.StageCommitChangesDeployment(ctx, e.account.ID, e.app.ID, d.ID, body, false); err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}
+	promote := func(d state.Deployment, cfg state.CommitChangesConfig) string {
+		t.Helper()
+		if _, err := e.control.Exec(ctx, `UPDATE deployments SET status='superseded', traffic_percent=0
+ WHERE app_id=$1 AND id<>$2 AND status='live'`, e.app.ID, d.ID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.control.Exec(ctx, `UPDATE deployments SET status='live', traffic_percent=100 WHERE id=$1`, d.ID); err != nil {
+			t.Fatal(err)
+		}
+		cfg.DeploymentID = d.ID
+		if err := e.store.ConfigureCommitChangesSource(ctx, e.account.ID, e.app.ID, e.source.Name, cfg, nil); err != nil {
+			t.Fatal(err)
+		}
+		_, current, err := e.store.CommitChangesSourceForApp(ctx, e.account.ID, e.app.ID)
+		if err != nil || current.PendingInstall == nil {
+			t.Fatalf("pending capture = %+v, %v", current, err)
+		}
+		return current.PendingInstall.CaptureID
+	}
+	install := func(captureID string, raw json.RawMessage) {
+		t.Helper()
+		var feeds []commitwork.ChangeFeed
+		if err := json.Unmarshal(raw, &feeds); err != nil {
+			t.Fatal(err)
+		}
+		tx, err := e.customer.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = tx.Rollback(ctx) }()
+		if _, err := commitwork.InstallChanges(ctx, tx, commitwork.ChangesInstall{
+			SourceID: e.source.ID, Feeds: feeds, PreserveRelayPassword: true, CaptureID: captureID,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := tx.Commit(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	complete := func(captureID string) {
+		t.Helper()
+		if err := e.store.CompleteCommitChangesInstall(ctx, e.account.ID, e.source.ID, captureID, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	requireQueue := func(want string) {
+		t.Helper()
+		var bound string
+		err := e.control.QueryRow(ctx, `SELECT COALESCE((SELECT queue_name FROM queue_bindings WHERE app_id=$1 AND enabled),'')`, e.app.ID).Scan(&bound)
+		if err != nil || bound != want {
+			t.Fatalf("enabled queue = %q, want %q, err = %v", bound, want, err)
+		}
+	}
+
+	original := stage(initial)
+	firstID := promote(original, initial)
+	requireQueue("")
+	install(firstID, initial.Feeds)
+	complete(firstID)
+	requireQueue(initial.QueueName)
+	if _, err := e.customer.Exec(ctx, `INSERT INTO public.orders(id,status,secret) VALUES (1,'original','private')`); err != nil {
+		t.Fatal(err)
+	}
+
+	candidateConfig := initial
+	candidateConfig.QueueName = "candidate-queue"
+	candidateConfig.Feeds = json.RawMessage(`[{"name":"orders","table":"public.orders","columns":["id","status","secret"]}]`)
+	unapproved := stage(candidateConfig)
+	requireQueue(initial.QueueName)
+	staleID := promote(unapproved, candidateConfig)
+	install(staleID, candidateConfig.Feeds)
+	if _, err := e.customer.Exec(ctx, `UPDATE public.orders SET status='superseded' WHERE id=1`); err != nil {
+		t.Fatal(err)
+	}
+	requireQueue(initial.QueueName)
+	replacementConfig := initial
+	replacementConfig.QueueName = "replacement-queue"
+	replacement := stage(replacementConfig)
+	replacementID := promote(replacement, replacementConfig)
+	if err := e.store.CompleteCommitChangesInstall(ctx, e.account.ID, e.source.ID, staleID, nil); !errors.Is(err, state.ErrConflict) {
+		t.Fatalf("stale capture activation returned %v", err)
+	}
+	install(replacementID, replacementConfig.Feeds)
+	complete(replacementID)
+	requireQueue(replacementConfig.QueueName)
+	if _, err := e.customer.Exec(ctx, `UPDATE public.orders SET status='replacement' WHERE id=1`); err != nil {
+		t.Fatal(err)
+	}
+
+	for range 3 {
+		e.makeDue(t)
+		if err := e.manager.Tick(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var accepted, blocked int
+	if err := e.customer.QueryRow(ctx, `SELECT count(*) FILTER(WHERE accepted_at IS NOT NULL),
+ count(*) FILTER(WHERE blocked_code='capture_superseded' AND changes_capture_id=$1::uuid)
+ FROM public.gregale_outbox`, staleID).Scan(&accepted, &blocked); err != nil || accepted != 2 || blocked != 1 {
+		t.Fatalf("approved rows = %d, superseded = %d, err = %v", accepted, blocked, err)
+	}
+	var leaked bool
+	if err := e.control.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM commit_receipts
+ WHERE source_id=$1 AND payload::text LIKE '%private%')`, e.source.ID).Scan(&leaked); err != nil || leaked {
+		t.Fatalf("superseded column reached Commit receipts = %v with err = %v", leaked, err)
+	}
+
+	rollbackID := promote(original, initial)
+	requireQueue(replacementConfig.QueueName)
+	install(rollbackID, initial.Feeds)
+	complete(rollbackID)
+	requireQueue(initial.QueueName)
 }

@@ -58,6 +58,7 @@ type Store interface {
 	// its app's named queue (ADR-20261112140000), in its row's order when
 	// work is set (ADR-20261112193306).
 	AcceptCommitChange(context.Context, string, string, string, string, json.RawMessage, state.Invocation, *state.CommitChangeWork) (state.CommitReceipt, error)
+	CommitChangesCaptureActivated(context.Context, string, string, string) (bool, error)
 	// Changes order each row's changes under the built-in ordered policy.
 	state.AppWorkPolicyStore
 }
@@ -319,6 +320,19 @@ func (m *Manager) tickSource(ctx context.Context, src state.CommitRelaySource, c
 	}
 	relay := commitwork.Relay{ContractVersion: src.ContractVersion, SourceID: src.ID, CaptureID: captureID, Pool: pool,
 		Acceptor: &acceptor{store: m.Store, source: src}, PayloadLimit: payloadLimit}
+	if src.Changes.IsChanges() {
+		approved := make(map[string]bool)
+		relay.CaptureActivated = func(ctx context.Context, capture string) (bool, error) {
+			if approved[capture] {
+				return true, nil
+			}
+			active, err := m.Store.CommitChangesCaptureActivated(ctx, src.AccountID, src.ID, capture)
+			if err == nil && active {
+				approved[capture] = true
+			}
+			return active, err
+		}
+	}
 	replayPending := m.processReplays(ctx, &relay, src, allowed)
 	count, err := relay.Tick(ctx)
 	if !allowed() {

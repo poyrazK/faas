@@ -303,7 +303,7 @@ func (s *server) writePostgresChanges(w http.ResponseWriter, r *http.Request, ac
 	if cfg.PendingInstall != nil {
 		pending := cfg.PendingInstall
 		resp.PendingInstall = &api.PostgresChangesPendingInstall{
-			CaptureID: pending.CaptureID, QueueName: pending.QueueName, PollIntervalSeconds: pending.PollIntervalMS / 1000,
+			CaptureID: pending.CaptureID, DeploymentID: pending.DeploymentID, QueueName: pending.QueueName, PollIntervalSeconds: pending.PollIntervalMS / 1000,
 		}
 		if err := json.Unmarshal(pending.Feeds, &resp.PendingInstall.Feeds); err != nil {
 			api.WriteProblem(w, api.ErrCapacity("read pending postgres changes"))

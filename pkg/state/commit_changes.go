@@ -164,6 +164,10 @@ func (s *PgStore) ConfigureCommitChangesSource(ctx context.Context, account, app
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('commit-changes/' || $1::uuid::text || '/' || $2::text,0))`, account, name); err != nil {
 		return err
 	}
+	bindings, err := lockCommitChangesQueueBindings(ctx, tx, account, app, cfg.DeploymentID)
+	if err != nil {
+		return err
+	}
 	if cfg.DeploymentID != "" {
 		if err := lockCommitChangesDeployment(ctx, tx, app, cfg.DeploymentID, false); err != nil {
 			return err
@@ -182,13 +186,13 @@ func (s *PgStore) ConfigureCommitChangesSource(ctx context.Context, account, app
 		}
 	}
 	var source, previousDatabase, status, captureID string
-	var enabled, connected, sameConfig, pendingInstall, manifestPaused bool
+	var enabled, connected, sameConfig, pendingInstall, manifestPaused, operatorPaused bool
 	err = tx.QueryRow(ctx, `SELECT id::text,COALESCE(managed_database_id::text,''),relay_status,enabled,sealed_connection IS NOT NULL,COALESCE(changes_capture_id::text,''),
  COALESCE(queue_name=$3 AND changes_feeds=$4::jsonb AND COALESCE(managed_database_id::text,'')=$5 AND poll_interval_ms=$6,false),
- changes_pending_install IS NOT NULL,changes_manifest_paused
+ changes_pending_install IS NOT NULL,changes_manifest_paused,changes_operator_paused
  FROM commit_sources WHERE account_id=$1::uuid AND name=$2 AND app_id=$7::uuid AND queue_name IS NOT NULL FOR UPDATE`,
 		account, name, cfg.QueueName, []byte(cfg.Feeds), cfg.ManagedDatabaseID, cfg.PollIntervalMS, app).
-		Scan(&source, &previousDatabase, &status, &enabled, &connected, &captureID, &sameConfig, &pendingInstall, &manifestPaused)
+		Scan(&source, &previousDatabase, &status, &enabled, &connected, &captureID, &sameConfig, &pendingInstall, &manifestPaused, &operatorPaused)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return err
 	}
@@ -201,15 +205,18 @@ func (s *PgStore) ConfigureCommitChangesSource(ctx context.Context, account, app
 	// asking for an owner connection. An in-flight install may already have
 	// changed the customer's marker, so it still needs explicit completion.
 	if install == nil && cfg.DeploymentID != "" && sameConfig && !pendingInstall && connected && captureID != "" &&
-		(enabled || manifestPaused) && status != "credential_unavailable" && status != "source_binding_unqualified" {
+		(enabled || manifestPaused || operatorPaused) && status != "credential_unavailable" && status != "source_binding_unqualified" {
 		if _, err := tx.Exec(ctx, `UPDATE commit_sources SET changes_manifest_managed=true,changes_manifest_paused=false
  WHERE account_id=$1::uuid AND app_id=$2::uuid AND name=$3`, account, app, name); err != nil {
 			return err
 		}
-		if manifestPaused {
+		if manifestPaused && !operatorPaused {
 			if err := sqlc.New().SetCommitSourceEnabled(ctx, tx, sqlc.SetCommitSourceEnabledParams{AccountID: account, SourceID: source, Enabled: true}); err != nil {
 				return err
 			}
+		}
+		if err := s.applyCommitChangesQueueBindings(ctx, tx, account, app, cfg.DeploymentID, bindings); err != nil {
+			return err
 		}
 		if err := markCommitChangesDeploymentReconciled(ctx, tx, cfg.DeploymentID); err != nil {
 			return err
@@ -246,10 +253,13 @@ func (s *PgStore) ConfigureCommitChangesSource(ctx context.Context, account, app
 		return err
 	}
 	// Keep a working login on a database already connected to this source.
-	preserve := enabled && connected && status != "credential_unavailable"
+	preserve := connected && (enabled || operatorPaused) && status != "credential_unavailable"
 	previousCapture := captureID
 	if !sameConfig || !preserve || captureID == "" {
 		captureID = uuid.NewString()
+	}
+	if err := s.applyCommitChangesQueueBindings(ctx, tx, account, app, cfg.DeploymentID, bindings); err != nil {
+		return err
 	}
 	connection, err := install(ctx, src.ID, preserve, captureID)
 	if err != nil {
@@ -261,7 +271,7 @@ func (s *PgStore) ConfigureCommitChangesSource(ctx context.Context, account, app
 	replaceConnection := len(connection) != 0
 	if captureID != previousCapture || !enabled || replaceConnection || status == "source_binding_unqualified" {
 		_, err = tx.Exec(ctx, `UPDATE commit_sources
- SET enabled=true,sealed_connection=CASE WHEN $3 THEN $4::bytea ELSE sealed_connection END,
+ SET enabled=NOT changes_operator_paused,sealed_connection=CASE WHEN $3 THEN $4::bytea ELSE sealed_connection END,
  changes_capture_id=$5::uuid,changes_manifest_managed=$6,
  credential_revision=credential_revision+1,relay_status='unconfigured',
  relay_next_poll_at='-infinity',relay_poll_backoff_ms=0,relay_poll_token=NULL,
@@ -301,6 +311,10 @@ func (s *PgStore) CompleteCommitChangesInstall(ctx context.Context, account, sou
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return err
 	}
+	bindings, err := lockCommitChangesQueueBindings(ctx, tx, account, app, deployment)
+	if err != nil {
+		return err
+	}
 	if deployment != "" {
 		// A nonparticipating deployment may supersede the original's build
 		// without replacing this already staged capture. The marker must
@@ -313,7 +327,7 @@ func (s *PgStore) CompleteCommitChangesInstall(ctx context.Context, account, sou
  SET queue_name=COALESCE(changes_pending_install->>'queue_name',queue_name),
  changes_feeds=COALESCE(changes_pending_install->'feeds',changes_feeds),
  poll_interval_ms=COALESCE((changes_pending_install->>'poll_interval_ms')::integer,poll_interval_ms),
- changes_capture_id=$3::uuid,changes_pending_install=NULL,changes_manifest_paused=false,enabled=true,
+ changes_capture_id=$3::uuid,changes_pending_install=NULL,changes_manifest_paused=false,enabled=NOT changes_operator_paused,
  sealed_connection=COALESCE(NULLIF($4::bytea,''::bytea),sealed_connection),
  credential_revision=credential_revision+1,relay_status='unconfigured',
  relay_next_poll_at='-infinity',relay_poll_backoff_ms=0,relay_poll_token=NULL,
@@ -322,13 +336,16 @@ func (s *PgStore) CompleteCommitChangesInstall(ctx context.Context, account, sou
  WHERE account_id=$1::uuid AND id=$2::uuid AND app_id IS NOT NULL AND queue_name IS NOT NULL
  AND managed_database_id IS NULL AND (sealed_connection IS NOT NULL OR octet_length($4::bytea)>0)
  AND (changes_pending_install->>'capture_id'=$3::uuid::text OR
-      (changes_pending_install IS NULL AND changes_capture_id=$3::uuid AND enabled))`,
+      (changes_pending_install IS NULL AND NOT changes_manifest_paused AND changes_capture_id=$3::uuid AND (enabled OR changes_operator_paused)))`,
 		account, source, id.String(), blob)
 	if err != nil {
 		return mapErr(err)
 	}
 	if tag.RowsAffected() == 0 {
 		return ErrConflict
+	}
+	if err := s.applyCommitChangesQueueBindings(ctx, tx, account, app, deployment, bindings); err != nil {
+		return err
 	}
 	return tx.Commit(ctx)
 }
@@ -387,16 +404,23 @@ func (s *PgStore) uninstallCommitChangesSource(ctx context.Context, account, app
 		return err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	bindings, err := lockCommitChangesQueueBindings(ctx, tx, account, app, deployment)
+	if err != nil {
+		return err
+	}
 	if deployment != "" {
 		if err := lockCommitChangesDeployment(ctx, tx, app, deployment, false); err != nil {
 			return err
 		}
 	}
+	if err := s.applyCommitChangesQueueBindings(ctx, tx, account, app, deployment, bindings); err != nil {
+		return err
+	}
 	// A manifest retirement leaves self-managed triggers alone. Keep a
 	// known installation behind the disabled source so a rollback can reuse
 	// it. Explicit uninstall and ambiguous installations discard it.
 	err = tx.QueryRow(ctx, `WITH retiring AS (
- SELECT id, ($3::boolean AND managed_database_id IS NULL AND (enabled OR changes_manifest_paused)
+ SELECT id, ($3::boolean AND managed_database_id IS NULL AND (enabled OR changes_manifest_paused OR changes_operator_paused)
    AND changes_pending_install IS NULL AND changes_capture_id IS NOT NULL AND sealed_connection IS NOT NULL
    AND relay_status NOT IN ('credential_unavailable','source_binding_unqualified')) AS keep_installation
  FROM commit_sources WHERE account_id=$1::uuid AND app_id=$2::uuid AND queue_name IS NOT NULL
@@ -411,7 +435,7 @@ func (s *PgStore) uninstallCommitChangesSource(ctx context.Context, account, app
  RETURNING s.id::text, COALESCE(s.managed_database_id::text,''), s.credential_revision`, account, app, deployment != "").
 		Scan(&id, &database, &revision)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil
+		return tx.Commit(ctx)
 	}
 	if err == nil {
 		err = tx.Commit(ctx)
@@ -502,6 +526,16 @@ const (
 	commitChangesReceiptLimit = 1_000_000
 	commitChangesReceiptBytes = 1 << 30
 )
+
+// CommitChangesCaptureActivated reports whether a stamped event came from a
+// capture installation that became live. History survives pausing and reattachment.
+func (s *PgStore) CommitChangesCaptureActivated(ctx context.Context, account, source, capture string) (bool, error) {
+	var activated bool
+	err := s.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM commit_changes_activated_captures c
+ JOIN commit_sources s ON s.id=c.source_id WHERE s.account_id=$1::uuid AND c.source_id=$2::uuid AND c.capture_id=$3::uuid)`,
+		account, source, capture).Scan(&activated)
+	return activated, err
+}
 
 // AcceptCommitChange accepts one captured row change of a changes source into
 // its app's named queue. Like AcceptCommitEvent, the receipt and the

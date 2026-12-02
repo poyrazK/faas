@@ -6,6 +6,20 @@
 -- a change only after every older change with its key. Generic Commit
 -- outboxes leave it NULL.
 ALTER TABLE public.gregale_commit_binding ADD COLUMN IF NOT EXISTS changes_capture_id uuid;
+ALTER TABLE public.gregale_outbox ADD COLUMN IF NOT EXISTS changes_capture_id uuid;
+
+-- Stamp new rows even if an older installer replaces a feed's capture function.
+CREATE OR REPLACE FUNCTION public.gregale_changes_stamp_capture() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+BEGIN
+    SELECT changes_capture_id INTO NEW.changes_capture_id FROM public.gregale_commit_binding WHERE singleton;
+    RETURN NEW;
+END;
+$$;
+REVOKE ALL ON FUNCTION public.gregale_changes_stamp_capture() FROM PUBLIC;
+DROP TRIGGER IF EXISTS gregale_outbox_stamp_capture ON public.gregale_outbox;
+CREATE TRIGGER gregale_outbox_stamp_capture BEFORE INSERT ON public.gregale_outbox
+ FOR EACH ROW EXECUTE FUNCTION public.gregale_changes_stamp_capture();
 ALTER TABLE public.gregale_outbox ADD COLUMN IF NOT EXISTS group_key text
     CHECK (group_key IS NULL OR pg_catalog.octet_length(group_key) BETWEEN 1 AND 128);
 CREATE INDEX IF NOT EXISTS gregale_outbox_group_pending
@@ -78,7 +92,8 @@ BEGIN
         EXIT WHEN FOUND;
     END LOOP;
     SELECT event_id,created_at,next_attempt_at,blocked_code INTO head
-      FROM public.gregale_outbox WHERE group_key=lane AND accepted_at IS NULL ORDER BY created_at,event_id LIMIT 1;
+      FROM public.gregale_outbox WHERE group_key=lane AND accepted_at IS NULL
+       AND blocked_code IS DISTINCT FROM 'capture_superseded' ORDER BY created_at,event_id LIMIT 1;
     IF NOT FOUND THEN
         DELETE FROM public.gregale_changes_heads WHERE group_key=lane;
     ELSE
@@ -122,10 +137,12 @@ REVOKE ALL ON FUNCTION public.gregale_changes_sync_head() FROM PUBLIC;
 -- restore that loaded outbox rows with ordinary triggers disabled.
 DROP TRIGGER IF EXISTS gregale_outbox_sync_changes_head ON public.gregale_outbox;
 DELETE FROM public.gregale_changes_heads h
- WHERE NOT EXISTS (SELECT 1 FROM public.gregale_outbox o WHERE o.group_key=h.group_key AND o.accepted_at IS NULL);
+ WHERE NOT EXISTS (SELECT 1 FROM public.gregale_outbox o WHERE o.group_key=h.group_key AND o.accepted_at IS NULL
+                    AND o.blocked_code IS DISTINCT FROM 'capture_superseded');
 INSERT INTO public.gregale_changes_heads AS h(group_key,event_id,created_at,next_attempt_at,ready_at,blocked)
 SELECT DISTINCT ON (group_key) group_key,event_id,created_at,next_attempt_at,next_attempt_at,blocked_code IS NOT NULL
   FROM public.gregale_outbox WHERE accepted_at IS NULL AND group_key IS NOT NULL
+   AND blocked_code IS DISTINCT FROM 'capture_superseded'
  ORDER BY group_key,created_at,event_id
 ON CONFLICT (group_key) DO UPDATE SET event_id=excluded.event_id,created_at=excluded.created_at,
   next_attempt_at=excluded.next_attempt_at,ready_at=excluded.ready_at,blocked=excluded.blocked

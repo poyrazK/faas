@@ -8,6 +8,10 @@ import type { PostgresChangeFeed } from './PostgresChangeFeed.js';
  */
 export type PostgresChangesPendingInstall = {
   capture_id: string;
+  /**
+   * Production deployment that staged this installation.
+   */
+  deployment_id?: string;
   queue_name: string;
   poll_interval_seconds: number;
   feeds: Array<PostgresChangeFeed>;

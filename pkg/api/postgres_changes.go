@@ -160,6 +160,7 @@ func (r PutPostgresChangesRequest) PollInterval() time.Duration {
 // PostgresChangesPendingInstall is a self-managed configuration waiting for
 // the owner to install capture in the customer database.
 type PostgresChangesPendingInstall struct {
+	DeploymentID        string               `json:"deployment_id,omitempty"`
 	CaptureID           string               `json:"capture_id"`
 	QueueName           string               `json:"queue_name"`
 	PollIntervalSeconds int                  `json:"poll_interval_seconds"`

@@ -1220,17 +1220,6 @@ func (s *server) applyBuildsForAddedChangedOrdered(
 			out = append(out, res)
 			continue
 		}
-		var capture sourceRefManifestStaged
-		if !noTriggers && (app.Manifest.ProjectImage == "" || localImage.uploadID != "") {
-			var problem *api.Problem
-			capture, problem = s.prepareSourcePostgresChanges(ctx, acct, app, manifest, environment)
-			if problem != nil {
-				_ = os.Remove(staged)
-				res.Error = "Postgres Changes declaration rejected: " + problem.Detail
-				out = append(out, res)
-				continue
-			}
-		}
 		operationDefinitions := sourceOperationSpecs(manifest)
 		// The workload's own gregale.yaml declares its workflows (ADR-081),
 		// exactly as on a single-app deploy of the same directory.
@@ -1292,6 +1281,23 @@ func (s *server) applyBuildsForAddedChangedOrdered(
 				if reloaded, err := s.store.AppByID(ctx, app.ID); err == nil {
 					app = reloaded
 				}
+			}
+		}
+		var capture sourceRefManifestStaged
+		if !noTriggers && (app.Manifest.ProjectImage == "" || localImage.uploadID != "") {
+			var problem *api.Problem
+			capture, problem = s.prepareSourcePostgresChanges(ctx, acct, app, manifest, environment)
+			if problem != nil {
+				_ = os.Remove(staged)
+				if rbErr := s.rollbackSourceRefManifest(context.WithoutCancel(ctx), settings); rbErr != nil {
+					s.log.Warn("apid: roll back project service settings", "app_id", app.ID, "err", rbErr)
+				}
+				res.Error = "Postgres Changes declaration rejected: " + problem.Detail
+				out = append(out, res)
+				continue
+			}
+			if capture.postgresChanges != nil && capture.postgresChanges.PutPostgresChangesRequest != nil {
+				capture.postgresChanges.OwnerEnv = manifest.PostgresChanges.ConnectionURLEnv
 			}
 		}
 		// Enqueue via the shared helper. The helper does CreateDeployment
@@ -1419,6 +1425,12 @@ func (s *server) applyBuildsForAddedChangedOrdered(
 			continue
 		}
 		res.DeploymentID = enqRes.DeploymentID
+		if capture.postgresChanges != nil && capture.postgresChanges.OwnerEnv != "" {
+			res.PostgresChanges = &api.ProjectPostgresChangesInstall{
+				OwnerEnv: capture.postgresChanges.OwnerEnv,
+				Request:  *capture.postgresChanges.PutPostgresChangesRequest,
+			}
+		}
 		if localImage.uploadID != "" {
 			s.recordProjectLocalImage(ctx, app, localImage, enqRes.DeploymentID, enqRes.BuildID)
 		}
