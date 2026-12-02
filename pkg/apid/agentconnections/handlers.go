@@ -23,8 +23,9 @@ import (
 
 // Deps are the apid services the handlers use.
 type Deps struct {
-	Store state.Store
-	Log   *slog.Logger
+	Store           state.Store
+	AccessReduction bool
+	Log             *slog.Logger
 	// Prefixes returns the display prefix of each key by ID.
 	Prefixes func(context.Context, []state.APIKey) map[string]string
 	// Revoke is apid's shared key revocation: it invalidates authentication
@@ -97,11 +98,18 @@ func List(d Deps) httpkit.AccountHandler {
 			}
 		}
 		prefixes := d.Prefixes(r.Context(), keys)
+		personalOrgID := ""
+		if d.AccessReduction {
+			if org, err := d.Store.OrgByPersonalAccount(r.Context(), acct.ID); err == nil {
+				personalOrgID = org.ID
+			}
+		}
 		out := api.AgentConnectionsResponse{Items: make([]api.AgentConnectionResponse, 0, len(keys))}
 		for _, k := range keys {
 			item := response(k, clients[k.ID], prefixes[k.ID])
 			item.Projects = d.projects(r.Context(), k.ID)
 			item.Approvals = d.approvals(r.Context(), k)
+			item.AccessReduction = d.accessReduction(r.Context(), k, personalOrgID)
 			out.Items = append(out.Items, item)
 		}
 		httpkit.WriteJSON(w, http.StatusOK, out)
