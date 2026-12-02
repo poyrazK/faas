@@ -1,0 +1,127 @@
+# ADR-20261202083459 · Sandbox browser access: customer egress proxies, an ordinary browser, CAPTCHAs handed to a person, Playwright MCP through Gregale MCP
+
+- **Status:** proposed (owner decisions, 2026-12-02: proxies "Paid plans + AUP", fingerprint "Ordinary browser, no evasion", CAPTCHA "Ask a human, with alert", Playwright MCP "Through Gregale MCP")
+- **Date:** 2026-12-02
+- **Amends (when accepted):**
+  - ADR-20261027090018 §4: a customer egress proxy is open to every paid plan that accepts the AUP addendum, not only contract sellers, and it is built on the agent egress gateway's proxy.
+  - ADR-20261117185346 §4: `agentproxyd` gains a chain mode.
+  - ADR-20261128180713 §1: an action that lands on a challenge page says so, and the account is alerted.
+  - ADR-20261112133503 §1: Playwright MCP, already in agent-base, is reachable through the management MCP server's `sandbox` toolset.
+- **Builds on:** ADR-20261201180101 and the competitor comparison of 2026-12-01, ADR-20261128213000 (MCP sandbox tools, PR #8353), ADR-20261107140000 (agent approval notifications), ADR-20261201081510 (recording timeline).
+
+## Context
+
+Hosted browser products (Browserbase, Steel, Browserless, Kernel, Hyperbrowser) sell four things the Gregale browser lacks:
+
+- residential or customer proxies;
+- "stealth" fingerprints;
+- CAPTCHA solving;
+- a Playwright MCP endpoint.
+
+Gregale's policy already rules out the evasive half:
+
+- ADR-20261027090014 §4.4–4.5 and ADR-20261027090018 reject a Gregale-run proxy network, address rotation and CAPTCHA solving.
+- The AUP forbids CAPTCHA bypass.
+- Unmanaged agent traffic from Gregale's addresses caused the 2026-09-24 suspension.
+
+What remains is what a well-behaved product can offer: customers bring their own egress, the browser looks like a normal desktop Chrome rather than an obviously broken bot, a person solves a CAPTCHA when one appears, and MCP clients drive the browser with Gregale's auth, caps and audit.
+
+## Decision
+
+### 1. Customer egress proxies
+
+- **Who.** Hobby, Pro and Scale accounts. Registering a proxy records acceptance of the AUP addendum ("the proxy is yours or you are licensed to use it; Gregale's destination rules still apply; you answer for traffic leaving it"), with who accepted and when.
+- **Proxy records.** `POST /v1/sandbox-egress-proxies {name, url, accept_aup: true}` registers a proxy.
+  - The URL is `http://` or `https://` with optional `user:password`.
+  - The URL is sealed at the source to the fleet recipient, like a browser profile's key (ADR-20261128180713 §2; registered in `pkg/sealdomain`). Only its host is stored in clear, for display.
+  - `GET` lists proxies (name, host, created, accepted by). `DELETE` removes one. The URL is never returned.
+  - At most `SandboxEgressProxiesMax` per account: 0/2/5/20.
+- **Use.** `POST /v1/sandboxes {network: {mode: "web", egress_proxy: "<name>"}}`.
+  - The SDKs and `gregale_browser` take `egress_proxy` the same way.
+  - Only `web` sessions may name a proxy (`registries` sessions reach package registries only).
+  - The proxy carries all of the session's port 80 and 443 traffic, browser or not: the gateway cannot tell them apart and does not try.
+- **Path.** Nothing changes in the guest, and the credential never enters it.
+  - agentd hands the sealed URL to the session's vmmd, which opens it with the fleet identity.
+  - vmmd sends it with the VM's registration to `agentproxyd` over the agent tunnel (ADR-20261117185346 §4). WireGuard encrypts it there, and the proxy holds it only in memory for the registration's life.
+  - For a registered VM with a proxy, `agentproxyd` does everything it does today first: deny ranges and ports, SNI or `Host`, blocklist, caps. Then, instead of dialing the destination, it dials the customer's proxy from the VM's agent address and sends `CONNECT <sni-or-host>:<port>`, with `Proxy-Authorization: Basic` when the URL has credentials. It continues only on a `2xx`. The proxy resolves the name itself, so geolocation follows the proxy.
+  - The proxy's own address must be public IPv4 on a port other than 25, 465 or 587, checked at each dial after resolving it.
+  - The connection log records `via_proxy: <host>` and the proxy's answer.
+- **Fails closed.**
+  - A session naming a proxy boots only where the agent egress gateway is on (`FAAS_AGENT_EGRESS_GATEWAY`) and its registration carried the proxy. Otherwise the wake fails with `egress_proxy_unavailable` and never falls back to Gregale's addresses.
+  - A proxy that refuses or fails a CONNECT ends that connection (outcome `proxy_refused`, `proxy_unreachable`). There is no retry around it.
+- **Unchanged:** DNS gating and per-VM rates on the node, the session's domain policy, the concurrent-connection caps, the blocklist. The proxy changes where traffic exits, not what may leave.
+
+### 2. An ordinary browser, no evasion
+
+- `gregale-browser` starts Chromium with a desktop Chrome user agent built from Chromium's own version (`Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/<major>.0.0.0 Safari/537.36`), not `HeadlessChrome/…`. It also drops the automation flag that sets `navigator.webdriver` (`--disable-blink-features=AutomationControlled`). Pages that refuse or degrade headless Chrome then render as they do for a person on Linux.
+- Nothing else is disguised. There is no fingerprint spoofing (canvas, WebGL, fonts, timezone, plugins), no rotation of user agents or addresses, and no CAPTCHA tricks.
+- The browser's identity is its source. It leaves from Gregale's agent addresses (published, with reverse DNS naming Gregale agents) or from the customer's own proxy, and every connection maps to one session in the connection log.
+
+### 3. CAPTCHAs go to a person
+
+- **Detection.** After every action and fetch, `gregale-browser` checks the page for a challenge:
+  - Cloudflare Turnstile or interstitial, reCAPTCHA, hCaptcha, Arkose, DataDome or PerimeterX, recognized by frame origins, script origins and well-known interstitial titles;
+  - it reads markers only and never interacts with the challenge.
+- **Reporting.** The result carries `challenge: {kind: "captcha", provider}`. The recording timeline logs a `challenge` event. The HTTP actions API returns it as part of the result.
+  - `gregale_browser` adds a line for the model: "A CAPTCHA is on the page. A person has been asked to solve it in the live view; take a snapshot later."
+  - Agents still get no live link (ADR-20261128180713 §1).
+- **Alert.** agentd, which records an action's end, inserts a `sandbox_browser_challenges` row for the first challenge in a session and again only after `SandboxBrowserChallengeNotifyIntervalSec` (900 s).
+  - meterd's notifier, the ADR-20261107140000 pipeline, emails the account holder, or an org's owners and admins, and sends to the notification channels bound to the event.
+  - The message carries the session, the page's origin, and how to open the live view: `gregale sandbox live <id>`, the SDK, or the console.
+  - It never carries a token.
+  - When sandbox lifecycle webhooks ship (ADR-20261129090000), the same row also emits `sandbox.browser.challenge`.
+- The person solves it under **Take control** and hands back. Agents already wait while control is held.
+
+### 4. Playwright MCP through Gregale MCP
+
+- After the `sandbox` toolset lands (ADR-20261128213000, #8353), it gains browser tools that mirror Playwright MCP's core tools for one session:
+  - `sandbox_browser_navigate`, `_snapshot`, `_click`, `_type`, `_press_key`, `_select_option`, `_hover`, `_wait_for`, `_screenshot`, `_tabs`, `_file_upload`;
+  - each takes `sandbox_id`.
+- Each call is a browser action of kind `mcp` (`{tool, arguments}`), so it uses the actions API's path: the per-session action cap, audit, the recording timeline, the human-control refusal and challenge reporting.
+  - In the guest, `gregale-browser act mcp` starts one long-lived `playwright-mcp --cdp-endpoint http://127.0.0.1:9221 --host 127.0.0.1 --port 8931` on first use.
+  - It calls the tool over Streamable HTTP and prints the result.
+  - The snapshot refs therefore stay valid between calls.
+- Playwright MCP's code-running tools (`browser_evaluate`, `browser_run_code`, `browser_install`) are not exposed. A client that needs code runs it with the sandbox's exec tools.
+- Consent: the toolset's existing "Run code in sandboxes" choice covers the browser tools.
+
+### Limits (`pkg/api/limits.go`)
+
+| Limit | Free/Hobby/Pro/Scale |
+|---|---|
+| `SandboxEgressProxiesMax` | 0/2/5/20 |
+| `SandboxBrowserChallengeNotifyIntervalSec` | 900 |
+
+### Metrics
+
+- `agent_egress_connections_total{outcome}` gains `proxy_refused` and `proxy_unreachable`.
+- `sandbox_browser_challenges_total{provider}` (agentd).
+
+## Rollout
+
+Each slice ships dark behind the existing browser switches. Proxies also need `FAAS_SANDBOX_EGRESS_PROXIES` (apid) and the agent egress gateway.
+
+1. Fingerprint (agent-base only).
+2. Challenge detection, reporting and the alert: migration, agentd, meterd.
+3. Egress proxies: migration and apid API, agentd and vmmd handoff, `agentproxyd` chain mode, SDKs and CLI, docs.
+4. Playwright MCP tools, after #8353 merges.
+
+Checks:
+- unit tests for each piece;
+- the agent-base node tests (user agent, webdriver, challenge markers on fixture pages);
+- an `agentproxy` test against a fake CONNECT proxy;
+- a metal check of a web session through a local CONNECT proxy;
+- a journey that registers a proxy, browses through it and sees the proxy's address.
+
+## Consequences
+
+- Sites that block Gregale's agent addresses can be reached through the customer's own egress without Gregale running or reselling one. Abuse through a customer proxy is still logged per session, and the AUP addendum puts it on the customer.
+- The browser stops failing on sites that only refuse headless Chrome. Sites that refuse automation outright still refuse it, which is the intended outcome.
+- A CAPTCHA becomes a short human step instead of a dead end, with no bypass.
+- MCP clients get the Playwright tool surface they already know, metered and audited like every other browser action.
+
+## Alternatives
+
+- **Proxy in the guest (`--proxy-server`)**: no gateway work, but the credential enters the guest, and Gregale's blocklist, caps and connection log are bypassed. Rejected.
+- **Contract-only proxies** (ADR-20261027090018 as written): owner chose paid plans with the AUP addendum.
+- **Fingerprint spoofing or CAPTCHA solvers**: evasion, against the AUP and ADR-20261027090014; owner declined.
+- **A raw Playwright MCP port on the preview URL**: less code, but no audit, cap or recording.
