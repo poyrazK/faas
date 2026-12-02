@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import datetime
 from collections.abc import Mapping
-from typing import Any, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar
 from uuid import UUID
 
 from attrs import define as _attrs_define
@@ -24,6 +24,11 @@ from ..models.app_webhook_response_webhook_secret_sealed_masked import (
     AppWebhookResponseWebhookSecretSealedMasked,
     check_app_webhook_response_webhook_secret_sealed_masked,
 )
+from ..types import UNSET, Unset
+
+if TYPE_CHECKING:
+    from ..models.app_webhook_data_change import AppWebhookDataChange
+
 
 T = TypeVar("T", bound="AppWebhookResponse")
 
@@ -48,13 +53,16 @@ class AppWebhookResponse:
     target_url: str
     webhook_secret_sealed_masked: AppWebhookResponseWebhookSecretSealedMasked
     event_filter: list[AppWebhookResponseEventFilterItem]
-    """Subscribed events; an empty filter selects standard platform events. app.health.changed requires explicit
-    selection."""
+    """Subscribed events; an empty filter selects standard platform events. app.health.changed and data_api.change
+    require explicit selection."""
     retry_policy: AppWebhookResponseRetryPolicy
     delivery_format: AppWebhookResponseDeliveryFormat
     enabled: bool
     created_at: datetime.datetime
     updated_at: datetime.datetime
+    data_change: AppWebhookDataChange | Unset = UNSET
+    """Data API row changes a webhook receives. A change is delivered when any rule matches; the delivery's payload
+    is the change event (id, type, time, data)."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -83,6 +91,10 @@ class AppWebhookResponse:
 
         updated_at = self.updated_at.isoformat()
 
+        data_change: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.data_change, Unset):
+            data_change = self.data_change.to_dict()
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -100,11 +112,15 @@ class AppWebhookResponse:
                 "updated_at": updated_at,
             }
         )
+        if data_change is not UNSET:
+            field_dict["data_change"] = data_change
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.app_webhook_data_change import AppWebhookDataChange
+
         d = dict(src_dict)
         id = d.pop("id")
 
@@ -135,6 +151,13 @@ class AppWebhookResponse:
 
         updated_at = datetime.datetime.fromisoformat(d.pop("updated_at"))
 
+        _data_change = d.pop("data_change", UNSET)
+        data_change: AppWebhookDataChange | Unset
+        if isinstance(_data_change, Unset):
+            data_change = UNSET
+        else:
+            data_change = AppWebhookDataChange.from_dict(_data_change)
+
         app_webhook_response = cls(
             id=id,
             app_id=app_id,
@@ -147,6 +170,7 @@ class AppWebhookResponse:
             enabled=enabled,
             created_at=created_at,
             updated_at=updated_at,
+            data_change=data_change,
         )
 
         app_webhook_response.additional_properties = d

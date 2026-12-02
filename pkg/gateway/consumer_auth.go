@@ -306,6 +306,7 @@ func (h *Handler) enforceConsumerAuth(w http.ResponseWriter, r *http.Request, re
 	authenticated := authenticatedFrom(r.Context())
 	authenticated.ConsumerID = consumer.ID
 	authenticated.ConsumerKeyID = key.ID
+	authenticated.ProductionConsumer = keyAppID != app.ID
 	authenticated.PlatformTenantID = consumer.PlatformTenantID
 	authenticated.StageConsumer = key.EnvironmentID != ""
 	ctx := authmw.WithConsumer(r.Context(), authmw.ConsumerIdentity{

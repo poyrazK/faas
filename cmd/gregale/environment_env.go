@@ -29,7 +29,7 @@ const environmentEnvRetries = 3
 
 func cmdEnvironmentEnv(args []string) int {
 	if len(args) == 0 {
-		PrintUsage(os.Stderr, environmentEnvUsage, "environment")
+		PrintUsage(os.Stderr, environmentEnvUsage, "projects environments")
 		return 1
 	}
 	switch args[0] {
@@ -43,14 +43,14 @@ func cmdEnvironmentEnv(args []string) int {
 		return environmentEnvUnset(args[1:])
 	}
 	printCommandValidation(os.Stderr, "gregale environment env: unknown subcommand %q\n", args[0])
-	PrintUsage(os.Stderr, environmentEnvUsage, "environment")
+	PrintUsage(os.Stderr, environmentEnvUsage, "projects environments")
 	return 1
 }
 
 // environmentEnvTarget checks the project and environment positionals.
 func environmentEnvTarget(positional []string, min int) bool {
 	if len(positional) < min || !api.ValidProjectSlug(positional[0]) || !api.ValidProjectEnvironmentSlug(positional[1]) {
-		PrintUsage(os.Stderr, environmentEnvUsage, "environment")
+		PrintUsage(os.Stderr, environmentEnvUsage, "projects environments")
 		return false
 	}
 	return true
@@ -134,7 +134,7 @@ func environmentEnvSet(args []string, push bool) int {
 		return 1
 	}
 	if push && (*file == "" || len(positional) != 2 || *fromStdin) {
-		PrintUsage(os.Stderr, environmentEnvUsage, "environment")
+		PrintUsage(os.Stderr, environmentEnvUsage, "projects environments")
 		return 1
 	}
 	pairs, err := projectSecretPairs(positional[2:], *fromStdin, *file)

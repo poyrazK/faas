@@ -333,6 +333,38 @@ type SandboxBrowserProfileSafe struct {
 	CreatedAt     pgtype.Timestamptz
 }
 
+type SandboxBrowserRecording struct {
+	ID                pgtype.UUID
+	AccountID         pgtype.UUID
+	SandboxID         pgtype.UUID
+	State             string
+	MaxBytes          int64
+	Bytes             int64
+	Frames            int32
+	DurationMs        int64
+	Truncated         bool
+	RetentionDays     int32
+	StartedAt         pgtype.Timestamptz
+	EndedAt           pgtype.Timestamptz
+	ExpiresAt         pgtype.Timestamptz
+	DeleteRequestedAt pgtype.Timestamptz
+}
+
+type SandboxBrowserRecordingSegment struct {
+	RecordingID   pgtype.UUID
+	N             int32
+	AccountID     pgtype.UUID
+	State         string
+	StorageKey    string
+	ReservedBytes int64
+	Bytes         int64
+	Sha256        pgtype.Text
+	StartMs       int64
+	EndMs         int64
+	Frames        int32
+	CreatedAt     pgtype.Timestamptz
+}
+
 type SandboxEgressPolicy struct {
 	AccountID  pgtype.UUID
 	AllowRules []string
@@ -341,11 +373,12 @@ type SandboxEgressPolicy struct {
 }
 
 type SandboxPort struct {
-	SandboxID  pgtype.UUID
-	AccountID  pgtype.UUID
-	Port       int32
-	Visibility string
-	CreatedAt  pgtype.Timestamptz
+	SandboxID     pgtype.UUID
+	AccountID     pgtype.UUID
+	Port          int32
+	Visibility    string
+	CreatedAt     pgtype.Timestamptz
+	TcpPublicPort pgtype.Int4
 }
 
 type SandboxSession struct {
@@ -382,6 +415,7 @@ type SandboxSession struct {
 	EgressAllow         []string
 	EgressDeny          []string
 	Browser             bool
+	Record              bool
 	TaskKind            pgtype.Text
 	TaskUrl             pgtype.Text
 	TaskMaxChars        pgtype.Int4
@@ -457,13 +491,14 @@ type SandboxSessionUsage struct {
 }
 
 type SandboxStorageHour struct {
-	AccountID           pgtype.UUID
-	Hour                pgtype.Timestamptz
-	PausedSessions      int32
-	CaptureBytes        int64
-	VolumeBytes         int64
-	CreatedAt           pgtype.Timestamptz
-	BrowserProfileBytes int64
+	AccountID             pgtype.UUID
+	Hour                  pgtype.Timestamptz
+	PausedSessions        int32
+	CaptureBytes          int64
+	VolumeBytes           int64
+	CreatedAt             pgtype.Timestamptz
+	BrowserProfileBytes   int64
+	BrowserRecordingBytes int64
 }
 
 type SandboxTemplate struct {

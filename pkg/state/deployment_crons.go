@@ -73,7 +73,15 @@ func cronStagingReceipt(appID string, r api.DeploymentCronStagingRequest, revisi
 	}
 	return api.DeploymentStagingReceipt{SessionID: r.SessionID, AppID: appID, Status: status, Revision: revision}
 }
-func checkCronReplacementQuota(appCount, accountCount, oldCount, newCount int, p DeploymentCronStagingParams) error {
+func checkCronReplacementQuota(appCount, accountCount, oldCount int, target []api.DeploymentCronConfig, p DeploymentCronStagingParams) error {
+	if p.Request.Operation != "restore" {
+		// A restore puts back crons the plan admitted before; schedd's plan
+		// gate pauses any that a downgrade made too frequent.
+		if err := checkDeploymentCronFrequency(p.Limits, target); err != nil {
+			return err
+		}
+	}
+	newCount := len(target)
 	for _, q := range []struct {
 		scope        CronQuotaScope
 		limit, count int
@@ -151,7 +159,7 @@ func (m *MemStore) applyDeploymentCronStagingLocked(appID string, p DeploymentCr
 			}
 		}
 		accountCount := m.quotaSubjectCronsLocked(m.appBillingSubjectLocked(app.AccountID, appID))
-		if err := checkCronReplacementQuota(appCount, accountCount, len(current), len(target), p); err != nil {
+		if err := checkCronReplacementQuota(appCount, accountCount, len(current), target, p); err != nil {
 			return DeploymentCronStagingResult{}, err
 		}
 		for _, c := range target {
@@ -325,7 +333,7 @@ func (s *PgStore) writeCronSet(ctx context.Context, tx pgx.Tx, appID, subject st
 	if err != nil {
 		return err
 	}
-	if err = checkCronReplacementQuota(int(counts.AppCount), int(counts.AccountCount), oldCount, len(target), p); err != nil {
+	if err = checkCronReplacementQuota(int(counts.AppCount), int(counts.AccountCount), oldCount, target, p); err != nil {
 		return err
 	}
 	data, err := json.Marshal(target)

@@ -7742,7 +7742,10 @@ const (
 // schema-parity AST gate can assert field-for-field equivalence with
 // the OpenAPI spec.
 type ProjectScanRequest struct {
-	AppSlugs               map[string]string `json:"app_slugs,omitempty"`
+	AppSlugs map[string]string `json:"app_slugs,omitempty"`
+	// LocalImages names the services `deploy --local-images` supplies from
+	// local Docker; a scan sends empty upload IDs (ADR-20261130140000).
+	LocalImages            map[string]string `json:"local_images,omitempty"`
 	Migration              bool              `json:"migration,omitempty"`
 	Source                 string            `json:"source"`                // tar.gz binary blob
 	ProjectSlug            string            `json:"project_slug"`          // kebab slug
@@ -7794,7 +7797,10 @@ type ApplyCachedProjectPlanRequest struct {
 // Shape mirrors ProjectScanRequest — the handler re-runs the scan
 // and re-checks the plan token internally.
 type ProjectApplyRequest struct {
-	AppSlugs               map[string]string     `json:"app_slugs,omitempty"`
+	AppSlugs map[string]string `json:"app_slugs,omitempty"`
+	// LocalImages maps each local-image service to its staged upload ID
+	// (ADR-20261130140000).
+	LocalImages            map[string]string     `json:"local_images,omitempty"`
 	Migration              bool                  `json:"migration,omitempty"`
 	Source                 string                `json:"source"`
 	ProjectSlug            string                `json:"project_slug"`
@@ -7916,13 +7922,22 @@ type PlanWorkload struct {
 	PublicURL string `json:"public_url,omitempty"`
 	// PublicAuthMode is the public URL's auth after apply ("bearer",
 	// "basic", ...); omitted when the URL is open to anonymous requests.
-	PublicAuthMode   string              `json:"public_auth_mode,omitempty"`
-	Name             string              `json:"name"`
-	RootDir          string              `json:"root_dir"`
-	Dockerfile       string              `json:"dockerfile,omitempty"`
-	Image            string              `json:"image,omitempty"`
+	PublicAuthMode string `json:"public_auth_mode,omitempty"`
+	Name           string `json:"name"`
+	RootDir        string `json:"root_dir"`
+	Dockerfile     string `json:"dockerfile,omitempty"`
+	Image          string `json:"image,omitempty"`
+	// ImageSource is "local_upload" when `deploy --local-images` supplies
+	// the service's image from local Docker (ADR-20261130140000).
+	ImageSource      string              `json:"image_source,omitempty"`
 	ImageHealthcheck *ComposeHealthcheck `json:"image_healthcheck,omitempty"`
-	ImageProcess     *ComposeProcess     `json:"image_process,omitempty"`
+	// ReadinessCheck is the HTTP or gRPC check of the serving port the
+	// deployment runs as its startup and liveness probe: a Compose curl or
+	// wget healthcheck converted to a host check, or a Kubernetes probe.
+	// Feature hints read it where the plan is built; it is not part of the
+	// plan's wire contract.
+	ReadinessCheck *DeploymentHealthcheck `json:"-"`
+	ImageProcess   *ComposeProcess        `json:"image_process,omitempty"`
 	// BuildTarget and BuildArgs show a source-built service's Compose build
 	// options (ADR-20261019142544); argument values stay out of plans.
 	BuildTarget string   `json:"build_target,omitempty"`
@@ -11172,6 +11187,10 @@ type EdgeRuleResponse struct {
 	UnreleasedFeatures []string  `json:"unreleased_features,omitempty"`
 	CreatedAt          time.Time `json:"created_at"`
 	UpdatedAt          time.Time `json:"updated_at"`
+	// SetETag is the app's rule-set version the response came with (the
+	// ETag header, ADR-961), for If-Match on a later update. Not in the
+	// JSON body; empty from an apid that does not send it.
+	SetETag string `json:"-"`
 }
 
 // Edge-rule metadata bounds; the edge_rules CHECK constraints mirror them.

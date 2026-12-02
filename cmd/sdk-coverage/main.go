@@ -279,6 +279,7 @@ var routeExclude = map[string]bool{
 	"POST /v1/workload/object-storage/credentials":      true, // gregale:bindings workload identity; guest-init's loopback endpoint calls it, never customer code (ADR-20261122191423).
 	"POST /v1/runtime/data-api/events":                  true,
 	"POST /v1/runtime/data-api/change-status":           true,
+	"POST /v1/runtime/data-api/embedding-status":        true,
 
 	// ADR-1027 in-place major upgrades: a preview gated by
 	// FAAS_MANAGED_POSTGRES_UPGRADE_ACCOUNTS and answering like unregistered
@@ -364,6 +365,7 @@ var routeExclude = map[string]bool{
 	"POST /v1/agent-tools/invoke":                               true,
 	"POST /v1/agent-tools/close_thread":                         true,
 	"POST /v1/sandboxes":                                        true,
+	"POST /v1/sandboxes:batch_create":                           true,
 	"GET /v1/sandboxes":                                         true,
 	"GET /v1/sandboxes/{id}":                                    true,
 	"PATCH /v1/sandboxes/{id}":                                  true,
@@ -375,6 +377,7 @@ var routeExclude = map[string]bool{
 	"GET /v1/sandbox-templates/{name}":                          true,
 	"PUT /v1/sandbox-templates/{name}":                          true,
 	"DELETE /v1/sandbox-templates/{name}":                       true,
+	"POST /v1/sandboxes/{id}/file-links":                        true,
 	"POST /v1/sandboxes/{id}/ports":                             true,
 	"GET /v1/sandboxes/{id}/ports":                              true,
 	"GET /v1/sandboxes/{id}/ports/{port}":                       true,
@@ -385,6 +388,12 @@ var routeExclude = map[string]bool{
 	"POST /v1/sandboxes/{id}/live":                              true, // dark behind FAAS_SANDBOX_BROWSER_LIVE
 	"GET /v1/browser-profiles":                                  true, // dark behind FAAS_SANDBOX_BROWSER_PROFILES
 	"DELETE /v1/browser-profiles/{name}":                        true,
+	"GET /v1/browser-recordings":                                true, // dark behind FAAS_SANDBOX_BROWSER_RECORDING
+	"GET /v1/sandboxes/{id}/recording":                          true,
+	"GET /v1/sandboxes/{id}/recording/timeline":                 true,
+	"GET /v1/sandboxes/{id}/recording/segments/{n}":             true,
+	"GET /v1/sandboxes/{id}/recording/player":                   true,
+	"DELETE /v1/sandboxes/{id}/recording":                       true,
 	"GET /v1/sandboxes/{id}/actions/{seq}":                      true,
 	"GET /v1/sandboxes/{id}/actions/{seq}/screenshot":           true,
 	"GET /v1/sandboxes/{id}/egress":                             true,
@@ -794,6 +803,18 @@ var methodRouteMap = map[string]string{
 
 	"POST /v1/orgs/{organization}/projects":                             "ApplyOrgProjectPlan",
 	"DELETE /v1/orgs/{organization}/projects/{slug}/exclusions/{slug2}": "DeleteOrgProjectDeploymentScopeExclusion",
+
+	// Compose --local-images staged uploads (ADR-20261130140000): literal
+	// hyphen. One client method serves both forms; projectRoute adds the
+	// organization when the context names one.
+	"POST /v1/projects/_image-uploads":                       "StartProjectImageUpload",
+	"GET /v1/projects/_image-uploads":                        "GetProjectImageUpload",
+	"PATCH /v1/projects/_image-uploads":                      "AppendProjectImageUpload",
+	"DELETE /v1/projects/_image-uploads":                     "CancelProjectImageUpload",
+	"POST /v1/orgs/{organization}/projects/_image-uploads":   "StartProjectImageUpload",
+	"GET /v1/orgs/{organization}/projects/_image-uploads":    "GetProjectImageUpload",
+	"PATCH /v1/orgs/{organization}/projects/_image-uploads":  "AppendProjectImageUpload",
+	"DELETE /v1/orgs/{organization}/projects/_image-uploads": "CancelProjectImageUpload",
 
 	// Reviewed organization billing, project and PostgreSQL routes (ADRs 1348–1350).
 	"GET /v1/orgs/{slug}/billing/status":                                                                 "GetOrgBillingStatus",
@@ -2390,6 +2411,13 @@ var methodRouteMap = map[string]string{
 	"GET /v1/apps/{slug}/webhooks/{id}":                                                   "GetAppWebhook",
 	"PATCH /v1/apps/{slug}/webhooks/{id}":                                                 "UpdateAppWebhook",
 	"DELETE /v1/apps/{slug}/webhooks/{id}":                                                "DeleteAppWebhook",
+	"POST /v1/apps/{slug}/webhooks/{id}/data-change-test":                                 "TestAppWebhookDataChange", // ADR-20261130140000 sample data_api.change delivery
+	"GET /v1/apps/{slug}/data-api/mcp":                                                    "DataAPIMCPSettings",       // ADR-20261129150000 MCP data tools
+	"PUT /v1/apps/{slug}/data-api/mcp":                                                    "EnableDataAPIMCP",
+	"DELETE /v1/apps/{slug}/data-api/mcp":                                                 "DisableDataAPIMCP",
+	"POST /v1/apps/{slug}/data-api/mcp/read":                                              "DataAPIMCP", // route picks read/write/delete
+	"POST /v1/apps/{slug}/data-api/mcp/write":                                             "DataAPIMCP",
+	"POST /v1/apps/{slug}/data-api/mcp/delete":                                            "DataAPIMCP",
 	"POST /v1/apps/{slug}/webhooks/{id}/rotate-secret":                                    "RotateAppWebhookSecret",
 	"GET /v1/apps/{slug}/webhooks/{id}/deliveries":                                        "ListAppWebhookDeliveries",
 	"POST /v1/apps/{slug}/webhooks/{id}/deliveries/{did}/retry":                           "RetryAppWebhookDelivery",

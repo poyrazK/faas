@@ -255,6 +255,7 @@ CREATE TABLE sandbox_sessions (
  egress_allow text[],
  egress_deny text[],
  browser boolean NOT NULL DEFAULT false,
+ record boolean NOT NULL DEFAULT false,
  task_kind text,
  task_url text,
  task_max_chars integer,
@@ -324,6 +325,7 @@ CREATE TABLE sandbox_storage_hours (
  volume_bytes bigint NOT NULL CHECK (volume_bytes >= 0),
  created_at timestamptz NOT NULL DEFAULT now(),
  browser_profile_bytes bigint NOT NULL DEFAULT 0 CHECK (browser_profile_bytes >= 0),
+ browser_recording_bytes bigint NOT NULL DEFAULT 0 CHECK (browser_recording_bytes >= 0),
  PRIMARY KEY (account_id, hour)
 );
 CREATE TABLE agent_sandbox_task_calls (
@@ -430,12 +432,44 @@ CREATE TABLE sandbox_browser_profile_saves (
  reserved_bytes bigint NOT NULL,
  created_at timestamptz NOT NULL DEFAULT now()
 );
+CREATE TABLE sandbox_browser_recordings (
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+ account_id uuid NOT NULL,
+ sandbox_id uuid NOT NULL UNIQUE,
+ state text NOT NULL DEFAULT 'recording',
+ max_bytes bigint NOT NULL,
+ bytes bigint NOT NULL DEFAULT 0,
+ frames integer NOT NULL DEFAULT 0,
+ duration_ms bigint NOT NULL DEFAULT 0,
+ truncated boolean NOT NULL DEFAULT false,
+ retention_days integer NOT NULL,
+ started_at timestamptz NOT NULL DEFAULT now(),
+ ended_at timestamptz,
+ expires_at timestamptz,
+ delete_requested_at timestamptz
+);
+CREATE TABLE sandbox_browser_recording_segments (
+ recording_id uuid NOT NULL,
+ n integer NOT NULL,
+ account_id uuid NOT NULL,
+ state text NOT NULL DEFAULT 'pending',
+ storage_key text NOT NULL UNIQUE,
+ reserved_bytes bigint NOT NULL,
+ bytes bigint NOT NULL DEFAULT 0,
+ sha256 text,
+ start_ms bigint NOT NULL,
+ end_ms bigint NOT NULL,
+ frames integer NOT NULL,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY (recording_id, n)
+);
 CREATE TABLE sandbox_ports (
  sandbox_id uuid NOT NULL,
  account_id uuid NOT NULL,
  port integer NOT NULL,
  visibility text NOT NULL DEFAULT 'private',
  created_at timestamptz NOT NULL DEFAULT now(),
+ tcp_public_port integer,
  PRIMARY KEY (sandbox_id, port)
 );
 CREATE TABLE jobs (

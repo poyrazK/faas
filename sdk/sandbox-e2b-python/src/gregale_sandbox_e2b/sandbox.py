@@ -21,13 +21,27 @@ from .commands import Commands, Pty
 import time
 
 from .connection import PAUSED, Connection, parse_time
-from .errors import InvalidArgumentException, NotFoundException, SandboxNotFoundException, TimeoutException, UnsupportedException
-from .filesystem import Filesystem
+from .errors import (
+    CommandExitException,
+    InvalidArgumentException,
+    NotFoundException,
+    SandboxException,
+    SandboxNotFoundException,
+    TimeoutException,
+    UnsupportedException,
+)
+from .filesystem import WORKSPACE, Filesystem, workspace_relative
 
 #: The harness presets a template name may be.
 PRESETS = {"codex", "opencode", "claude-code", "code-interpreter"}
 #: Template names E2B code commonly passes for the stock image.
 DEFAULT_TEMPLATES = {"base", "default"}
+
+#: The sandbox browser's command and DevTools port (ADR-20261201180101 §1),
+#: and the longest browser() waits for it to start.
+BROWSER_CMD = "gregale-browser"
+BROWSER_CDP_PORT = 9222
+BROWSER_START_MAX_S = 120
 
 _SANDBOX_ID = re.compile(r"^[0-9a-f-]{36}$")
 _LIVE = {"queued", "starting", "ready", "frozen"}
@@ -173,6 +187,10 @@ class Sandbox:
         kind: Optional[str] = None,
         volume_gb: Optional[int] = None,
         vcpu: Optional[int] = None,
+        browser: bool = False,
+        browser_profile: Optional[str] = None,
+        browser_profile_mode: Optional[str] = None,
+        record: bool = False,
         ready_timeout: float = 120.0,
         transport: Optional[Transport] = None,
         _conn: Optional[Connection] = None,
@@ -182,45 +200,42 @@ class Sandbox:
         if _conn is not None:
             self._attach(_conn)
             return
-        name = template or "base"
-        # A name that is not a preset is one of the account's templates.
-        source = {"preset": name} if name in PRESETS else {"preset": "codex"} if name in DEFAULT_TEMPLATES else {"template": name}
-        if network is None and allow_internet_access is not None:
-            network = "web" if allow_internet_access else "none"
+        body = _create_body(
+            template,
+            timeout=timeout,
+            metadata=metadata,
+            allow_internet_access=allow_internet_access,
+            network=network,
+            ram_mb=ram_mb,
+            lifetime=lifetime,
+            snapshot_id=snapshot_id,
+            kind=kind,
+            volume_gb=volume_gb,
+            vcpu=vcpu,
+        )
+        body["browser"] = True if browser else None
+        body["browser_profile"] = {"name": browser_profile, **({"mode": browser_profile_mode} if browser_profile_mode else {})} if browser_profile else None
+        body["record"] = True if record else None
         api = _ApiOpts(api_key, api_base, request_timeout, transport).api()
         try:
-            view = api.control(
-                "POST",
-                "/v1/sandboxes",
-                json_body={
-                    **source,
-                    "ram_mb": ram_mb,
-                    "network": {"mode": network} if network else None,
-                    "idle_timeout_s": math.ceil(timeout) if timeout else None,
-                    "lifetime_s": math.ceil(lifetime) if lifetime else None,
-                    "labels": metadata,
-                    "snapshot_id": snapshot_id,
-                    "kind": kind,
-                    "volume_gb": volume_gb,
-                    "vcpu": vcpu,
-                },
-            )
+            view = api.control("POST", "/v1/sandboxes", json_body=body)
         except ApiError as err:
             raise to_sandbox_error(err, "Sandbox.create") from err
         self._attach(Connection(api, view["id"], None, ready_timeout))
         try:
-            self._conn.wait_ready()
-            # The envs are set in the session, so a later connect sees them.
-            if envs:
-                self.set_envs(envs)
-            for port in ports or []:
-                self.expose_port(port)
+            self._start(envs, ports)
         except BaseException:
-            try:
-                self.kill()
-            except Exception:  # noqa: BLE001 - the first error is the one to raise
-                pass
+            _kill_quietly([self])
             raise
+
+    def _start(self, envs: Optional[Dict[str, str]], ports: Optional[List[int]]) -> None:
+        """Waits until a new session runs, then sets its envs and ports."""
+        self._conn.wait_ready()
+        # The envs are set in the session, so a later connect sees them.
+        if envs:
+            self.set_envs(envs)
+        for port in ports or []:
+            self.expose_port(port)
 
     def _attach(self, conn: Connection) -> None:
         self._conn = conn
@@ -242,6 +257,50 @@ class Sandbox:
         pause() stops it and connect() resumes it; it has no lifetime.
         """
         return cls(template, **opts)
+
+    @classmethod
+    def create_many(
+        cls,
+        count: int,
+        template: Optional[str] = None,
+        *,
+        envs: Optional[Dict[str, str]] = None,
+        ports: Optional[List[int]] = None,
+        port_visibility: str = "private",
+        ready_timeout: float = 120.0,
+        api_key: Optional[str] = None,
+        api_base: Optional[str] = None,
+        request_timeout: Optional[float] = None,
+        transport: Optional[Transport] = None,
+        **opts: Any,
+    ) -> List["Sandbox"]:
+        """Gregale only: creates count sessions alike in one request.
+
+        It takes create's options and waits until every session runs. The
+        batch is admitted whole or not at all, so a plan cap reached partway
+        starts none; if a session then fails to start, every session of the
+        batch is closed and the error is raised.
+        """
+        if not isinstance(count, int) or isinstance(count, bool) or count < 1:
+            raise InvalidArgumentException("count must be a whole number of at least 1")
+        body = {**_create_body(template, **opts), "count": count}
+        api = _ApiOpts(api_key, api_base, request_timeout, transport).api()
+        try:
+            page = api.control("POST", "/v1/sandboxes:batch_create", json_body=body)
+        except ApiError as err:
+            raise to_sandbox_error(err, "Sandbox.create_many") from err
+        sandboxes = [
+            cls(port_visibility=port_visibility, _conn=Connection(api, view["id"], None, ready_timeout))
+            for view in page["sandboxes"]
+        ]
+        try:
+            # The sessions boot side by side; this waits on each in turn.
+            for sandbox in sandboxes:
+                sandbox._start(envs, ports)
+        except BaseException:
+            _kill_quietly(sandboxes)
+            raise
+        return sandboxes
 
     @classmethod
     def connect(
@@ -457,11 +516,71 @@ class Sandbox:
         view = self._ports.get(port)
         return view.get("preview_token") if view else None
 
+    def download_url(self, path: str, user: Optional[str] = None, use_signature_expiration: Optional[int] = None) -> str:
+        """A short-lived URL that downloads one file in /workspace with no API
+        key or session token. user is E2B's and ignored: a Gregale session
+        has one user. use_signature_expiration is the URL's lifetime in
+        seconds (default 900, at most 86400); it stops working when the
+        session ends. The parameters are in E2B's order."""
+        del user
+        return self._file_link("download_url", path, "read", use_signature_expiration)
+
+    def upload_url(self, path: Optional[str] = None, user: Optional[str] = None, use_signature_expiration: Optional[int] = None) -> str:
+        """A short-lived URL that writes one file in /workspace: PUT the
+        bytes, or POST them raw or as a multipart form's file. Parent
+        directories are created. user is E2B's and ignored. A link names one
+        file, so path is required here although E2B's is optional."""
+        del user
+        if path is None:
+            raise UnsupportedException("upload_url()", "a Gregale upload link names one file; pass its path")
+        return self._file_link("upload_url", path, "write", use_signature_expiration)
+
+    def _file_link(self, call: str, path: str, op: str, expires_in_s: Optional[int]) -> str:
+        rel = workspace_relative(path)
+        if rel is None or rel == ".":
+            raise UnsupportedException(f"{call}({path})", f"links reach one file inside {WORKSPACE}; copy the file there first")
+        link = self._conn.control("POST", "/file-links", json_body={"path": rel, "op": op, "expires_in_s": expires_in_s})
+        # apid answers an absolute path; it goes under the API base as data
+        # calls do, so a base with a path prefix (a proxy) keeps it.
+        url = link["url"]
+        return self._conn.api.api_base.rstrip("/") + url if url.startswith("/") else url
+
     def _list_ports(self) -> List[Dict[str, Any]]:
         try:
             return list(self._conn.control("GET", "/ports").get("items", []))
         except Exception:  # noqa: BLE001 - previews may be off on this installation
             return []
+
+    def browser(self, timeout: float = 30) -> "BrowserEndpoint":
+        """Starts the sandbox's headless Chromium, if it is not running, and
+        exposes its DevTools protocol privately (a Gregale extension; E2B has
+        no browser call, ADR-20261201180101 §1).
+
+        Connect with playwright-python:
+        ``p.chromium.connect_over_cdp(b.cdp_url, headers=b.headers)``. Pages
+        reach the web only in a session created with network="web"; files the
+        browser downloads land in /workspace/downloads. Each call mints a
+        fresh preview token. Create the session with browser=True (and at
+        least 1024 MB of RAM) to boot with the browser already running.
+        """
+        wait = max(1, min(math.ceil(timeout), BROWSER_START_MAX_S))
+        try:
+            self.commands.run(f"{BROWSER_CMD} --wait 1", timeout=15)
+        except CommandExitException:
+            # It runs until Chromium exits, so it goes in the background.
+            self.commands.run(BROWSER_CMD, background=True)
+            try:
+                self.commands.run(f"{BROWSER_CMD} --wait {wait}", timeout=wait + 15)
+            except CommandExitException as err:
+                raise SandboxException(f"the sandbox browser did not start within {wait} s: {(err.stdout + err.stderr).strip()}") from err
+        view = self._conn.control("POST", "/ports", json_body={"port": BROWSER_CDP_PORT, "visibility": "private"})
+        self._ports[BROWSER_CDP_PORT] = view
+        token = view.get("preview_token")
+        return BrowserEndpoint(
+            cdp_url=view["url"],
+            headers={"Authorization": f"Bearer {token}"} if token else {},
+            token_expires_at=view.get("preview_token_expires_at"),
+        )
 
     def get_mcp_url(self) -> None:
         raise UnsupportedException("get_mcp_url", "sandbox MCP gateways are not available on Gregale")
@@ -472,6 +591,59 @@ class Sandbox:
 
 
 @dataclass
+class BrowserEndpoint:
+    """Where the sandbox browser's DevTools protocol answers: cdp_url with
+    headers (the preview token) until token_expires_at."""
+
+    cdp_url: str
+    headers: Dict[str, str]
+    token_expires_at: Optional[str] = None
+
+
+@dataclass
 class SnapshotInfo:
     snapshot_id: str
     extra: Dict[str, Any] = field(default_factory=dict)
+
+
+def _create_body(
+    template: Optional[str],
+    *,
+    timeout: Optional[float] = None,
+    metadata: Optional[Dict[str, str]] = None,
+    allow_internet_access: Optional[bool] = None,
+    network: Optional[str] = None,
+    ram_mb: Optional[int] = None,
+    lifetime: Optional[float] = None,
+    snapshot_id: Optional[str] = None,
+    kind: Optional[str] = None,
+    volume_gb: Optional[int] = None,
+    vcpu: Optional[int] = None,
+) -> Dict[str, Any]:
+    """The create request for these options, as POST /v1/sandboxes takes it."""
+    name = template or "base"
+    # A name that is not a preset is one of the account's templates.
+    source = {"preset": name} if name in PRESETS else {"preset": "codex"} if name in DEFAULT_TEMPLATES else {"template": name}
+    if network is None and allow_internet_access is not None:
+        network = "web" if allow_internet_access else "none"
+    return {
+        **source,
+        "ram_mb": ram_mb,
+        "network": {"mode": network} if network else None,
+        "idle_timeout_s": math.ceil(timeout) if timeout else None,
+        "lifetime_s": math.ceil(lifetime) if lifetime else None,
+        "labels": metadata,
+        "snapshot_id": snapshot_id,
+        "kind": kind,
+        "volume_gb": volume_gb,
+        "vcpu": vcpu,
+    }
+
+
+def _kill_quietly(sandboxes: List["Sandbox"]) -> None:
+    """Closes sessions after a failed start; the first error is the one raised."""
+    for sandbox in sandboxes:
+        try:
+            sandbox.kill()
+        except Exception:  # noqa: BLE001 - the first error is the one to raise
+            pass

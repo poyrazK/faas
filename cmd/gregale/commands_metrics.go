@@ -61,6 +61,11 @@ func cmdMetrics(args []string) int {
 	if err := fs.Parse(flags); err != nil {
 		return 1
 	}
+	// Prod hunt r92: `metric list --app X` read "list" as an app slug and
+	// failed on two different apps. The read verbs are accepted as words.
+	if len(pos) > 0 && (pos[0] == subList || pos[0] == "show" || pos[0] == "get") {
+		pos = pos[1:]
+	}
 	pos, err := mergeAppFlag(pos, *app, 1)
 	if err != nil {
 		PrintUsage(os.Stderr, metricsCmdUsage+"\nerror: "+err.Error(), metricsCmdDocsTopic)

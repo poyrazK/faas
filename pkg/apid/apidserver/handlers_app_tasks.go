@@ -155,6 +155,13 @@ func (s *server) admitAppTaskWithAttach(r *http.Request, acct state.Account, app
 	if problem := functionAppTaskUnavailable(app, deployment); problem != nil {
 		return state.AppTask{}, problem
 	}
+	kind, schemaBinding := state.AppTaskKindManual, schemaRunBinding{}
+	if api.IsAppTaskSQLCommand(resolved.Command) {
+		if schemaBinding, problem = s.admitSchemaRun(r, acct, app, deployment, resolved.Command); problem != nil {
+			return state.AppTask{}, problem
+		}
+		kind = state.AppTaskKindSchema
+	}
 	pin, pinErr := s.captureBindingVerificationPin(r, acct, app, deployment, resolved)
 	if pinErr != nil {
 		var problem *api.Problem
@@ -176,13 +183,13 @@ func (s *server) admitAppTaskWithAttach(r *http.Request, acct state.Account, app
 		AccountID:             acct.ID,
 		AppID:                 app.ID,
 		DeploymentID:          deployment.ID,
-		Kind:                  state.AppTaskKindManual,
+		Kind:                  kind,
 		Command:               command,
 		CommandShell:          resolved.CommandShell,
 		TimeoutSeconds:        resolved.TimeoutSeconds,
 		MaxOutputBytes:        resolved.MaxOutputBytes,
 		Interactive:           interactive,
-		CapActiveTasks:        true,
+		CapActiveTasks:        kind == state.AppTaskKindManual,
 		MaxActiveTasks:        s.appTaskConcurrency(acct.Plan),
 		MaxQueuedTasks:        s.appTaskQueueDepth(acct.Plan),
 		CreatedAt:             time.Now().UTC(),
@@ -199,6 +206,9 @@ func (s *server) admitAppTaskWithAttach(r *http.Request, acct state.Account, app
 	}
 	if err != nil {
 		return state.AppTask{}, api.ErrInternal("could not persist app task admission")
+	}
+	if kind == state.AppTaskKindSchema {
+		s.auditSchemaRun(r, acct, app, row, schemaBinding)
 	}
 	return row, nil
 }

@@ -1598,7 +1598,9 @@ type Manifest struct {
 	Workflows  []api.WorkflowSpec   `yaml:"workflows,omitempty"`
 	Databases  []DatabaseDependency `yaml:"databases,omitempty"`
 	Buckets    []BucketDependency   `yaml:"buckets,omitempty"`
-	Worker     *WorkerSpec          `yaml:"worker,omitempty"`
+	// Caches binds managed Redis caches (ADR-20261116192126 amendment 3).
+	Caches []CacheDependency `yaml:"caches,omitempty"`
+	Worker *WorkerSpec       `yaml:"worker,omitempty"`
 	// PostgresChanges captures Postgres row changes into one of the app's
 	// queue bindings (ADR-20261112140000).
 	PostgresChanges *PostgresChangesSpec `yaml:"postgres_changes,omitempty"`
@@ -2343,6 +2345,9 @@ func (m *Manifest) ValidateForPlan(plan api.Plan) error {
 		return err
 	}
 	if err := m.validateRealtime(); err != nil {
+		return err
+	}
+	if err := m.validateCaches(); err != nil {
 		return err
 	}
 	if m.Protection != "" && m.Protection != api.AppProtectionStateOn && m.Protection != api.AppProtectionStateOff {

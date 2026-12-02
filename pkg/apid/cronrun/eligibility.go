@@ -84,6 +84,11 @@ func Paused(ctx context.Context, store Store, app state.App, c state.Cron) strin
 	if !owner.Active() {
 		return PausedAccountSuspended
 	}
+	// schedd's plan gate pauses a schedule more frequent than the plan
+	// allows (ADR-20261130160000).
+	if limits, ok := api.LimitsFor(owner.Plan); ok && state.CheckCronFrequency(limits, c.Schedule) != nil {
+		return PausedPlanLimit
+	}
 	if _, refused := refuse(ctx, store, app, c); refused {
 		return PausedPlanLimit
 	}

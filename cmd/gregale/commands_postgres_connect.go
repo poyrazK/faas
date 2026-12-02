@@ -87,7 +87,7 @@ func cmdPostgresConnect(args []string) int {
 	}
 	binding, slug, err := choosePostgresConnectBinding(bindings.Items, apps, *appSlug, *envKey, *access)
 	if err != nil {
-		return printErr("No usable binding", fmt.Errorf("%w; attach one with `gregale postgres attach %s <app>`", err, positionals[0]))
+		return printErr("No usable binding", postgresBindingChoiceError(err, positionals[0]))
 	}
 	key := binding.EnvironmentKey
 	PrintProgress(osStderr, "Using %s's %s binding (%s)", slug, key, binding.Access)
@@ -194,8 +194,17 @@ func choosePostgresConnectBinding(bindings []api.ManagedPostgresBinding, apps []
 	return choosePostgresBinding(bindings, apps, appSlug, envKey, access, postgresConnectAccessOrder)
 }
 
+// errPostgresBindingReleaseOnly is a migration binding asked for by name.
+// Its credential reaches only the app's release task, never the task VM the
+// tunnel reads the binding from, so reading it failed with an opaque
+// command_failed.
+var errPostgresBindingReleaseOnly = errors.New("migration credentials reach only the app's release command, not the task VM this command reads the binding from; " +
+	"run schema changes from a release command (release.command in gregale.yaml, a Procfile release: process, or a Compose service the app waits for with " +
+	"service_completed_successfully)")
+
 // choosePostgresBinding is choosePostgresConnectBinding with the access
 // preference given: only bindings whose access is in order are considered.
+// A migration binding is never chosen (errPostgresBindingReleaseOnly).
 func choosePostgresBinding(bindings []api.ManagedPostgresBinding, apps []api.AppResponse, appSlug, envKey, access string, order []string) (api.ManagedPostgresBinding, string, error) {
 	slugByID := make(map[string]string, len(apps))
 	for _, app := range apps {
@@ -206,6 +215,7 @@ func choosePostgresBinding(bindings []api.ManagedPostgresBinding, apps []api.App
 		slug    string
 	}
 	var candidates []candidate
+	releaseOnly := false
 	for _, binding := range bindings {
 		slug := slugByID[binding.AppID]
 		if binding.State != "ready" || slug == "" || !slices.Contains(order, binding.Access) {
@@ -214,15 +224,41 @@ func choosePostgresBinding(bindings []api.ManagedPostgresBinding, apps []api.App
 		if (appSlug != "" && slug != appSlug) || (envKey != "" && binding.EnvironmentKey != envKey) || (access != "" && binding.Access != access) {
 			continue
 		}
+		if binding.Access == "migration" {
+			releaseOnly = true
+			continue
+		}
 		candidates = append(candidates, candidate{binding, slug})
 	}
 	if len(candidates) == 0 {
-		return api.ManagedPostgresBinding{}, "", fmt.Errorf("no ready %s binding matches", strings.Join(order, ", "))
+		if releaseOnly && (access == "migration" || envKey != "") {
+			return api.ManagedPostgresBinding{}, "", errPostgresBindingReleaseOnly
+		}
+		return api.ManagedPostgresBinding{}, "", fmt.Errorf("no ready %s binding matches", strings.Join(withoutString(order, "migration"), ", "))
 	}
 	slices.SortStableFunc(candidates, func(a, b candidate) int {
 		return slices.Index(order, a.binding.Access) - slices.Index(order, b.binding.Access)
 	})
 	return candidates[0].binding, candidates[0].slug, nil
+}
+
+// postgresBindingChoiceError adds the attach hint, except to a release-only
+// refusal, which another binding of the same kind would not fix.
+func postgresBindingChoiceError(err error, database string) error {
+	if errors.Is(err, errPostgresBindingReleaseOnly) {
+		return err
+	}
+	return fmt.Errorf("%w; attach one with `gregale postgres attach %s <app>`", err, database)
+}
+
+func withoutString(items []string, drop string) []string {
+	out := make([]string, 0, len(items))
+	for _, item := range items {
+		if item != drop {
+			out = append(out, item)
+		}
+	}
+	return out
 }
 
 // readAppTaskEnv runs `printenv KEY` in a fresh task VM of slug. The value

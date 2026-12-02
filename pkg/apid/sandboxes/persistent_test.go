@@ -129,3 +129,23 @@ func TestPauseAndResume(t *testing.T) {
 		t.Fatalf("list paused = %d %+v", code, list)
 	}
 }
+
+// TestResumeAfterADowngradeKeepsTheSession: a plan without persistent
+// sessions refuses the resume with the plan limit, and the session stays
+// paused so an upgrade resumes it.
+func TestResumeAfterADowngradeKeepsTheSession(t *testing.T) {
+	f := newFixture(t)
+	f.h.Persistent = true
+	sb, _ := f.create(t, pro(), `{"preset":"codex","kind":"persistent"}`)
+	f.store.sessions[0].State = agentstore.SandboxPaused
+	f.store.resumeErr = agentstore.ErrSandboxPlanNoPersistent
+	free := pro()
+	free.Plan = api.PlanFree
+	var p api.Problem
+	if code := f.call(t, f.h.Resume, free, http.MethodPost, "", "", sb.ID, &p); code != http.StatusForbidden || p.Code != api.CodeAgentLimit {
+		t.Fatalf("resume on Free = %d %+v", code, p)
+	}
+	if f.store.sessions[0].State != agentstore.SandboxPaused || f.store.sessions[0].ResumeRequestedAt != nil {
+		t.Fatalf("session after the refusal = %+v", f.store.sessions[0])
+	}
+}

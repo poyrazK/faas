@@ -215,9 +215,12 @@ type Querier interface {
 	// (those carry no deployment; see the WHERE clause).
 	// Old config: requests in the baseline window before the guard opened.
 	// Telemetry is minute-bucketed, so instance start time attributes the change
-	// minute. Only deployments that existed when the guard opened count: a
-	// release deployed during the guard is judged by its own rollout, not
-	// blamed on the config. Uses request_telemetry_app_dep_received_idx.
+	// minute. Only deployments that existed at the latest change count: a
+	// release deployed after it is judged by its own rollout, not blamed on the
+	// config. One deployed between an earlier write and a later one that joined
+	// the guard serves the new config, so it counts (prod hunt r85: the guard
+	// skipped it, closed clean, and the first-wake rollback reverted the code
+	// instead). Uses request_telemetry_app_dep_received_idx.
 	// A default-scope value overlays every environment, so its guard also judges
 	// the project production lane (ADR-1451 amendment 1).
 	AppConfigGuardTelemetry(ctx context.Context, db DBTX, arg AppConfigGuardTelemetryParams) (AppConfigGuardTelemetryRow, error)
@@ -249,6 +252,10 @@ type Querier interface {
 	// caller bounds an unfinished task by its lease and timeout. started_at is
 	// bounded below by the longest a task can run so the index stays selective.
 	AppTasksInBillingWindow(ctx context.Context, db DBTX, arg AppTasksInBillingWindowParams) ([]AppTasksInBillingWindowRow, error)
+	// App webhook delivery outbox (ADR-20261101093517).
+	// A retried source event already recorded for this webhook needs no outbox
+	// room (ADR-20261129210000).
+	AppWebhookDeliveryRecorded(ctx context.Context, db DBTX, arg AppWebhookDeliveryRecordedParams) (bool, error)
 	AppendAPISandboxRunStep(ctx context.Context, db DBTX, arg AppendAPISandboxRunStepParams) (int64, error)
 	AppendAccountCreditLedgerEntry(ctx context.Context, db DBTX, arg AppendAccountCreditLedgerEntryParams) error
 	AppendEvent(ctx context.Context, db DBTX, arg AppendEventParams) error
@@ -1444,6 +1451,7 @@ type Querier interface {
 	DeleteLogArchiveErasure(ctx context.Context, db DBTX, accountID pgtype.UUID) error
 	DeleteMCPListing(ctx context.Context, db DBTX, arg DeleteMCPListingParams) (int64, error)
 	DeleteManagedPostgresBindingSecrets(ctx context.Context, db DBTX, bindingID string) (int64, error)
+	DeleteManagedValkeyCacheSamplesBefore(ctx context.Context, db DBTX, arg DeleteManagedValkeyCacheSamplesBeforeParams) (int64, error)
 	DeleteNativePostgresBackupSchedule(ctx context.Context, db DBTX, arg DeleteNativePostgresBackupScheduleParams) (int64, error)
 	DeleteNotificationChannel(ctx context.Context, db DBTX, arg DeleteNotificationChannelParams) (int64, error)
 	// Operator-driven revoke path (PR-C). Returns 0 rows on miss;
@@ -2844,6 +2852,7 @@ type Querier interface {
 	GetManagedPostgresResize(ctx context.Context, db DBTX, arg GetManagedPostgresResizeParams) (ManagedPostgresResize, error)
 	GetManagedPostgresUsageImport(ctx context.Context, db DBTX, arg GetManagedPostgresUsageImportParams) (GetManagedPostgresUsageImportRow, error)
 	GetManagedPostgresUsageProgress(ctx context.Context, db DBTX, arg GetManagedPostgresUsageProgressParams) (GetManagedPostgresUsageProgressRow, error)
+	GetManagedValkeyCacheGrant(ctx context.Context, db DBTX, arg GetManagedValkeyCacheGrantParams) (GetManagedValkeyCacheGrantRow, error)
 	GetMigrationCutover(ctx context.Context, db DBTX, arg GetMigrationCutoverParams) (GetMigrationCutoverRow, error)
 	GetMigrationVerification(ctx context.Context, db DBTX, arg GetMigrationVerificationParams) (GetMigrationVerificationRow, error)
 	GetNativePostgresBackupSchedule(ctx context.Context, db DBTX, arg GetNativePostgresBackupScheduleParams) (NativePostgresBackupSchedule, error)
@@ -3005,6 +3014,10 @@ type Querier interface {
 	// them, so a recreated repository under a freed owner name does not pass.
 	// Zero when no binding of the name records them.
 	GitHubRepositoryIDsBoundToAccount(ctx context.Context, db DBTX, arg GitHubRepositoryIDsBoundToAccountParams) (GitHubRepositoryIDsBoundToAccountRow, error)
+	// A repeat binding records its variable. A hand or Compose binding keeps
+	// its source when gregale.yaml binds the same pair, so a deploy never takes
+	// it over and never removes it later; a hand binding takes over a manifest
+	// one (ADR-20261116192126 amendment 3).
 	GrantManagedValkeyCache(ctx context.Context, db DBTX, arg GrantManagedValkeyCacheParams) error
 	// Repeatable-read callers only: a workflow admission committed after the
 	// snapshot raises a serialization failure. Read-committed callers return.
@@ -3416,6 +3429,14 @@ type Querier interface {
 	InsertManagedPostgresResize(ctx context.Context, db DBTX, arg InsertManagedPostgresResizeParams) (ManagedPostgresResize, error)
 	InsertManagedPostgresRestoreDrill(ctx context.Context, db DBTX, arg InsertManagedPostgresRestoreDrillParams) (int64, error)
 	InsertManagedPostgresUsageImport(ctx context.Context, db DBTX, arg InsertManagedPostgresUsageImportParams) error
+	// One INFO sample of a cache (ADR-20261116192126 amendment 2).
+	// evicted_delta counts evictions since the previous sample of the same
+	// Valkey run; the first sample of a run has no baseline and counts none, so
+	// a run's lifetime counter is never reported as fresh evictions. Gateway
+	// nodes can write out of order, so the run's next later sample is re-based
+	// on this one. reset marks the first sample of a run on a deployment that
+	// already had another run: Valkey restarted empty without a resize or update.
+	InsertManagedValkeyCacheSample(ctx context.Context, db DBTX, arg InsertManagedValkeyCacheSampleParams) (int64, error)
 	InsertMigrationAdmission(ctx context.Context, db DBTX, arg InsertMigrationAdmissionParams) (MigrationAdmission, error)
 	InsertMigrationRecovery(ctx context.Context, db DBTX, arg InsertMigrationRecoveryParams) error
 	InsertMigrationSource(ctx context.Context, db DBTX, arg InsertMigrationSourceParams) (MigrationSource, error)
@@ -4045,6 +4066,7 @@ type Querier interface {
 	// Filter each routing lifetime BEFORE choosing its latest source transition.
 	// A delayed observation from a retired node/wake cannot mask a current probe.
 	LatestInstanceReadinessForTargets(ctx context.Context, db DBTX, arg LatestInstanceReadinessForTargetsParams) ([]LatestInstanceReadinessForTargetsRow, error)
+	LatestManagedValkeyCacheSample(ctx context.Context, db DBTX, appID pgtype.UUID) (LatestManagedValkeyCacheSampleRow, error)
 	LatestOOMProfileCapture(ctx context.Context, db DBTX, arg LatestOOMProfileCaptureParams) ([]byte, error)
 	LatestPromotionRecovery(ctx context.Context, db DBTX, arg LatestPromotionRecoveryParams) ([]byte, error)
 	LatestQueueCanaryID(ctx context.Context, db DBTX, arg LatestQueueCanaryIDParams) (string, error)
@@ -4111,6 +4133,9 @@ type Querier interface {
 	// the first failed task's error. A job filter matches only the live job of
 	// that name; the name is unique only among live jobs.
 	ListAccountFailedJobRuns(ctx context.Context, db DBTX, arg ListAccountFailedJobRunsParams) ([]ListAccountFailedJobRunsRow, error)
+	// Every binding of an account's caches to its live apps, so a deploy can
+	// find the bindings its gregale.yaml no longer declares.
+	ListAccountManagedValkeyCacheGrants(ctx context.Context, db DBTX, accountID pgtype.UUID) ([]ListAccountManagedValkeyCacheGrantsRow, error)
 	ListAccountOAuthLinks(ctx context.Context, db DBTX, accountID pgtype.UUID) ([]ListAccountOAuthLinksRow, error)
 	// Dashboard + GET /v1/apps/{slug}/debug/regressions read pattern.
 	// `since` is an interval (e.g. '1 hour') clamped handler-side to the
@@ -4654,6 +4679,8 @@ type Querier interface {
 	ListManagedValkeyCacheAppIDs(ctx context.Context, db DBTX, appIds []pgtype.UUID) ([]string, error)
 	// The live apps bound to a cache, so deleting it can name them.
 	ListManagedValkeyCacheGrantees(ctx context.Context, db DBTX, cacheAppID pgtype.UUID) ([]string, error)
+	// One cache's bindings to live apps.
+	ListManagedValkeyCacheGrants(ctx context.Context, db DBTX, cacheAppID pgtype.UUID) ([]ListManagedValkeyCacheGrantsRow, error)
 	// Candidate lookup for schedd fan-out. The final JSON filter matcher remains
 	// in pkg/events; these predicates only prune source/type patterns and page
 	// through the tenant's enabled subscriptions without an unbounded scan.
@@ -5645,6 +5672,11 @@ type Querier interface {
 	// The apps with a live binding to an opted-in database: the only apps whose
 	// wakes can start one.
 	ManagedPostgresWakeWithAppApps(ctx context.Context, db DBTX) ([]pgtype.UUID, error)
+	// The cache alert metrics over [since, until]: the highest memory use, the
+	// evictions and the resets. Memory counts only the newest deployment's
+	// samples, so a resize clears a memory alert at once instead of after the
+	// window.
+	ManagedValkeyCacheWindowStats(ctx context.Context, db DBTX, arg ManagedValkeyCacheWindowStatsParams) (ManagedValkeyCacheWindowStatsRow, error)
 	ManagedWorkflowEffectAppScope(ctx context.Context, db DBTX, appID string) (ManagedWorkflowEffectAppScopeRow, error)
 	MarkAgentApprovalChannelsNotified(ctx context.Context, db DBTX, approvalID pgtype.UUID) error
 	// Only once: a record already undone is left as it is.
@@ -8167,10 +8199,11 @@ type Querier interface {
 	// than the target did. A release that served and was rolled back to the
 	// target before then stopped serving earlier, so it is not it.
 	ReleaseRunReplacing(ctx context.Context, db DBTX, arg ReleaseRunReplacingParams) ([]ReleaseRunReplacingRow, error)
-	// ADR-1448: release tasks of other deployments in a rollback target's scope
-	// that started after the target last served (serving_ended_at), or after it
-	// was created if it never served. Any started task counts: a failed migration
-	// may still have committed changes.
+	// ADR-1448: release tasks and schema runs (ADR-20261201151132) of other
+	// deployments in a rollback target's scope that started after the target
+	// last served (serving_ended_at), or after it was created if it never
+	// served. Any started task counts: a failed migration may still have
+	// committed changes.
 	ReleaseRunsCrossedBy(ctx context.Context, db DBTX, arg ReleaseRunsCrossedByParams) ([]ReleaseRunsCrossedByRow, error)
 	ReleaseSavedInsightLease(ctx context.Context, db DBTX, id pgtype.UUID) error
 	ReleaseScheduledCachePreparationClaim(ctx context.Context, db DBTX, arg ReleaseScheduledCachePreparationClaimParams) error
@@ -8322,8 +8355,10 @@ type Querier interface {
 	// The recorder collapses identical requests into bounded latency-bucket
 	// rows with `count`, so all request/error/cold-boot totals and percentiles
 	// must expand that weight rather than treating each stored row as one
-	// request. Latency representatives are conservative within the bucket
-	// width documented by requestTelemetryLatencyBucketUpperBound.
+	// request. A row's latency_ms is the upper bound of its latency bucket
+	// (api.RequestTelemetryLatencyBucketUpperBound); percentiles interpolate
+	// inside the bucket (bucket_floor_ms) rather than report that bound, which
+	// put a 10 ms floor under fast apps.
 	RequestTelemetryAnalyticsSummary(ctx context.Context, db DBTX, arg RequestTelemetryAnalyticsSummaryParams) (RequestTelemetryAnalyticsSummaryRow, error)
 	// Zero-filled UTC time bucket request analytics for customer charts. The
 	// recorder collapses rows by count, so all totals and percentile ranks
@@ -8614,7 +8649,7 @@ type Querier interface {
 	RevokeDevBridge(ctx context.Context, db DBTX, arg RevokeDevBridgeParams) (int64, error)
 	RevokeMFATrustedBrowser(ctx context.Context, db DBTX, arg RevokeMFATrustedBrowserParams) (int64, error)
 	RevokeManagedPostgresCutoverCredential(ctx context.Context, db DBTX, arg RevokeManagedPostgresCutoverCredentialParams) (int64, error)
-	RevokeManagedValkeyCacheGrant(ctx context.Context, db DBTX, arg RevokeManagedValkeyCacheGrantParams) (int64, error)
+	RevokeManagedValkeyCacheGrant(ctx context.Context, db DBTX, arg RevokeManagedValkeyCacheGrantParams) (RevokeManagedValkeyCacheGrantRow, error)
 	RevokeOpenOrgInvitations(ctx context.Context, db DBTX, orgIds []pgtype.UUID) error
 	RevokeRuntimeReleaseQualification(ctx context.Context, db DBTX, arg RevokeRuntimeReleaseQualificationParams) (RuntimeReleaseQualification, error)
 	RevokeRuntimeUpgradeExternalFenceAuthority(ctx context.Context, db DBTX, id pgtype.UUID) (int64, error)

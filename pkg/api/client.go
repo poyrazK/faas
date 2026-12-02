@@ -605,6 +605,9 @@ func (c *Client) doReqWithSuccessAndResponseMeta(cli *http.Client, req *http.Req
 			if app, ok := out.(*AppResponse); ok {
 				app.ResourcePlan = Plan(resp.Header.Get(AppResourcePlanHeader))
 			}
+			if rule, ok := out.(*EdgeRuleResponse); ok {
+				rule.SetETag = resp.Header.Get("ETag")
+			}
 		}
 	}
 	return result, nil
@@ -2134,6 +2137,9 @@ func (c *Client) ScanProjectWithBindingEnvironment(
 	if err := writeProjectAppSlugPrefix(ctx, w); err != nil {
 		return PlanResponse{}, fmt.Errorf("build app name prefix field: %w", err)
 	}
+	if err := writeProjectLocalImages(ctx, w); err != nil {
+		return PlanResponse{}, fmt.Errorf("build local images field: %w", err)
+	}
 	if err := w.Close(); err != nil {
 		return PlanResponse{}, fmt.Errorf("close multipart writer: %w", err)
 	}
@@ -2275,6 +2281,9 @@ func (c *Client) applyProjectPlan(
 	}
 	if err := writeProjectTenantPolicy(w, platformTenantRequired); err != nil {
 		return ApplyResponse{}, fmt.Errorf("build tenant policy field: %w", err)
+	}
+	if err := writeProjectLocalImages(ctx, w); err != nil {
+		return ApplyResponse{}, fmt.Errorf("build local images field: %w", err)
 	}
 	if len(secrets) > 0 {
 		payload, err := json.Marshal(secrets)
@@ -2467,6 +2476,13 @@ func (c *Client) UpdateProjectEnvironment(ctx context.Context, projectSlug, envi
 // rejects production, protected, and environments with live releases.
 func (c *Client) DeleteProjectEnvironment(ctx context.Context, projectSlug, environmentSlug string) error {
 	path := "/v1/projects/" + url.PathEscape(projectSlug) + "/environments/" + url.PathEscape(environmentSlug)
+	return c.do(ctx, http.MethodDelete, path, nil, nil)
+}
+
+// DeleteProjectEnvironmentRetiringDeployments deletes the environment and
+// stops and removes its deployments in the same transaction (prod hunt r89).
+func (c *Client) DeleteProjectEnvironmentRetiringDeployments(ctx context.Context, projectSlug, environmentSlug string) error {
+	path := "/v1/projects/" + url.PathEscape(projectSlug) + "/environments/" + url.PathEscape(environmentSlug) + "?retire_deployments=true"
 	return c.do(ctx, http.MethodDelete, path, nil, nil)
 }
 
@@ -4136,6 +4152,18 @@ func (c *Client) GetEdgeRule(ctx context.Context, id string) (EdgeRuleResponse, 
 func (c *Client) UpdateEdgeRule(ctx context.Context, id string, req UpdateEdgeRuleRequest) (EdgeRuleResponse, error) {
 	var out EdgeRuleResponse
 	return out, c.do(ctx, "PATCH", "/v1/edge-rules/"+id, req, &out)
+}
+
+// UpdateEdgeRuleIfMatch is UpdateEdgeRule with an If-Match precondition
+// (ADR-961): ifMatch is the SetETag of an earlier read, and the update is
+// refused with CodeEdgeRulesVersionMismatch when the app's rules changed
+// since. An empty ifMatch sends no precondition.
+func (c *Client) UpdateEdgeRuleIfMatch(ctx context.Context, id string, req UpdateEdgeRuleRequest, ifMatch string) (EdgeRuleResponse, error) {
+	if ifMatch == "" {
+		return c.UpdateEdgeRule(ctx, id, req)
+	}
+	var out EdgeRuleResponse
+	return out, c.doWithHeaders(ctx, "PATCH", "/v1/edge-rules/"+id, req, &out, http.Header{"If-Match": {ifMatch}})
 }
 
 // DeleteEdgeRule removes the rule and returns nil on 204.
@@ -7087,6 +7115,13 @@ func (c *Client) CreateAppWebhook(ctx context.Context, slug string, req CreateAp
 func (c *Client) DeliverAppEvent(ctx context.Context, sourceApp string, req DeliverAppEventRequest) (DeliverAppEventResponse, error) {
 	var out DeliverAppEventResponse
 	return out, c.do(ctx, "POST", "/v1/apps/"+sourceApp+"/outbox", req, &out)
+}
+
+// TestAppWebhookDataChange queues a sample data_api.change delivery to a
+// webhook with data change rules (ADR-20261130140000).
+func (c *Client) TestAppWebhookDataChange(ctx context.Context, slug, id string, req DataAPIChangeWebhookTestRequest) (DeliverAppEventResponse, error) {
+	var out DeliverAppEventResponse
+	return out, c.do(ctx, "POST", "/v1/apps/"+slug+"/webhooks/"+id+"/data-change-test", req, &out)
 }
 
 // GetAppWebhook returns a single subscription by id.

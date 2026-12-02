@@ -52,7 +52,8 @@ Gregale sandbox sessions are Firecracker microVMs with a `/workspace`, root insi
 | `commands.run(cmd, { background, cwd, envs, user, timeoutMs, onStdout, onStderr })` | The same. `user: 'root'` runs as root; with callbacks the output streams; a non-zero exit throws `CommandExitError` |
 | `commands.list()`, `commands.kill(pid)`, `commands.connect(pid)`, `handle.wait()` | The same. A pid is local to the client object; `commands.list()` names the running commands |
 | `files.read/write/list/exists/getInfo/makeDir/rename/remove` | The same inside `/workspace`; relative paths are relative to `/workspace`. Reads and writes elsewhere go through a command and are capped at 256 KB, and `list`, `getInfo` and `rename` work inside `/workspace` only |
-| `getHost(port)` | Gregale exposes a port with an API call: pass `ports: [3000]` to `create`, or `await sandbox.exposePort(3000)` first. A private port needs `sandbox.previewToken(port)` as a bearer token, or once as `?gregale_preview_token=` in a browser |
+| `getHost(port)` | Gregale exposes a port with an API call: pass `ports: [3000]` to `create`, or `await sandbox.exposePort(3000)` first. A private port needs `sandbox.previewToken(port)` as a bearer token, or once as `?gregale_preview_token=` in a browser. A request to a private port of a paused persistent session resumes it (up to 30 s); a public port does not |
+| `downloadUrl(path)`, `uploadUrl(path)` | The same inside `/workspace`: a short-lived link with no key or token (`useSignatureExpiration` in seconds, default 900, at most 86,400). GET a download link; PUT the bytes or POST them raw or as a form's file to an upload link. A link stops working when the session ends, and a request on it resumes a paused persistent session |
 | `createSnapshot()` | Persists the workspace on Gregale; create with `snapshotId` to start from it |
 | `pause`, `betaPause` | On a session created with `kind: 'persistent'`: pauses it with its memory and `/workspace` kept; `Sandbox.connect(id)` resumes it. An ephemeral session cannot pause (it throws `UnsupportedError`): it freezes on its own when idle and resumes on the next call |
 | `sandbox.fork(n)` (Gregale only) | Starts `n` sessions from this one's memory and `/workspace`; see [Pause, resume and fork](#pause-resume-and-fork) |
@@ -85,6 +86,18 @@ const result = await run(agent, input, { sandbox: { client: new GregaleSandboxCl
 
 The model call stays in your process. `file`, `dir`, `local_file`, `local_dir` and `git_repo` manifest entries are supported; mounts are not yet.
 
+## Batch create
+
+`POST /v1/sandboxes:batch_create` with a create's body plus `count` starts `count` sessions alike in one call, for eval harnesses. It answers `{ "sandboxes": [...] }`, each with its token. The batch is admitted whole or not at all: if the queued or persistent cap would be reached partway, no session starts and the answer is the same `agent_limit` problem as one create's. `count` is at most `SandboxBatchCreateMax` (Hobby 2, Pro 5, Scale 20, the plan's running sessions, since the clients wait for every session of a batch to run).
+
+In the clients: `Sandbox.createMany(5, 'base', opts)` (TypeScript) and `Sandbox.create_many(5, "base", **opts)` (Python) take create's options and return the sessions once they all run; `client.createMany(5, { manifest })` in `@gregale/agents-sandbox`; `gregale sandbox session create --count 5` in the CLI. If one session of the batch fails to start, the clients close the whole batch and throw.
+
+## TCP ports
+
+E2B has no raw TCP access. On Gregale, `gregale sandbox session port-forward <id> 5432` forwards a local port to a TCP port inside the session (Postgres, Redis, a language server, sshd), one tunnel per connection, authorized by the session token. Under it is `GET /v1/sandboxes/{id}/tcp/{port}`, a WebSocket of subprotocol `gregale.sandbox-tcp.v1` with the session token as bearer: binary messages carry the bytes each way, and an empty message half-closes. A paused persistent session resumes on the first connection. A session holds at most 32 tunnels.
+
+A port can also take a public TCP port, for a client that cannot run the CLI: `POST /v1/sandboxes/{id}/ports` with `{"port": 5432, "tcp": true}` answers `tcp_address`, a `host:port` from 50000–59999 anyone can connect to, without a token, whatever the port's preview visibility. Exposing the port again keeps its TCP port when `tcp` is left out (so an SDK helper that exposes the port again does not drop the address); `"tcp": false`, removing the port, or ending the session gives it up. A paused session refuses public TCP connections until it is resumed. Plans hold 0 / 2 / 10 / 50 public TCP ports per account (`SandboxTCPPublicPortsMax`).
+
 ## Pause, resume and fork
 
 A persistent session keeps its memory and its `/workspace` volume when it pauses, for days, and picks up where it was when it resumes: a running dev server, a loaded model or a REPL's state is still there. Ephemeral sessions (the default) end with their lifetime. Persistent sessions are off until they are switched on.
@@ -97,7 +110,7 @@ POST /v1/sandboxes
 | Call | What it does |
 |---|---|
 | `POST /v1/sandboxes/{id}/pause` | Pauses the session. Its memory is captured on the node, then copied to object storage; the view shows `paused_at` and `durability` (`node`, then `remote`) |
-| `POST /v1/sandboxes/{id}/resume` | Resumes it, on its node when it can, anywhere once its pause is in object storage. A data-plane call to a paused session does not resume it yet: call `resume` (or `Sandbox.connect`) first |
+| `POST /v1/sandboxes/{id}/resume` | Resumes it, on its node when it can, anywhere once its pause is in object storage. A data-plane call to a paused session also resumes it: the call waits up to 30 s, then answers 503 with `Retry-After`. The answer carries a fresh token in `X-Gregale-Sandbox-Token`, which the clients use for the next calls |
 | `POST /v1/sandboxes/{id}/fork` `{ "count": 3, "kind": "ephemeral" }` | Starts `count` new sessions from this one's memory and `/workspace` as they are now: a running session is captured without stopping, a paused one forks from its pause. Each fork gets its own network address and tokens, and its kernel random state and clock are reseeded; forks are ephemeral unless `kind` says otherwise |
 | `PATCH /v1/sandboxes/{id}` `{ "volume_gb": 50 }` | Grows the volume |
 | `GET /v1/sandboxes?state=paused` | Lists paused sessions |
@@ -147,11 +160,15 @@ gregale sandbox template publish ./my-template
 
 ## Drive the sandbox browser
 
-A session created with `"browser": true` runs Chromium. Besides its DevTools port (`startBrowser()`), you can:
+A session created with `"browser": true` runs Chromium. Besides its DevTools port (TypeScript `startBrowser()`, Python `sbx.browser()`), you can:
+
+- **Drive it from Python.** In `gregale-sandbox-e2b`, `Sandbox.create(network="web", ram_mb=1024, browser=True)` boots with the browser running, and `b = sbx.browser()` returns `b.cdp_url` and `b.headers` for `playwright.chromium.connect_over_cdp(b.cdp_url, headers=b.headers)` or browser-use's CDP option. `browser_profile="shop"` and `record=True` work as below.
+- **Download files.** The browser saves downloads into the workspace's `downloads/`, where the files API reads them (`sbx.files.read("downloads/report.pdf")`, `session.readFile`). An action that starts a download lists it in its result's `downloads` (`path`, `bytes`, `state`; a canceled one says why: `too_large` past the plan's `SandboxBrowserDownloadMaxMB`, or `workspace_full`). Downloads count toward the workspace size like any file. A Playwright client that turns on its own download handling for its context keeps it.
 
 - **Act on the page over HTTP.** `POST /v1/sandboxes/{id}/actions` takes one action (`navigate`, `click`, `type`, `press`, `scroll`, `back`, `snapshot`, `select`, `hover`, `wait`, `upload`, `tab_open`, `tab_switch`, `tab_close`) and answers its `seq`; `GET …/actions/{seq}?wait=30` returns the page snapshot once it ends. In the SDK, `await session.browserAction({ kind: 'click', ref: 4 })` does both.
 - **Let a person watch or take over.** `POST /v1/sandboxes/{id}/live` (`{"control": true}` to allow takeover), `session.openLiveView({ control: true })` or `gregale sandbox browser watch <id> --control` returns a short-lived link. Agent actions are refused (`browser_human_control`) while the person holds control; retry them after the hand-back. The link carries a token: give it to the person, not to a model.
 - **Keep logins with a browser profile.** Create the session with `"browser_profile": {"name": "shop"}` (SDK `browserProfile: { name: 'shop' }`). The browser starts with the profile's cookies and storage, and a `read_write` session (the default) saves it back when it closes, when a person hands back control, and on `POST …/browser-profile:save` (`session.saveBrowserProfile()`). Profiles are sealed at rest and belong to your account; one live session at a time may hold a profile `read_write`, any number `read_only`. `gregale sandbox browser profiles list` and `rm <name>` manage them. Profiles count toward the snapshot storage quota, and each plan has a profile count and size limit (`SandboxBrowserProfilesMax`, `SandboxBrowserProfileMaxMB`); a profile unused for `SandboxBrowserProfileIdleDays` is deleted.
+- **Record and replay a session.** Create it with `"record": true` (SDK `record: true`, `gregale_browser` `open` with `record`). Gregale keeps the browser's frames (two a second, paused while a person holds control) and a timeline of navigations and actions, in 10-second segments. `GET /v1/sandboxes/{id}/recording` (`session.recording()`) lists them; `…/recording/player` replays them in a browser; `…/recording/timeline` joins each action to its result. `gregale sandbox browser recordings list`, `get <id>`, `download <id>` (with an offline replay page) and `rm <id>` manage them. A recording past its plan's `SandboxBrowserRecordingMaxMB` keeps its timeline but no more frames; recordings are kept `SandboxBrowserRecordingRetentionDays` after the session ends and count toward `SandboxBrowserRecordingGBPerAccount`. Pages can show personal data: record only the sessions you need to review.
 
 ## Choose a network mode
 

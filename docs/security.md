@@ -411,9 +411,9 @@ group comes with an example request ID to look up. The dashboard's Edge rules
 page shows the same review, with an Exclude button on `likely_false_positive`
 groups only; exclude any other CRS rule with `gregale edge rule waf update`
 after reading its example requests. `edge-rules waf-exclude` adds or removes CRS
-rule IDs and keeps the rest of the rule; `edge-rules update --kind waf`
-replaces the whole WAF action, so repeat every setting you want to keep
-(mode, exclusions, thresholds) when you use it.
+rule IDs and keeps the rest of the rule. `edge-rules update --kind waf`
+changes only the WAF settings whose flags you pass and keeps the rest; pass
+a list flag empty (`--waf-exclude-rules ""`) to clear that list.
 
 Each detection is also a security event, so you can see which request was
 flagged and why. `gregale edge rule events --app my-api --outcome blocked`

@@ -591,16 +591,16 @@ var cliTreeAliases = []cliTreeAlias{
 	{"environment gitops override delete", "projects environments gitops remove-override"},
 	{"environment release-sets stage create", "projects environments release-sets stage"},
 	{"environment release-sets verification", "projects environments release-sets verification-runs"},
-	{"data-api rotation check", "data-api rotation preflight"},
-	{"data-api write readiness", "data-api write-readiness"},
-	{"data-api write check", "data-api write-check"},
-	{"data-api migration check", "data-api migration preview"},
-	{"data-api migration explain", "data-api migration guide"},
+	{"data-api advanced rotation check", "data-api advanced rotation preflight"},
+	{"data-api advanced write readiness", "data-api advanced write-readiness"},
+	{"data-api advanced write check", "data-api advanced write-check"},
+	{"data-api advanced migration check", "data-api advanced migration preview"},
+	{"data-api advanced migration explain", "data-api advanced migration guide"},
 	{"data-api serve", "data-api dev"},
-	{"data-api fixture export", "data-api fixture build"},
+	{"data-api advanced fixture export", "data-api advanced fixture build"},
 	{"data-api storage export", "data-api storage sql"},
 	{"data-api hooks export", "data-api hooks sql"},
-	{"data-api release verify", "data-api verify release"},
+	{"data-api advanced release verify", "data-api advanced verify release"},
 
 	// Proposed 2026-10-29 for review (round 9: one-off verbs).
 	{"account dpa get", "account dpa"},
@@ -737,6 +737,8 @@ var cliTreeAliases = []cliTreeAlias{
 	{"postgres resize status", "postgres resize-status"},
 	// ADR-20261102123523: what a database gives PR previews is a setting.
 	{"postgres previews set", "postgres previews"},
+	// A saved route regression is read with get.
+	{"api route regression get", "routes monitor regression"},
 	// #8278's diagnosis and restore drill commands: drills are a group, an
 	// incident report is read with get, and a preflight is `check`.
 	{"postgres drill run", "postgres restore-drill-run"},

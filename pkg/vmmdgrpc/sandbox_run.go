@@ -94,6 +94,11 @@ type sandboxActivity struct {
 	// saveProfile saves the session's browser profile (ADR-20261128180713
 	// §2), or is nil for a session holding none read_write.
 	saveProfile func(ctx context.Context) (sandboxproto.ArchiveResult, error)
+	// uploadRecording uploads the browser recording's closed segments
+	// (ADR-20261201081510 §4), final closing the open one first, or is nil
+	// for a session not recorded; recordingMu runs one upload at a time.
+	uploadRecording func(ctx context.Context, final bool) error
+	recordingMu     sync.Mutex
 	// volume: the session has a workspace volume (ADR-20261122132055 §4),
 	// backed up every volumeBackupEvery while it runs (zero: only at a
 	// pause); volumeBackingUp runs one backup at a time.
@@ -290,6 +295,15 @@ func (s *Server) RunSandbox(stream vmmdpb.Vmmd_RunSandboxServer) error {
 			return grpcerr.ToStatus(problem)
 		}
 	}
+	// A recorded session is booted only once its recorder runs
+	// (ADR-20261201081510 §1).
+	recording := first.GetStart().GetRecording()
+	if recording != nil {
+		if problem := s.startBrowserRecording(ctx, runner, wake, recording); problem != nil {
+			opErr = problem
+			return grpcerr.ToStatus(problem)
+		}
+	}
 	act := newSandboxActivity(wake.SandboxID, wake.Plan)
 	act.accountID = wake.AccountID
 	act.volume, act.volumeBackupEvery = volumeGB > 0, volumeEvery
@@ -317,6 +331,10 @@ func (s *Server) RunSandbox(stream vmmdpb.Vmmd_RunSandboxServer) error {
 			go s.watchHandback(context.WithoutCancel(ctx), runner, wake, act)
 		}
 	}
+	if recording != nil {
+		act.uploadRecording = func(ctx context.Context, final bool) error { return s.uploadRecording(ctx, runner, wake, act, final) }
+		go s.watchRecording(context.WithoutCancel(ctx), wake, act)
+	}
 	if err := stream.Send(&vmmdpb.RunSandboxEvent{Frame: &vmmdpb.RunSandboxEvent_Booted{Booted: &vmmdpb.RunSandboxBooted{
 		Method: wakeMethodFrom(inst.Method), BootMs: time.Since(started).Milliseconds(), Actions: act.runAction != nil, EgressPolicy: true,
 	}}}); err != nil {
@@ -336,20 +354,30 @@ func (s *Server) RunSandbox(stream vmmdpb.Vmmd_RunSandboxServer) error {
 	return opErr
 }
 
-// saveProfileOnClose saves a closing session's browser profile, then
-// closes saved. The save counts as a call in flight, so no pause captures
-// the VM under it; a pause already capturing it skips the save.
-func (s *Server) saveProfileOnClose(ctx context.Context, instance string, act *sandboxActivity, saved chan<- struct{}) {
+// saveOnClose saves a closing session's browser profile and uploads the
+// rest of its recording, then closes saved. They count as a call in
+// flight, so no pause captures the VM under them; a pause already
+// capturing it skips them.
+func (s *Server) saveOnClose(ctx context.Context, instance string, act *sandboxActivity, saved chan<- struct{}) {
 	defer close(saved)
 	if !act.tryBegin() {
-		s.log.Warn("sandbox: browser profile not saved at close: the session is pausing", "instance", instance)
+		s.log.Warn("sandbox: browser profile and recording not saved at close: the session is pausing", "instance", instance)
 		return
 	}
 	defer func() { act.end(time.Now()) }()
-	ctx, cancel := context.WithTimeout(ctx, browserProfileCloseTimeout)
-	defer cancel()
-	if _, err := act.saveProfile(ctx); err != nil {
-		s.log.Warn("sandbox: browser profile save at close failed", "instance", instance, "err", err)
+	if act.saveProfile != nil {
+		saveCtx, cancel := context.WithTimeout(ctx, browserProfileCloseTimeout)
+		if _, err := act.saveProfile(saveCtx); err != nil {
+			s.log.Warn("sandbox: browser profile save at close failed", "instance", instance, "err", err)
+		}
+		cancel()
+	}
+	if act.uploadRecording != nil {
+		upCtx, cancel := context.WithTimeout(ctx, browserRecordingCloseTimeout)
+		if err := act.uploadRecording(upCtx, true); err != nil {
+			s.log.Warn("sandbox: browser recording upload at close failed", "instance", instance, "err", err)
+		}
+		cancel()
 	}
 }
 
@@ -435,11 +463,11 @@ func (s *Server) serveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandbox
 					break
 				}
 				act.closing.Store(true)
-				if act.saveProfile == nil {
+				if act.saveProfile == nil && act.uploadRecording == nil {
 					return finishClose()
 				}
 				closeSaved = make(chan struct{})
-				go s.saveProfileOnClose(ctx, instance, act, closeSaved)
+				go s.saveOnClose(ctx, instance, act, closeSaved)
 			case msg.GetFreeze() != nil && closeSaved != nil:
 				// The close's profile save needs the VM running.
 				ev = &vmmdpb.RunSandboxEvent{Frame: &vmmdpb.RunSandboxEvent_FreezeRefused{FreezeRefused: &vmmdpb.RunSandboxFreezeRefused{Reason: "busy"}}}
@@ -1113,6 +1141,13 @@ func (s *Server) sandboxActionEnd(ctx context.Context, runner sandboxTaskRunner,
 	argv, timeout, maxOutput, problem := sandboxActionCommand(a, wake.Plan, wake.Network)
 	if problem != "" {
 		return actionDone(a.GetActionId(), problem)
+	}
+	// A recorded session's timeline names each action (ADR-20261201081510
+	// §5); only a guest whose recorder started knows the flag.
+	if act.uploadRecording != nil {
+		if _, err := uuid.Parse(a.GetActionId()); err == nil {
+			argv = append(argv[:3:3], append([]string{"--action-id", a.GetActionId()}, argv[3:]...)...)
+		}
 	}
 	if err := act.lockActions(ctx); err != nil {
 		return actionDone(a.GetActionId(), "the session is closing")

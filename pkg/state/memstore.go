@@ -618,7 +618,9 @@ type MemStore struct {
 	appOwnerHome              map[string]string
 	managedValkeyCaches       sync.Map               // app id -> ManagedValkeyCache (ADR-20261116192126)
 	managedValkeyLocks        sync.Map               // lock key -> *sync.Mutex (AcquireManagedValkeyLock)
-	managedValkeyCacheGrants  sync.Map               // cache app id + "\x00" + app id -> account id (ADR-20261124174500)
+	managedValkeySamples      managedValkeySampleLog // cache usage samples (ManagedValkeyStatsStore)
+	managedValkeyCacheGrants  sync.Map               // cache app id + "\x00" + app id -> ManagedValkeyCacheGrant (ADR-20261124174500)
+	managedValkeyGrantMu      sync.Mutex             // serialises grant upserts that keep a source
 	appSlugHolds              map[string]appSlugHold // mirrors app_slug_holds (H80)
 	scenarioTestMembers       map[string]ScenarioTestMember
 	scenarioPostgres          map[string]rehearsalpg.Resource
@@ -4586,9 +4588,11 @@ func (m *MemStore) DeleteProjectEnvironmentWithCleanup(
 			return ProjectEnvironmentCleanupJob{}, ErrConflict
 		}
 	}
-
+	// Prod hunt r89: a confirmed teardown retires the deployments after every
+	// other check passes, so a refusal leaves them serving.
+	retire := environmentDeleteRetiresDeployments(ctx)
 	for _, app := range m.apps {
-		if app.ProjectID != projectID || app.Status == AppDeleted {
+		if retire || app.ProjectID != projectID || app.Status == AppDeleted {
 			continue
 		}
 		for _, deployment := range m.deployments {
@@ -4616,6 +4620,9 @@ func (m *MemStore) DeleteProjectEnvironmentWithCleanup(
 		}
 	}
 
+	if retire {
+		m.retireProjectEnvironmentDeploymentsLocked(projectID, slug)
+	}
 	m.deleteEnvironmentInvocationsLocked(environmentID)
 	// Retirement is atomic with deletion: history keeps its terminal outcome,
 	// but a recreated slug cannot reactivate a release whose settings are gone.
@@ -4904,6 +4911,11 @@ func (m *MemStore) ApplyProjectPlan(
 				NotAllowed: true,
 			}
 		}
+		for _, cron := range crons {
+			if err := checkProjectCronFrequency(limits, cron.Schedule); err != nil {
+				return Project{}, nil, nil, err
+			}
+		}
 		// The allowance is the project's billing subject's (ADR-202610171904).
 		observedCrons := m.quotaSubjectCronsLocked(m.billingSubjectLocked(project.AccountID, project.OrgID))
 		if observedCrons+len(crons) > limits.CronLimitPerAccount {
@@ -5184,6 +5196,9 @@ func (m *MemStore) ApplyProjectReconcile(
 		desiredPerWorkload := make(map[string]int)
 		for _, cron := range desiredCrons {
 			desiredPerWorkload[cron.WorkloadName]++
+			if err := checkProjectCronFrequency(limits, cron.Schedule); err != nil {
+				return ProjectReconcileResult{}, err
+			}
 			if limits.CronLimitPerApp > 0 && desiredPerWorkload[cron.WorkloadName] > limits.CronLimitPerApp {
 				return ProjectReconcileResult{}, &QuotaError{Kind: QuotaErrorKindCrons, Limit: limits.CronLimitPerApp, Observed: desiredPerWorkload[cron.WorkloadName]}
 			}
@@ -14473,6 +14488,9 @@ func (m *MemStore) CreateCronIfUnderQuota(ctx context.Context, appID, schedule, 
 // CreateCronIfUnderQuotaWithOptions is the option-aware customer-facing
 // variant of CreateCronIfUnderQuota.
 func (m *MemStore) CreateCronIfUnderQuotaWithOptions(_ context.Context, appID, schedule, path string, enabled bool, limits api.Limits, opts CronOptions) (Cron, error) {
+	if err := CheckCronFrequency(limits, schedule); err != nil {
+		return Cron{}, err
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	app, ok := m.apps[appID]
@@ -20227,7 +20245,13 @@ func (m *MemStore) ListCustomerEvents(_ context.Context, filter CustomerEventFil
 		if !filter.Since.IsZero() && event.At.Before(filter.Since) {
 			continue
 		}
+		if !filter.Until.IsZero() && !event.At.Before(filter.Until) {
+			continue
+		}
 		if filter.AppID != "" && appID != filter.AppID {
+			continue
+		}
+		if filter.AppScopedOnly && (strings.HasPrefix(event.Kind, "auth.") || !eventDataHasAppIDKey(event.Data)) {
 			continue
 		}
 		out = append(out, event)
@@ -31401,4 +31425,12 @@ func (m *MemStore) holdSlugLocked(slug, accountID string) {
 		m.appSlugHolds = map[string]appSlugHold{}
 	}
 	m.appSlugHolds[slug] = appSlugHold{accountID: accountID, until: time.Now().Add(api.AppSlugHoldDuration)}
+}
+
+// eventDataHasAppIDKey reports whether an event's data names an app.
+func eventDataHasAppIDKey(raw json.RawMessage) bool {
+	var data struct {
+		AppID string `json:"app_id"`
+	}
+	return json.Unmarshal(raw, &data) == nil && data.AppID != ""
 }

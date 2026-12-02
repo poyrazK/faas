@@ -71,7 +71,8 @@ func TestVMMClientRelaysAProfileSaveAfterClose(t *testing.T) {
 			control <- sched.SandboxClose
 			return nil
 		},
-		PersistRequested: func(_ context.Context, id, kind string) error {
+		PersistRequested: func(_ context.Context, r sched.SandboxPersistRequest) error {
+			id, kind := r.RequestID, r.Kind
 			if kind != sched.SandboxPersistBrowserProfile {
 				return errors.New("want a profile save")
 			}

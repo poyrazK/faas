@@ -41,6 +41,15 @@ type fakeStore struct {
 	egress agentstore.SandboxEgressPolicy
 	queued int // queued agent runs, which share the cap
 	err    error
+	// resumeErr fails ResumeSandbox, as the store refuses a plan without
+	// persistent sessions.
+	resumeErr error
+	// resumeRace, when set, moves the session on (as a concurrent resume
+	// or agentd would) before ResumeSandbox finds it no longer paused.
+	resumeRace func(*agentstore.Sandbox)
+	// resumeRaceAnswers answers the moved session with no error, as the
+	// Postgres store does for one already resuming or running.
+	resumeRaceAnswers bool
 	// snapshots are persisted workspaces, newest first.
 	snapshots []agentstore.SandboxSnapshot
 	// ports are exposed ports by session.
@@ -59,11 +68,17 @@ type fakeStore struct {
 	// profiles are the account's browser profiles, by name.
 	profiles []agentstore.BrowserProfile
 	// threads are browser sessions' threads by session, and apiActions the
-	// HTTP API actions recorded (ADR-20261128180713 §3).
+	// HTTP API actions recorded (ADR-20261128180713 §3); actionErr, when
+	// set, is what recording one returns.
 	threads    map[string]agentstore.SandboxThread
 	apiActions []fakeAPIAction
+	actionErr  error
 	// storage are metered storage hours by account.
 	storage map[string][]agentstore.SandboxStorageHour
+	// recordings are browser recordings by session, and recordingSegs
+	// their stored segments by recording.
+	recordings    map[string]agentstore.BrowserRecording
+	recordingSegs map[string][]agentstore.BrowserRecordingSegmentInfo
 }
 
 func (f *fakeStore) CreateSandbox(_ context.Context, a agentstore.SandboxAdmission) (agentstore.Sandbox, error) {
@@ -246,6 +261,22 @@ func (f *fakeStore) ForkSandbox(_ context.Context, a agentstore.SandboxForkAdmis
 }
 
 func (f *fakeStore) ResumeSandbox(_ context.Context, accountID, id string) (agentstore.Sandbox, error) {
+	if f.resumeErr != nil {
+		return agentstore.Sandbox{}, f.resumeErr
+	}
+	if f.resumeRace != nil {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		i, err := f.find(accountID, id)
+		if err != nil {
+			return agentstore.Sandbox{}, err
+		}
+		f.resumeRace(&f.sessions[i])
+		if f.resumeRaceAnswers {
+			return f.sessions[i], nil
+		}
+		return f.sessions[i], agentstore.ErrSandboxNotPausable
+	}
 	return f.pauseOrResume(accountID, id, false)
 }
 
@@ -563,6 +594,52 @@ func TestListFiltersAndPages(t *testing.T) {
 		if code := f.call(t, f.h.List, pro(), http.MethodGet, "/v1/sandboxes?"+q, "", "", nil); code/100 != 4 {
 			t.Errorf("%s: list = %d, want a 4xx", q, code)
 		}
+	}
+}
+
+// TestListSelectorFillsPages: a selector filters before the page is cut, so
+// a page holds limit matches even when they are sparse, and next_before
+// continues after the last match without skipping any.
+func TestListSelectorFillsPages(t *testing.T) {
+	f := newFixture(t)
+	for i := range 250 {
+		team := "a"
+		if i%50 == 0 {
+			team = "b" // 5 matches, spread across more than one store batch
+		}
+		if _, code := f.create(t, pro(), `{"preset":"codex","labels":{"team":"`+team+`"}}`); code != http.StatusCreated {
+			t.Fatalf("create %d = %d", i, code)
+		}
+		f.store.queued = 0
+		f.store.sessions[0].State = agentstore.SandboxReady
+	}
+	seen := map[string]bool{}
+	before := ""
+	for page := 0; ; page++ {
+		target := "/v1/sandboxes?selector=team%3Db&limit=2"
+		if before != "" {
+			target += "&before=" + before
+		}
+		var got api.SandboxList
+		if code := f.call(t, f.h.List, pro(), http.MethodGet, target, "", "", &got); code != http.StatusOK {
+			t.Fatalf("page %d = %d", page, code)
+		}
+		for _, it := range got.Items {
+			if it.Labels["team"] != "b" || seen[it.ID] {
+				t.Fatalf("page %d item %+v (seen %v)", page, it, seen[it.ID])
+			}
+			seen[it.ID] = true
+		}
+		if got.NextBefore == "" {
+			break
+		}
+		if len(got.Items) != 2 {
+			t.Fatalf("page %d holds %d matches before its end", page, len(got.Items))
+		}
+		before = got.NextBefore
+	}
+	if len(seen) != 5 {
+		t.Fatalf("matches listed = %d, want 5", len(seen))
 	}
 }
 

@@ -1257,6 +1257,12 @@ message InstanceTelemetry {
   // Billing review R8-2: vmmd's InstanceStats.internal_tx_bytes, the
   // cumulative part of net_tx_bytes the guest sent to internal destinations.
   google.protobuf.Int64Value internal_tx_bytes = 26;
+  // vmmd's InstanceStats.open_inbound_conns: the open flows a peer opened
+  // toward the instance. Absent on older nodes; zero is a real value.
+  google.protobuf.Int64Value open_inbound_conns = 27;
+  // vmmd's InstanceStats.open_conns_unavailable: conntrack could not be read,
+  // so open_conns is not a real zero.
+  bool open_conns_unavailable = 28;
 }
 
 // ReportCapacityAck is the typed "I consumed all your messages"
@@ -1480,6 +1486,8 @@ message SandboxRunStart {
   string base = 27;
   // browser_profile is the session's browser profile (ADR-20261128180713 §2).
   SandboxBrowserProfile browser_profile = 28;
+  // browser_recording records the session's browser (ADR-20261201081510 §1).
+  SandboxBrowserRecording browser_recording = 29;
 }
 
 // SandboxRunTask is a sandbox task, as vmmd's RunSandboxTask.
@@ -1695,11 +1703,31 @@ message SandboxBrowserProfile {
   int64 max_bytes = 5;
 }
 
+// A browser session's recording, as vmmd's RunSandboxRecording.
+message SandboxBrowserRecording {
+  int64 max_bytes = 1;
+  int32 first_segment = 2;
+  int64 offset_ms = 3;
+}
+
 message SandboxRunPersistRequested {
   string request_id = 1;
   // kind is what the persist writes: empty is a workspace, browser_profile
-  // a browser profile save (ADR-20261128180713 §2).
+  // a browser profile save (ADR-20261128180713 §2), browser_recording a
+  // recording segment (ADR-20261201081510 §4).
   string kind = 2;
+  // segment is the recording segment a browser_recording persist uploads.
+  SandboxRecordingSegment segment = 3;
+}
+
+// SandboxRecordingSegment is vmmd's RunSandboxRecordingSegment.
+message SandboxRecordingSegment {
+  int32 n = 1;
+  int64 start_ms = 2;
+  int64 end_ms = 3;
+  int32 frames = 4;
+  int64 bytes = 5;
+  bool truncated = 6;
 }
 
 message SandboxRunPersistGrant {

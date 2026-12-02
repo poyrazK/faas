@@ -254,3 +254,169 @@ test('the live view takes only gateway connections', () => {
   assert.equal(liveMode({ 'gregale-preview-mode': 'control' }), 'control');
   assert.equal(liveMode({ 'gregale-preview-mode': 'CONTROL' }), 'view');
 });
+
+// Session recording (ADR-20261201081510).
+const rec = await import('./gregale-browser.mjs');
+const { readFileSync: readRec, existsSync: existsRec } = await import('node:fs');
+const jpeg = (s) => Buffer.from(s).toString('base64');
+
+test('record-on flags are bounded', () => {
+  assert.deepEqual(rec.recordArgs(['--max-mb', '250', '--fps', '2', '--segment-sec', '10']), { maxMB: 250, fps: 2, segmentSec: 10,
+    firstSegment: 1, offsetMs: 0 });
+  assert.equal(rec.recordArgs(['--max-bytes', '0']).maxBytes, 0);
+  assert.throws(() => rec.recordArgs(['--first-segment', '0']), /--first-segment/);
+  assert.throws(() => rec.recordArgs(['--fps', '0']), /--fps needs an integer 1-10/);
+  assert.throws(() => rec.recordArgs(['--max-mb', '1.5']), /--max-mb/);
+  assert.throws(() => rec.recordArgs(['--loud', '1']), /unknown flag/);
+});
+
+test('record-on writes its config once and needs the area', () => {
+  const area = mkdtempSync(join(tmpdir(), 'rec-'));
+  const first = rec.recordOn({ maxMB: 1, fps: 2, segmentSec: 10 }, area, 1000);
+  const again = rec.recordOn({ maxMB: 9, fps: 5, segmentSec: 30 }, area, 5000);
+  assert.deepEqual(again, first);
+  assert.equal(first.started_at, 1000);
+  assert.throws(() => rec.recordOn({ maxMB: 1, fps: 2, segmentSec: 10 }, join(area, 'missing')), /no browser recording area/);
+});
+
+test('record-on continues a recording a new VM boots into', () => {
+  const area = mkdtempSync(join(tmpdir(), 'rec-'));
+  let now = 100_000;
+  rec.recordOn({ maxBytes: 0, fps: 2, segmentSec: 10, firstSegment: 7, offsetMs: 60_000 }, area, now);
+  const r = new rec.Recorder(area, { now: () => now, humanControl: () => false });
+  assert.equal(r.t(), 60_000, 'the clock continues');
+  assert.equal(r.frame(jpeg('a')), false, 'no bytes left: the action log only');
+  assert.equal(r.truncated, true);
+  rec.recordEvent('navigate', { url: 'https://example.com/' }, area, now);
+  now += 10_000;
+  r.tick();
+  assert.deepEqual(rec.closedSegments(area).map((s) => [s.n, s.start_ms, s.frames, s.truncated]), [[7, 60_000, 0, true]]);
+});
+
+test('the recorder keeps distinct frames at its rate, pauses for a person and truncates at its size', () => {
+  const area = mkdtempSync(join(tmpdir(), 'rec-'));
+  let now = 0;
+  let human = false;
+  rec.recordOn({ maxMB: 1, fps: 2, segmentSec: 10 }, area, 0);
+  const r = new rec.Recorder(area, { now: () => now, humanControl: () => human });
+  assert.equal(r.frame(jpeg('a')), true);
+  now = 100;
+  assert.equal(r.frame(jpeg('b')), false, 'sooner than 1/fps');
+  now = 600;
+  assert.equal(r.frame(jpeg('a')), false, 'same as the last frame');
+  assert.equal(r.frame(jpeg('c')), true);
+  human = true;
+  now = 1200;
+  assert.equal(r.frame(jpeg('d')), false, 'a person holds control');
+  human = false;
+  now = 1800;
+  assert.equal(r.frame(jpeg('e')), true);
+  r.cfg.max_bytes = r.bytes + 1;
+  now = 2400;
+  assert.equal(r.frame(jpeg('ff')), false, 'past the size');
+  assert.equal(r.truncated, true);
+  const types = readRec(join(area, 'events.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l).type);
+  assert.deepEqual(types, ['paused', 'resumed', 'truncated']);
+  assert.equal(readdirSync(join(area, 'current')).length, 3);
+});
+
+test('segments close on age, carry the events, and are taken and acknowledged', () => {
+  const area = mkdtempSync(join(tmpdir(), 'rec-'));
+  let now = 0;
+  rec.recordOn({ maxMB: 1, fps: 2, segmentSec: 10 }, area, 0);
+  const r = new rec.Recorder(area, { now: () => now, humanControl: () => false });
+  r.frame(jpeg('a'));
+  rec.recordEvent('navigate', { url: 'https://example.com/' }, area, 500);
+  now = 5000;
+  r.tick();
+  assert.deepEqual(rec.closedSegments(area), [], 'not old enough');
+  now = 10_000;
+  r.tick();
+  const [seg] = rec.closedSegments(area);
+  assert.equal(seg.n, 1);
+  assert.equal(seg.frames, 1);
+  assert.equal(seg.end_ms, 10_000);
+  assert.match(readRec(join(area, 'segments', '000001', 'events.jsonl'), 'utf8'), /"t":500,"type":"navigate"/);
+  now = 25_000;
+  r.tick();
+  assert.equal(rec.closedSegments(area).length, 1, 'an empty segment is not closed');
+  writeFileSync(join(area, 'flush'), '');
+  r.frame(jpeg('b'));
+  r.tick();
+  assert.equal(existsRec(join(area, 'flush')), false);
+  assert.deepEqual(rec.closedSegments(area).map((s) => s.n), [1, 2]);
+  const restarted = new rec.Recorder(area, { now: () => now, humanControl: () => false });
+  assert.equal(restarted.next, 3, 'a restored recorder keeps numbering');
+  rec.recordingAck(['1'], area);
+  assert.deepEqual(rec.closedSegments(area).map((s) => s.n), [2]);
+  assert.throws(() => rec.recordingAck(['x1'], area), /segment numbers/);
+});
+
+test('an action carries its ID to the timeline', () => {
+  const id = '6f1c1c0e-1111-4222-8333-944444444444';
+  assert.equal(rec.actArgs(['snapshot', '--action-id', id]).actionId, id);
+  assert.throws(() => rec.actArgs(['snapshot', '--action-id', '7']), /must be a UUID/);
+  const area = mkdtempSync(join(tmpdir(), 'rec-'));
+  rec.recordEvent('action', { action_id: id }, area, 0);
+  assert.equal(existsRec(join(area, 'events.jsonl')), false, 'recording is off');
+});
+
+test('download names are plain files that never clash', () => {
+  assert.equal(rec.downloadName('../../etc/passwd'), 'passwd');
+  assert.equal(rec.downloadName('C:\\Users\\a\\report.pdf'), 'report.pdf');
+  assert.equal(rec.downloadName('.hidden\u0007'), 'hidden');
+  assert.equal(rec.downloadName(''), 'download');
+  const long = rec.downloadName('x'.repeat(300) + '.csv');
+  assert.ok(Buffer.byteLength(long) <= 200 && long.endsWith('.csv'));
+  const taken = new Set(['/d/a.pdf', '/d/a (1).pdf']);
+  assert.equal(rec.uniqueName('/d', 'a.pdf', (p) => taken.has(p)), 'a (2).pdf');
+  assert.equal(rec.uniqueName('/d', 'b.pdf', (p) => taken.has(p)), 'b.pdf');
+  assert.equal(rec.workspacePath('/workspace/downloads/a.pdf'), 'downloads/a.pdf');
+});
+
+test('the download cap comes from the environment', () => {
+  assert.equal(rec.downloadMaxBytes({}), rec.DOWNLOAD_DEFAULT_MB << 20);
+  assert.equal(rec.downloadMaxBytes({ GREGALE_BROWSER_DOWNLOAD_MAX_MB: '0' }), 0);
+  assert.equal(rec.downloadMaxBytes({ GREGALE_BROWSER_DOWNLOAD_MAX_MB: '1024' }), 1024 << 20);
+  assert.equal(rec.downloadMaxBytes({ GREGALE_BROWSER_DOWNLOAD_MAX_MB: 'lots' }), rec.DOWNLOAD_DEFAULT_MB << 20);
+});
+
+test('downloads finish under their name, stop at the cap and are reported once', async () => {
+  const state = mkdtempSync(join(tmpdir(), 'dl-state-'));
+  const dir = mkdtempSync(join(tmpdir(), 'dl-'));
+  const log = { read: () => rec.readDownloads(state), write: (l) => writeFileSync(join(state, 'downloads.json'), JSON.stringify(l)) };
+  let free = 1 << 30;
+  const t = rec.downloadTracker({ dir, maxBytes: 1000, free: () => free, now: () => 5, log });
+  t.begin({ guid: 'g1', suggestedFilename: 'invoice.pdf' });
+  t.begin({ guid: 'g2', suggestedFilename: 'big.zip' });
+  t.begin({ guid: 'g3', suggestedFilename: 'slow.bin' });
+  assert.deepEqual(t.progress({ guid: 'g1', receivedBytes: 400, totalBytes: 400, state: 'inProgress' }), {});
+  assert.deepEqual(t.progress({ guid: 'g2', receivedBytes: 10, totalBytes: 5000, state: 'inProgress' }), { cancel: 'too_large' });
+  assert.deepEqual(t.progress({ guid: 'g2', receivedBytes: 20, totalBytes: 5000, state: 'inProgress' }), {}, 'a canceled download stays canceled');
+  writeFileSync(join(dir, 'invoice.pdf'), 'older');
+  assert.deepEqual(t.progress({ guid: 'g1', receivedBytes: 400, totalBytes: 400, state: 'completed' }), { done: { name: 'invoice (1).pdf' } });
+  let got = await rec.actionDownloads(0, state);
+  assert.deepEqual(got, [
+    { state: 'completed', bytes: 400, path: join(dir, 'invoice (1).pdf') },
+    { state: 'canceled', bytes: 10, name: 'big.zip', reason: 'too_large' },
+    { state: 'in_progress', bytes: 0, name: 'slow.bin' },
+  ]);
+  free = 1 << 20;
+  assert.deepEqual(t.progress({ guid: 'g3', receivedBytes: 10, totalBytes: 900, state: 'inProgress' }), { cancel: 'workspace_full' });
+  got = await rec.actionDownloads(0, state);
+  assert.deepEqual(got, [{ state: 'canceled', bytes: 10, name: 'slow.bin', reason: 'workspace_full' }], 'only what was not reported final');
+  assert.deepEqual(await rec.actionDownloads(0, state), []);
+});
+
+test('an action waits for a download it started', async () => {
+  const state = mkdtempSync(join(tmpdir(), 'dl-wait-'));
+  writeFileSync(join(state, 'downloads.json'), JSON.stringify([{ guid: 'g', name: 'a.txt', state: 'in_progress', bytes: 0 }]));
+  let clock = 0;
+  const sleep = async () => {
+    clock += 200;
+    if (clock === 400) {
+      writeFileSync(join(state, 'downloads.json'), JSON.stringify([{ guid: 'g', name: 'a.txt', path: 'downloads/a.txt', state: 'completed', bytes: 3 }]));
+    }
+  };
+  assert.deepEqual(await rec.actionDownloads(10_000, state, () => clock, sleep), [{ state: 'completed', bytes: 3, path: 'downloads/a.txt' }]);
+});

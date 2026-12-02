@@ -7,7 +7,7 @@
  */
 export type CreateInboundWebhookEndpointRequest = {
   name: string;
-  provider: 'stripe' | 'generic';
+  provider: 'stripe' | 'generic' | 'standard_webhooks' | 'github' | 'shopify';
   /**
    * Stripe signing secret or custom sender HMAC secret (at least 32 bytes for generic); sealed at rest and never returned.
    */
