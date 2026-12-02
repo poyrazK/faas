@@ -15,6 +15,7 @@ import (
 	commitwork "github.com/onebox-faas/faas/pkg/commit"
 	"github.com/onebox-faas/faas/pkg/events"
 	"github.com/onebox-faas/faas/pkg/exclusivework"
+	"github.com/onebox-faas/faas/pkg/platformflags"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
@@ -44,16 +45,20 @@ type Store interface {
 	ClaimCommitRelaySources(context.Context, int, time.Duration) ([]state.CommitRelaySource, error)
 	ClaimHealthyCommitRelaySources(context.Context, int, time.Duration) ([]state.CommitRelaySource, error)
 	DeferCommitRelaySource(context.Context, state.CommitRelaySource) (bool, error)
+	HoldCommitRelaySource(context.Context, state.CommitRelaySource) error
+	CommitRelaySourceCurrent(context.Context, state.CommitRelaySource) (bool, error)
+	CommitRetainedPayloadBytes(context.Context, string, string, string) (int, error)
 	AppByID(context.Context, string) (state.App, error)
 	AccountByID(context.Context, string) (state.Account, error)
 	RecordCommitRelayPoll(context.Context, state.CommitRelaySource, string, *int64, *int64, *time.Time, time.Duration, state.CommitRelayPollObservation) error
 	RecordCommitBlockedEvents(context.Context, state.CommitRelaySource, []state.CommitBlockedEvent) error
 	PendingCommitReplays(context.Context, string, string) ([]state.CommitReplay, error)
-	RecordCommitReplayAttempt(context.Context, state.CommitRelaySource, state.CommitReplay, time.Duration) error
+	ApplyCommitReplayAttempt(context.Context, state.CommitRelaySource, state.CommitReplay, time.Duration, func(context.Context) error) (bool, error)
 	// AcceptCommitChange enqueues a changes source's captured row change into
 	// its app's named queue (ADR-20261112140000), in its row's order when
 	// work is set (ADR-20261112193306).
 	AcceptCommitChange(context.Context, string, string, string, string, json.RawMessage, state.Invocation, *state.CommitChangeWork) (state.CommitReceipt, error)
+	CommitChangesCaptureActivated(context.Context, string, string, string) (bool, error)
 	// Changes order each row's changes under the built-in ordered policy.
 	state.AppWorkPolicyStore
 }
@@ -64,6 +69,8 @@ type Manager struct {
 	Policy            commitwork.NetworkPolicy
 	AcceptedRetention time.Duration
 	RealtimeEnabled   bool
+	// CapabilityEnabled evaluates the current scheduler flag snapshot.
+	CapabilityEnabled func(string, platformflags.Subject) bool
 	// ReserveHealthyWorker keeps one Run worker available for recently healthy sources.
 	ReserveHealthyWorker bool
 	// ReservedConnectBudget limits only the initial connection on the reserved worker.
@@ -124,6 +131,21 @@ func (m *Manager) pollSource(ctx context.Context, src state.CommitRelaySource, c
 
 	statusCtx, statusCancel := context.WithTimeout(ctx, relayStoreTimeout)
 	defer statusCancel()
+	if result.status == "lease_lost" {
+		if result.accepted > 0 && m.Report != nil {
+			m.Report(src.ID, result.status, result.accepted)
+		}
+		return
+	}
+	if result.status == "capability_paused" {
+		if err := m.Store.HoldCommitRelaySource(statusCtx, src); err != nil {
+			result.status = "status_write_failed"
+		}
+		if m.Report != nil {
+			m.Report(src.ID, result.status, result.accepted)
+		}
+		return
+	}
 	if result.deferToGeneral {
 		deferred, err := m.Store.DeferCommitRelaySource(statusCtx, src)
 		if m.Report != nil {
@@ -139,7 +161,13 @@ func (m *Manager) pollSource(ctx context.Context, src state.CommitRelaySource, c
 	var oldest *time.Time
 	var cleanupEligible *int64
 	if result.backlog != nil {
-		pending, blocked, oldest = &result.backlog.Pending, &result.backlog.Blocked, result.backlog.OldestPending
+		oldest = result.backlog.OldestPending
+		if !result.backlog.PendingTruncated {
+			pending = &result.backlog.Pending
+		}
+		if !result.backlog.BlockedTruncated {
+			blocked = &result.backlog.Blocked
+		}
 		cleanupEligible = result.backlog.CleanupEligible
 	}
 	observation := state.CommitRelayPollObservation{CleanupEligible: cleanupEligible}
@@ -157,14 +185,16 @@ func (m *Manager) pollSource(ctx context.Context, src state.CommitRelaySource, c
 
 func sourceBackoff(src state.CommitRelaySource, status string, timedOut, transportUnavailable bool) time.Duration {
 	switch status {
-	case "database_unavailable", "credential_unavailable", "schema_unqualified", "source_binding_unqualified":
+	case "database_unavailable", "credential_unavailable", "schema_unqualified", "source_binding_unqualified", "receipt_capacity":
 	default:
 		if !timedOut {
 			return 0
 		}
 	}
 	ceiling := relayMaxBackoff
-	if status == "database_unavailable" && transportUnavailable {
+	if status == "receipt_capacity" {
+		ceiling = time.Minute
+	} else if status == "database_unavailable" && transportUnavailable {
 		// Spread capped retries across sources, with a stable ceiling across
 		// scheduler replicas taking ownership of the same source.
 		offset := int64(crc32.ChecksumIEEE([]byte(src.ID))) % (relayTransportSpread.Milliseconds() + 1)
@@ -175,7 +205,7 @@ func sourceBackoff(src state.CommitRelaySource, status string, timedOut, transpo
 
 // processReplays gives replay a share of the source deadline. A failed request
 // stays pending while the remaining requests and the normal delivery pass run.
-func (m *Manager) processReplays(ctx context.Context, relay *commitwork.Relay, src state.CommitRelaySource) (pending bool) {
+func (m *Manager) processReplays(ctx context.Context, relay *commitwork.Relay, src state.CommitRelaySource, allowed func() bool) (pending bool) {
 	budget := relayReplayBudget
 	if deadline, ok := ctx.Deadline(); ok {
 		budget = min(budget, time.Until(deadline)-relayDeliveryReserve)
@@ -193,17 +223,18 @@ func (m *Manager) processReplays(ctx context.Context, relay *commitwork.Relay, s
 		if replayCtx.Err() != nil {
 			return true
 		}
-		attemptCtx, cancelAttempt := context.WithTimeout(replayCtx, relayReplayStep)
-		_, attemptErr := relay.ReplayBlocked(attemptCtx, request.EventID)
-		cancelAttempt()
-		var delay time.Duration
-		if attemptErr != nil {
-			delay, pending = relayReplayRetry, true
-		}
-		recordCtx, cancelRecord := context.WithTimeout(replayCtx, relayReplayStep)
-		err := m.Store.RecordCommitReplayAttempt(recordCtx, src, request, delay)
-		cancelRecord()
-		pending = pending || err != nil
+		stepCtx, cancelStep := context.WithTimeout(replayCtx, 2*relayReplayStep)
+		retry, err := m.Store.ApplyCommitReplayAttempt(stepCtx, src, request, relayReplayRetry, func(ctx context.Context) error {
+			if !allowed() {
+				return state.ErrCommitRelayInactive
+			}
+			attemptCtx, cancelAttempt := context.WithTimeout(ctx, relayReplayStep)
+			defer cancelAttempt()
+			_, err := relay.ReplayBlocked(attemptCtx, request.EventID)
+			return err
+		})
+		cancelStep()
+		pending = pending || retry || err != nil
 	}
 	return pending
 }
@@ -225,6 +256,21 @@ func qualificationPollFailure(err error, status string) relayPollResult {
 }
 
 func (m *Manager) tickSource(ctx context.Context, src state.CommitRelaySource, connectBudget time.Duration) relayPollResult {
+	current, err := m.Store.CommitRelaySourceCurrent(ctx, src)
+	if err != nil {
+		return relayPollResult{status: "status_unavailable"}
+	}
+	if !current {
+		return relayPollResult{status: "lease_lost"}
+	}
+	allowed, err := m.permission(ctx, src)
+	if err != nil {
+		return relayPollResult{status: "status_unavailable"}
+	}
+	if !allowed() {
+		return relayPollResult{status: "capability_paused"}
+	}
+	ctx = state.WithCommitRelayAdmission(ctx, src, allowed)
 	raw, err := commitwork.OpenConnection(m.Identities, src.ID, src.SealedConnection)
 	if err != nil {
 		return relayPollResult{status: "credential_unavailable"}
@@ -249,18 +295,52 @@ func (m *Manager) tickSource(ctx context.Context, src state.CommitRelaySource, c
 		if budgetExpired {
 			return relayPollResult{deferToGeneral: true}
 		}
+		if errors.Is(err, commitwork.ErrConnectionAuthentication) {
+			return relayPollResult{status: "credential_unavailable"}
+		}
 		return relayPollResult{status: "database_unavailable", transportUnavailable: errors.Is(err, commitwork.ErrConnectionTransport)}
 	}
 	defer pool.Close()
+	if !allowed() {
+		return relayPollResult{status: "capability_paused"}
+	}
 	if err := commitwork.QualifySchemaVersion(ctx, pool, src.ContractVersion); err != nil {
 		return qualificationPollFailure(err, "schema_unqualified")
 	}
-	if err := commitwork.QualifySource(ctx, pool, src.ID); err != nil {
+	var captureID *string
+	if src.Changes.IsChanges() {
+		captureID = &src.Changes.CaptureID
+	}
+	if err := commitwork.QualifySource(ctx, pool, src.ID, captureID); err != nil {
 		return qualificationPollFailure(err, "source_binding_unqualified")
 	}
-	relay := commitwork.Relay{ContractVersion: src.ContractVersion, SourceID: src.ID, Pool: pool, Acceptor: &acceptor{store: m.Store, source: src}}
-	replayPending := m.processReplays(ctx, &relay, src)
+	payloadLimit := commitwork.ReceiptPayloadLimit
+	if src.Changes.IsChanges() {
+		payloadLimit = api.MustLimitsFor(api.PlanScale).MaxSourceBytesPerInvocation
+	}
+	relay := commitwork.Relay{ContractVersion: src.ContractVersion, SourceID: src.ID, CaptureID: captureID, Pool: pool,
+		Acceptor: &acceptor{store: m.Store, source: src}, PayloadLimit: payloadLimit}
+	if src.Changes.IsChanges() {
+		approved := make(map[string]bool)
+		relay.CaptureActivated = func(ctx context.Context, capture string) (bool, error) {
+			if approved[capture] {
+				return true, nil
+			}
+			active, err := m.Store.CommitChangesCaptureActivated(ctx, src.AccountID, src.ID, capture)
+			if err == nil && active {
+				approved[capture] = true
+			}
+			return active, err
+		}
+	}
+	replayPending := m.processReplays(ctx, &relay, src, allowed)
 	count, err := relay.Tick(ctx)
+	if !allowed() {
+		return relayPollResult{status: "capability_paused", accepted: count}
+	}
+	if errors.Is(err, state.ErrCommitRelayInactive) {
+		return relayPollResult{status: "lease_lost", accepted: count}
+	}
 	retention := m.AcceptedRetention
 	if retention == 0 {
 		retention = 7 * 24 * time.Hour
@@ -296,6 +376,9 @@ func (m *Manager) tickSource(ctx context.Context, src state.CommitRelaySource, c
 	if m.ReportCleanup != nil {
 		m.ReportCleanup(totalRemoved, time.Since(cleanupStarted), cleanupResult)
 	}
+	if errors.Is(cleanupErr, commitwork.ErrSourceBindingChanged) {
+		return relayPollResult{accepted: count, status: "source_binding_unqualified"}
+	}
 	var realtimeBacklog *commitwork.Backlog
 	if m.RealtimeEnabled {
 		n, observed, realtimeErr := m.tickRealtime(ctx, pool, src)
@@ -309,7 +392,7 @@ func (m *Manager) tickSource(ctx context.Context, src state.CommitRelaySource, c
 		}
 	}
 	rows, blockedErr := pool.Query(ctx, `SELECT event_id::text,left(event_type,256),
-	 CASE WHEN blocked_code IN ('invalid_event','invalid_routing','identity_conflict','destination_unqualified','payload_too_large','acceptance_rejected','event_schema_rejected') THEN blocked_code ELSE 'blocked' END,created_at
+	 CASE WHEN blocked_code IN ('invalid_event','invalid_routing','identity_conflict','destination_unqualified','payload_too_large','acceptance_rejected','event_schema_rejected','invalid_group_key','work_policy_reserved') THEN blocked_code ELSE 'blocked' END,created_at
  FROM public.gregale_outbox WHERE accepted_at IS NULL AND blocked_code IS NOT NULL ORDER BY created_at,event_id LIMIT 32`)
 	if blockedErr != nil {
 		return relayPollResult{accepted: count, status: "blocked_scan_pending"}
@@ -331,8 +414,10 @@ func (m *Manager) tickSource(ctx context.Context, src state.CommitRelaySource, c
 	if err := m.Store.RecordCommitBlockedEvents(ctx, src, items); err != nil {
 		return relayPollResult{accepted: count, status: "blocked_status_pending"}
 	}
-	backlog, backlogErr := relay.Backlog(ctx, cutoff)
+	backlog, backlogErr := relay.ObserveBacklog(ctx, cutoff)
 	if realtimeBacklog != nil {
+		backlog.PendingTruncated = backlog.PendingTruncated || realtimeBacklog.PendingTruncated
+		backlog.BlockedTruncated = backlog.BlockedTruncated || realtimeBacklog.BlockedTruncated
 		backlog.Pending += realtimeBacklog.Pending
 		backlog.Blocked += realtimeBacklog.Blocked
 		if realtimeBacklog.OldestPending != nil && (backlog.OldestPending == nil || realtimeBacklog.OldestPending.Before(*backlog.OldestPending)) {
@@ -342,6 +427,12 @@ func (m *Manager) tickSource(ctx context.Context, src state.CommitRelaySource, c
 	var snapshot *commitwork.Backlog
 	if backlogErr == nil {
 		snapshot = &backlog
+	}
+	if errors.Is(err, state.ErrCommitReceiptCapacity) {
+		return relayPollResult{accepted: count, status: "receipt_capacity", backlog: snapshot}
+	}
+	if errors.Is(err, errRealtimePollingUpgrade) {
+		return relayPollResult{accepted: count, status: "realtime_polling_upgrade_required", backlog: snapshot}
 	}
 	if err != nil {
 		return relayPollResult{accepted: count, status: "handoff_pending", backlog: snapshot}
@@ -359,6 +450,28 @@ func (m *Manager) tickSource(ctx context.Context, src state.CommitRelaySource, c
 		return relayPollResult{accepted: count, status: "blocked_events", backlog: snapshot}
 	}
 	return relayPollResult{accepted: count, status: "healthy", backlog: snapshot, connectDuration: connectDuration}
+}
+
+func (m *Manager) permission(ctx context.Context, src state.CommitRelaySource) (func() bool, error) {
+	if m.CapabilityEnabled == nil {
+		return func() bool { return true }, nil
+	}
+	account, err := m.Store.AccountByID(ctx, src.AccountID)
+	if err != nil {
+		return nil, err
+	}
+	app, err := m.Store.AppByID(ctx, src.AppID)
+	if err != nil {
+		return nil, err
+	}
+	capability := "gregale-commit"
+	if src.Changes.IsChanges() {
+		capability = "postgres-changes"
+	}
+	subject := platformflags.Subject{AccountID: account.ID, Plan: string(account.Plan), OrgID: app.OrgID}
+	return func() bool {
+		return account.Status == state.AccountActive && app.Status != state.AppDeleted && m.CapabilityEnabled(capability, subject)
+	}, nil
 }
 
 func (m *Manager) Run(ctx context.Context) error {
@@ -411,6 +524,10 @@ func (m *Manager) reservedConnectDeadline(observedMS int32) time.Duration {
 type acceptor struct {
 	store  Store
 	source state.CommitRelaySource
+}
+
+func (a *acceptor) RetainedPayloadBytes(ctx context.Context, event string) (int, error) {
+	return a.store.CommitRetainedPayloadBytes(ctx, a.source.AccountID, a.source.ID, event)
 }
 
 func (a *acceptor) Accept(ctx context.Context, e commitwork.Event) (commitwork.Receipt, error) {
@@ -488,6 +605,9 @@ func convert(r state.CommitReceipt, err error) (commitwork.Receipt, error) {
 	}
 	if errors.Is(err, state.ErrEventSchemaRequired) || errors.Is(err, state.ErrEventSchemaUnknown) || errors.Is(err, state.ErrEventDataInvalid) {
 		err = &commitwork.PermanentError{Code: "event_schema_rejected"}
+	}
+	if errors.Is(err, state.ErrCommitReceiptPayloadTooLarge) {
+		err = &commitwork.PermanentError{Code: "payload_too_large"}
 	}
 	if errors.Is(err, state.ErrInvalidArgument) || errors.Is(err, state.ErrNotFound) {
 		err = &commitwork.PermanentError{Code: "destination_unqualified"}

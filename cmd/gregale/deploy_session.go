@@ -22,6 +22,7 @@ const deploySessionVersion = 1
 // Save only recovery metadata and explicitly selected, non-secret settings.
 // In particular, never save a deployment request, manifest or environment map.
 type deploySessionRecord struct {
+	PostgresChanges           *deployPostgresChangesStep         `json:"postgres_changes,omitempty"`
 	Project                   *savedProjectDeploy                `json:"project,omitempty"`
 	CronConfiguration         *api.DeploymentConfigurationStatus `json:"cron_configuration,omitempty"`
 	UploadAcceptanceUncertain bool                               `json:"upload_acceptance_uncertain,omitempty"`
@@ -255,6 +256,11 @@ func loadSavedDeploySession(c *Client, path string) (*savedDeploySession, error)
 		}
 		return s, nil
 	}
+	if step := r.PostgresChanges; step != nil && step.Desired != nil {
+		if err := step.Desired.Validate(); err != nil || step.Desired.RestoreSourceID != "" {
+			return nil, errors.New("deploy session has an invalid Postgres Changes declaration")
+		}
+	}
 	for _, step := range r.Settings {
 		if err := validateDeploySettingsStep(step); err != nil {
 			return nil, err
@@ -408,6 +414,9 @@ func (s *savedDeploySession) decorate(receipt *DeployReceipt) {
 		if j.Status != "activated" {
 			*receipt.ConfigurationComplete = false
 		}
+	}
+	if s.record.PostgresChanges.pending() {
+		*receipt.ConfigurationComplete = false
 	}
 	for _, step := range s.record.Settings {
 		if !step.Done {

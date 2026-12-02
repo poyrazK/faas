@@ -11,7 +11,7 @@ import (
 type CommitSourceResponse struct {
 	Destination          string     `json:"destination"`
 	ID                   string     `json:"id"`
-	AppID                string     `json:"app_id"`
+	AppID                string     `json:"app_id,omitempty"`
 	Name                 string     `json:"name"`
 	Enabled              bool       `json:"enabled"`
 	OperationPolicy      string     `json:"operation_policy,omitempty"`

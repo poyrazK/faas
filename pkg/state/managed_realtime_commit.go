@@ -61,6 +61,9 @@ func realtimeCommitHash(input ManagedRealtimeCommit) []byte {
 }
 
 func lockRealtimeCommit(ctx context.Context, tx pgx.Tx, input ManagedRealtimeCommit) (ManagedRealtimeChannelMessage, bool, error) {
+	if err := checkCommitRelayAdmission(ctx, tx, input.AccountID, input.SourceID); err != nil {
+		return ManagedRealtimeChannelMessage{}, false, err
+	}
 	// Serialize receipts per source, including across different channels. Locking
 	// the source also fences deletion/disable while a publish is being committed.
 	var app string

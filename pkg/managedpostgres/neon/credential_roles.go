@@ -415,7 +415,7 @@ func (i sqlRoleInfo) defaultCustomRole() string {
 // captureTables mirrors commit.CaptureTables: the Postgres change outbox
 // (ADR-20261112140000) is readable and writable only by its owner and its
 // relay, so an app login's "every public table" grant leaves it out.
-var captureTables = []string{"gregale_outbox", "gregale_commit_binding"}
+var captureTables = []string{"gregale_outbox", "gregale_commit_binding", "gregale_changes_heads", "gregale_changes_row_lanes"}
 
 func revokeCaptureTables(ctx context.Context, tx pgx.Tx, name string) error {
 	for _, table := range captureTables {
