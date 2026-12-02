@@ -19235,6 +19235,7 @@
       "close_requested_at",
       "closed_at",
       "created_at",
+      "desktop_resolution",
       "durability",
       "egress_allow",
       "egress_deny",
