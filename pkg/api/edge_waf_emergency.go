@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/google/uuid"
 )
@@ -81,6 +82,22 @@ func (r EdgeWAFEmergencyRule) SecLangID() int {
 // recorded under.
 func EdgeWAFEmergencyRuleUUID(id string) string {
 	return uuid.NewSHA1(edgeWAFEmergencyNamespace, []byte(id)).String()
+}
+
+var edgeWAFEmergencyUUIDs = sync.OnceValue(func() map[string]string {
+	out := make(map[string]string, 9999)
+	for n := 1; n <= 9999; n++ {
+		id := fmt.Sprintf("GM-%04d", n)
+		out[EdgeWAFEmergencyRuleUUID(id)] = id
+	}
+	return out
+})
+
+// EdgeWAFEmergencyRuleIDForUUID maps an event's rule_id back to the
+// emergency rule's GM id, retired rules included.
+func EdgeWAFEmergencyRuleIDForUUID(ruleUUID string) (string, bool) {
+	id, ok := edgeWAFEmergencyUUIDs()[ruleUUID]
+	return id, ok
 }
 
 // Active reports whether the rule runs (observe or block).

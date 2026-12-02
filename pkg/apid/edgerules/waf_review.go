@@ -159,7 +159,7 @@ func wafReviewAllGroups(since time.Time, events []state.EdgeRuleEvent, rules []s
 			k := wafReviewKey{rule: e.RuleID, crs: crs, path: path}
 			acc := groups[k]
 			if acc == nil {
-				acc = newWAFReviewAcc(k, byID[e.RuleID])
+				acc = newWAFReviewAcc(k, eventRule(byID, e.RuleID))
 				groups[k] = acc
 			}
 			acc.add(e, scanner, outside[e.ClientIP])

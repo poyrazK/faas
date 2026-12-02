@@ -472,6 +472,35 @@ produces more false positives; it is available in `observe` only. The
 `edge_waf_detections` alert preset notifies you of bursts, and blocked
 requests also count toward `edge_rejection_pressure`.
 
+### Gregale emergency rules
+
+When an exploit for widely used software is published, Gregale can add an
+emergency rule (`GM-0001`, `GM-0002`, ...) that checks every app's requests
+for it, on every plan and whether or not the app has a `waf` rule. A rule in
+observe records its matches; a rule in block answers 403 naming the rule.
+Gregale usually starts a rule in observe and blocks once it has checked the
+rule does not catch normal traffic. The rules run before your app's own edge
+rules.
+
+Matches appear in `gregale edge rule events` and the WAF review as
+"Gregale emergency rule GM-NNNN". List the active rules and what your app
+excludes:
+
+```
+gregale edge rule emergency list --app my-api
+```
+
+If a rule refuses requests your app needs, turn it off for that app; the
+change reaches every gateway within seconds:
+
+```
+gregale edge rule emergency disable GM-0001 --app my-api
+gregale edge rule emergency enable GM-0001 --app my-api
+```
+
+An app can turn off at most 50 rules. A turned-off rule does not protect
+that app, so patch the affected software instead.
+
 ## Browser challenge
 
 A `kind=challenge` edge rule keeps scripts and scrapers off browser pages.

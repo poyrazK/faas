@@ -741,6 +741,23 @@ func validateRuntimeConfigValue(def runtimeConfigDefinition, value json.RawMessa
 	return nil
 }
 
+// wafEmergencyRuleSet is the applied edge_waf_emergency_rules value
+// (ADR-20261202210153); a value that does not parse reads as no rules.
+func (s *server) wafEmergencyRuleSet() api.EdgeWAFEmergencyRuleSet {
+	if s.runtimeConfig == nil {
+		return api.EdgeWAFEmergencyRuleSet{}
+	}
+	raw := s.runtimeConfig.Value(api.EdgeWAFEmergencyRulesKey)
+	if len(raw) == 0 {
+		return api.EdgeWAFEmergencyRuleSet{}
+	}
+	set, err := api.ParseEdgeWAFEmergencyRuleSet(raw)
+	if err != nil {
+		return api.EdgeWAFEmergencyRuleSet{}
+	}
+	return set
+}
+
 // validateIntSetting checks an integer setting against its bounds and shape.
 func validateIntSetting(lo, hi int, valid func(int) bool) func(json.RawMessage) error {
 	return func(value json.RawMessage) error {

@@ -774,6 +774,10 @@ func (r pgRouter) toAppWithDeployment(ctx context.Context, app state.App, exact 
 	if err != nil {
 		return gateway.App{}, false, err
 	}
+	wafEmergencyExclusions, err := r.wafEmergencyExclusions(ctx, app.ID)
+	if err != nil {
+		return gateway.App{}, false, err
+	}
 	requestRateLimitRPS, requestRateLimitBurst := 0, 0
 	if app.RequestRateLimitRPS != nil {
 		requestRateLimitRPS = *app.RequestRateLimitRPS
@@ -787,6 +791,7 @@ func (r pgRouter) toAppWithDeployment(ctx context.Context, app state.App, exact 
 		ResourceOwnerID:              acct.ResourceOrgID,
 		EdgeRuleScope:                edgeRuleScope,
 		SecurityQuarantined:          securityQuarantined,
+		WAFEmergencyExclusions:       wafEmergencyExclusions,
 		Visibility:                   api.NormalizeAppVisibility(app.Visibility),
 		AccountStatus:                string(acct.Status),
 		AccountAbuseHeld:             acct.AbuseHeld(),
@@ -1001,6 +1006,28 @@ func edgeAnswersFromManifest(manifest state.AppManifest) ([]byte, string, bool, 
 // Empty in → empty out (custom-domain-only routing).
 func appsSuffix(domain string) string {
 	return hostidentity.AppsSuffix(domain)
+}
+
+// wafEmergencyExclusions returns the WAF emergency rules the app's owner
+// excluded (ADR-20261202210153). A change notifies app_changed, which drops
+// the app from the cache, so the next request reads them again.
+func (r *pgRouter) wafEmergencyExclusions(ctx context.Context, appID string) ([]string, error) {
+	store, ok := r.store.(state.WAFEmergencyExclusionStore)
+	if !ok {
+		return nil, nil
+	}
+	rows, err := store.ListAppWAFEmergencyExclusions(ctx, appID)
+	if err != nil {
+		return nil, fmt.Errorf("load waf emergency exclusions for app %s: %w", appID, err)
+	}
+	if len(rows) == 0 {
+		return nil, nil
+	}
+	out := make([]string, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, row.RuleID)
+	}
+	return out, nil
 }
 
 // invalidator is the slice of gateway.PGBackend the notify loop drives. Declared

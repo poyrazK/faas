@@ -3105,7 +3105,11 @@
       "created_by",
       "rule_id"
     ],
-    "kind": "configuration"
+    "kind": "configuration",
+    "capabilities": [],
+    "clone": {
+      "owner": "app"
+    }
   },
   {
     "table": "app_wake_transitions",

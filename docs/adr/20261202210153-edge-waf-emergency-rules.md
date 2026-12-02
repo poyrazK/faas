@@ -86,13 +86,18 @@ as quickly.
    whose `rule_id` is the emergency rule's stable UUID (a UUIDv5 of its
    `GM-` id, so `edge_rule_events` needs no schema change) and whose WAF
    rule ids hold its SecLang id. Events, the WAF review and `gregale edge
-   rule events` label it "Gregale emergency rule GM-NNNN" with its title
-   and reference. A customer can exclude a rule for one app
-   (`gregale edge rule waf emergency exclude GM-NNNN --app`, the review's
-   Exclude button and the API); exclusions are customer intent, owned by
-   apid in a new table, and reach gateways with the app's edge rules.
-   The block page names the rule so a customer whose traffic is refused
-   knows what to exclude.
+   rule events` label it "Gregale emergency rule GM-NNNN";
+   `gregale edge rule emergency list` (`GET /v1/apps/{slug}/edge-rules/waf-emergency`)
+   shows each active rule's title, reference and mode, never its SecLang.
+   A customer can exclude a rule for one app
+   (`gregale edge rule emergency disable GM-NNNN --app`, `enable` to undo;
+   `PUT`/`DELETE .../waf-emergency/{rule}/exclusion`), at most 50 per app.
+   Exclusions are customer intent, owned by apid in
+   `app_waf_emergency_exclusions`; a change notifies `app_changed`, each
+   gateway drops the app from its cache and reads the exclusions with the
+   app. A dashboard Exclude button can follow on the same API. The block
+   response names the rule so a customer whose traffic is refused knows
+   what to exclude.
 
 ### Rejected
 
