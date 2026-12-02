@@ -1460,7 +1460,8 @@ The Postgres and MemStore conformance cases and the apidserver watch tests pass.
 
 [ADR-1451](adr/1451-guarded-reversible-config-changes.md): every customer env
 or secret write records a revision of the scope's config (`gregale env
-history`), and `gregale env rollback <revision>` restores its variables. A
+history`), and `gregale env rollback <revision>` restores its variables and
+removes secrets added since. A
 change to a scope with a live deployment opens a config guard. The guard judges
 the first traffic served with the new config against the old config and, when
 the new config fails, restores the previous variables and replaced secrets

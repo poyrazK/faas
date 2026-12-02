@@ -522,6 +522,8 @@ const UploadSessionOffsetConflictCode = uploadSessionOffsetConflictCode
 
 // Package-level vars
 var TerminalSafe = terminalSafe
+var AppCopyFallbackDest = appCopyFallbackDest
+var PostgresDisplayState = postgresDisplayState
 var ParsePostgresSuspendTimeout = parsePostgresSuspendTimeout
 var RenderPostgresSuspendTimeout = renderPostgresSuspendTimeout
 var RenderPostgresActivity = renderPostgresActivity
@@ -1353,7 +1355,7 @@ var EnableDataAPILive = enableDataAPILive
 var EncodeCustomerOperationRecoveryReceipt = encodeCustomerOperationRecoveryReceipt
 var EndpointRecoveryReport = endpointRecoveryReport
 var EndpointRecoverySpec = endpointRecoverySpec
-var EnsurePostgresEgress = ensurePostgresEgress
+var AnnouncePostgresEgress = announcePostgresEgress
 var EnsureSourceRefApp = ensureSourceRefApp
 var DeployPreviewSource = deployPreviewSource
 var ErrAuth = errAuth
@@ -3366,6 +3368,9 @@ var (
 		return overrideAuthProject(project, authInitOptions{typescript: typescript, src: src, nextMajor: nextMajor, fastapi: fastapi, esm: esm})
 	}
 )
+
+var EmptyBucket = emptyBucket
+var CommittedProjectName = committedProjectName
 
 // MCPListingRunChecks exposes mcpListingRunChecks (ADR-20261129075023).
 var MCPListingRunChecks = mcpListingRunChecks

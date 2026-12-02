@@ -304,7 +304,10 @@ type browserToolResult struct {
 	Tabs          []json.RawMessage `json:"tabs,omitempty"`
 	WaitMet       *bool             `json:"wait_met,omitempty"`
 	PopupsBlocked int               `json:"popups_blocked,omitempty"`
-	ResultURL     string            `json:"result_url,omitempty"`
+	// Downloads are the files the action downloaded into the workspace
+	// (ADR-20261201180101 §2).
+	Downloads []json.RawMessage `json:"downloads,omitempty"`
+	ResultURL string            `json:"result_url,omitempty"`
 	// ScreenshotURL serves the action's screenshot; ScreenshotError says
 	// why an asked-for one was not kept.
 	ScreenshotURL   string `json:"screenshot_url,omitempty"`
@@ -324,6 +327,7 @@ type browserSnapshot struct {
 	Tabs          []json.RawMessage `json:"tabs"`
 	WaitMet       *bool             `json:"wait_met"`
 	PopupsBlocked int               `json:"popups_blocked"`
+	Downloads     []json.RawMessage `json:"downloads"`
 }
 
 // browserEndResult reads what the action left: the snapshot when the
@@ -339,7 +343,7 @@ func browserEndResult(end agentstore.SandboxActionEnd) browserToolResult {
 	case end.ExitCode != nil && *end.ExitCode == 0 && json.Unmarshal(end.Output, &snap) == nil:
 		result.URL, result.Title, result.Status, result.Elements = snap.URL, snap.Title, snap.Status, snap.Elements
 		result.MoreElements, result.Text, result.Truncated = snap.MoreElements, snap.Text, snap.Truncated
-		result.Tabs, result.WaitMet, result.PopupsBlocked = snap.Tabs, snap.WaitMet, snap.PopupsBlocked
+		result.Tabs, result.WaitMet, result.PopupsBlocked, result.Downloads = snap.Tabs, snap.WaitMet, snap.PopupsBlocked, snap.Downloads
 	case end.ExitCode == nil:
 		result.Error = "the session ended before the action finished"
 		if end.OutcomeCode != "" {
@@ -382,6 +386,9 @@ func (h *Handler) browserEndPost(grant CallbackToken, inv rapInvocation, end age
 		case len(result.Tabs) > 0:
 			// result_url still lists them.
 			result.Tabs = nil
+		case len(result.Downloads) > 0:
+			// result_url still lists them all.
+			result.Downloads = result.Downloads[:len(result.Downloads)/2]
 		case result.Title != "" || result.Error != "":
 			result.Title, result.Error = shorten(result.Title), shorten(result.Error)
 		case len(result.URL) > 256:

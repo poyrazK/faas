@@ -172,3 +172,25 @@ configuration changes (with `env:write`) and undo; each such request writes
 the audit event `agent_approval.connect_grant` instead of opening an approval
 request. Organization floors, budgets, protected environments and every
 other request still ask as described here.
+
+## Amendment (2026-11-29): unlisted writes ask (default-deny)
+
+Prod hunt r84 found the gate failed open: only listed routes and DELETEs
+asked, so about 900 writes ran unapproved, among them renaming a live app,
+creating a webhook to an outside host, adding a domain and parking the app.
+Now every write that no table names asks in the `production` category. An
+app, deployment or edge-rule route asks only when it addresses a production
+app (`TargetApp`, `TargetDeployment`, `TargetEdgeRule`, read from the path);
+every other route asks on every account (`TargetNone`). A route added later
+therefore fails closed.
+
+`pkg/agentapproval/safe.go` lists what stays ungated: reads spelled as POST
+(plans, previews, checks, validations, dry runs), runtime, sign-in, inbound
+hook, telemetry and data-plane surfaces an agent key does not drive, and
+additive work inside the account (creating apps, projects, environments,
+buckets and uploads, jobs, crons and their runs; queue, realtime, invoke and
+event traffic; alerts, SLOs, dashboards and issue triage; Postgres create,
+queries and rehearsals). Exposure, renames, park and wake, scaling, members,
+network and auth policy, webhooks, domains and log drains ask. Bucket object
+deletions and app purges ask as `delete`. Validation: `TestUnlistedWritesAsk`,
+`TestSafeListNamesSpecOperations`.

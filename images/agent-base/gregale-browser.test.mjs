@@ -360,3 +360,63 @@ test('an action carries its ID to the timeline', () => {
   rec.recordEvent('action', { action_id: id }, area, 0);
   assert.equal(existsRec(join(area, 'events.jsonl')), false, 'recording is off');
 });
+
+test('download names are plain files that never clash', () => {
+  assert.equal(rec.downloadName('../../etc/passwd'), 'passwd');
+  assert.equal(rec.downloadName('C:\\Users\\a\\report.pdf'), 'report.pdf');
+  assert.equal(rec.downloadName('.hidden\u0007'), 'hidden');
+  assert.equal(rec.downloadName(''), 'download');
+  const long = rec.downloadName('x'.repeat(300) + '.csv');
+  assert.ok(Buffer.byteLength(long) <= 200 && long.endsWith('.csv'));
+  const taken = new Set(['/d/a.pdf', '/d/a (1).pdf']);
+  assert.equal(rec.uniqueName('/d', 'a.pdf', (p) => taken.has(p)), 'a (2).pdf');
+  assert.equal(rec.uniqueName('/d', 'b.pdf', (p) => taken.has(p)), 'b.pdf');
+  assert.equal(rec.workspacePath('/workspace/downloads/a.pdf'), 'downloads/a.pdf');
+});
+
+test('the download cap comes from the environment', () => {
+  assert.equal(rec.downloadMaxBytes({}), rec.DOWNLOAD_DEFAULT_MB << 20);
+  assert.equal(rec.downloadMaxBytes({ GREGALE_BROWSER_DOWNLOAD_MAX_MB: '0' }), 0);
+  assert.equal(rec.downloadMaxBytes({ GREGALE_BROWSER_DOWNLOAD_MAX_MB: '1024' }), 1024 << 20);
+  assert.equal(rec.downloadMaxBytes({ GREGALE_BROWSER_DOWNLOAD_MAX_MB: 'lots' }), rec.DOWNLOAD_DEFAULT_MB << 20);
+});
+
+test('downloads finish under their name, stop at the cap and are reported once', async () => {
+  const state = mkdtempSync(join(tmpdir(), 'dl-state-'));
+  const dir = mkdtempSync(join(tmpdir(), 'dl-'));
+  const log = { read: () => rec.readDownloads(state), write: (l) => writeFileSync(join(state, 'downloads.json'), JSON.stringify(l)) };
+  let free = 1 << 30;
+  const t = rec.downloadTracker({ dir, maxBytes: 1000, free: () => free, now: () => 5, log });
+  t.begin({ guid: 'g1', suggestedFilename: 'invoice.pdf' });
+  t.begin({ guid: 'g2', suggestedFilename: 'big.zip' });
+  t.begin({ guid: 'g3', suggestedFilename: 'slow.bin' });
+  assert.deepEqual(t.progress({ guid: 'g1', receivedBytes: 400, totalBytes: 400, state: 'inProgress' }), {});
+  assert.deepEqual(t.progress({ guid: 'g2', receivedBytes: 10, totalBytes: 5000, state: 'inProgress' }), { cancel: 'too_large' });
+  assert.deepEqual(t.progress({ guid: 'g2', receivedBytes: 20, totalBytes: 5000, state: 'inProgress' }), {}, 'a canceled download stays canceled');
+  writeFileSync(join(dir, 'invoice.pdf'), 'older');
+  assert.deepEqual(t.progress({ guid: 'g1', receivedBytes: 400, totalBytes: 400, state: 'completed' }), { done: { name: 'invoice (1).pdf' } });
+  let got = await rec.actionDownloads(0, state);
+  assert.deepEqual(got, [
+    { state: 'completed', bytes: 400, path: join(dir, 'invoice (1).pdf') },
+    { state: 'canceled', bytes: 10, name: 'big.zip', reason: 'too_large' },
+    { state: 'in_progress', bytes: 0, name: 'slow.bin' },
+  ]);
+  free = 1 << 20;
+  assert.deepEqual(t.progress({ guid: 'g3', receivedBytes: 10, totalBytes: 900, state: 'inProgress' }), { cancel: 'workspace_full' });
+  got = await rec.actionDownloads(0, state);
+  assert.deepEqual(got, [{ state: 'canceled', bytes: 10, name: 'slow.bin', reason: 'workspace_full' }], 'only what was not reported final');
+  assert.deepEqual(await rec.actionDownloads(0, state), []);
+});
+
+test('an action waits for a download it started', async () => {
+  const state = mkdtempSync(join(tmpdir(), 'dl-wait-'));
+  writeFileSync(join(state, 'downloads.json'), JSON.stringify([{ guid: 'g', name: 'a.txt', state: 'in_progress', bytes: 0 }]));
+  let clock = 0;
+  const sleep = async () => {
+    clock += 200;
+    if (clock === 400) {
+      writeFileSync(join(state, 'downloads.json'), JSON.stringify([{ guid: 'g', name: 'a.txt', path: 'downloads/a.txt', state: 'completed', bytes: 3 }]));
+    }
+  };
+  assert.deepEqual(await rec.actionDownloads(10_000, state, () => clock, sleep), [{ state: 'completed', bytes: 3, path: 'downloads/a.txt' }]);
+});
