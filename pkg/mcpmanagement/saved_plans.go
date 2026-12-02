@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/onebox-faas/faas/pkg/api"
 )
 
 type savedPlanReference struct {

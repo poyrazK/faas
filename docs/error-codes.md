@@ -2594,7 +2594,7 @@ See [Apps](apps.md#task-history).
 
 HTTP 403 Forbidden · App limit reached; Environment branch limit reached; PR preview environment too large
 
-See [Plans and pricing](plans.md#at-a-glance).
+See [Plans and pricing](plans.md#at-a-glance), [Use Gregale from coding agents](agents.md).
 
 ### `plan_limit_build_minutes`
 
