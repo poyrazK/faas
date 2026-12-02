@@ -93449,13 +93449,6 @@ CREATE INDEX org_memberships_account_idx ON public.org_memberships USING btree (
 
 
 --
--- Name: org_memberships_one_owner_idx; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE UNIQUE INDEX org_memberships_one_owner_idx ON public.org_memberships USING btree (org_id) WHERE ((role = 'owner'::text) AND (removed_at IS NULL));
-
-
---
 -- Name: orgs_created_at_idx; Type: INDEX; Schema: public; Owner: -
 --
 

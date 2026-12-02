@@ -8017,7 +8017,7 @@ func ErrOrgInvitationExpired() *Problem {
 func ErrOrgLastOwner() *Problem {
 	return NewProblem(http.StatusConflict, CodeOrgLastOwner,
 		"Cannot remove the last owner",
-		"transfer ownership to another member before removing or demoting this role.").
+		"make another member an owner, or transfer ownership, before removing, demoting or leaving as the last owner.").
 		WithDocs(docsBase + "/orgs#changing-roles-removing-members-and-ownership")
 }
 
