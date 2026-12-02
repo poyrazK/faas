@@ -752,7 +752,7 @@ var catalog = []Spec{
 		Key:   OrgMultipleOwners,
 		Label: "Several organization owners",
 		Description: "Let an organization's owner make another member an owner from a signed-in browser (POST /v1/orgs/{slug}/owners, " +
-			"gregale org owner add). Owners are equal; the last one cannot step down, leave or be removed. Decided per organization. " +
+			"gregale org owner grant). Owners are equal; the last one cannot step down, leave or be removed. Decided per organization. " +
 			"Off, the route answers 404 and organizations keep one owner; owners added while it was on stay owners.",
 		ADR:        "ADR-20261201201442",
 		Consumers:  []string{"apid"},

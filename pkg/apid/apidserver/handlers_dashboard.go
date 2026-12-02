@@ -2778,13 +2778,18 @@ func (s *server) renderOrgDetail(w http.ResponseWriter, r *http.Request, log *sl
 			}
 		}
 		items := make([]dashboard.OrgMemberItem, 0, len(members))
+		owners := 0
 		for _, m := range members {
 			if m.RemovedAt != nil {
 				continue
 			}
+			if m.Role == state.OrgRoleOwner {
+				owners++
+			}
 			items = append(items, dashboardMembershipProjection(m, accts))
 		}
 		data.Members = items
+		data.RemovableOwners = data.MultipleOwners && owners > 1
 	}
 
 	// Invitations: cap at the first page (25 rows) — the full

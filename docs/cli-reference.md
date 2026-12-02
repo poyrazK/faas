@@ -12125,7 +12125,7 @@ Remove a member
 
 ### org owner
 
-set · add · remove
+set · grant · revoke
 
 #### org owner set
 
@@ -12138,22 +12138,22 @@ Transfer org ownership in your signed-in browser
 | `--org <SLUG>` | organization slug | required |
 | `--to <USER-ID>` | user ID of the new owner | required |
 
-#### org owner add
+#### org owner grant
 
 Make a member another owner in your signed-in browser
 
-`gregale org owner add --org <SLUG> --member <USER-ID>`
+`gregale org owner grant --org <SLUG> --member <USER-ID>`
 
 | Flag | Meaning | |
 |---|---|---|
 | `--org <SLUG>` | organization slug | required |
 | `--member <USER-ID>` | user ID of the member | required |
 
-#### org owner remove
+#### org owner revoke
 
 Make an owner an admin in your signed-in browser
 
-`gregale org owner remove --org <SLUG> --member <USER-ID>`
+`gregale org owner revoke --org <SLUG> --member <USER-ID>`
 
 | Flag | Meaning | |
 |---|---|---|

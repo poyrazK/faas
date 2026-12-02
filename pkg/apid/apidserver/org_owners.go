@@ -102,7 +102,7 @@ func (s *server) ownerTargetChecks(next accountHandler) accountHandler {
 }
 
 // dashboardOrgOwnerAdd and dashboardOrgOwnerRemove render the confirm page
-// `gregale org owner add|remove` hands to (ADR-20261201201442).
+// `gregale org owner grant|revoke` hands to (ADR-20261201201442).
 //
 // Mounted at GET /dashboard/orgs/{slug}/owners/add?member=ACCOUNT_ID and
 // GET /dashboard/orgs/{slug}/owners/remove?member=ACCOUNT_ID.
