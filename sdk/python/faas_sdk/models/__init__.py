@@ -318,6 +318,10 @@ from .app_wake_response import AppWakeResponse
 from .app_wake_timeline_response import AppWakeTimelineResponse
 from .app_wake_timeline_response_trigger_class_histogram import AppWakeTimelineResponseTriggerClassHistogram
 from .app_wake_timeline_response_trigger_histogram import AppWakeTimelineResponseTriggerHistogram
+from .app_webhook_data_change import AppWebhookDataChange
+from .app_webhook_data_change_rule import AppWebhookDataChangeRule
+from .app_webhook_data_change_rule_ops_item import AppWebhookDataChangeRuleOpsItem
+from .app_webhook_data_change_rule_when import AppWebhookDataChangeRuleWhen
 from .app_webhook_delivery_attempt_list_response import AppWebhookDeliveryAttemptListResponse
 from .app_webhook_delivery_attempt_response import AppWebhookDeliveryAttemptResponse
 from .app_webhook_delivery_attempt_response_outcome import AppWebhookDeliveryAttemptResponseOutcome
@@ -662,6 +666,9 @@ from .custom_stage import CustomStage
 from .daily_usage_list_response import DailyUsageListResponse
 from .daily_usage_point import DailyUsagePoint
 from .daily_usage_response import DailyUsageResponse
+from .data_api_change_webhook_payload import DataAPIChangeWebhookPayload
+from .data_api_change_webhook_test_request import DataAPIChangeWebhookTestRequest
+from .data_api_change_webhook_test_request_op import DataAPIChangeWebhookTestRequestOp
 from .data_api_inspection_response import DataAPIInspectionResponse
 from .data_api_inspection_response_binding_identity import DataAPIInspectionResponseBindingIdentity
 from .data_api_inspection_response_binding_identity_status import DataAPIInspectionResponseBindingIdentityStatus
@@ -722,6 +729,8 @@ from .deleted_app_purge_response import DeletedAppPurgeResponse
 from .deleted_app_purge_response_pending_reason import DeletedAppPurgeResponsePendingReason
 from .deleted_app_summary import DeletedAppSummary
 from .deleted_app_summary_restore_blocker import DeletedAppSummaryRestoreBlocker
+from .deliver_app_event_response import DeliverAppEventResponse
+from .deliver_app_event_response_status import DeliverAppEventResponseStatus
 from .deploy_dev_source_body import DeployDevSourceBody
 from .deploy_dev_source_body_runtime import DeployDevSourceBodyRuntime
 from .deploy_token_response import DeployTokenResponse
@@ -918,6 +927,8 @@ from .edge_rule_validate_parameters_query import EdgeRuleValidateParametersQuery
 from .edge_rule_waf_action import EdgeRuleWAFAction
 from .edge_rule_waf_action_mode import EdgeRuleWAFActionMode
 from .edge_waf_exclusions_request import EdgeWAFExclusionsRequest
+from .edge_waf_promotion import EdgeWAFPromotion
+from .edge_waf_promotion_mode import EdgeWAFPromotionMode
 from .edge_waf_review_group import EdgeWAFReviewGroup
 from .edge_waf_review_group_assessment import EdgeWAFReviewGroupAssessment
 from .edge_waf_review_group_rule_mode import EdgeWAFReviewGroupRuleMode
@@ -3770,6 +3781,10 @@ __all__ = (
     "AppWakeTimelineResponse",
     "AppWakeTimelineResponseTriggerClassHistogram",
     "AppWakeTimelineResponseTriggerHistogram",
+    "AppWebhookDataChange",
+    "AppWebhookDataChangeRule",
+    "AppWebhookDataChangeRuleOpsItem",
+    "AppWebhookDataChangeRuleWhen",
     "AppWebhookDeliveryAttemptListResponse",
     "AppWebhookDeliveryAttemptResponse",
     "AppWebhookDeliveryAttemptResponseOutcome",
@@ -4096,6 +4111,9 @@ __all__ = (
     "DailyUsageListResponse",
     "DailyUsagePoint",
     "DailyUsageResponse",
+    "DataAPIChangeWebhookPayload",
+    "DataAPIChangeWebhookTestRequest",
+    "DataAPIChangeWebhookTestRequestOp",
     "DataAPIInspectionResponse",
     "DataAPIInspectionResponseBindingIdentity",
     "DataAPIInspectionResponseBindingIdentityStatus",
@@ -4156,6 +4174,8 @@ __all__ = (
     "DeleteDeploymentScopeExclusionResponse200",
     "DeleteFinancialBudgetRequest",
     "DeleteSecretPrefer",
+    "DeliverAppEventResponse",
+    "DeliverAppEventResponseStatus",
     "DeployDevSourceBody",
     "DeployDevSourceBodyRuntime",
     "DeploymentAliasListResponse",
@@ -4352,6 +4372,8 @@ __all__ = (
     "EdgeRuleWAFAction",
     "EdgeRuleWAFActionMode",
     "EdgeWAFExclusionsRequest",
+    "EdgeWAFPromotion",
+    "EdgeWAFPromotionMode",
     "EdgeWAFReviewGroup",
     "EdgeWAFReviewGroupAssessment",
     "EdgeWAFReviewGroupRuleMode",

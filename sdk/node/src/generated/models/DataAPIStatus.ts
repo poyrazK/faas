@@ -3,6 +3,7 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { DataAPIChangeHookStatus } from './DataAPIChangeHookStatus.js';
+import type { DataAPIEmbeddingStatus } from './DataAPIEmbeddingStatus.js';
 /**
  * What the platform knows about a Data API without waking it.
  */
@@ -16,5 +17,6 @@ export type DataAPIStatus = {
    */
   runtime_reports: 'available' | 'unavailable';
   change_hooks?: DataAPIChangeHookStatus;
+  embeddings?: DataAPIEmbeddingStatus;
 };
 

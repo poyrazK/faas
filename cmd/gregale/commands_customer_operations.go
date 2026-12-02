@@ -182,6 +182,13 @@ func parseCustomerOperationCommand(args []string) (customerOperationCommand, err
 	if c.verb == "list" {
 		expected = 0
 	}
+	if !c.self && strings.TrimSpace(c.app) == "" {
+		// Prod hunt r85: a linked checkout names the app, as for other
+		// app-scoped commands.
+		if linked, err := resolveAppFlagOrContext(""); err == nil {
+			c.app = linked
+		}
+	}
 	if len(positionals) != expected || fs.NArg() != 0 || (!c.self && strings.TrimSpace(c.app) == "") || c.timeout < 0 {
 		// "list requires --app and 0 operation ID positional argument(s)"
 		// read badly (Hunt 12 H12-48).

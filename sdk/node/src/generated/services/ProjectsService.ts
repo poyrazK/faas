@@ -1820,6 +1820,9 @@ export class ProjectsService {
    * without deleting the environment. Cancellation receipts are retained.
    * If managed resources cannot be revoked immediately, cleanup is durably queued and
    * retried; the deleted environment returns 202 while cleanup is pending.
+   * With retire_deployments=true the environment's live deployments are
+   * superseded and in-flight ones cancelled in the same transaction, so an
+   * environment still serving a release can be torn down.
    *
    * @returns any Project environment deleted; managed-resource cleanup is queued for retry.
    * @throws ApiError
@@ -1828,6 +1831,7 @@ export class ProjectsService {
     slug,
     environment,
     idempotencyKey,
+    retireDeployments,
   }: {
     /**
      * Project slug owning the environment.
@@ -1843,6 +1847,10 @@ export class ProjectsService {
      *
      */
     idempotencyKey?: string,
+    /**
+     * Stop and remove the environment's deployments as part of the delete.
+     */
+    retireDeployments?: boolean,
   }): CancelablePromise<any> {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'DELETE',
@@ -1853,6 +1861,9 @@ export class ProjectsService {
       },
       headers: {
         'Idempotency-Key': idempotencyKey,
+      },
+      query: {
+        'retire_deployments': retireDeployments,
       },
       errors: {
         401: `code: unauthorized`,

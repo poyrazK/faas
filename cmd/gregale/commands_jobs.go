@@ -1009,6 +1009,7 @@ func cmdJobsCancel(args []string) int {
 	}
 	fs := newFlagSet("jobs cancel", flag.ContinueOnError)
 	dryRun := fs.Bool("dry-run", false, "inspect cancellation target and effects without cancelling")
+	_ = fs.Bool("yes", false, "accepted for consistency; cancel does not prompt")
 	if err := parseInterspersed(fs, args); err != nil {
 		return 1
 	}

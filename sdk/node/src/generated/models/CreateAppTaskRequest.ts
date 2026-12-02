@@ -58,5 +58,9 @@ export type CreateAppTaskRequest = {
    * Allocate a pseudo-terminal; requires interactive.
    */
   tty?: boolean;
+  /**
+   * Run on the deployment serving this project environment (for example staging). Omit for production. Cannot be combined with verification_deployment_id or smoke_deployment_id.
+   */
+  environment?: string;
 };
 

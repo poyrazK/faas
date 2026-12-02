@@ -215,9 +215,12 @@ type Querier interface {
 	// (those carry no deployment; see the WHERE clause).
 	// Old config: requests in the baseline window before the guard opened.
 	// Telemetry is minute-bucketed, so instance start time attributes the change
-	// minute. Only deployments that existed when the guard opened count: a
-	// release deployed during the guard is judged by its own rollout, not
-	// blamed on the config. Uses request_telemetry_app_dep_received_idx.
+	// minute. Only deployments that existed at the latest change count: a
+	// release deployed after it is judged by its own rollout, not blamed on the
+	// config. One deployed between an earlier write and a later one that joined
+	// the guard serves the new config, so it counts (prod hunt r85: the guard
+	// skipped it, closed clean, and the first-wake rollback reverted the code
+	// instead). Uses request_telemetry_app_dep_received_idx.
 	// A default-scope value overlays every environment, so its guard also judges
 	// the project production lane (ADR-1451 amendment 1).
 	AppConfigGuardTelemetry(ctx context.Context, db DBTX, arg AppConfigGuardTelemetryParams) (AppConfigGuardTelemetryRow, error)
@@ -249,6 +252,10 @@ type Querier interface {
 	// caller bounds an unfinished task by its lease and timeout. started_at is
 	// bounded below by the longest a task can run so the index stays selective.
 	AppTasksInBillingWindow(ctx context.Context, db DBTX, arg AppTasksInBillingWindowParams) ([]AppTasksInBillingWindowRow, error)
+	// App webhook delivery outbox (ADR-20261101093517).
+	// A retried source event already recorded for this webhook needs no outbox
+	// room (ADR-20261129210000).
+	AppWebhookDeliveryRecorded(ctx context.Context, db DBTX, arg AppWebhookDeliveryRecordedParams) (bool, error)
 	AppendAPISandboxRunStep(ctx context.Context, db DBTX, arg AppendAPISandboxRunStepParams) (int64, error)
 	AppendAccountCreditLedgerEntry(ctx context.Context, db DBTX, arg AppendAccountCreditLedgerEntryParams) error
 	AppendEvent(ctx context.Context, db DBTX, arg AppendEventParams) error

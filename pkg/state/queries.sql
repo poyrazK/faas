@@ -30125,7 +30125,9 @@ SELECT c.* FROM alert_rule_channels b JOIN notification_channels c ON c.id = b.c
 WHERE b.rule_id = sqlc.arg(rule_id)::uuid ORDER BY c.name;
 -- name: ListAppDeploymentAuditBetween :many
 -- ADR-751 change timeline: one app's deployment_audit rows in [since, until).
-SELECT da.id, da.deployment_id::text AS deployment_id, da.kind, da.at
+SELECT da.id, da.deployment_id::text AS deployment_id, da.kind, da.at,
+       coalesce(da.data->>'phase', '')::text AS phase,
+       coalesce(da.data->>'error_code', '')::text AS error_code
 FROM deployment_audit da
 JOIN deployments d ON d.id = da.deployment_id
 JOIN apps a ON a.id = d.app_id

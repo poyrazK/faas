@@ -725,7 +725,7 @@ func printManagedServices(w io.Writer, managed []api.PlanManaged) {
 		}
 	}
 	if len(caches) > 0 {
-		fmt.Fprintln(w, "\nManaged Redis (provided by this deploy):")
+		fmt.Fprintln(w, "\nRedis-compatible caches (provided by this deploy):")
 		for _, m := range caches {
 			verb := "creates cache"
 			if m.Provision.Existing {

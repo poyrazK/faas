@@ -167,6 +167,8 @@ export type { AppUsageSummaryResponse } from './models/AppUsageSummaryResponse.j
 export type { AppWakeHistoryPage } from './models/AppWakeHistoryPage.js';
 export type { AppWakeResponse } from './models/AppWakeResponse.js';
 export type { AppWakeTimelineResponse } from './models/AppWakeTimelineResponse.js';
+export type { AppWebhookDataChange } from './models/AppWebhookDataChange.js';
+export type { AppWebhookDataChangeRule } from './models/AppWebhookDataChangeRule.js';
 export type { AppWebhookDeliveryAttemptListResponse } from './models/AppWebhookDeliveryAttemptListResponse.js';
 export type { AppWebhookDeliveryAttemptResponse } from './models/AppWebhookDeliveryAttemptResponse.js';
 export type { AppWebhookDeliveryHealthResponse } from './models/AppWebhookDeliveryHealthResponse.js';
@@ -327,6 +329,8 @@ export type { CustomStage } from './models/CustomStage.js';
 export type { DailyUsageListResponse } from './models/DailyUsageListResponse.js';
 export type { DailyUsagePoint } from './models/DailyUsagePoint.js';
 export type { DailyUsageResponse } from './models/DailyUsageResponse.js';
+export type { DataAPIChangeWebhookPayload } from './models/DataAPIChangeWebhookPayload.js';
+export type { DataAPIChangeWebhookTestRequest } from './models/DataAPIChangeWebhookTestRequest.js';
 export type { DataAPIInspectionResponse } from './models/DataAPIInspectionResponse.js';
 export type { DatabaseSwitch } from './models/DatabaseSwitch.js';
 export type { DatabaseSwitchDrain } from './models/DatabaseSwitchDrain.js';
@@ -362,6 +366,7 @@ export type { DeletedAppListResponse } from './models/DeletedAppListResponse.js'
 export type { DeletedAppPurgeResponse } from './models/DeletedAppPurgeResponse.js';
 export type { DeletedAppSummary } from './models/DeletedAppSummary.js';
 export type { DeleteFinancialBudgetRequest } from './models/DeleteFinancialBudgetRequest.js';
+export type { DeliverAppEventResponse } from './models/DeliverAppEventResponse.js';
 export type { DeploymentAliasListResponse } from './models/DeploymentAliasListResponse.js';
 export type { DeploymentAliasResponse } from './models/DeploymentAliasResponse.js';
 export type { DeploymentAttemptID } from './models/DeploymentAttemptID.js';
@@ -460,6 +465,7 @@ export type { EdgeRuleValidateAction } from './models/EdgeRuleValidateAction.js'
 export type { EdgeRuleValidateParameters } from './models/EdgeRuleValidateParameters.js';
 export type { EdgeRuleWAFAction } from './models/EdgeRuleWAFAction.js';
 export type { EdgeWAFExclusionsRequest } from './models/EdgeWAFExclusionsRequest.js';
+export type { EdgeWAFPromotion } from './models/EdgeWAFPromotion.js';
 export type { EdgeWAFReviewGroup } from './models/EdgeWAFReviewGroup.js';
 export type { EdgeWAFReviewResponse } from './models/EdgeWAFReviewResponse.js';
 export type { EgressOverageRequest } from './models/EgressOverageRequest.js';

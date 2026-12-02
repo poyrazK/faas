@@ -36,6 +36,11 @@ func cmdBucketSign(args []string) int {
 		PrintUsage(os.Stderr, bucketSignUsage, "bucket")
 		return 1
 	}
+	// Prod hunt r86: --expires 0s silently signed for the 5m default.
+	if flagWasSet(fs, "expires") && *expires <= 0 {
+		printCommandValidation(os.Stderr, "--expires must be between 1s and 15m; omit it for the 5m default\n")
+		return 1
+	}
 	request, err := bucketSignRequest(positional[2], *method, *expires, *size, *contentType)
 	if err != nil {
 		printCommandValidation(os.Stderr, "%v\n", err)
