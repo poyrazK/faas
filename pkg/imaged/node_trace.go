@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	pathpkg "path"
 	"path/filepath"
@@ -161,6 +162,15 @@ func filterNodeModules(layers []io.ReadCloser, trace sharedruntime.NodeTrace) ([
 	return readers, cleanup, nil
 }
 
+// splitLog is h.log, or a discarding logger for a Handler built without one
+// (unit tests of the shared-runtime split).
+func (h *Handler) splitLog() *slog.Logger {
+	if h.log == nil {
+		return slog.New(slog.DiscardHandler)
+	}
+	return h.log
+}
+
 // nodeToolchainLayers keeps every layer above the runner base for a release
 // command that needs the toolchain, and only the node_modules files the
 // commands load when the build's list covers them (ADR-20261130205742).
@@ -239,12 +249,12 @@ func npxShimLayer() ([]byte, error) {
 func (h *Handler) toolchainNodeTrace(ctx context.Context, archivePath string, start int, layers []io.ReadCloser, commands []string) (sharedRuntimeLayers, bool) {
 	list, err := scanNodeTrace(layers)
 	if err != nil {
-		h.log.Info("imaged: dependency list unreadable; keeping every layer", "err", err)
+		h.splitLog().Info("imaged: dependency list unreadable; keeping every layer", "err", err)
 		return sharedRuntimeLayers{}, false
 	}
 	trace, ok := nodeTraceFor(list, commands)
 	if !ok {
-		h.log.Info("imaged: dependency trace not applied; keeping every layer", "list_bytes", len(list),
+		h.splitLog().Info("imaged: dependency trace not applied; keeping every layer", "list_bytes", len(list),
 			"commands", commands, "traced", nodeTraceCommandsIn(list))
 		return sharedRuntimeLayers{}, false
 	}
@@ -258,7 +268,7 @@ func (h *Handler) toolchainNodeTrace(ctx context.Context, archivePath string, st
 	filtered, cleanup, err := filterNodeModules(all[start:], trace)
 	allCleanup()
 	if err != nil {
-		h.log.Info("imaged: dependency trace not applied; keeping every layer", "err", err)
+		h.splitLog().Info("imaged: dependency trace not applied; keeping every layer", "err", err)
 		return sharedRuntimeLayers{}, false
 	}
 	return sharedRuntimeLayers{layers: filtered, cleanup: cleanup, Reason: sharedruntime.ReasonReleasePackageManager, NodeTrace: true}, true

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
 	"strings"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -173,10 +172,7 @@ type sharedRuntimeSplit struct {
 // key names those instead of the result (ADR-20261112170911 amendment 1).
 func (h *Handler) sharedRuntimeAppLayersAt(ctx context.Context, runtime string, baseDiffIDs []string, archivePath string, config oci.Config, layers []io.ReadCloser, manifest *api.AppManifest, app state.App, release sharedRuntimeSplit) (sharedRuntimeLayers, error) {
 	releaseKeepsToolchain := release.keepsToolchain
-	log := h.log
-	if log == nil {
-		log = slog.New(slog.DiscardHandler)
-	}
+	log := h.splitLog()
 	above, err := oci.LayersAboveBase(baseDiffIDs, config.DiffIDs)
 	if err != nil {
 		return sharedRuntimeLayers{}, fmt.Errorf("runtime base %s does not match the build artifact: %w", runtime, err)
