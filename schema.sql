@@ -64413,6 +64413,39 @@ COMMENT ON COLUMN public.sandbox_actions.idempotency_key IS 'ADR-20261128180713 
 
 
 --
+-- Name: sandbox_browser_challenges; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_browser_challenges (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    sandbox_id uuid NOT NULL,
+    provider text NOT NULL,
+    page_origin text NOT NULL,
+    state text DEFAULT 'pending'::text NOT NULL,
+    attempts integer DEFAULT 0 NOT NULL,
+    available_at timestamp with time zone DEFAULT now() NOT NULL,
+    lease_until timestamp with time zone,
+    finished_at timestamp with time zone,
+    last_error text,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT sandbox_browser_challenges_attempts_check CHECK (((attempts >= 0) AND (attempts <= 10))),
+    CONSTRAINT sandbox_browser_challenges_finished_check CHECK (((state = 'pending'::text) = (finished_at IS NULL))),
+    CONSTRAINT sandbox_browser_challenges_last_error_check CHECK (((last_error IS NULL) OR (char_length(last_error) <= 256))),
+    CONSTRAINT sandbox_browser_challenges_page_origin_check CHECK ((char_length(page_origin) <= 512)),
+    CONSTRAINT sandbox_browser_challenges_provider_check CHECK ((provider ~ '^[a-z]{1,32}$'::text)),
+    CONSTRAINT sandbox_browser_challenges_state_check CHECK ((state = ANY (ARRAY['pending'::text, 'sent'::text, 'skipped'::text, 'failed'::text])))
+);
+
+
+--
+-- Name: TABLE sandbox_browser_challenges; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.sandbox_browser_challenges IS 'ADR-20261202083459 CAPTCHAs browser sessions reached; agentd inserts, meterd delivers and records the outcome.';
+
+
+--
 -- Name: sandbox_browser_profile_saves; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -64565,6 +64598,36 @@ CREATE TABLE public.sandbox_egress_policies (
 --
 
 COMMENT ON TABLE public.sandbox_egress_policies IS 'ADR-20261117091026 account default web-mode domain policy, written by apid.';
+
+
+--
+-- Name: sandbox_egress_proxies; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_egress_proxies (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    name text NOT NULL,
+    host text NOT NULL,
+    port integer NOT NULL,
+    scheme text NOT NULL,
+    sealed_url bytea NOT NULL,
+    aup_accepted_by uuid NOT NULL,
+    aup_accepted_at timestamp with time zone NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT sandbox_egress_proxies_host_check CHECK (((char_length(host) >= 1) AND (char_length(host) <= 253))),
+    CONSTRAINT sandbox_egress_proxies_name_check CHECK ((name ~ '^[a-z0-9][a-z0-9-]{0,62}$'::text)),
+    CONSTRAINT sandbox_egress_proxies_port_check CHECK ((((port >= 1) AND (port <= 65535)) AND (port <> ALL (ARRAY[25, 465, 587])))),
+    CONSTRAINT sandbox_egress_proxies_scheme_check CHECK ((scheme = ANY (ARRAY['http'::text, 'https'::text]))),
+    CONSTRAINT sandbox_egress_proxies_sealed_url_check CHECK (((octet_length(sealed_url) >= 1) AND (octet_length(sealed_url) <= 8192)))
+);
+
+
+--
+-- Name: TABLE sandbox_egress_proxies; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.sandbox_egress_proxies IS 'ADR-20261202083459 customer egress proxies for web sandbox sessions; apid is the only writer.';
 
 
 --
@@ -64760,6 +64823,7 @@ CREATE TABLE public.sandbox_sessions (
     browser_profile_mode text,
     record boolean DEFAULT false NOT NULL,
     desktop_resolution text,
+    egress_proxy_id uuid,
     CONSTRAINT sandbox_sessions_browser_profile_mode_check CHECK (((browser_profile_mode IS NULL) OR (browser_profile_mode = ANY (ARRAY['read_write'::text, 'read_only'::text])))),
     CONSTRAINT sandbox_sessions_closed_check CHECK (((state = ANY (ARRAY['closed'::text, 'expired'::text, 'failed'::text])) = (closed_at IS NOT NULL))),
     CONSTRAINT sandbox_sessions_desktop_resolution_check CHECK (((desktop_resolution IS NULL) OR (desktop_resolution ~ '^[1-9][0-9]{2,3}x[1-9][0-9]{2,3}$'::text))),
@@ -64832,6 +64896,13 @@ COMMENT ON COLUMN public.sandbox_sessions.task_output IS 'ADR-20261116182615: th
 --
 
 COMMENT ON COLUMN public.sandbox_sessions.desktop_resolution IS 'ADR-20261124075005: a desktop session''s screen as WIDTHxHEIGHT; agentd starts gregale-desktop at it. NULL: not a desktop.';
+
+
+--
+-- Name: COLUMN sandbox_sessions.egress_proxy_id; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.sandbox_sessions.egress_proxy_id IS 'ADR-20261202083459 the customer egress proxy a web session leaves through; a missing proxy fails the session.';
 
 
 --
@@ -82387,6 +82458,14 @@ ALTER TABLE ONLY public.sandbox_actions
 
 
 --
+-- Name: sandbox_browser_challenges sandbox_browser_challenges_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_browser_challenges
+    ADD CONSTRAINT sandbox_browser_challenges_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: sandbox_browser_profile_saves sandbox_browser_profile_saves_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -82456,6 +82535,22 @@ ALTER TABLE ONLY public.sandbox_browser_recordings
 
 ALTER TABLE ONLY public.sandbox_egress_policies
     ADD CONSTRAINT sandbox_egress_policies_pkey PRIMARY KEY (account_id);
+
+
+--
+-- Name: sandbox_egress_proxies sandbox_egress_proxies_account_name_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_egress_proxies
+    ADD CONSTRAINT sandbox_egress_proxies_account_name_key UNIQUE (account_id, name);
+
+
+--
+-- Name: sandbox_egress_proxies sandbox_egress_proxies_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_egress_proxies
+    ADD CONSTRAINT sandbox_egress_proxies_pkey PRIMARY KEY (id);
 
 
 --
@@ -95487,6 +95582,27 @@ CREATE INDEX sandbox_actions_screenshots_idx ON public.sandbox_actions USING btr
 --
 
 CREATE INDEX sandbox_actions_undelivered_idx ON public.sandbox_actions USING btree (finished_at) WHERE ((state = 'done'::text) AND (delivered_at IS NULL));
+
+
+--
+-- Name: sandbox_browser_challenges_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_browser_challenges_account_idx ON public.sandbox_browser_challenges USING btree (account_id);
+
+
+--
+-- Name: sandbox_browser_challenges_due_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_browser_challenges_due_idx ON public.sandbox_browser_challenges USING btree (available_at) WHERE (state = 'pending'::text);
+
+
+--
+-- Name: sandbox_browser_challenges_sandbox_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_browser_challenges_sandbox_idx ON public.sandbox_browser_challenges USING btree (sandbox_id, created_at DESC);
 
 
 --
@@ -122083,6 +122199,14 @@ ALTER TABLE ONLY public.sandbox_actions
 
 
 --
+-- Name: sandbox_browser_challenges sandbox_browser_challenges_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_browser_challenges
+    ADD CONSTRAINT sandbox_browser_challenges_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
 -- Name: sandbox_browser_profile_saves sandbox_browser_profile_saves_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -122128,6 +122252,14 @@ ALTER TABLE ONLY public.sandbox_browser_recordings
 
 ALTER TABLE ONLY public.sandbox_egress_policies
     ADD CONSTRAINT sandbox_egress_policies_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_egress_proxies sandbox_egress_proxies_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_egress_proxies
+    ADD CONSTRAINT sandbox_egress_proxies_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
 
 
 --
