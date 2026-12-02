@@ -6200,6 +6200,13 @@ type Limits struct {
 	// ProjectSecretCountMax bounds the secrets one project environment shares
 	// with its services (ADR-1139); each value uses SecretValueMaxBytes.
 	ProjectSecretCountMax int // (Free 8, Hobby 25, Pro 50, Scale 100)
+	// SecretGroupCountMax bounds the secret groups one owner (personal
+	// account or organization) keeps; SecretGroupKeyCountMax the keys of one
+	// group, each value using SecretValueMaxBytes; SecretGroupLinkCountMax the
+	// targets one group is linked into (ADR-20261130214124).
+	SecretGroupCountMax     int // (Free 2, Hobby 10, Pro 50, Scale 200)
+	SecretGroupKeyCountMax  int // = ProjectSecretCountMax (Free 8, Hobby 25, Pro 50, Scale 100)
+	SecretGroupLinkCountMax int // 100 on every plan
 	// PostgresBindingsPerAppMax bounds the live managed PostgreSQL bindings
 	// one app holds across every scope. Each binding issues its own provider
 	// role, so the count is capped on its own now that managed values left
@@ -7746,6 +7753,9 @@ var planLimits = map[Plan]Limits{
 		ServiceTCPSessionsPerAccount:   16,
 		SecretCountMax:                 8,
 		ProjectSecretCountMax:          8,
+		SecretGroupCountMax:            2,
+		SecretGroupKeyCountMax:         8,
+		SecretGroupLinkCountMax:        100,
 		PostgresBindingsPerAppMax:      8,
 		SecretValueMaxBytes:            4 * 1024,
 		EnvVarsMax:                     16,
@@ -8169,6 +8179,9 @@ var planLimits = map[Plan]Limits{
 		ServiceTCPSessionsPerAccount:   64,
 		SecretCountMax:                 25,
 		ProjectSecretCountMax:          25,
+		SecretGroupCountMax:            10,
+		SecretGroupKeyCountMax:         25,
+		SecretGroupLinkCountMax:        100,
 		PostgresBindingsPerAppMax:      25,
 		SecretValueMaxBytes:            8 * 1024,
 		EnvVarsMax:                     32,
@@ -8626,6 +8639,9 @@ var planLimits = map[Plan]Limits{
 		ServiceTCPSessionsPerAccount:   256,
 		SecretCountMax:                 50,
 		ProjectSecretCountMax:          50,
+		SecretGroupCountMax:            50,
+		SecretGroupKeyCountMax:         50,
+		SecretGroupLinkCountMax:        100,
 		PostgresBindingsPerAppMax:      50,
 		SecretValueMaxBytes:            16 * 1024,
 		EnvVarsMax:                     64,
@@ -9049,6 +9065,9 @@ var planLimits = map[Plan]Limits{
 		ServiceTCPSessionsPerAccount:   1024,
 		SecretCountMax:                 100,
 		ProjectSecretCountMax:          100,
+		SecretGroupCountMax:            200,
+		SecretGroupKeyCountMax:         100,
+		SecretGroupLinkCountMax:        100,
 		PostgresBindingsPerAppMax:      100,
 		SecretValueMaxBytes:            32 * 1024,
 		EnvVarsMax:                     256,

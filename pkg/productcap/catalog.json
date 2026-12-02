@@ -5842,9 +5842,11 @@
         "/v1/apps/{}/secret-requests",
         "/v1/apps/{}/secret-revocations",
         "/v1/apps/{}/secrets",
+        "/v1/secret-groups",
         "/v1/secrets"
       ],
       "cli": [
+        "secret-group",
         "secrets"
       ]
     },

@@ -7903,6 +7903,37 @@ var cliCommands = []cliCommand{
 		},
 	},
 	{
+		Name: "secret-group", DocSlug: "secrets", Short: "Share sealed values across projects and apps",
+		Subcommands: []cliSub{
+			{Name: "list", Short: "List secret groups", Flags: secretGroupOrgFlags},
+			{Name: "create", Short: "Create an empty secret group", Positionals: []string{"<name>"}, Flags: secretGroupOrgFlags, Examples: []string{"gregale secret-group create stripe-live"}},
+			{Name: "get", Short: "Show a group's keys and links", Positionals: []string{"<name>"}, Flags: secretGroupOrgFlags},
+			{Name: "delete", Short: "Delete a group and its values", Positionals: []string{"<name>"}, Flags: append([]cliFlag{
+				{Name: "unlink", Bool: true, Short: "remove every link first"},
+				{Name: "yes", Bool: true, Short: "confirm without prompting"},
+			}, secretGroupOrgFlags...)},
+			{Name: "set", Short: "Set keys of a group", Positionals: []string{"<name>", "[KEY=VALUE...]"}, Flags: append([]cliFlag{
+				{Name: "from-stdin", Bool: true, Short: "read KEY=VALUE pairs from stdin"},
+				{Name: "file", Value: "PATH", Short: "read KEY=VALUE pairs from a private file"},
+				{Name: "restart", Bool: true, Short: "restart linked apps still running an older value"},
+			}, secretGroupOrgFlags...), Examples: []string{"printf 'STRIPE_KEY=%s\\n' \"$KEY\" | gregale secret-group set stripe-live --from-stdin"}},
+			{Name: "rotate", Short: "Replace values of existing keys", Positionals: []string{"<name>", "[KEY=VALUE...]"}, Flags: append([]cliFlag{
+				{Name: "from-stdin", Bool: true, Short: "read KEY=VALUE pairs from stdin"},
+				{Name: "file", Value: "PATH", Short: "read KEY=VALUE pairs from a private file"},
+				{Name: "restart", Bool: true, Short: "restart linked apps still running an older value"},
+				{Name: "undo", Bool: true, Short: "restore each named key's previous value instead of setting a new one"},
+			}, secretGroupOrgFlags...), Examples: []string{"printf 'STRIPE_KEY=%s\\n' \"$KEY\" | gregale secret-group rotate stripe-live --from-stdin --restart", "gregale secret-group rotate stripe-live --undo STRIPE_KEY --restart"}},
+			{Name: "history", Short: "List a key's retained earlier values (metadata only)", Positionals: []string{"<name>", "<KEY>"}, Flags: secretGroupOrgFlags,
+				Examples: []string{"gregale secret-group history stripe-live STRIPE_KEY"}},
+			{Name: "unset", Short: "Remove keys from a group", Positionals: []string{"<name>", "<KEY>..."}, Flags: append([]cliFlag{
+				{Name: "purge-history", Bool: true, Short: "also destroy retained earlier values, so rotate --undo cannot bring them back"},
+			}, secretGroupOrgFlags...)},
+			{Name: "link", Short: "Link a group to a project environment or an app scope", Positionals: []string{"<name>"}, Flags: append(append([]cliFlag{}, secretGroupTargetFlags...), secretGroupOrgFlags...),
+				Examples: []string{"gregale secret-group link stripe-live --project shop --env production", "gregale secret-group link sentry --app api"}},
+			{Name: "unlink", Short: "Remove one link of a group", Positionals: []string{"<name>"}, Flags: append(append([]cliFlag{}, secretGroupTargetFlags...), secretGroupOrgFlags...)},
+		},
+	},
+	{
 		Name:    "secrets",
 		DocSlug: "secrets",
 		Short:   "Set, rotate and audit encrypted secrets for apps and environments",

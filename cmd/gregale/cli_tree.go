@@ -48,6 +48,7 @@ var cliTreeNouns = []cliTreeNoun{
 	{"invocation", "Run apps and functions, inspect calls and wait for results", "Run"},
 	{"function", "Generate typed clients for calls between a project's functions", "Run"},
 	{"env", "Set, list and sync an app's sealed variables", "Configure"},
+	{"secret-group", "Share sealed values across projects and apps", "Configure"},
 	{"domain", "Manage custom domains", "Configure"},
 	{"edge", "Manage edge rules, rule lists, caching and CORS", "Configure"},
 	{"api", "Manage your API: routes, OpenAPI spec, consumers and tenants", "Configure"},
@@ -290,6 +291,7 @@ var cliTreeAliases = []cliTreeAlias{
 	{"export", "export"},
 	{"pipeline", "pipeline"},
 	{"data-api", "data-api"},
+	{"secret-group", "secret-group"},
 	{"ai", "ai"},
 	{"realtime", "realtime"},
 
