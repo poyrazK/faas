@@ -11,12 +11,12 @@ import (
 )
 
 type applicationResponseArgs struct {
-	App          string `json:"app" jsonschema:"Gregale app slug"`
-	DeploymentID string `json:"deployment_id" jsonschema:"Exact accepted deployment UUID; not a revision or alias"`
-	Path         string `json:"path,omitempty" jsonschema:"App-relative GET path; defaults to /"`
-	ExpectJSON   string `json:"expect_json,omitempty" jsonschema:"Optional whole JSON value as text, at most 4096 bytes; must match to verify"`
-	Project      string `json:"project,omitempty" jsonschema:"Project slug required with a named environment"`
-	Environment  string `json:"environment,omitempty" jsonschema:"Registered named environment; omit for default"`
+	App          string  `json:"app" jsonschema:"Gregale app slug"`
+	DeploymentID string  `json:"deployment_id" jsonschema:"Exact accepted deployment UUID; not a revision or alias"`
+	Path         string  `json:"path,omitempty" jsonschema:"App-relative GET path; defaults to /"`
+	ExpectJSON   *string `json:"expect_json,omitempty" jsonschema:"Optional whole JSON value as text, at most 4096 bytes; must match to verify"`
+	Project      string  `json:"project,omitempty" jsonschema:"Project slug required with a named environment"`
+	Environment  string  `json:"environment,omitempty" jsonschema:"Registered named environment; omit for default"`
 }
 
 type applicationResponseResult struct {
@@ -47,7 +47,11 @@ func (m *management) verifyApplicationResponse(ctx context.Context, args applica
 	if !api.ValidDeploymentResponseCheckPath(args.Path) {
 		return nil, invalid("invalid_argument", "path must be a bounded app-relative GET path without a fragment or controls")
 	}
-	expectation, err := api.ParseDeploymentResponseExpectation(args.ExpectJSON)
+	var expected string
+	if args.ExpectJSON != nil {
+		expected = *args.ExpectJSON
+	}
+	expectation, err := api.ParseDeploymentResponseExpectation(expected, args.ExpectJSON != nil)
 	if err != nil {
 		return nil, invalid("invalid_argument", err.Error())
 	}

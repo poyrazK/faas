@@ -16833,6 +16833,644 @@ paths:
         '409': {$ref: '#/components/responses/Conflict'}
         '413': {$ref: '#/components/responses/SecretValueTooLarge'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/secret-groups:
+    get:
+      tags: [secrets]
+      operationId: listSecretGroups
+      summary: List your own secret groups.
+      description: |
+        Names and key counts of your own secret groups. A group is a named set
+        of sealed values shared across projects and apps.
+      responses:
+        '200':
+          description: The groups and the plan's group limit.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SecretGroupsResponse'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+    post:
+      tags: [secrets]
+      operationId: createSecretGroup
+      summary: Create an empty secret group.
+      description: Creates an empty group; set its keys afterwards.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CreateSecretGroupRequest'}
+      responses:
+        '201':
+          description: The new group.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SecretGroup'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '403': {$ref: '#/components/responses/PlanLimitSecretGroups'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/secret-groups/{name}:
+    parameters:
+      - name: name
+        in: path
+        required: true
+        description: Name of the group to read or delete.
+        schema: {type: string, pattern: '^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$'}
+    get:
+      tags: [secrets]
+      operationId: getSecretGroup
+      summary: Read a secret group and its keys.
+      description: Metadata of the group and its keys; values are write-only and never returned.
+      responses:
+        '200':
+          description: The group, its keys and the plan's per-group key limit.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SecretGroupResponse'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+    delete:
+      tags: [secrets]
+      operationId: deleteSecretGroup
+      summary: Delete a secret group and its values.
+      description: Deletes the group and every value it holds.
+      responses:
+        '204': {description: The group was deleted.}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/secret-groups/{name}/values/{key}:
+    parameters:
+      - name: name
+        in: path
+        required: true
+        description: Name of the group whose key is set or removed.
+        schema: {type: string, pattern: '^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$'}
+      - $ref: '#/components/parameters/SecretKey'
+    put:
+      tags: [secrets]
+      operationId: setSecretGroupValue
+      summary: Set a key of a secret group.
+      description: |
+        Seals the value for the fleet under the group's owner and creates the
+        key or replaces its value. Platform identity keys are rejected.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SetSecretGroupValueRequest'}
+      responses:
+        '200':
+          description: The stored group key's metadata.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SecretGroupValueResponse'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '403': {$ref: '#/components/responses/PlanLimitSecretGroupKeys'}
+        '413': {$ref: '#/components/responses/SecretValueTooLarge'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+    delete:
+      tags: [secrets]
+      operationId: deleteSecretGroupValue
+      summary: Remove a key from a secret group.
+      description: Removes one key and its value from the group. The removed value is retained for undo unless `purge_history=true`.
+      parameters:
+        - name: purge_history
+          in: query
+          required: false
+          description: Also destroy every retained earlier value of the key, so undo can no longer restore it.
+          schema: {type: boolean, default: false}
+      responses:
+        '204': {description: The group key was removed.}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/secret-groups/{name}/values/{key}/rotate:
+    parameters:
+      - name: name
+        in: path
+        required: true
+        description: Name of the group whose key is rotated.
+        schema: {type: string, pattern: '^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$'}
+      - $ref: '#/components/parameters/SecretKey'
+    post:
+      tags: [secrets]
+      operationId: rotateSecretGroupValue
+      summary: Replace the value of an existing key of a secret group.
+      description: Like PUT on the group key, but an unknown key is 404 instead of being created.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SetSecretGroupValueRequest'}
+      responses:
+        '200':
+          description: The rotated group key's metadata, with its new version.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SecretGroupValueResponse'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '413': {$ref: '#/components/responses/SecretValueTooLarge'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/orgs/{organization}/secret-groups:
+    parameters:
+      - $ref: '#/components/parameters/OrgProjectOrganization'
+    get:
+      tags: [secrets]
+      operationId: listOrgSecretGroups
+      summary: List an organization's secret groups.
+      description: |
+        Names and key counts of an organization's secret groups. A group is a named set
+        of sealed values shared across projects and apps.
+      responses:
+        '200':
+          description: The organization groups and the plan's group limit.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SecretGroupsResponse'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+    post:
+      tags: [secrets]
+      operationId: createOrgSecretGroup
+      summary: Create an empty secret group of an organization.
+      description: Creates an empty organization group; set its keys afterwards.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CreateSecretGroupRequest'}
+      responses:
+        '201':
+          description: The new organization group.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SecretGroup'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '403': {$ref: '#/components/responses/PlanLimitSecretGroups'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/orgs/{organization}/secret-groups/{name}:
+    parameters:
+      - $ref: '#/components/parameters/OrgProjectOrganization'
+      - name: name
+        in: path
+        required: true
+        description: Name of the organization group to read or delete.
+        schema: {type: string, pattern: '^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$'}
+    get:
+      tags: [secrets]
+      operationId: getOrgSecretGroup
+      summary: Read a secret group of an organization and its keys.
+      description: Metadata of the organization group and its keys; values are write-only and never returned.
+      responses:
+        '200':
+          description: The organization group, its keys and the plan's per-group key limit.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SecretGroupResponse'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+    delete:
+      tags: [secrets]
+      operationId: deleteOrgSecretGroup
+      summary: Delete a secret group of an organization and its values.
+      description: Deletes the organization group and every value it holds.
+      responses:
+        '204': {description: The organization group was deleted.}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/orgs/{organization}/secret-groups/{name}/values/{key}:
+    parameters:
+      - $ref: '#/components/parameters/OrgProjectOrganization'
+      - name: name
+        in: path
+        required: true
+        description: Name of the organization group whose key is set or removed.
+        schema: {type: string, pattern: '^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$'}
+      - $ref: '#/components/parameters/SecretKey'
+    put:
+      tags: [secrets]
+      operationId: setOrgSecretGroupValue
+      summary: Set a key of a secret group of an organization.
+      description: |
+        Seals the value for the fleet under the organization group's owner and creates the
+        key or replaces its value. Platform identity keys are rejected.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SetSecretGroupValueRequest'}
+      responses:
+        '200':
+          description: The stored organization group key's metadata.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SecretGroupValueResponse'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '403': {$ref: '#/components/responses/PlanLimitSecretGroupKeys'}
+        '413': {$ref: '#/components/responses/SecretValueTooLarge'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+    delete:
+      tags: [secrets]
+      operationId: deleteOrgSecretGroupValue
+      summary: Remove a key from a secret group of an organization.
+      description: Removes one key and its value from the organization group.
+      parameters:
+        - name: purge_history
+          in: query
+          required: false
+          description: Also destroy every retained earlier value of the organization group key, so undo can no longer restore it.
+          schema: {type: boolean, default: false}
+      responses:
+        '204': {description: The organization group key was removed.}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/orgs/{organization}/secret-groups/{name}/values/{key}/rotate:
+    parameters:
+      - $ref: '#/components/parameters/OrgProjectOrganization'
+      - name: name
+        in: path
+        required: true
+        description: Name of the organization group whose key is rotated.
+        schema: {type: string, pattern: '^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$'}
+      - $ref: '#/components/parameters/SecretKey'
+    post:
+      tags: [secrets]
+      operationId: rotateOrgSecretGroupValue
+      summary: Replace the value of an existing key of a secret group of an organization.
+      description: Like PUT on the organization group key, but an unknown key is 404 instead of being created.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SetSecretGroupValueRequest'}
+      responses:
+        '200':
+          description: The rotated organization group key's metadata, with its new version.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SecretGroupValueResponse'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '413': {$ref: '#/components/responses/SecretValueTooLarge'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/secret-groups/{name}/links:
+    parameters:
+      - name: name
+        in: path
+        required: true
+        description: Name of the group whose links are listed or added.
+        schema: {type: string, pattern: '^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$'}
+    get:
+      tags: [secrets]
+      operationId: listSecretGroupLinks
+      summary: List where a secret group is linked.
+      description: The project environments and app scopes that receive the group's keys.
+      responses:
+        '200':
+          description: The group's links and the per-group link limit.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SecretGroupLinksResponse'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+    post:
+      tags: [secrets]
+      operationId: linkSecretGroup
+      summary: Link a secret group to a project environment or an app scope.
+      description: |
+        Every service of the project environment, or the app in the scope,
+        receives the group's keys from its next start. Environment links rank
+        below the environment's own secrets, app links above them, and any
+        variable or app secret wins. A key another group already gives the
+        same target at the same level is refused with
+        secret_group_key_conflict. Linking an existing link returns it.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CreateSecretGroupLinkRequest'}
+      responses:
+        '200':
+          description: The group was already linked there; the existing link.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SecretGroupLink'}
+        '201':
+          description: The new group link.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SecretGroupLink'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '403': {$ref: '#/components/responses/PlanLimitSecretGroupLinks'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/secret-groups/{name}/links/{link}:
+    parameters:
+      - name: name
+        in: path
+        required: true
+        description: Name of the group to unlink.
+        schema: {type: string, pattern: '^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$'}
+      - name: link
+        in: path
+        required: true
+        description: ID of the group link to remove.
+        schema: {type: string}
+    delete:
+      tags: [secrets]
+      operationId: unlinkSecretGroup
+      summary: Remove one link of a secret group.
+      description: The group's keys stop reaching that target from its next start.
+      responses:
+        '204': {description: The group link was removed.}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/orgs/{organization}/secret-groups/{name}/links:
+    parameters:
+      - $ref: '#/components/parameters/OrgProjectOrganization'
+      - name: name
+        in: path
+        required: true
+        description: Name of the organization group whose links are listed or added.
+        schema: {type: string, pattern: '^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$'}
+    get:
+      tags: [secrets]
+      operationId: listOrgSecretGroupLinks
+      summary: List where a secret group of an organization is linked.
+      description: The project environments and app scopes that receive the organization group's keys.
+      responses:
+        '200':
+          description: The organization group's links and the per-group link limit.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SecretGroupLinksResponse'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+    post:
+      tags: [secrets]
+      operationId: linkOrgSecretGroup
+      summary: Link a secret group of an organization to a project environment or an app scope.
+      description: |
+        Every service of the project environment, or the app in the scope,
+        receives the organization group's keys from its next start. Environment links rank
+        below the environment's own secrets, app links above them, and any
+        variable or app secret wins. A key another organization group already gives the
+        same target at the same level is refused with
+        secret_group_key_conflict. Linking an existing link returns it.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CreateSecretGroupLinkRequest'}
+      responses:
+        '200':
+          description: The organization group was already linked there; the existing link.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SecretGroupLink'}
+        '201':
+          description: The new organization group link.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SecretGroupLink'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '403': {$ref: '#/components/responses/PlanLimitSecretGroupLinks'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/orgs/{organization}/secret-groups/{name}/links/{link}:
+    parameters:
+      - $ref: '#/components/parameters/OrgProjectOrganization'
+      - name: name
+        in: path
+        required: true
+        description: Name of the organization group to unlink.
+        schema: {type: string, pattern: '^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$'}
+      - name: link
+        in: path
+        required: true
+        description: ID of the organization group link to remove.
+        schema: {type: string}
+    delete:
+      tags: [secrets]
+      operationId: unlinkOrgSecretGroup
+      summary: Remove one link of a secret group of an organization.
+      description: The organization group's keys stop reaching that target from its next start.
+      responses:
+        '204': {description: The organization group link was removed.}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/secret-groups/{name}/reach:
+    parameters:
+      - name: name
+        in: path
+        required: true
+        description: Name of the group whose reach is listed.
+        schema: {type: string, pattern: '^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$'}
+    get:
+      tags: [secrets]
+      operationId: getSecretGroupReach
+      summary: List the apps a secret group reaches.
+      description: |
+        Every app and deployment scope that receives the group's keys, with how
+        many of its instances have booted and how many booted before the
+        group's latest value change, which keep an older value until they boot
+        again.
+      responses:
+        '200':
+          description: The app scopes the group reaches.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SecretGroupReachResponse'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/orgs/{organization}/secret-groups/{name}/reach:
+    parameters:
+      - $ref: '#/components/parameters/OrgProjectOrganization'
+      - name: name
+        in: path
+        required: true
+        description: Name of the organization group whose reach is listed.
+        schema: {type: string, pattern: '^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$'}
+    get:
+      tags: [secrets]
+      operationId: getOrgSecretGroupReach
+      summary: List the apps a secret group of an organization reaches.
+      description: |
+        Every app and deployment scope that receives the organization group's keys, with how
+        many of its instances have booted and how many booted before the
+        organization group's latest value change, which keep an older value until they boot
+        again.
+      responses:
+        '200':
+          description: The app scopes the organization group reaches.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SecretGroupReachResponse'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/secret-groups/{name}/values/{key}/versions:
+    parameters:
+      - name: name
+        in: path
+        required: true
+        description: Name of the group whose key history is listed.
+        schema: {type: string, pattern: '^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$'}
+      - $ref: '#/components/parameters/SecretKey'
+    get:
+      tags: [secrets]
+      operationId: listSecretGroupValueVersions
+      summary: List the retained earlier values of a key of a secret group.
+      description: |
+        The key's current metadata and its earlier values, newest first:
+        metadata only, never a value. Earlier values are kept for 30 days, at
+        most 10 per key; unsetting the key with `purge_history=true` or
+        deleting the group destroys them.
+      responses:
+        '200':
+          description: The key's current metadata and retained earlier values.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SecretGroupValueVersionsResponse'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/secret-groups/{name}/values/{key}/undo:
+    parameters:
+      - name: name
+        in: path
+        required: true
+        description: Name of the group whose key is restored.
+        schema: {type: string, pattern: '^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$'}
+      - $ref: '#/components/parameters/SecretKey'
+    post:
+      tags: [secrets]
+      operationId: undoSecretGroupValue
+      summary: Restore the previous value of a key of a secret group.
+      description: |
+        Copies back the newest retained value that differs from the current
+        one (or, for an unset key, the value it had), so every app the group
+        reaches reads it at its next boot. The replaced value is retained in
+        turn, so undoing again swaps back: undo toggles between the last two values. 404
+        `secret_version_not_retained` when nothing earlier is retained.
+      responses:
+        '200':
+          description: The key's metadata after the restore, and the version restored.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SecretGroupValueUndoResponse'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/PlanLimitSecretGroupKeys'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/orgs/{organization}/secret-groups/{name}/values/{key}/versions:
+    parameters:
+      - $ref: '#/components/parameters/OrgProjectOrganization'
+      - name: name
+        in: path
+        required: true
+        description: Name of the organization group whose key history is listed.
+        schema: {type: string, pattern: '^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$'}
+      - $ref: '#/components/parameters/SecretKey'
+    get:
+      tags: [secrets]
+      operationId: listOrgSecretGroupValueVersions
+      summary: List the retained earlier values of a key of a secret group of an organization.
+      description: |
+        The organization group key's current metadata and its earlier values, newest first:
+        metadata only, never a value. Earlier values are kept for 30 days, at
+        most 10 per key; unsetting the key with `purge_history=true` or
+        deleting the group destroys them.
+      responses:
+        '200':
+          description: The organization group key's current metadata and retained earlier values.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SecretGroupValueVersionsResponse'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/orgs/{organization}/secret-groups/{name}/values/{key}/undo:
+    parameters:
+      - $ref: '#/components/parameters/OrgProjectOrganization'
+      - name: name
+        in: path
+        required: true
+        description: Name of the organization group whose key is restored.
+        schema: {type: string, pattern: '^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$'}
+      - $ref: '#/components/parameters/SecretKey'
+    post:
+      tags: [secrets]
+      operationId: undoOrgSecretGroupValue
+      summary: Restore the previous value of a key of a secret group of an organization.
+      description: |
+        For an organization group, copies back the newest retained value that differs from the current
+        one (or, for an unset key, the value it had), so every app the group
+        reaches reads it at its next boot. The replaced value is retained in
+        turn, so undoing again swaps back: undo toggles between the last two values. 404
+        `secret_version_not_retained` when nothing earlier is retained.
+      responses:
+        '200':
+          description: The organization group key's metadata after the restore, and the version restored.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SecretGroupValueUndoResponse'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/PlanLimitSecretGroupKeys'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
   /v1/projects/{slug}/environments/{environment}/config/diff:
     parameters:
       - name: slug
@@ -24858,9 +25496,11 @@ paths:
       summary: Change a member's role.
       description: |
         Owner-only (`org.change_role`). Role cannot be `owner` on
-        this endpoint; transfer-ownership is the only path to owner.
-        The exactly-one-owner invariant lives::UpdateOrgMemberRole`'s tx; demoting the last
-        active owner surfaces as 409 `org_last_owner`.
+        this endpoint; add an owner with `POST /v1/orgs/{slug}/owners`
+        or transfer ownership. Demoting an owner needs a signed-in
+        browser session (`browser_session_required` for an API key) and
+        step-up; demoting the last active owner surfaces as 409
+        `org_last_owner`.
       requestBody:
         required: true
         content:
@@ -24888,10 +25528,8 @@ paths:
           content: {application/problem+json: {schema: {$ref: '#/components/schemas/Problem'}}}
         '409':
           description: |
-            `409 Conflict` — caller attempted to demote or remove
-            the only remaining active owner of the org. The
-            exactly-one-owner invariant lives on the
-            `org_memberships_one_owner_idx` partial unique index. Stable code `org_last_owner`.
+            `409 Conflict` — caller attempted to demote the last
+            active owner of the org. Stable code `org_last_owner`.
           content: {application/problem+json: {schema: {$ref: '#/components/schemas/Problem'}}}
         '429': {$ref: '#/components/responses/TooManyRequests'}
     delete:
@@ -24901,8 +25539,9 @@ paths:
       description: |
         Owner-only (`org.remove_members`). Stamps `removed_at` on
         the row (the row stays for audit; live-cap count drops).
-        Self-removal is rejected at the boundary; the last-owner
-        invariant surfaces as 409 `org_last_owner`. The member whose email
+        Self-removal is rejected at the boundary. Removing an owner
+        needs a signed-in browser session and step-up; removing the
+        last owner surfaces as 409 `org_last_owner`. The member whose email
         the organization bills to cannot be removed while the organization
         has a billing customer (409 `billing_contact_member`); set another
         billing email with `PUT /v1/orgs/{slug}/billing/email` first.
@@ -24928,10 +25567,8 @@ paths:
           content: {application/problem+json: {schema: {$ref: '#/components/schemas/Problem'}}}
         '409':
           description: |
-            `409 Conflict` — caller attempted to remove (DELETE) the only
-            the only remaining active owner of the org. The
-            exactly-one-owner invariant lives on the
-            `org_memberships_one_owner_idx` partial unique index. Stable code `org_last_owner`.
+            `409 Conflict` — caller attempted to remove (DELETE) the
+            last active owner of the org. Stable code `org_last_owner`.
           content: {application/problem+json: {schema: {$ref: '#/components/schemas/Problem'}}}
         '429': {$ref: '#/components/responses/TooManyRequests'}
         '503': {$ref: '#/components/responses/ServiceUnavailable'}
@@ -24943,8 +25580,9 @@ paths:
       operationId: leaveOrg
       summary: Leave an org.
       description: |
-        Ends the caller's own membership. Any role except owner may leave;
-        the owner transfers ownership first. A personal org cannot be left,
+        Ends the caller's own membership. Any role may leave; the last
+        owner adds another owner or transfers ownership first
+        (`org_last_owner`). A personal org cannot be left,
         and the org's billing contact must be replaced first
         (`billing_contact_member`).
       responses:
@@ -24968,8 +25606,8 @@ paths:
         Atomically promotes `new_owner_account_id` to owner and
         demotes the caller to admin via `Store.TransferOrgOwnership`
         (a single PostgreSQL tx with `FOR UPDATE` locks on both
-        rows). The exactly-one-owner invariant is enforced by the
-        partial unique `org_memberships_one_owner_idx`. The new owner must already be an active
+        rows). To keep your own ownership, add an owner with
+        `POST /v1/orgs/{slug}/owners` instead. The new owner must already be an active
         member of the org whose account is active. For a Free organization, the recipient must have
         available Free-organization ownership capacity; admission is serialized
         with organization creation and other incoming transfers. Needs a
@@ -24997,6 +25635,48 @@ paths:
           content: {application/problem+json: {schema: {$ref: '#/components/schemas/Problem'}}}
         '409':
           description: 'code: org_last_owner (caller not the active owner OR new owner already owner), or conflict (new owner''s account is suspended or pending deletion)'
+          content: {application/problem+json: {schema: {$ref: '#/components/schemas/Problem'}}}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/orgs/{slug}/owners:
+    parameters:
+      - $ref: '#/components/parameters/OrgSlug'
+    post:
+      tags: [orgs]
+      operationId: addOrgOwner
+      summary: Make an active member another owner.
+      description: |
+        Promotes `account_id` to owner. Owners are equal and nobody is
+        demoted; the last owner cannot step down, leave or be removed
+        (`org_last_owner`). Only an owner may call it, from a signed-in
+        browser session (an API key gets `browser_session_required`) with
+        step-up, or a recent sign-in for an account without two-factor.
+        The member's account must be active. For a Free organization the
+        member must have Free-organization ownership capacity. Every owner
+        and the new owner are emailed. Answers 404 where adding owners is
+        not available.
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {$ref: '#/components/schemas/AddOrgOwnerRequest'}}
+      responses:
+        '200':
+          description: The member, now an owner.
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/OrgMemberResponse'}}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403':
+          description: |
+            `403 Forbidden` — the caller is not an owner (`org_role_forbidden`),
+            is not in a signed-in browser (`browser_session_required`), or the
+            member already owns the maximum number of Free organizations
+            (`org_free_limit_exceeded`, with limit and observed count).
+          content: {application/problem+json: {schema: {$ref: '#/components/schemas/Problem'}}}
+        '404':
+          description: 'code: not_found (the member is not an active member, or adding owners is not available)'
+          content: {application/problem+json: {schema: {$ref: '#/components/schemas/Problem'}}}
+        '409':
+          description: 'code: conflict (the member is already an owner, or their account is suspended or pending deletion)'
           content: {application/problem+json: {schema: {$ref: '#/components/schemas/Problem'}}}
         '429': {$ref: '#/components/responses/TooManyRequests'}
   /v1/orgs/{slug}/security-policy:
@@ -34913,6 +35593,10 @@ components:
         invoices: {type: array, items: {$ref: '#/components/schemas/Invoice'}}
         invoice_reconciliation: {type: string, enum: [not_reconciled]}
         missing_bill_components: {type: array, items: {type: string}}
+        redis_cache_app_ids:
+          type: array
+          items: {type: string}
+          description: The account's managed Redis cache apps among the report's applications, so a listing can show caches on their own lines. Their cost is already in the meters. Omitted when the account has none.
     FinancialForecastResponse:
       type: object
       description: Meter projections; a complete bill forecast requires all bill components.
@@ -48369,6 +49053,141 @@ components:
         project_slug: {type: string}
         environment: {type: string}
         secret: {$ref: '#/components/schemas/ProjectEnvironmentSharedSecret'}
+    SecretGroup:
+      description: A secret group shared across projects and apps. Values are never returned.
+      type: object
+      required: [name, keys, created_at, updated_at]
+      properties:
+        name: {type: string}
+        keys: {type: integer, minimum: 0, description: "How many keys the group holds."}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+    SecretGroupValue:
+      description: Metadata of one key of a secret group. The value is write-only.
+      type: object
+      required: [key, version, kid, value_hash, created_at, updated_at]
+      properties:
+        key: {type: string}
+        version: {type: integer, format: int64, minimum: 1, description: "Increases on every change of this group key."}
+        kid: {type: string, description: "Recipient of the fleet key that sealed this group value."}
+        value_hash: {type: string, description: "Per-owner HMAC fingerprint of this group value."}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+    CreateSecretGroupRequest:
+      description: The new group's name.
+      type: object
+      required: [name]
+      properties:
+        name: {type: string, pattern: '^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$'}
+    SecretGroupsResponse:
+      description: An owner's secret groups.
+      type: object
+      required: [groups, limit]
+      properties:
+        groups:
+          type: array
+          items: {$ref: '#/components/schemas/SecretGroup'}
+        limit: {type: integer, description: "The plan's SecretGroupCountMax."}
+    SecretGroupResponse:
+      description: One secret group with its keys.
+      type: object
+      required: [group, values, key_limit]
+      properties:
+        group: {$ref: '#/components/schemas/SecretGroup'}
+        values:
+          type: array
+          items: {$ref: '#/components/schemas/SecretGroupValue'}
+        key_limit: {type: integer, description: "The plan's SecretGroupKeyCountMax."}
+    SecretGroupLink:
+      description: One place a secret group's keys reach.
+      type: object
+      required: [id, target, created_at]
+      properties:
+        id: {type: string}
+        target: {type: string, enum: [environment, app]}
+        project: {type: string, description: Project slug of an environment link.}
+        environment: {type: string, description: Project environment slug of an environment link.}
+        app: {type: string, description: App slug of an app link.}
+        scope: {type: string, description: Deployment scope of an app link.}
+        created_at: {type: string, format: date-time}
+    CreateSecretGroupLinkRequest:
+      description: Either project and environment, or app with an optional scope (default "default").
+      type: object
+      properties:
+        project: {type: string, description: Slug of the project whose environment receives the keys.}
+        environment: {type: string, description: Slug of that project environment.}
+        app: {type: string, description: Slug of the app that receives the keys.}
+        scope: {type: string, description: The app's deployment scope; default "default".}
+    SecretGroupLinksResponse:
+      description: One secret group's links.
+      type: object
+      required: [group, links, limit]
+      properties:
+        group: {type: string}
+        links:
+          type: array
+          items: {$ref: '#/components/schemas/SecretGroupLink'}
+        limit: {type: integer, description: The SecretGroupLinkCountMax limit.}
+    SecretGroupReachApp:
+      description: One app scope a secret group reaches.
+      type: object
+      required: [app, scope, instances, stale_instances]
+      properties:
+        app: {type: string}
+        scope: {type: string}
+        instances: {type: integer, description: Booted instances that hold their environment.}
+        stale_instances: {type: integer, description: Instances that booted before the latest value change.}
+    SecretGroupReachResponse:
+      description: The app scopes one secret group reaches.
+      type: object
+      required: [group, apps]
+      properties:
+        group: {type: string}
+        apps:
+          type: array
+          items: {$ref: '#/components/schemas/SecretGroupReachApp'}
+    SetSecretGroupValueRequest:
+      description: The plaintext group value to seal under the owner. Never returned.
+      type: object
+      required: [value]
+      properties:
+        value: {type: string, minLength: 1}
+    SecretGroupValueResponse:
+      description: A group key's metadata after a write.
+      type: object
+      required: [group, value]
+      properties:
+        group: {type: string}
+        value: {$ref: '#/components/schemas/SecretGroupValue'}
+    SecretGroupValueVersion:
+      description: One retained earlier value of a group key. Metadata only; the value is never returned.
+      type: object
+      required: [version, kid, value_hash, replaced_by, replaced_at]
+      properties:
+        version: {type: integer, format: int64, minimum: 1}
+        kid: {type: string}
+        value_hash: {type: string, description: "Per-owner HMAC fingerprint of this earlier value."}
+        replaced_by: {type: string, enum: [set, delete], description: "set: a new value replaced it; delete: the key was unset."}
+        replaced_at: {type: string, format: date-time}
+    SecretGroupValueVersionsResponse:
+      description: A group key's current metadata and its retained earlier values, newest first.
+      type: object
+      required: [group, key, versions]
+      properties:
+        group: {type: string}
+        key: {type: string}
+        current: {$ref: '#/components/schemas/SecretGroupValue'}
+        versions:
+          type: array
+          items: {$ref: '#/components/schemas/SecretGroupValueVersion'}
+    SecretGroupValueUndoResponse:
+      description: A group key after an undo, and the retained version it restored.
+      type: object
+      required: [group, value, restored]
+      properties:
+        group: {type: string}
+        value: {$ref: '#/components/schemas/SecretGroupValue'}
+        restored: {$ref: '#/components/schemas/SecretGroupValueVersion'}
     ProjectEnvironmentConfigChange:
       description: One key-level change between two environment configuration snapshots.
       type: object
@@ -51438,6 +52257,20 @@ components:
           type: array
           description: Ranked suggestions, at most five.
           items: {$ref: '#/components/schemas/EdgeRuleRecipeSuggestion'}
+        waf_promotions:
+          type: array
+          description: WAF rules whose false-positive review is clean, offered a switch to block. Absent when there is none or WAF blocking is not available to the account.
+          items: {$ref: '#/components/schemas/EdgeWAFPromotion'}
+    EdgeWAFPromotion:
+      description: An offer to switch one enforced observe or warn WAF rule to block.
+      type: object
+      required: [rule_id, mode, paranoia_level, reason]
+      properties:
+        rule_id: {type: string, description: The WAF rule's id.}
+        rule_name: {type: string, description: The WAF rule's name.}
+        mode: {type: string, enum: [observe, warn], description: 'The rule''s WAF mode now.'}
+        paranoia_level: {type: integer, description: 'The rule''s paranoia level now; block runs at level 1.'}
+        reason: {type: string, description: What the review showed.}
     EdgeRuleRecipeSuggestion:
       description: One suggested protection recipe and why.
       type: object
@@ -58426,13 +59259,19 @@ components:
           type: string
           format: date-time
           readOnly: true
+    AddOrgOwnerRequest:
+      description: POST /v1/orgs/{slug}/owners body. The active member to make another owner.
+      type: object
+      required: [account_id]
+      properties:
+        account_id:
+          type: string
+          pattern: '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
     TransferOwnershipRequest:
       description: |
         POST /v1/orgs/{slug}/transfer_ownership body. The new owner
         must already be an active member of the org; the previous
-        owner becomes admin on success. The exactly-one-owner
-        invariant is enforced by the partial unique index
-        `org_memberships_one_owner_idx`.
+        owner becomes admin on success.
       type: object
       required: [new_owner_account_id]
       properties:
@@ -67814,6 +68653,21 @@ components:
           schema: {$ref: '#/components/schemas/Problem'}
     PlanLimitProjectSecrets:
       description: 'code: plan_limit_project_secrets'
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}
+    PlanLimitSecretGroups:
+      description: 'code: plan_limit_secret_groups'
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}
+    PlanLimitSecretGroupKeys:
+      description: 'code: plan_limit_secret_group_keys'
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}
+    PlanLimitSecretGroupLinks:
+      description: 'code: plan_limit_secret_group_links'
       content:
         application/problem+json:
           schema: {$ref: '#/components/schemas/Problem'}

@@ -128,9 +128,20 @@ type wafReviewAcc struct {
 	scanner  int
 }
 
-// WAFReview groups detections by edge rule, CRS rule and review path and
-// assesses each group. It sorts events newest first, in place.
+// WAFReview groups detections by edge rule, CRS rule and review path,
+// assesses each group and keeps the EdgeWAFReviewMaxGroups largest. It
+// sorts events newest first, in place.
 func WAFReview(since time.Time, events []state.EdgeRuleEvent, rules []state.EdgeRule, truncated bool) api.EdgeWAFReviewResponse {
+	out := wafReviewAllGroups(since, events, rules, truncated)
+	if len(out.Groups) > api.EdgeWAFReviewMaxGroups {
+		out.Groups = out.Groups[:api.EdgeWAFReviewMaxGroups]
+	}
+	return out
+}
+
+// wafReviewAllGroups is WAFReview without the cap on groups: what a
+// decision that must see every group (the block offer) reads.
+func wafReviewAllGroups(since time.Time, events []state.EdgeRuleEvent, rules []state.EdgeRule, truncated bool) api.EdgeWAFReviewResponse {
 	slices.SortFunc(events, func(a, b state.EdgeRuleEvent) int {
 		return cmp.Or(b.OccurredAt.Compare(a.OccurredAt), cmp.Compare(b.ID, a.ID))
 	})
@@ -162,9 +173,6 @@ func WAFReview(since time.Time, events []state.EdgeRuleEvent, rules []state.Edge
 		return cmp.Or(cmp.Compare(b.Events, a.Events), strings.Compare(a.RuleID, b.RuleID),
 			cmp.Compare(a.CRSRuleID, b.CRSRuleID), strings.Compare(a.Path, b.Path))
 	})
-	if len(out.Groups) > api.EdgeWAFReviewMaxGroups {
-		out.Groups = out.Groups[:api.EdgeWAFReviewMaxGroups]
-	}
 	return out
 }
 

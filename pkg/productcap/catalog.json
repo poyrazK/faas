@@ -3372,7 +3372,7 @@
     },
     {
       "id": "managed-redis",
-      "name": "Managed Redis",
+      "name": "Redis-compatible cache (Valkey)",
       "category": "data",
       "description": "Create a Redis-compatible Valkey cache that scales to zero and bind it to an app.",
       "maturity": "preview",
@@ -5842,9 +5842,11 @@
         "/v1/apps/{}/secret-requests",
         "/v1/apps/{}/secret-revocations",
         "/v1/apps/{}/secrets",
+        "/v1/secret-groups",
         "/v1/secrets"
       ],
       "cli": [
+        "secret-group",
         "secrets"
       ]
     },

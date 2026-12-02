@@ -1055,6 +1055,9 @@ type AppEdgeRulesData struct {
 	RecipeAlerts bool
 	// Suggestions recommends recipes from the app's own traffic (ADR-20261020105000).
 	Suggestions []EdgeRuleSuggestionView
+	// WAFPromotions offers block for WAF rules whose review is clean
+	// (ADR-20261020105000 amendment 2).
+	WAFPromotions []EdgeWAFPromotionView
 	// Hosts lists the hostnames the app serves and how many enabled rules
 	// apply to each (ADR-1191), so an uncovered custom domain stands out.
 	Hosts []EdgeRuleHostCoverage
@@ -4189,7 +4192,13 @@ type OrgDetailData struct {
 	ActivityNextURL    string
 	ActivityError      string
 	CallersRole        string
-	Error              string
+	// MultipleOwners shows Add as owner next to members
+	// (org_multiple_owners, ADR-20261201201442).
+	MultipleOwners bool
+	// RemovableOwners shows Remove as owner next to owners; it needs
+	// MultipleOwners and a second owner, since the last owner stays.
+	RemovableOwners bool
+	Error           string
 	// GitHub is the company's own GitHub installations (ADR-20261110200000).
 	GitHub *OrgGitHubSection
 }
@@ -4233,6 +4242,17 @@ type EdgeRuleSuggestionView struct {
 	// Alternative is a softer recipe for the same observation, such as a
 	// challenge instead of a rate limit (ADR-831 amendment 7).
 	Alternative *EdgeRuleSuggestionView
+}
+
+// EdgeWAFPromotionView offers to switch one WAF rule whose review is clean
+// to block (ADR-20261020105000 amendment 2). LowersParanoia: block runs at
+// paranoia level 1.
+type EdgeWAFPromotionView struct {
+	RuleID         string
+	Name           string
+	Mode           string
+	Reason         string
+	LowersParanoia bool
 }
 
 // EdgeRuleSuggestionField is one pre-filled recipe parameter.

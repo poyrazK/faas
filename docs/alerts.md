@@ -558,7 +558,7 @@ minutes before firing again.
 ## Managed cache alerts
 
 `cache_memory_used_pct`, `cache_evicted_keys` and `cache_resets` watch a
-[managed Redis cache](redis.md#usage-and-alerts). Set them on the cache's
+[Redis-compatible cache](redis.md#usage-and-alerts). Set them on the cache's
 name as the app:
 
 ```bash

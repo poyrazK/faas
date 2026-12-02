@@ -747,6 +747,7 @@ var CliSessionMetadataPath = cliSessionMetadataPath
 var CmdAI = cmdAI
 var CmdReleaseGates = cmdReleaseGates
 var CmdRedis = cmdRedis
+var CmdSecretGroup = cmdSecretGroup
 var CmdApprovals = cmdApprovals
 var CmdAITokens = cmdAITokens
 var CmdAccount = cmdAccount
@@ -3468,3 +3469,12 @@ var DeployManifestRedisCaches = deployManifestRedisCaches
 var MergeManifestRedisEntry = mergeManifestRedisEntry
 var ManifestRedisDrift = manifestRedisDrift
 var ManifestRedisPlanLines = manifestRedisPlanLines
+
+// ComposeBootDatastoreURL is the URL a Compose project boot gives a consumer
+// of the datastore service of kind with its Compose env.
+func ComposeBootDatastoreURL(service, kind string, env map[string]string) string {
+	return composeBootDatastoreURL(composeBootDatastore{service: service, kind: kind, env: env})
+}
+
+// ReadDockerEnvFile reads a boot env file as a Compose project boot does.
+func ReadDockerEnvFile(path string) ([]string, error) { return readDockerEnvFile(path) }

@@ -40,7 +40,13 @@ func cmdDeploymentCheckResponse(args []string) int {
 	if (*project == "") != (*environment == "") || (*project != "" && (!api.ValidDeploymentResponseCheckID(*project) || !api.ValidDeploymentResponseCheckID(*environment))) {
 		return printErr("Invalid response check", errors.New("pass both --project-id and --environment-id as platform UUIDs, or neither"))
 	}
-	expectation, err := api.ParseDeploymentResponseExpectation(*expected)
+	var expectationSupplied bool
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "expect-json" {
+			expectationSupplied = true
+		}
+	})
+	expectation, err := api.ParseDeploymentResponseExpectation(*expected, expectationSupplied)
 	if err != nil {
 		return printErr("Invalid response expectation", err)
 	}

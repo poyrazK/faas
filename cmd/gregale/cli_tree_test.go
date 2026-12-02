@@ -23,7 +23,7 @@ var cliTreeVerbs = []string{
 	"resolve", "audit", "accept", "deploy", "suppress",
 	// Plain verbs today's commands already use with one meaning.
 	"abandon", "activate", "deactivate", "adopt", "allow", "assign", "attach", "detach",
-	"authorize", "bind", "unbind", "rebind", "capture", "clear", "close", "compare", "configure",
+	"authorize", "bind", "unbind", "rebind", "unlink", "capture", "clear", "close", "compare", "configure",
 	"confirm", "copy", "correlate", "diagnose", "dismiss", "download", "upload", "drain", "drop",
 	"enroll", "evaluate", "export", "import", "finalize", "grant", "ignore", "init", "install", "integrate",
 	"invite", "investigate", "lift", "lock", "merge", "minimize", "onboard", "prepare", "protect",
@@ -69,7 +69,7 @@ var cliTreeReadNouns = []string{
 
 // Rule 6: hyphens only inside these compound words.
 var cliTreeCompoundWords = []string{
-	"data-api", "rule-list", "egress-allowlist", "egress-ports", "static-egress-ip",
+	"data-api", "secret-group", "rule-list", "egress-allowlist", "egress-ports", "static-egress-ip",
 	"port-forward", "wake-ahead", "wake-timeline", "streaming-cap", "spend-cap", "upload-cache",
 	"object-lock", "subscription-version", "subscription-retry", "subscription-circuit",
 	"subscription-capacity", "lock-policy", "deploy-token", "tool-connection", "tool-grant", "tool-publication",

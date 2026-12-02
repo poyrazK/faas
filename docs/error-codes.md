@@ -1816,7 +1816,7 @@ See [Event-driven workloads](event-driven.md).
 
 ### `managed_cache_app`
 
-HTTP 409 Conflict · Managed Redis cache
+HTTP 409 Conflict · Redis-compatible cache
 
 ### `managed_postgres_ambiguous`
 
@@ -1890,11 +1890,11 @@ HTTP 409 Conflict · Cache missing
 
 ### `managed_redis_limit`
 
-HTTP 403 Forbidden · Managed Redis cache limit reached
+HTTP 403 Forbidden · Redis cache limit reached
 
 ### `managed_redis_not_in_plan`
 
-HTTP 403 Forbidden · Managed Redis is not included in this plan
+HTTP 403 Forbidden · Redis-compatible caches are not included in this plan
 
 ### `max_min_instances_exceeded`
 
@@ -2110,7 +2110,7 @@ See [Account and organization management](account.md#invitations).
 
 ### `org_last_owner`
 
-HTTP 409 Conflict · Cannot remove the last owner; Owner cannot leave
+HTTP 409 Conflict · Cannot remove the last owner
 
 See [Account and organization management](account.md#changing-roles-removing-members-and-ownership).
 
@@ -2661,6 +2661,24 @@ See [Secrets](secrets.md#project-environment-secrets).
 HTTP 403 Forbidden · RAM over plan limit
 
 See [Plans and pricing](plans.md#at-a-glance).
+
+### `plan_limit_secret_group_keys`
+
+HTTP 403 Forbidden · Secret group key limit reached
+
+See [Secrets](secrets.md#secret-groups).
+
+### `plan_limit_secret_group_links`
+
+HTTP 403 Forbidden · Secret group link limit reached
+
+See [Secrets](secrets.md#secret-groups).
+
+### `plan_limit_secret_groups`
+
+HTTP 403 Forbidden · Secret group limit reached
+
+See [Secrets](secrets.md#secret-groups).
 
 ### `plan_limit_secrets`
 
@@ -3693,6 +3711,20 @@ HTTP 404 Not Found · No persisted exclusion matches
 ### `secret_entry_unavailable`
 
 HTTP 410 Gone · Secret entry unavailable
+
+### `secret_group_key_conflict`
+
+HTTP 409 Conflict · Secret group key conflict
+
+See [Secrets](secrets.md).
+
+### `secret_group_linked`
+
+HTTP 409 Conflict · Secret group is linked
+
+### `secret_group_ownership_required`
+
+HTTP 409 Conflict · Organization billing adoption required
 
 ### `secret_invalid_key`
 

@@ -15,6 +15,7 @@ from ..models.financial_costs_response_invoice_reconciliation import (
     FinancialCostsResponseInvoiceReconciliation,
     check_financial_costs_response_invoice_reconciliation,
 )
+from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.financial_meter_costs import FinancialMeterCosts
@@ -41,6 +42,9 @@ class FinancialCostsResponse:
     invoices: list[Invoice]
     invoice_reconciliation: FinancialCostsResponseInvoiceReconciliation
     missing_bill_components: list[str]
+    redis_cache_app_ids: list[str] | Unset = UNSET
+    """The account's managed Redis cache apps among the report's applications, so a listing can show caches on
+    their own lines. Their cost is already in the meters. Omitted when the account has none."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -76,6 +80,10 @@ class FinancialCostsResponse:
 
         missing_bill_components = self.missing_bill_components
 
+        redis_cache_app_ids: list[str] | Unset = UNSET
+        if not isinstance(self.redis_cache_app_ids, Unset):
+            redis_cache_app_ids = self.redis_cache_app_ids
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -95,6 +103,8 @@ class FinancialCostsResponse:
                 "missing_bill_components": missing_bill_components,
             }
         )
+        if redis_cache_app_ids is not UNSET:
+            field_dict["redis_cache_app_ids"] = redis_cache_app_ids
 
         return field_dict
 
@@ -140,6 +150,8 @@ class FinancialCostsResponse:
 
         missing_bill_components = cast(list[str], d.pop("missing_bill_components"))
 
+        redis_cache_app_ids = cast(list[str], d.pop("redis_cache_app_ids", UNSET))
+
         financial_costs_response = cls(
             account_id=account_id,
             currency=currency,
@@ -154,6 +166,7 @@ class FinancialCostsResponse:
             invoices=invoices,
             invoice_reconciliation=invoice_reconciliation,
             missing_bill_components=missing_bill_components,
+            redis_cache_app_ids=redis_cache_app_ids,
         )
 
         financial_costs_response.additional_properties = d

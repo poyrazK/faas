@@ -73,6 +73,10 @@ func (s *PgStore) CompareAndSwapSecretRekeyDocument(ctx context.Context, before 
 		// ADR-1139: the reseal changes kid and ciphertext only, so the
 		// runtime-change trigger does not fire.
 		changed, err = q.CompareAndSwapProjectSecretEnvelope(ctx, tx, sqlc.CompareAndSwapProjectSecretEnvelopeParams{DocumentID: before.ID, Previous: before.Payload, Replacement: after})
+	case "group":
+		// ADR-20261130214124: as for project secrets, a reseal leaves the
+		// version alone.
+		changed, err = q.CompareAndSwapSecretGroupEnvelope(ctx, tx, sqlc.CompareAndSwapSecretGroupEnvelopeParams{DocumentID: before.ID, Previous: before.Payload, Replacement: after})
 	default:
 		return ErrInvalidArgument
 	}

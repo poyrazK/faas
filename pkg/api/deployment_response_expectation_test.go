@@ -20,7 +20,7 @@ func TestDeploymentResponseExpectation(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			e, err := ParseDeploymentResponseExpectation(c.expected)
+			e, err := ParseDeploymentResponseExpectation(c.expected, c.expected != "")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -30,7 +30,9 @@ func TestDeploymentResponseExpectation(t *testing.T) {
 			}
 		})
 	}
-	if _, err := ParseDeploymentResponseExpectation("{} {}"); err == nil {
-		t.Fatal("accepted multiple JSON values")
+	for _, invalid := range []string{"", " ", "{} {}"} {
+		if _, err := ParseDeploymentResponseExpectation(invalid, true); err == nil {
+			t.Fatalf("accepted invalid JSON %q", invalid)
+		}
 	}
 }

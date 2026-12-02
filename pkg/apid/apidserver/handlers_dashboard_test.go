@@ -419,9 +419,21 @@ func TestDashboardHandler_OrgAppInventoryShowsOnlySafeWorkspaceSummaries(t *test
 			t.Errorf("org detail missing %q\n%s", want, body)
 		}
 	}
-	for _, unwanted := range []string{"deleted-workspace-app", "foreign-workspace-app", "unattributed-app", "not-for-org-dashboard", owner.ID, collaborator.ID} {
+	for _, unwanted := range []string{"deleted-workspace-app", "foreign-workspace-app", "unattributed-app", "not-for-org-dashboard"} {
 		if strings.Contains(body, unwanted) {
 			t.Errorf("org detail unexpectedly contains %q\n%s", unwanted, body)
+		}
+	}
+	// The app inventory names no account. The members table links owner
+	// actions by account ID (ADR-20261128150000), so check only the Apps
+	// section for them.
+	apps := body[strings.Index(body, "<h2>Apps</h2>"):]
+	if end := strings.Index(apps[len("<h2>Apps</h2>"):], "<h2>"); end >= 0 {
+		apps = apps[:len("<h2>Apps</h2>")+end]
+	}
+	for _, id := range []string{owner.ID, collaborator.ID} {
+		if strings.Contains(apps, id) {
+			t.Errorf("org app inventory exposes account id %q\n%s", id, apps)
 		}
 	}
 	for _, id := range hiddenIDs {

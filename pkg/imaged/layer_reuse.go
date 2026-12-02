@@ -89,6 +89,10 @@ type layerReuseInputs struct {
 	// which may read /app: the split keeps all of /app rather than a
 	// Next.js standalone tree (ADR-20261124160000).
 	releaseKeepsApp bool
+	// releaseCommand is the release command's text: the builder's
+	// dependency list applies only to the commands it traced
+	// (ADR-20261130205742).
+	releaseCommand string
 	// manifest is the app manifest before the split.
 	manifest        api.AppManifest
 	guestInitDigest string
@@ -117,6 +121,9 @@ func layerReuseKey(in layerReuseInputs) (string, error) {
 	}
 	if in.releaseKeepsApp {
 		parts = append(parts, "release-keeps-app")
+	}
+	if in.releaseCommand != "" {
+		parts = append(parts, "release:"+in.releaseCommand)
 	}
 	for _, part := range parts {
 		_, _ = fmt.Fprintf(h, "%d:%s\n", len(part), part)
@@ -388,7 +395,7 @@ func (h *Handler) observeLayerReuse(outcome string) {
 func (h *Handler) appLayerReuseKey(app state.App, acct state.Account, imageDigest, runtime string, baseDiffIDs []string, manifest api.AppManifest, release sharedRuntimeSplit) string {
 	return h.layerReuseKeyFor(app, layerReuseInputs{accountID: app.AccountID, imageDigest: imageDigest, runtime: runtime,
 		runtimeBaseDiffIDs: baseDiffIDs, startCommand: app.StartCommand, releaseKeepsToolchain: release.keepsToolchain,
-		releaseKeepsApp: release.keepsApp, manifest: manifest, plan: acct.Plan})
+		releaseKeepsApp: release.keepsApp, releaseCommand: release.releaseCommand, manifest: manifest, plan: acct.Plan})
 }
 
 // layerReuseKeyFor completes in with this imaged's guest-init digest and

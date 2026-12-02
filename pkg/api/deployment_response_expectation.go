@@ -15,15 +15,15 @@ type DeploymentResponseEvidence struct {
 	Verified     bool   `json:"verified"`
 }
 
-// DeploymentResponseExpectation checks a whole JSON value. The empty option
+// DeploymentResponseExpectation checks a whole JSON value. An omitted option
 // preserves status-only verification; the JSON literal null is a real check.
 type DeploymentResponseExpectation struct {
 	value any
 	set   bool
 }
 
-func ParseDeploymentResponseExpectation(expected string) (DeploymentResponseExpectation, error) {
-	if expected == "" {
+func ParseDeploymentResponseExpectation(expected string, supplied bool) (DeploymentResponseExpectation, error) {
+	if !supplied {
 		return DeploymentResponseExpectation{}, nil
 	}
 	if len(expected) > DeploymentResponseCheckMaxBodyBytes || !json.Valid([]byte(expected)) {

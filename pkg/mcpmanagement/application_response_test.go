@@ -426,6 +426,11 @@ func TestApplicationResponseWrongJSONDoesNotVerify(t *testing.T) {
 	t.Cleanup(backend.Close)
 	cs, ctx := connectSelectedTestServer(t, backend, Options{APIBase: backend.URL, AllowWrites: true, Toolsets: []string{ToolsetCore}}, "2026-07-28")
 	args := applicationResponseArguments()
+	args["expect_json"] = ""
+	empty := callTool(t, ctx, cs, "gregale_verify_application_response", args, true)
+	if string(empty["code"]) != `"invalid_argument"` {
+		t.Fatalf("empty expectation was not rejected: %v", empty)
+	}
 	args["expect_json"] = `{"release":"right"}`
 	out := callTool(t, ctx, cs, "gregale_verify_application_response", args, false)
 	if string(out["verified"]) != "false" || string(out["http_2xx"]) != "true" || string(out["content_check"]) != `"failed"` || string(out["public_access_verified"]) != "false" {

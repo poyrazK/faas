@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -29,5 +30,14 @@ func TestAgentDeploymentWaitReportsBuildFailureCode(t *testing.T) {
 	var problem api.Problem
 	if code != 1 || json.Unmarshal([]byte(stderr.String()), &problem) != nil || problem.Code != "build_failed" {
 		t.Fatalf("exit=%d, problem=%s", code, stderr.String())
+	}
+}
+
+func TestReleaseVerifyRejectsExplicitEmptyJSON(t *testing.T) {
+	stderr, restore := captureStderr(t)
+	code := cmdDeploymentCheckResponse([]string{"11111111111111111111111111111111", "--app", "alpha", "--expect-json", ""})
+	restore()
+	if code != 1 || !strings.Contains(stderr.String(), "expected JSON must be one valid JSON value") {
+		t.Fatalf("exit=%d, stderr=%s", code, stderr.String())
 	}
 }
