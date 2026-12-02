@@ -4522,10 +4522,13 @@ const (
 	AppWebhookEventRecoveryExecutionAttention              AppWebhookEvent = "event_recovery.execution_attention"
 	AppWebhookEventRecoveryPollingStatus                   AppWebhookEvent = "stored_workflow.recovery_polling_status"
 	AppWebhookEventEnvironmentGitOpsChanged                AppWebhookEvent = "environment.gitops.changed"
-	AppWebhookEventIssueTrackerSyncAttention               AppWebhookEvent = "issue.tracker_sync.attention"
-	AppWebhookEventIssueTrackerSyncRecovered               AppWebhookEvent = "issue.tracker_sync.recovered"
-	AppWebhookEventIssueFrequencyThresholdReached          AppWebhookEvent = "issue.frequency_threshold_reached"
-	AppWebhookEventIssueCompoundThresholdReached           AppWebhookEvent = "issue.compound_threshold_reached"
+	// AppWebhookEventDataAPIChange is a Data API row change selected by a
+	// webhook's data_change rules (ADR-20261129210000).
+	AppWebhookEventDataAPIChange                  AppWebhookEvent = "data_api.change"
+	AppWebhookEventIssueTrackerSyncAttention      AppWebhookEvent = "issue.tracker_sync.attention"
+	AppWebhookEventIssueTrackerSyncRecovered      AppWebhookEvent = "issue.tracker_sync.recovered"
+	AppWebhookEventIssueFrequencyThresholdReached AppWebhookEvent = "issue.frequency_threshold_reached"
+	AppWebhookEventIssueCompoundThresholdReached  AppWebhookEvent = "issue.compound_threshold_reached"
 )
 
 // AllAppWebhookEvents is the canonical closed vocabulary shared by
@@ -4609,6 +4612,7 @@ var AllAppWebhookEvents = []AppWebhookEvent{
 	AppWebhookEventIssueCompoundThresholdReached,
 	AppWebhookEventWorkflowFinished, AppWebhookEventStoredWorkflowPaused,
 	AppWebhookEventEnvironmentGitOpsChanged,
+	AppWebhookEventDataAPIChange,
 }
 
 // ValidAppWebhookEvent reports whether event is in the closed
@@ -4686,6 +4690,10 @@ type UpdateAppWebhookParams struct {
 	// it. A rotation inside the window replaces the previous secret with
 	// the one it retires. Ignored without WebhookSecretSealed.
 	PreviousSecretUntil *time.Time
+	// DataChange replaces the Data API change rules; ClearDataChange
+	// removes them (ADR-20261129210000).
+	DataChange      *api.AppWebhookDataChange
+	ClearDataChange bool
 }
 
 // AppWebhookPreviousSecretStore reads the secret a rotation replaced while
@@ -4732,6 +4740,9 @@ type AppWebhook struct {
 	CreatedByAccountID string
 	CreatedAt          time.Time
 	UpdatedAt          time.Time
+	// DataChange holds the Data API change rules of a webhook that selects
+	// data_api.change (ADR-20261129210000); nil otherwise.
+	DataChange *api.AppWebhookDataChange
 }
 
 // ManagedRealtimeEndpoint is the durable control-plane description of one
@@ -4871,6 +4882,10 @@ type AppWebhookDelivery struct {
 	DeliveredAt      *time.Time // nil until status=succeeded
 	CreatedAt        time.Time
 	UpdatedAt        time.Time
+	// SourceEventID, when set, makes the enqueue idempotent per webhook:
+	// recording the same source event again returns
+	// ErrAppWebhookDeliveryRecorded. Write input only.
+	SourceEventID string `json:"-"`
 
 	// AdmissionMaxPending and AdmissionMaxBacklogBytes are the producer's
 	// caps on the account's undelivered deliveries (ADR-20261101093517):
@@ -4890,6 +4905,10 @@ type AppWebhookOutboxFullError struct {
 	Limit    int64
 	Observed int64
 }
+
+// ErrAppWebhookDeliveryRecorded reports that a delivery for this source
+// event and webhook already exists. It unwraps to ErrConflict.
+var ErrAppWebhookDeliveryRecorded = fmt.Errorf("%w: delivery already recorded for this source event", ErrConflict)
 
 func (e *AppWebhookOutboxFullError) Error() string { return ErrQuotaExceeded.Error() }
 func (e *AppWebhookOutboxFullError) Unwrap() error { return ErrQuotaExceeded }

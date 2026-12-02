@@ -1788,7 +1788,8 @@
       ],
       "routes": [
         "/dashboard/developers",
-        "/v1/dev/sessions"
+        "/v1/dev/sessions",
+        "=/v1/dev/test-runs/{}"
       ],
       "cli": [
         "dev"
@@ -5765,8 +5766,12 @@
       "name": "Scenario tests",
       "category": "delivery",
       "description": "Run test scenarios against expiring environments, with record, replay and fault injection.",
-      "maturity": "internal",
-      "plans": [],
+      "maturity": "preview",
+      "plans": [
+        "hobby",
+        "pro",
+        "scale"
+      ],
       "docs_url": "/docs/scenario-tests",
       "acceptance_test": "pkg/apid/apidserver/handlers_scenario_test_test.go::TestScenarioTestRegistrationRequiresSameRunAndCleanup",
       "routes": [
