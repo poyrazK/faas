@@ -14,8 +14,8 @@ WHERE endpoint_id = sqlc.arg(endpoint_id)::text::uuid AND channel = sqlc.arg(cha
 -- name: LeaseRealtimeCommits :many
 WITH candidates AS (
  SELECT event_id FROM public.gregale_realtime_outbox
- WHERE published_at IS NULL AND blocked_code IS NULL AND next_attempt_at<=clock_timestamp()
- AND (lease_until IS NULL OR lease_until<=clock_timestamp())
+ WHERE published_at IS NULL AND blocked_code IS NULL AND next_attempt_at<=statement_timestamp()
+ AND (lease_until IS NULL OR lease_until<=statement_timestamp())
  AND EXISTS(SELECT 1 FROM public.gregale_commit_binding WHERE singleton AND source_id=sqlc.arg(source_id)::text::uuid)
  ORDER BY next_attempt_at,created_at,event_id FOR UPDATE SKIP LOCKED LIMIT 32
  ) UPDATE public.gregale_realtime_outbox o SET lease_token=sqlc.arg(lease_token)::text::uuid,

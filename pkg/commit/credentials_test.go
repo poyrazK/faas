@@ -1,9 +1,12 @@
 package commit
 
 import (
+	"strings"
+	"testing"
+
 	"filippo.io/age"
 	"github.com/google/uuid"
-	"testing"
+	"github.com/onebox-faas/faas/pkg/secretbox"
 )
 
 func TestConnectionCredentialSourceBindingAndRotation(t *testing.T) {
@@ -39,5 +42,34 @@ func TestConnectionCredentialSourceBindingAndRotation(t *testing.T) {
 		if err := ValidateConnection(bad); err == nil {
 			t.Fatal("accepted unsafe database configuration")
 		}
+	}
+}
+
+func TestConnectionCanonicalizesSourceAndOpensExistingAlias(t *testing.T) {
+	identity, err := age.GenerateX25519Identity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const source = "01234567-abcd-4def-8899-001122334455"
+	alias := strings.ToUpper(source)
+	raw := "postgres://relay:password@db.example.com/customer?sslmode=verify-full"
+	blob, err := SealConnection(identity.Recipient(), alias, raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	identities := []*age.X25519Identity{identity}
+	namespace, _, err := secretbox.OpenBytesMulti(identities, blob)
+	if err != nil || namespace != ConnectionNamespace(source) {
+		t.Fatalf("new credential namespace %q: %v", namespace, err)
+	}
+	legacy, err := secretbox.SealBytesTo([]*age.X25519Recipient{identity.Recipient()}, ConnectionNamespace(alias), []byte(raw), CredentialMaxBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := OpenConnection(identities, source, legacy); err != nil || got != raw {
+		t.Fatalf("existing uppercase credential did not open: %v", err)
+	}
+	if _, err := OpenConnection(identities, uuid.NewString(), legacy); err == nil {
+		t.Fatal("existing credential opened for a different source")
 	}
 }

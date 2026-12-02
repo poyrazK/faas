@@ -7,7 +7,10 @@
  */
 export type CommitSourceResponse = {
   id: string;
-  app_id: string;
+  /**
+   * Destination app. Absent after its app is permanently deleted.
+   */
+  app_id?: string;
   name: string;
   enabled: boolean;
   /**
