@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import json
+import threading
 from datetime import UTC, datetime
 
 import httpx
@@ -79,11 +80,17 @@ class AuthApp:
         self.authorize_status = 200
         self.authorize_body = '{"allowed": true}'
         self.requests: list[httpx.Request] = []
+        # When set, each JWKS request sets jwks_entered and waits for jwks_gate.
+        self.jwks_gate: threading.Event | None = None
+        self.jwks_entered = threading.Event()
 
     def handle(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
         if request.url.path == "/auth/v1/.well-known/jwks.json":
             self.jwks_hits += 1
+            if self.jwks_gate is not None:
+                self.jwks_entered.set()
+                self.jwks_gate.wait(10)
             if self.jwks_status != 200:
                 return httpx.Response(self.jwks_status, text="down")
             return httpx.Response(200, json={"keys": self.keys})
@@ -248,6 +255,99 @@ def test_verify_keeps_cached_keys_while_the_auth_app_is_down():
     app.jwks_status = 502
     clock.now += 300
     auth.verify(key.sign(user_claims(clock)))
+
+
+def test_verify_retries_a_failed_first_key_fetch_after_five_seconds():
+    key, clock = Key("0A1B2C3D"), Clock()
+    app = AuthApp(key)
+    auth = app.client(clock)
+    app.jwks_status = 502
+    with pytest.raises(AuthUnavailableError):
+        auth.verify(key.sign(user_claims(clock)))
+    app.jwks_status = 200
+    clock.now += 4
+    with pytest.raises(AuthUnavailableError):
+        auth.verify(key.sign(user_claims(clock)))
+    assert app.jwks_hits == 1
+    clock.now += 1
+    auth.verify(key.sign(user_claims(clock)))
+    assert app.jwks_hits == 2
+
+
+def test_verify_does_not_wait_for_a_key_fetch_after_a_failed_one():
+    key, clock = Key("0A1B2C3D"), Clock()
+    app = AuthApp(key)
+    auth = app.client(clock)
+    token = key.sign(user_claims(clock))
+    app.jwks_status = 502
+    with pytest.raises(AuthUnavailableError):
+        auth.verify(token)
+    clock.now += 5
+    app.jwks_gate = threading.Event()
+    errors: list[Exception] = []
+
+    def hanging() -> None:
+        try:
+            auth.verify(token)
+        except AuthUnavailableError as exc:
+            errors.append(exc)
+
+    thread = threading.Thread(target=hanging)
+    thread.start()
+    assert app.jwks_entered.wait(10)
+    # The retry hangs; a second request answers with the last failure.
+    with pytest.raises(AuthUnavailableError):
+        auth.verify(token)
+    app.jwks_gate.set()
+    thread.join(10)
+    assert len(errors) == 1
+    assert app.jwks_hits == 2
+
+
+def test_a_new_key_after_a_failed_fetch_is_unavailable_not_invalid():
+    old, rotated, clock = Key("0A1B2C3D"), Key("1F2E3D4C"), Clock()
+    app = AuthApp(old)
+    auth = app.client(clock)
+    auth.verify(old.sign(user_claims(clock)))
+    app.jwks_status = 502
+    clock.now += 300
+    auth.verify(old.sign(user_claims(clock)))
+    with pytest.raises(AuthUnavailableError):
+        auth.verify(rotated.sign(user_claims(clock), {"alg": "ES256", "kid": rotated.kid}))
+
+
+def test_verify_waits_for_a_key_fetch_when_the_last_failure_is_old():
+    old, rotated, clock = Key("0A1B2C3D"), Key("1F2E3D4C"), Clock()
+    app = AuthApp(old)
+    auth = app.client(clock)
+    auth.verify(old.sign(user_claims(clock)))
+    app.jwks_status = 502
+    clock.now += 300
+    auth.verify(old.sign(user_claims(clock)))
+    # Ten minutes later the Auth app is back with a rotated-in key.
+    clock.now += 600
+    app.jwks_status = 200
+    app.keys = [old.jwk(), rotated.jwk()]
+    app.jwks_gate = threading.Event()
+    old_token, new_token = old.sign(user_claims(clock)), rotated.sign(user_claims(clock))
+    errors: list[Exception] = []
+
+    def run(token: str) -> None:
+        try:
+            auth.verify(token)
+        except Exception as exc:  # noqa: BLE001
+            errors.append(exc)
+
+    first = threading.Thread(target=run, args=(old_token,))
+    first.start()
+    assert app.jwks_entered.wait(10)
+    second = threading.Thread(target=run, args=(new_token,))
+    second.start()
+    second.join(0.1)  # let the second request reach the fetch lock
+    app.jwks_gate.set()
+    first.join(10)
+    second.join(10)
+    assert errors == []
 
 
 def test_unusable_keys_are_skipped():

@@ -13,6 +13,7 @@ import (
 	"filippo.io/age"
 
 	"github.com/onebox-faas/faas/pkg/alerts"
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/audit"
 	"github.com/onebox-faas/faas/pkg/state"
 	"github.com/onebox-faas/faas/pkg/webhookout"
@@ -79,9 +80,9 @@ func TestEvaluator_NotifyResolvedSendsResolveToWebhook(t *testing.T) {
 func TestEvaluator_ObserveOnlySendsSignedStandDownToOriginalWebhook(t *testing.T) {
 	ctx := t.Context()
 	store := state.NewMemStore()
-	rule, ident, secret := seedRule(t, store, state.AlertMetricRequestCount, state.AlertAboveBaseline, 3)
+	rule, ident, secret := seedAnomalyRule(t, store, "orders", state.AlertMetricRequestCount, state.AlertAboveBaseline, 3, true)
 	observe, err := store.UpdateAlertRule(ctx, rule.ID, state.UpdateAlertRuleParams{
-		ObserveOnly: new(true), EnvironmentScope: new("production"), NotifyResolved: new(true),
+		ObserveOnly: new(true), EnvironmentScope: new(api.DefaultEnvScope), NotifyResolved: new(true),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -122,7 +123,7 @@ func TestEvaluator_ObserveOnlySendsSignedStandDownToOriginalWebhook(t *testing.T
 	first, resolved := dispatch.calls[1], dispatch.calls[2]
 	if resolved.URL != rule.WebhookURL || resolved.EventID == "" || resolved.EventID != first.EventID ||
 		resolved.Payload["event"] != "alert.resolved" || resolved.Payload["rule_name"] != rule.Name ||
-		resolved.Payload["environment_scope"] != "production" || resolved.Payload["reason"] != state.StandDownDisabled ||
+		resolved.Payload["environment_scope"] != api.DefaultEnvScope || resolved.Payload["reason"] != state.StandDownDisabled ||
 		resolved.Payload["resolved_at"] != changed.UpdatedAt.UTC().Format(time.RFC3339Nano) || resolved.Signer == nil {
 		t.Fatalf("stand-down did not preserve the original webhook and episode: %+v", resolved)
 	}

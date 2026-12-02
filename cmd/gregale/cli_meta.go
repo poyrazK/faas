@@ -3100,7 +3100,7 @@ var cliCommands = []cliCommand{
 			"gregale deployment latest --app my-api",
 		},
 		Subcommands: []cliSub{
-			{Name: "verify", Short: "Verify an application response from an exact live deployment", Positionals: []string{"<deployment-uuid>"}, Notes: []string{"Available on every plan with deployment-write access. Sends an owner-authorized GET; public access is not verified."}, Examples: []string{"gregale release verify DEPLOYMENT_UUID --app my-api --path /", "gregale --non-interactive --json release verify DEPLOYMENT_UUID --app my-api"}, Flags: []cliFlag{{Name: "app", Value: "SLUG", Short: "app slug (defaults to the linked app)"}, {Name: "path", Value: "PATH", Short: "app-relative GET path (default /)"}, {Name: "project-id", Value: "UUID", Short: "project identity for a named environment (looked up when omitted)"}, {Name: "environment-id", Value: "UUID", Short: "environment identity for a named environment (looked up when omitted)"}}},
+			{Name: "verify", Short: "Verify an application response from an exact live deployment", Positionals: []string{"<deployment-uuid>"}, Notes: []string{"Available on every plan with deployment-write access. Sends an owner-authorized GET; public access is not verified."}, Examples: []string{"gregale release verify DEPLOYMENT_UUID --app my-api --path /", "gregale --non-interactive --json release verify DEPLOYMENT_UUID --app my-api"}, Flags: []cliFlag{{Name: "app", Value: "SLUG", Short: "app slug (defaults to the linked app)"}, {Name: "path", Value: "PATH", Short: "app-relative GET path (default /)"}, {Name: "expect-json", Value: "JSON", Short: "require the response body to match this JSON value"}, {Name: "project-id", Value: "UUID", Short: "project identity for a named environment (looked up when omitted)"}, {Name: "environment-id", Value: "UUID", Short: "environment identity for a named environment (looked up when omitted)"}}},
 			{Name: "retry-hold", Positionals: []string{"<ID|vN>"}, Short: "Schedule an MCP promotion hold retry with all activation checks", Examples: []string{"gregale deployment retry-hold v42 --app my-api"}, Flags: []cliFlag{{Name: "app", Value: "SLUG", Short: "app slug, to resolve a vN revision"}}},
 			{Name: "runtime", Positionals: []string{"<ID|vN>"}, Short: "Inspect runtime identity or preview a published runtime change", Examples: []string{"gregale release runtime v42 --app my-function", "gregale release runtime v42 --app my-function --target RELEASE_ID --json"}, Flags: []cliFlag{{Name: "app", Value: "SLUG", Short: "app slug for a vN revision"}, {Name: "target", Value: "RELEASE_ID", Short: "published runtime release to preview without applying"}}},
 			{Name: "advance", Positionals: []string{"<ID|vN>"}, Short: "Advance a canary by one stage with route enforcement", Examples: []string{"gregale deployment advance DEPLOYMENT_UUID --expected-step 1", "gregale deployment advance v42 --app my-api --expected-step 1"}, Flags: []cliFlag{{Name: "expected-step", Value: "N", Short: "observed current canary step (see deployment summary)", Req: true}, {Name: "app", Value: "SLUG", Short: "app slug, to resolve a vN revision"}}},
@@ -5958,7 +5958,15 @@ var cliCommands = []cliCommand{
 				orgSlugFlag,
 				{Name: "to", Short: "user ID of the new owner", Value: "USER-ID", Req: true},
 			}},
-			{Name: "leave", Short: "Leave an org you are a member of", Notes: []string{"Owners transfer ownership first. Personal orgs cannot be left."}, Positionals: []string{"ORG_SLUG"}, Flags: []cliFlag{
+			{Name: "owner-add", Short: "Make a member another owner in your signed-in browser", Flags: []cliFlag{
+				orgSlugFlag,
+				{Name: "member", Short: "user ID of the member", Value: "USER-ID", Req: true},
+			}},
+			{Name: "owner-remove", Short: "Make an owner an admin in your signed-in browser", Flags: []cliFlag{
+				orgSlugFlag,
+				{Name: "member", Short: "user ID of the owner", Value: "USER-ID", Req: true},
+			}},
+			{Name: "leave", Short: "Leave an org you are a member of", Notes: []string{"The last owner adds another owner or transfers ownership first. Personal orgs cannot be left."}, Positionals: []string{"ORG_SLUG"}, Flags: []cliFlag{
 				{Name: "yes", Short: "leave without prompting", Bool: true},
 			}},
 			{Name: "seat-usage", Short: "Show seat usage", Flags: []cliFlag{orgSlugFlag}},
@@ -7892,6 +7900,37 @@ var cliCommands = []cliCommand{
 			// ignores persist_exclude). Accepted so a single flag set
 			// is reusable across the scan + apply pair.
 			{Name: "persist-exclude", Short: "save --exclude slugs for future project deploys"},
+		},
+	},
+	{
+		Name: "secret-group", DocSlug: "secrets", Short: "Share sealed values across projects and apps",
+		Subcommands: []cliSub{
+			{Name: "list", Short: "List secret groups", Flags: secretGroupOrgFlags},
+			{Name: "create", Short: "Create an empty secret group", Positionals: []string{"<name>"}, Flags: secretGroupOrgFlags, Examples: []string{"gregale secret-group create stripe-live"}},
+			{Name: "get", Short: "Show a group's keys and links", Positionals: []string{"<name>"}, Flags: secretGroupOrgFlags},
+			{Name: "delete", Short: "Delete a group and its values", Positionals: []string{"<name>"}, Flags: append([]cliFlag{
+				{Name: "unlink", Bool: true, Short: "remove every link first"},
+				{Name: "yes", Bool: true, Short: "confirm without prompting"},
+			}, secretGroupOrgFlags...)},
+			{Name: "set", Short: "Set keys of a group", Positionals: []string{"<name>", "[KEY=VALUE...]"}, Flags: append([]cliFlag{
+				{Name: "from-stdin", Bool: true, Short: "read KEY=VALUE pairs from stdin"},
+				{Name: "file", Value: "PATH", Short: "read KEY=VALUE pairs from a private file"},
+				{Name: "restart", Bool: true, Short: "restart linked apps still running an older value"},
+			}, secretGroupOrgFlags...), Examples: []string{"printf 'STRIPE_KEY=%s\\n' \"$KEY\" | gregale secret-group set stripe-live --from-stdin"}},
+			{Name: "rotate", Short: "Replace values of existing keys", Positionals: []string{"<name>", "[KEY=VALUE...]"}, Flags: append([]cliFlag{
+				{Name: "from-stdin", Bool: true, Short: "read KEY=VALUE pairs from stdin"},
+				{Name: "file", Value: "PATH", Short: "read KEY=VALUE pairs from a private file"},
+				{Name: "restart", Bool: true, Short: "restart linked apps still running an older value"},
+				{Name: "undo", Bool: true, Short: "restore each named key's previous value instead of setting a new one"},
+			}, secretGroupOrgFlags...), Examples: []string{"printf 'STRIPE_KEY=%s\\n' \"$KEY\" | gregale secret-group rotate stripe-live --from-stdin --restart", "gregale secret-group rotate stripe-live --undo STRIPE_KEY --restart"}},
+			{Name: "history", Short: "List a key's retained earlier values (metadata only)", Positionals: []string{"<name>", "<KEY>"}, Flags: secretGroupOrgFlags,
+				Examples: []string{"gregale secret-group history stripe-live STRIPE_KEY"}},
+			{Name: "unset", Short: "Remove keys from a group", Positionals: []string{"<name>", "<KEY>..."}, Flags: append([]cliFlag{
+				{Name: "purge-history", Bool: true, Short: "also destroy retained earlier values, so rotate --undo cannot bring them back"},
+			}, secretGroupOrgFlags...)},
+			{Name: "link", Short: "Link a group to a project environment or an app scope", Positionals: []string{"<name>"}, Flags: append(append([]cliFlag{}, secretGroupTargetFlags...), secretGroupOrgFlags...),
+				Examples: []string{"gregale secret-group link stripe-live --project shop --env production", "gregale secret-group link sentry --app api"}},
+			{Name: "unlink", Short: "Remove one link of a group", Positionals: []string{"<name>"}, Flags: append(append([]cliFlag{}, secretGroupTargetFlags...), secretGroupOrgFlags...)},
 		},
 	},
 	{

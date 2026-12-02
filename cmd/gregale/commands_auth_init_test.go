@@ -111,6 +111,18 @@ func TestAuthProjectFilesRenderForTheLanguage(t *testing.T) {
 	if strings.Contains(python[0].Content, "fastapi") {
 		t.Error("FastAPI code in a project without FastAPI")
 	}
+	// Found by the 2026-11-29 local trial: the Python SDK's claim is
+	// subject, a backend run without .env needs a clear error, and a session
+	// just returned by the hosted pages skips /sign-in's loop guard.
+	if !strings.Contains(python[0].Content, "claims.subject is the user ID") || !strings.Contains(python[0].Content, "GREGALE_AUTH_URL is not set") {
+		t.Error("the Python helper names claims.subject and explains a missing GREGALE_AUTH_URL")
+	}
+	if node := main.AuthProjectFiles(main.AuthProject{Framework: "node"}, url); !strings.Contains(node[0].Content, "GREGALE_AUTH_URL is not set") {
+		t.Error("the Node helper explains a missing GREGALE_AUTH_URL")
+	}
+	if !strings.Contains(next15[4].Content, "const fresh = await auth.sessionFromUrl()") || !strings.Contains(next15[4].Content, "(!fresh || wasFresh === '1')") {
+		t.Errorf("%s: a fresh hosted sign-in must skip the bounce guard once", next15[4].Path)
+	}
 }
 
 func TestAddPackageDependency(t *testing.T) {
@@ -332,6 +344,29 @@ func TestWireAuthProjectSeesOtherExtensionsAndEdgeFiles(t *testing.T) {
 	}
 	if !strings.Contains(strings.Join(result.NextSteps, "\n"), "middleware.js already exists, so init did not protect /dashboard") {
 		t.Errorf("next steps do not ask to protect /dashboard by hand: %v", result.NextSteps)
+	}
+}
+
+func TestAuthNextStepsLoadTheEnvFileThisProjectCan(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		project main.AuthProject
+		want    string
+	}{
+		{"commonjs", main.AuthProject{Framework: "node"}, "require('dotenv/config')"},
+		{"commonjs under src", main.AuthProject{Framework: "node", Base: "src"}, "import('./src/gregale-auth.mjs').then("},
+		{"esm", main.AuthProject{Framework: "node", ESM: true}, "node --env-file=.env"},
+		{"typescript", main.AuthProject{Framework: "node", TypeScript: true}, "tsx --env-file=.env"},
+		{"flask", main.AuthProject{Framework: "python"}, "load_dotenv()"},
+		{"fastapi", main.AuthProject{Framework: "python", FastAPI: true}, "uvicorn --env-file .env"},
+	} {
+		steps := strings.Join(main.AuthNextSteps(tc.project, &main.AuthInitResult{URL: "https://shop-auth.gregale.app"}), "\n")
+		if !strings.Contains(steps, tc.want) {
+			t.Errorf("%s: next steps lack %q:\n%s", tc.name, tc.want, steps)
+		}
+	}
+	if steps := strings.Join(main.AuthNextSteps(main.AuthProject{Framework: "node"}, &main.AuthInitResult{URL: "https://shop-auth.gregale.app"}), "\n"); strings.Contains(steps, "import 'dotenv/config'") {
+		t.Errorf("commonjs project told to import: %s", steps)
 	}
 }
 

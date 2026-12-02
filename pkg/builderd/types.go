@@ -109,6 +109,12 @@ type VMRequest struct {
 	Function        bool // handler build; allows markerless Node/Python sources
 	SharedRuntime   bool // container app built on a shared runner base (H10-140)
 	NextStandalone  bool // build Next.js apps with standalone output (ADR-20261124160000)
+	// NodeTrace lists the node_modules files a Node app's StartCommand
+	// (the app's own, "" for Railpack's) and ReleaseCommand load
+	// (ADR-20261130205742).
+	NodeTrace      bool
+	StartCommand   string
+	ReleaseCommand string
 	// DevWatchCommand builds a watch-mode developer image (ADR-1170).
 	DevWatchCommand string
 	// DevWatchHost is the developer app's public hostname for that image.

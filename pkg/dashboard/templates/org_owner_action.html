@@ -24,7 +24,8 @@
     (() => {
       // ADR-20261128150000: the CLI hands transferring ownership and deleting
       // an organization to this page, so a browser session (not the CLI's
-      // key) performs them.
+      // key) performs them; ADR-20261201201442 adds adding and removing an
+      // owner.
       const data = {{.Data}};
       const orgPath = '/v1/orgs/' + encodeURIComponent(data.slug);
       const form = document.getElementById('confirm-form');
@@ -57,6 +58,18 @@
         const listed = await request(orgPath + '/members');
         const member = (listed.members || []).find(m => m.account_id === data.to);
         if (!member) throw new Error('That account is not a member of ' + data.slug + '. Choose a member from gregale org members list --org ' + data.slug + '.');
+        if (data.action === 'add_owner') {
+          // ADR-20261201201442: owners are equal; nobody is demoted.
+          details.textContent = 'Make ' + member.email + ' an owner of ' + data.slug + '. Owners can do everything you can, including deleting the organization.';
+          button.textContent = 'Add owner';
+          return;
+        }
+        if (data.action === 'remove_owner') {
+          if (member.role !== 'owner') throw new Error(member.email + ' is not an owner of ' + data.slug + '.');
+          details.textContent = 'Make ' + member.email + ' an admin of ' + data.slug + ' instead of an owner. The last owner cannot step down.';
+          button.textContent = 'Remove as owner';
+          return;
+        }
         details.textContent = 'Make ' + member.email + ' the owner of ' + data.slug + '. You become an admin.';
         button.textContent = 'Transfer ownership';
       }
@@ -69,6 +82,12 @@
           if (data.action === 'delete') {
             await request(orgPath, {method: 'DELETE'});
             result.textContent = 'Organization ' + data.slug + ' deleted.';
+          } else if (data.action === 'add_owner') {
+            await request(orgPath + '/owners', {method: 'POST', headers: {'Content-Type': 'application/json', 'Idempotency-Key': crypto.randomUUID()}, body: JSON.stringify({account_id: data.to})});
+            result.textContent = 'Owner added to ' + data.slug + '.';
+          } else if (data.action === 'remove_owner') {
+            await request(orgPath + '/members/' + encodeURIComponent(data.to), {method: 'PATCH', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({role: 'admin'})});
+            result.textContent = 'That member is now an admin of ' + data.slug + '.';
           } else {
             await request(orgPath + '/transfer_ownership', {method: 'POST', headers: {'Content-Type': 'application/json', 'Idempotency-Key': crypto.randomUUID()}, body: JSON.stringify({new_owner_account_id: data.to})});
             result.textContent = 'Ownership transferred. You are now an admin of ' + data.slug + '.';

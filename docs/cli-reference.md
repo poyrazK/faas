@@ -46,6 +46,7 @@ Read retries: put `--http-retries 3` before the command for up to three addition
 | [`invocation`](#invocation) | Run apps and functions, inspect calls and wait for results |
 | [`function`](#function) | Generate typed clients for calls between a project&#39;s functions |
 | [`env`](#env) | Set, list and sync an app&#39;s sealed variables |
+| [`secret-group`](#secret-group) | Share sealed values across projects and apps |
 | [`domain`](#domain) | Manage custom domains |
 | [`edge`](#edge) | Manage edge rules, rule lists, caching and CORS |
 | [`postgres`](#postgres) | Create, attach and restore managed PostgreSQL databases |
@@ -3939,6 +3940,161 @@ Sealed values are opened and merged over your shell&#39;s environment for the co
 Production and protected environments are refused. Needs an owner or admin and a current authenticator code, asked for in a terminal.
 
 Each open is recorded in the account&#39;s security log; 30 opens per person per hour.
+
+
+## secret-group
+
+Share sealed values across projects and apps
+
+`gregale secret-group [<subcommand>]`
+
+### secret-group list
+
+List secret groups
+
+`gregale secret-group list [--org <ORG>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--org <ORG>` | organization that owns the group (default: your personal account) |  |
+
+### secret-group create
+
+Create an empty secret group
+
+`gregale secret-group create [--org <ORG>] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--org <ORG>` | organization that owns the group (default: your personal account) |  |
+
+Examples:
+
+```sh
+gregale secret-group create stripe-live
+```
+
+### secret-group get
+
+Show a group&#39;s keys and links
+
+`gregale secret-group get [--org <ORG>] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--org <ORG>` | organization that owns the group (default: your personal account) |  |
+
+### secret-group delete
+
+Delete a group and its values
+
+`gregale secret-group delete [--unlink] [--yes] [--org <ORG>] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--unlink` | remove every link first |  |
+| `--yes` | confirm without prompting |  |
+| `--org <ORG>` | organization that owns the group (default: your personal account) |  |
+
+### secret-group set
+
+Set keys of a group
+
+`gregale secret-group set [--from-stdin] [--file <PATH>] [--restart] [--org <ORG>] <name> [KEY=VALUE...]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--from-stdin` | read KEY=VALUE pairs from stdin |  |
+| `--file <PATH>` | read KEY=VALUE pairs from a private file |  |
+| `--restart` | restart linked apps still running an older value |  |
+| `--org <ORG>` | organization that owns the group (default: your personal account) |  |
+
+Examples:
+
+```sh
+printf 'STRIPE_KEY=%s\n' "$KEY" | gregale secret-group set stripe-live --from-stdin
+```
+
+### secret-group rotate
+
+Replace values of existing keys
+
+`gregale secret-group rotate [--from-stdin] [--file <PATH>] [--restart] [--undo] [--org <ORG>] <name> [KEY=VALUE...]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--from-stdin` | read KEY=VALUE pairs from stdin |  |
+| `--file <PATH>` | read KEY=VALUE pairs from a private file |  |
+| `--restart` | restart linked apps still running an older value |  |
+| `--undo` | restore each named key&#39;s previous value instead of setting a new one |  |
+| `--org <ORG>` | organization that owns the group (default: your personal account) |  |
+
+Examples:
+
+```sh
+printf 'STRIPE_KEY=%s\n' "$KEY" | gregale secret-group rotate stripe-live --from-stdin --restart
+gregale secret-group rotate stripe-live --undo STRIPE_KEY --restart
+```
+
+### secret-group history
+
+List a key&#39;s retained earlier values (metadata only)
+
+`gregale secret-group history [--org <ORG>] <name> <KEY>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--org <ORG>` | organization that owns the group (default: your personal account) |  |
+
+Examples:
+
+```sh
+gregale secret-group history stripe-live STRIPE_KEY
+```
+
+### secret-group unset
+
+Remove keys from a group
+
+`gregale secret-group unset [--purge-history] [--org <ORG>] <name> <KEY>...`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--purge-history` | also destroy retained earlier values, so rotate --undo cannot bring them back |  |
+| `--org <ORG>` | organization that owns the group (default: your personal account) |  |
+
+### secret-group link
+
+Link a group to a project environment or an app scope
+
+`gregale secret-group link [--project <PROJECT>] [--app <APP>] [--env <ENV>] [--org <ORG>] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <PROJECT>` | project whose environment receives the keys |  |
+| `--app <APP>` | app that receives the keys |  |
+| `--env <ENV>` | project environment with --project; deployment scope with --app (default: default) |  |
+| `--org <ORG>` | organization that owns the group (default: your personal account) |  |
+
+Examples:
+
+```sh
+gregale secret-group link stripe-live --project shop --env production
+gregale secret-group link sentry --app api
+```
+
+### secret-group unlink
+
+Remove one link of a group
+
+`gregale secret-group unlink [--project <PROJECT>] [--app <APP>] [--env <ENV>] [--org <ORG>] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <PROJECT>` | project whose environment receives the keys |  |
+| `--app <APP>` | app that receives the keys |  |
+| `--env <ENV>` | project environment with --project; deployment scope with --app (default: default) |  |
+| `--org <ORG>` | organization that owns the group (default: your personal account) |  |
 
 
 ## domain
@@ -12125,7 +12281,7 @@ Remove a member
 
 ### org owner
 
-Transfer org ownership in your signed-in browser
+set · grant · revoke
 
 #### org owner set
 
@@ -12137,6 +12293,28 @@ Transfer org ownership in your signed-in browser
 |---|---|---|
 | `--org <SLUG>` | organization slug | required |
 | `--to <USER-ID>` | user ID of the new owner | required |
+
+#### org owner grant
+
+Make a member another owner in your signed-in browser
+
+`gregale org owner grant --org <SLUG> --member <USER-ID>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--org <SLUG>` | organization slug | required |
+| `--member <USER-ID>` | user ID of the member | required |
+
+#### org owner revoke
+
+Make an owner an admin in your signed-in browser
+
+`gregale org owner revoke --org <SLUG> --member <USER-ID>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--org <SLUG>` | organization slug | required |
+| `--member <USER-ID>` | user ID of the owner | required |
 
 ### org usage
 
@@ -12212,7 +12390,7 @@ Leave an org you are a member of
 |---|---|---|
 | `--yes` | leave without prompting |  |
 
-Owners transfer ownership first. Personal orgs cannot be left.
+The last owner adds another owner or transfers ownership first. Personal orgs cannot be left.
 
 ### org me
 

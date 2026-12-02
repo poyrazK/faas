@@ -149,6 +149,11 @@ func TestWAFReviewCapsGroups(t *testing.T) {
 	if got := len(WAFReview(t0, events, nil, false).Groups); got != api.EdgeWAFReviewMaxGroups {
 		t.Fatalf("groups = %d, want %d", got, api.EdgeWAFReviewMaxGroups)
 	}
+	// adr: 20261020105000 — amendment 2: the block offer reads every group,
+	// so a group past the cap still holds the rule back.
+	if got := len(wafReviewAllGroups(t0, events, nil, false).Groups); got != api.EdgeWAFReviewMaxGroups+5 {
+		t.Fatalf("uncapped groups = %d, want %d", got, api.EdgeWAFReviewMaxGroups+5)
+	}
 }
 
 // adr: 831 — amendment 13: an exclusion update adds and removes CRS rule IDs

@@ -774,6 +774,56 @@ $$;
 
 
 --
+-- Name: alert_deliveries_capture_legacy_route(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.alert_deliveries_capture_legacy_route() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    -- A previous meterd may have already read an orphan before migration.
+    IF EXISTS (SELECT 1 FROM alert_rules r WHERE r.id = NEW.rule_id
+                 AND r.environment_scope NOT IN ('', 'default') AND r.environment_scope_id IS NULL) THEN
+        RETURN NULL;
+    END IF;
+
+    SELECT r.webhook_url INTO NEW.webhook_url FROM alert_rules r
+     WHERE r.id = NEW.rule_id AND r.comparison IN ('above_baseline', 'below_baseline')
+       AND r.updated_at <= NEW.fired_at;
+
+    UPDATE alert_rules r SET anomaly_episode_channels = NULL
+     WHERE r.id = NEW.rule_id AND r.comparison IN ('above_baseline', 'below_baseline')
+       AND r.anomaly_episode_channels IS NOT NULL
+       AND NOT EXISTS (SELECT 1 FROM alert_episodes e WHERE e.rule_id = r.id AND e.resolved_at IS NULL);
+    RETURN NEW;
+END;
+$$;
+
+
+--
+-- Name: alert_episodes_capture_legacy_pagerduty(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.alert_episodes_capture_legacy_pagerduty() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF EXISTS (
+        SELECT 1 FROM alert_rules r JOIN alert_deliveries d ON d.rule_id = r.id
+         WHERE r.id = NEW.rule_id AND r.comparison IN ('above_baseline', 'below_baseline')
+           AND r.anomaly_episode_channels IS NULL AND NOT d.is_test AND d.fired_at = NEW.opened_at
+    ) THEN
+        NEW.legacy_pagerduty_channel_ids = ARRAY(
+            SELECT c.id FROM alert_rule_channels b JOIN notification_channels c ON c.id = b.channel_id
+             WHERE b.rule_id = NEW.rule_id AND c.kind = 'pagerduty' ORDER BY c.id
+        );
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+
+--
 -- Name: alert_episodes_keep_deleted_rule(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -793,6 +843,52 @@ $$;
 
 
 --
+-- Name: alert_keep_leased_channel_recovery(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.alert_keep_leased_channel_recovery() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF TG_OP <> 'DELETE' THEN
+        IF NEW.recovery_due_at IS NOT NULL THEN
+            NEW.next_attempt_at = 'infinity'::timestamptz;
+        END IF;
+        RETURN NEW;
+    END IF;
+    -- Rule and channel foreign-key cascades still transfer or remove work.
+    IF OLD.recovery_due_at IS NULL OR current_setting('faas.alert_recovery_writer', true) = 'on'
+       OR NOT EXISTS (SELECT 1 FROM notification_channels c WHERE c.id = OLD.channel_id)
+       OR (TG_TABLE_NAME = 'alert_channel_resolve_retries'
+           AND NOT EXISTS (SELECT 1 FROM alert_rules r WHERE r.id = OLD.rule_id)) THEN
+        RETURN OLD;
+    END IF;
+    RETURN NULL;
+END;
+$$;
+
+
+--
+-- Name: alert_pagerduty_fire_accepted_or_active(uuid, uuid, timestamp with time zone); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.alert_pagerduty_fire_accepted_or_active(rule_id uuid, channel_id uuid, at_time timestamp with time zone) RETURNS boolean
+    LANGUAGE sql STABLE
+    AS $_$
+    SELECT EXISTS (
+        SELECT 1 FROM alert_episodes e WHERE e.rule_id = $1 AND e.resolved_at IS NULL
+          AND ($2 = ANY(e.delivered_pagerduty_channel_ids) OR $2 = ANY(e.legacy_pagerduty_channel_ids)
+               OR e.unsettled_pagerduty_fires ? $2::text
+               OR (e.legacy_pagerduty_channel_ids IS NULL AND EXISTS (SELECT 1 FROM alert_rules r
+                    WHERE r.id = $1 AND r.anomaly_episode_channels IS NULL)))
+    ) OR EXISTS (
+        SELECT 1 FROM alert_deferred_fires f JOIN alert_deliveries d ON d.id = f.delivery_id
+         WHERE d.rule_id = $1 AND f.channel_id = $2 AND f.leased_until > $3
+    );
+$_$;
+
+
+--
 -- Name: alert_presets_set_updated_at(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -801,6 +897,34 @@ CREATE FUNCTION public.alert_presets_set_updated_at() RETURNS trigger
     AS $$
 BEGIN
     NEW.updated_at = now();
+    RETURN NEW;
+END;
+$$;
+
+
+--
+-- Name: alert_rules_bind_anomaly_environment(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.alert_rules_bind_anomaly_environment() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF NEW.environment_scope IN ('', 'default') THEN
+        NEW.environment_scope_id = NULL;
+    ELSIF TG_OP = 'INSERT' OR NEW.environment_scope IS DISTINCT FROM OLD.environment_scope
+          OR NEW.environment_scope_id IS DISTINCT FROM OLD.environment_scope_id THEN
+        SELECT environment.id INTO NEW.environment_scope_id
+          FROM apps app JOIN project_environments environment
+            ON environment.project_id = app.project_id AND environment.account_id = app.account_id
+         WHERE app.id = NEW.app_id AND app.account_id = NEW.account_id AND environment.slug = NEW.environment_scope
+         FOR SHARE OF environment;
+    END IF;
+    IF NEW.environment_scope NOT IN ('', 'default') AND NEW.environment_scope_id IS NULL
+       AND (NEW.enabled OR NEW.observation_enabled) THEN
+        RAISE EXCEPTION 'alert environment must be selected again'
+            USING ERRCODE = '23514', CONSTRAINT = 'alert_rules_named_scope_bound';
+    END IF;
     RETURN NEW;
 END;
 $$;
@@ -832,19 +956,65 @@ CREATE FUNCTION public.alert_rules_queue_channel_stand_downs() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 BEGIN
+    -- Retain the receipt or the leased deliveries that can still produce it.
+    WITH pending AS (
+        SELECT s.id, f.ids, f.deadline,
+               alert_webhook_fire_accepted(s.rule_id, s.episode_opened_at, s.queued_at, s.webhook_url) AS accepted
+          FROM alert_webhook_stand_downs s
+          CROSS JOIN LATERAL (
+              SELECT coalesce(array_agg(DISTINCT d.id), '{}') AS ids, max(f.leased_until) AS deadline
+                FROM alert_deferred_fires f JOIN alert_deliveries d ON d.id = f.delivery_id
+               WHERE d.rule_id = OLD.id AND f.webhook_url = s.webhook_url
+                 AND d.fired_at BETWEEN s.episode_opened_at AND s.queued_at
+                 AND f.leased_until > statement_timestamp()
+          ) f
+         WHERE s.rule_id = OLD.id
+           AND EXISTS (SELECT 1 FROM accounts a WHERE a.id = OLD.account_id)
+    )
+    UPDATE alert_webhook_stand_downs s
+       SET recipient_accepted = s.recipient_accepted OR p.accepted, account_id = OLD.account_id,
+           pending_fire_delivery_ids = p.ids,
+           recovery_due_at = greatest(coalesce(s.recovery_due_at, s.next_attempt_at), p.deadline),
+           next_attempt_at = 'infinity'::timestamptz
+      FROM pending p WHERE s.id = p.id;
+    DELETE FROM alert_webhook_stand_downs s WHERE s.rule_id = OLD.id AND NOT s.recipient_accepted
+        AND cardinality(s.pending_fire_delivery_ids) = 0;
+
     INSERT INTO alert_channel_stand_downs
-        (rule_id, channel_id, account_id, app_id, rule_name, rule_metric, reason, queued_at, next_attempt_at)
-    SELECT OLD.id, owed.channel_id, OLD.account_id, OLD.app_id, OLD.name, OLD.metric, 'deleted', now(), now()
+        (rule_id, channel_id, account_id, app_id, rule_name, rule_metric, reason, queued_at, next_attempt_at,
+         pagerduty_target_sealed, pagerduty_region, recovery_due_at)
+    SELECT OLD.id, owed.channel_id, OLD.account_id, OLD.app_id, OLD.name, OLD.metric, 'deleted', now(),
+           greatest(now(), fire.leased_until, retry.leased_until),
+           CASE WHEN c.kind = 'pagerduty' THEN c.target_sealed END,
+           CASE WHEN c.kind = 'pagerduty' THEN c.pagerduty_region END,
+           CASE WHEN c.kind = 'pagerduty' AND (OLD.comparison IN ('above_baseline', 'below_baseline') OR retry.recovery_due_at IS NOT NULL)
+                THEN greatest(now(), fire.leased_until, retry.leased_until) END
       FROM (
-            SELECT b.channel_id FROM alert_rule_channels b
+            SELECT b.channel_id FROM alert_rule_channels b JOIN notification_channels bound ON bound.id = b.channel_id
              WHERE b.rule_id = OLD.id
+               AND (OLD.comparison NOT IN ('above_baseline', 'below_baseline') OR (
+                   OLD.anomaly_episode_channels IS DISTINCT FROM false AND (
+                       bound.kind <> 'pagerduty'
+                       OR alert_pagerduty_fire_accepted_or_active(OLD.id, b.channel_id, now()))))
                AND EXISTS (SELECT 1 FROM alert_episodes e WHERE e.rule_id = OLD.id AND e.resolved_at IS NULL)
             UNION
             SELECT r.channel_id FROM alert_channel_resolve_retries r WHERE r.rule_id = OLD.id
+            UNION
+            SELECT pending.channel_id FROM alert_channel_stand_downs pending WHERE pending.rule_id = OLD.id
            ) owed
       JOIN notification_channels c ON c.id = owed.channel_id
       JOIN accounts a ON a.id = OLD.account_id
-    ON CONFLICT (rule_id, channel_id) DO NOTHING;
+      LEFT JOIN alert_channel_resolve_retries retry ON retry.rule_id = OLD.id AND retry.channel_id = owed.channel_id
+      LEFT JOIN LATERAL (
+          SELECT max(f.leased_until) AS leased_until
+            FROM alert_deferred_fires f JOIN alert_deliveries d ON d.id = f.delivery_id
+           WHERE d.rule_id = OLD.id AND f.channel_id = owed.channel_id
+      ) fire ON true
+    ON CONFLICT (rule_id, channel_id) DO UPDATE SET
+        next_attempt_at = greatest(alert_channel_stand_downs.next_attempt_at, EXCLUDED.next_attempt_at),
+        recovery_due_at = greatest(alert_channel_stand_downs.recovery_due_at, EXCLUDED.recovery_due_at),
+        pagerduty_target_sealed = coalesce(alert_channel_stand_downs.pagerduty_target_sealed, EXCLUDED.pagerduty_target_sealed),
+        pagerduty_region = coalesce(alert_channel_stand_downs.pagerduty_region, EXCLUDED.pagerduty_region);
     RETURN OLD;
 END;
 $$;
@@ -866,6 +1036,91 @@ CREATE FUNCTION public.alert_rules_slo_metric_base() RETURNS text
 CREATE FUNCTION public.alert_rules_synthetic_check_metric_base() RETURNS text
     LANGUAGE sql IMMUTABLE
     AS $$SELECT 'CHECK (((metric = ANY (ARRAY[''error_rate_pct''::text, ''latency_p50_ms''::text, ''latency_p95_ms''::text, ''latency_p99_ms''::text, ''cold_start_pct''::text, ''request_count''::text, ''failed_invocations''::text, ''api_up''::text, ''account_spend_eur''::text, ''deployment_failed''::text, ''cert_expiry_seconds''::text, ''cert_issuance_failed''::text, ''queue_depth''::text, ''new_error_fingerprint''::text, ''cold_wake_rate_pct''::text, ''daily_cost_cents''::text, ''slo_burn_rate''::text, ''canary_stuck_step''::text, ''safedeploy_audit_emit_failing''::text, ''deployment_audit_gc_failing''::text, ''canary_fleet_in_flight_high''::text, ''pre_auth_target_threshold''::text, ''pre_auth_target_signal_gap_pct''::text, ''event_pending_recipients''::text, ''event_oldest_pending_seconds''::text, ''event_retry_rate_per_second''::text, ''event_terminal_failure_pct''::text, ''event_routing_latency_p95_seconds''::text, ''event_paused_seconds''::text, ''event_drain_rate_per_second''::text, ''event_execution_dead_letters''::text, ''event_execution_dead_letter_rate_per_second''::text, ''event_handler_failure_pct''::text, ''event_completion_latency_p95_seconds''::text, ''event_recovery_stalled_jobs''::text, ''event_recovery_expiring_jobs''::text, ''event_recovery_capacity_wait_jobs''::text, ''event_recovery_execution_waiting_jobs''::text, ''event_recovery_execution_prolonged_wait_jobs''::text, ''event_recovery_execution_unknown_jobs''::text, ''event_recovery_execution_retention_risk_jobs''::text, ''event_recovery_notification_admission_overdue_jobs''::text, ''event_recovery_notification_admission_dead_jobs''::text, ''event_recovery_notification_admission_unknown_jobs''::text, ''event_recovery_notification_admission_no_receivers_jobs''::text, ''event_recovery_notification_execution_overdue_jobs''::text, ''event_recovery_notification_execution_dead_jobs''::text, ''event_recovery_notification_execution_unknown_jobs''::text, ''event_recovery_notification_execution_no_receivers_jobs''::text, ''event_retention_expiring_receipts''::text, ''event_storage_utilization_pct''::text, ''workflow_failures''::text, ''workflow_schedule_quota_skips''::text, ''workflow_pending_age_seconds''::text, ''workflow_waiting_age_seconds''::text, ''workflow_due_age_seconds''::text, ''pre_auth_pressure''::text, ''edge_validation_failures''::text, ''edge_rejections''::text, ''edge_waf_detections''::text, ''mcp_tasks_oldest_age_seconds''::text, ''mcp_tasks_metrics_stale''::text, ''mcp_task_promotion_hold_age_seconds''::text, ''edge_rule_hits''::text, ''edge_rule_log_hits''::text])) OR (metric = ANY (ARRAY[''mcp_policy_unconverged_gateways''::text, ''mcp_policy_unverified''::text])) OR (metric = ANY (ARRAY[''mcp_catalog_drift''::text, ''mcp_catalog_monitor_unavailable''::text])) OR (metric = ANY (ARRAY[''mcp_oauth_reauthorization_required''::text, ''mcp_oauth_renewal_failed''::text, ''mcp_oauth_retirement_expiring''::text, ''mcp_oauth_issuance_unknown''::text])) OR (metric = ''custom_metric''::text) OR (metric = ANY (ARRAY[''log_error_lines''::text, ''log_warn_lines''::text])) OR (metric = ANY (ARRAY[''slo_budget_burn''::text, ''slo_budget_remaining_pct''::text]))))'::text$$;
+
+
+--
+-- Name: alert_rules_track_legacy_observation_session(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.alert_rules_track_legacy_observation_session() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE condition_changed boolean;
+BEGIN
+    IF TG_OP = 'INSERT' THEN
+        IF NEW.observe_only AND NEW.observation_enabled AND NEW.observation_started_at IS NULL THEN
+            NEW.observation_started_at = NEW.updated_at;
+        END IF;
+        RETURN NEW;
+    END IF;
+
+    IF (NEW.observation_started_at, NEW.observation_ended_at, NEW.observation_schedule_at)
+         IS DISTINCT FROM (OLD.observation_started_at, OLD.observation_ended_at, OLD.observation_schedule_at) THEN
+        RETURN NEW;
+    END IF;
+
+    condition_changed := (NEW.metric, NEW.comparison, NEW.threshold, NEW.window_spec, NEW.environment_scope)
+        IS DISTINCT FROM (OLD.metric, OLD.comparison, OLD.threshold, OLD.window_spec, OLD.environment_scope);
+    IF NEW.observe_only AND NEW.observation_enabled
+         AND (NOT OLD.observe_only OR NOT OLD.observation_enabled OR condition_changed) THEN
+        NEW.observation_started_at = NEW.updated_at;
+    ELSIF OLD.observe_only AND (NOT NEW.observe_only OR condition_changed) THEN
+        NEW.observation_started_at = NULL;
+    ELSIF OLD.observe_only AND OLD.observation_enabled AND NOT NEW.observation_enabled THEN
+        NEW.observation_ended_at = NEW.updated_at;
+        RETURN NEW;
+    ELSE
+        RETURN NEW;
+    END IF;
+
+    NEW.observation_ended_at = NULL;
+    NEW.observation_schedule_at = NULL;
+    IF OLD.observe_only THEN
+        DELETE FROM alert_observation_checks WHERE rule_id = OLD.id;
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+
+--
+-- Name: alert_webhook_fire_accepted(uuid, timestamp with time zone, timestamp with time zone, text); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.alert_webhook_fire_accepted(rule_id uuid, episode_opened_at timestamp with time zone, queued_at timestamp with time zone, webhook_url text) RETURNS boolean
+    LANGUAGE sql STABLE
+    AS $_$
+    SELECT EXISTS (
+        SELECT 1 FROM alert_episodes e WHERE e.rule_id = $1 AND e.opened_at = $2
+          AND (e.webhook_fire_receipts->>$4)::timestamptz <= $3
+    ) OR EXISTS (
+        SELECT 1 FROM alert_deliveries d WHERE d.rule_id = $1 AND d.status = 'delivered' AND NOT d.is_test
+          AND NOT d.webhook_recovered AND d.fired_at >= $2 AND d.fired_at <= $3 AND d.webhook_url = $4
+    );
+$_$;
+
+
+--
+-- Name: alert_webhook_stand_downs_capture_legacy_episode(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.alert_webhook_stand_downs_capture_legacy_episode() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    SELECT r.account_id, e.opened_at
+      INTO NEW.account_id, NEW.episode_opened_at
+      FROM alert_rules r
+      LEFT JOIN LATERAL (
+          SELECT opened_at FROM alert_episodes
+           WHERE rule_id = r.id AND opened_at <= NEW.queued_at
+             AND (resolved_at IS NULL OR resolved_at >= NEW.queued_at)
+           ORDER BY opened_at DESC LIMIT 1
+      ) e ON true
+     WHERE r.id = NEW.rule_id;
+    RETURN NEW;
+END;
+$$;
 
 
 --
@@ -1218,6 +1473,29 @@ DECLARE member uuid;
 BEGIN
     FOR member IN SELECT DISTINCT m.app_id FROM project_release_members m
         WHERE m.release_id = COALESCE(NEW.id, OLD.id) ORDER BY m.app_id LOOP
+        PERFORM app_runtime_generation_bump(member);
+    END LOOP;
+    RETURN NULL;
+END;
+$$;
+
+
+--
+-- Name: app_runtime_generation_on_secret_group_values(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.app_runtime_generation_on_secret_group_values() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE member uuid;
+BEGIN
+    FOR member IN
+        SELECT DISTINCT a.id FROM secret_group_links l
+          JOIN apps a ON (l.target_kind = 'app' AND a.id = l.app_id)
+                      OR (l.target_kind = 'environment' AND a.project_id = l.project_id AND a.account_id = l.account_id)
+         WHERE l.group_id = NEW.group_id
+         ORDER BY a.id
+    LOOP
         PERFORM app_runtime_generation_bump(member);
     END LOOP;
     RETURN NULL;
@@ -8246,6 +8524,20 @@ $$;
 
 
 --
+-- Name: delete_app_secret_group_links(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.delete_app_secret_group_links() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    DELETE FROM secret_group_links WHERE target_kind = 'app' AND app_id = NEW.id;
+    RETURN NULL;
+END;
+$$;
+
+
+--
 -- Name: delete_exclusive_broker_binding(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -8297,6 +8589,21 @@ CREATE FUNCTION public.delete_object_storage_grants_on_bucket_delete() RETURNS t
 BEGIN
     DELETE FROM object_storage_access_grants WHERE bucket_id = NEW.id;
     RETURN NEW;
+END;
+$$;
+
+
+--
+-- Name: delete_project_environment_secret_group_links(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.delete_project_environment_secret_group_links() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    DELETE FROM secret_group_links
+     WHERE target_kind = 'environment' AND project_id = OLD.project_id AND environment_slug = OLD.slug;
+    RETURN NULL;
 END;
 $$;
 
@@ -20985,6 +21292,43 @@ $$;
 
 
 --
+-- Name: guard_secret_group_value_write(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.guard_secret_group_value_write() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    PERFORM pg_advisory_xact_lock_shared(hashtextextended('release-secret-key-retirement', 0));
+    PERFORM generation FROM release_secret_key_retirement_fence WHERE singleton FOR SHARE;
+    IF EXISTS (SELECT 1 FROM release_secret_key_retirements r WHERE r.kid = NEW.kid) THEN
+        RAISE EXCEPTION 'encrypted release input uses a retired or unlabelled key'
+            USING ERRCODE = '23514', CONSTRAINT = 'release_secret_key_retired';
+    END IF;
+    IF TG_OP = 'INSERT' AND NOT EXISTS (
+        SELECT 1 FROM secret_groups g WHERE g.id = NEW.group_id AND g.account_id = NEW.account_id) THEN
+        RAISE EXCEPTION 'a secret group value must use its group''s namespace'
+            USING ERRCODE = '23514', CONSTRAINT = 'secret_group_values_namespace';
+    END IF;
+    IF TG_OP = 'UPDATE' THEN
+        IF (NEW.group_id, NEW.account_id, NEW.key) IS DISTINCT FROM (OLD.group_id, OLD.account_id, OLD.key) THEN
+            RAISE EXCEPTION 'secret group value identity is immutable'
+                USING ERRCODE = '23514', CONSTRAINT = 'secret_group_values_identity_immutable';
+        END IF;
+        IF NEW.secret_version = OLD.secret_version
+           AND (NEW.value_hash IS DISTINCT FROM OLD.value_hash
+                OR (NEW.ciphertext IS DISTINCT FROM OLD.ciphertext
+                    AND current_setting('faas.release_secret_rekey', true) IS DISTINCT FROM 'on')) THEN
+            RAISE EXCEPTION 'a secret group value change must advance its version'
+                USING ERRCODE = '23514', CONSTRAINT = 'secret_group_values_version_advances';
+        END IF;
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+
+--
 -- Name: guard_sidecar_layer_artifact(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -23695,6 +24039,45 @@ CREATE FUNCTION public.node_lifecycle_completion_immutable() RETURNS trigger
 BEGIN
  RAISE EXCEPTION 'Node lifecycle completion receipts are immutable' USING ERRCODE='23514';
 END $$;
+
+
+--
+-- Name: notification_channels_change_pagerduty_route(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.notification_channels_change_pagerduty_route() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    NEW.pagerduty_route_generation = OLD.pagerduty_route_generation + 1;
+    UPDATE alert_episodes
+       SET delivered_pagerduty_channel_ids = array_remove(delivered_pagerduty_channel_ids, OLD.id),
+           legacy_pagerduty_channel_ids = array_remove(legacy_pagerduty_channel_ids, OLD.id),
+           unsettled_pagerduty_fires = unsettled_pagerduty_fires - OLD.id::text
+     WHERE account_id = OLD.account_id AND resolved_at IS NULL
+       AND (OLD.id = ANY(delivered_pagerduty_channel_ids) OR OLD.id = ANY(legacy_pagerduty_channel_ids)
+            OR unsettled_pagerduty_fires ? OLD.id::text);
+    RETURN NEW;
+END;
+$$;
+
+
+--
+-- Name: notification_channels_keep_pagerduty_recovery(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.notification_channels_keep_pagerduty_recovery() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM accounts a WHERE a.id = OLD.account_id)
+       AND EXISTS (SELECT 1 FROM alert_channel_stand_downs s WHERE s.channel_id = OLD.id) THEN
+        RAISE EXCEPTION 'PagerDuty channel has a queued recovery'
+            USING ERRCODE = '23514', CONSTRAINT = 'notification_channels_pagerduty_recovery';
+    END IF;
+    RETURN OLD;
+END;
+$$;
 
 
 --
@@ -27884,6 +28267,31 @@ END $$;
 
 
 --
+-- Name: record_secret_group_value_version(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.record_secret_group_value_version() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    -- A cascade from the group's or owner's removal: nothing to keep.
+    IF NOT EXISTS (SELECT 1 FROM secret_groups WHERE id = OLD.group_id) THEN
+        RETURN NULL;
+    END IF;
+    INSERT INTO secret_group_value_versions (group_id, account_id, key, ciphertext, kid, value_hash, secret_version, replaced_by)
+    VALUES (OLD.group_id, OLD.account_id, OLD.key, OLD.ciphertext, OLD.kid, OLD.value_hash, OLD.secret_version,
+            CASE WHEN TG_OP = 'DELETE' THEN 'delete' ELSE 'set' END);
+    DELETE FROM secret_group_value_versions v
+     WHERE v.group_id = OLD.group_id AND v.key = OLD.key
+       AND v.id NOT IN (SELECT id FROM secret_group_value_versions
+                         WHERE group_id = OLD.group_id AND key = OLD.key
+                         ORDER BY id DESC LIMIT 10);
+    RETURN NULL;
+END
+$$;
+
+
+--
 -- Name: record_telemetry_coverage(text, uuid, bigint, boolean, integer, bigint, integer, timestamp with time zone); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -28209,6 +28617,41 @@ CREATE FUNCTION public.release_secret_document_envelopes(payload jsonb, kind tex
  UNION ALL SELECT jsonb_path_query(payload,'$.workloads[*].secret_snapshot[*]') WHERE kind IN ('capture','promotion')
  UNION ALL SELECT jsonb_path_query(payload,'$.workloads[*].secret_target[*]') WHERE kind IN ('capture','promotion')
 $_$;
+
+
+--
+-- Name: secret_group_values; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.secret_group_values (
+    group_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    key text NOT NULL,
+    ciphertext bytea NOT NULL,
+    kid text NOT NULL,
+    value_hash text NOT NULL,
+    secret_version bigint DEFAULT 1 NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT secret_group_values_ciphertext_present CHECK ((octet_length(ciphertext) > 0)),
+    CONSTRAINT secret_group_values_key_shape CHECK (((key ~ '^[A-Za-z][A-Za-z0-9_]*$'::text) AND (length(key) <= 128))),
+    CONSTRAINT secret_group_values_kid_shape CHECK (((kid ~ '^age1[a-z0-9]+$'::text) AND (length(kid) <= 128))),
+    CONSTRAINT secret_group_values_secret_version_positive CHECK ((secret_version >= 1)),
+    CONSTRAINT secret_group_values_value_hash_shape CHECK (((length(value_hash) >= 1) AND (length(value_hash) <= 16)))
+);
+
+
+--
+-- Name: release_secret_group_document(public.secret_group_values); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.release_secret_group_document(s public.secret_group_values) RETURNS jsonb
+    LANGUAGE sql STABLE
+    AS $$
+    SELECT jsonb_build_array(jsonb_build_object('key', (s).key, 'kid', (s).kid,
+        'ciphertext', encode((s).ciphertext, 'base64'), 'value_hash', (s).value_hash,
+        'secret_version', (s).secret_version, 'created_at', (s).created_at, 'updated_at', (s).updated_at))
+$$;
 
 
 --
@@ -30306,6 +30749,136 @@ BEGIN
  END IF;
  RETURN NEW;
 END $$;
+
+
+--
+-- Name: secret_group_link_runtime_change(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.secret_group_link_runtime_change() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF TG_OP = 'DELETE' THEN
+        PERFORM secret_group_link_stamp(OLD, clock_timestamp());
+    ELSE
+        PERFORM secret_group_link_stamp(NEW, clock_timestamp());
+    END IF;
+    RETURN NULL;
+END;
+$$;
+
+
+--
+-- Name: secret_group_links; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.secret_group_links (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    group_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    target_kind text NOT NULL,
+    project_id uuid,
+    environment_slug text,
+    app_id uuid,
+    scope text,
+    created_by uuid,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT secret_group_links_environment_slug_shape CHECK (((environment_slug IS NULL) OR (environment_slug ~ '^[a-z0-9](?:[a-z0-9-]{0,31}[a-z0-9])?$'::text))),
+    CONSTRAINT secret_group_links_scope_shape CHECK (((scope IS NULL) OR (scope ~ '^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$'::text))),
+    CONSTRAINT secret_group_links_target_kind CHECK ((target_kind = ANY (ARRAY['environment'::text, 'app'::text]))),
+    CONSTRAINT secret_group_links_target_shape CHECK ((((target_kind = 'environment'::text) AND (project_id IS NOT NULL) AND (environment_slug IS NOT NULL) AND (app_id IS NULL) AND (scope IS NULL)) OR ((target_kind = 'app'::text) AND (app_id IS NOT NULL) AND (scope IS NOT NULL) AND (project_id IS NULL) AND (environment_slug IS NULL))))
+);
+
+
+--
+-- Name: secret_group_link_stamp(public.secret_group_links, timestamp with time zone); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.secret_group_link_stamp(l public.secret_group_links, changed timestamp with time zone) RETURNS void
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF l.target_kind = 'app' THEN
+        -- Purging an app cascades to its links: there is nothing left to
+        -- stamp, and the change row would reference the removed app.
+        IF NOT EXISTS (SELECT 1 FROM apps WHERE id = l.app_id AND status <> 'deleted') THEN
+            RETURN;
+        END IF;
+        -- An app link's 'default' scope is the app's production lane, which
+        -- its deployments name 'default' or 'production'.
+        INSERT INTO app_runtime_config_scope_changes (app_id, scope, changed_at)
+        SELECT l.app_id, s.scope, changed
+          FROM unnest(CASE WHEN l.scope = 'default' THEN ARRAY['default', 'production'] ELSE ARRAY[l.scope] END) AS s(scope)
+        ON CONFLICT (app_id, scope) DO UPDATE
+            SET changed_at = greatest(app_runtime_config_scope_changes.changed_at, excluded.changed_at);
+        UPDATE snapshots SET stale = true
+          FROM deployments d
+         WHERE snapshots.deployment_id = d.id AND d.app_id = l.app_id
+           AND CASE WHEN coalesce(nullif(d.scope, ''), 'default') = 'production' THEN 'default'
+                    ELSE coalesce(nullif(d.scope, ''), 'default') END = l.scope
+           AND NOT snapshots.stale AND snapshots.created_at <= changed;
+        RETURN;
+    END IF;
+    -- The environment's inherited secret set changed: qualification evidence
+    -- taken against the old set no longer holds (ADR-20261104202808557).
+    UPDATE project_environments SET shared_secret_generation = shared_secret_generation + 1
+     WHERE project_id = l.project_id AND slug = l.environment_slug;
+    WITH member AS (
+        SELECT a.id FROM apps a
+         WHERE a.project_id = l.project_id AND a.account_id = l.account_id AND a.status <> 'deleted'
+    ), stamped AS (
+        INSERT INTO app_runtime_config_scope_changes (app_id, scope, changed_at)
+        SELECT member.id, l.environment_slug, changed FROM member
+        ON CONFLICT (app_id, scope) DO UPDATE
+            SET changed_at = greatest(app_runtime_config_scope_changes.changed_at, excluded.changed_at)
+        RETURNING app_id, scope, changed_at
+    )
+    UPDATE snapshots SET stale = true
+      FROM deployments d, stamped
+     WHERE snapshots.deployment_id = d.id AND d.app_id = stamped.app_id
+       AND coalesce(nullif(d.scope, ''), 'default') = stamped.scope
+       AND NOT snapshots.stale AND snapshots.created_at <= stamped.changed_at;
+    IF l.environment_slug = 'production' THEN
+        INSERT INTO app_runtime_config_scope_changes (app_id, scope, changed_at)
+        SELECT a.id, 'default:project-config', changed FROM apps a
+         WHERE a.project_id = l.project_id AND a.account_id = l.account_id AND a.status <> 'deleted'
+        ON CONFLICT (app_id, scope) DO UPDATE
+            SET changed_at = greatest(app_runtime_config_scope_changes.changed_at, excluded.changed_at);
+        UPDATE snapshots SET stale = true
+          FROM deployments d, apps a
+         WHERE snapshots.deployment_id = d.id AND d.app_id = a.id
+           AND a.project_id = l.project_id AND a.account_id = l.account_id AND a.status <> 'deleted'
+           AND coalesce(nullif(d.scope, ''), 'default') = 'default'
+           AND NOT snapshots.stale AND snapshots.created_at <= changed;
+    END IF;
+END;
+$$;
+
+
+--
+-- Name: secret_group_value_runtime_change(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.secret_group_value_runtime_change() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+    l secret_group_links;
+    changed timestamptz := clock_timestamp();
+    target uuid;
+BEGIN
+    IF TG_OP = 'DELETE' THEN
+        target := OLD.group_id;
+    ELSE
+        target := NEW.group_id;
+    END IF;
+    FOR l IN SELECT * FROM secret_group_links WHERE group_id = target ORDER BY id LOOP
+        PERFORM secret_group_link_stamp(l, changed);
+    END LOOP;
+    RETURN NULL;
+END;
+$$;
 
 
 --
@@ -33431,6 +34004,8 @@ CREATE TABLE public.alert_channel_resolve_retries (
     attempts integer NOT NULL,
     next_attempt_at timestamp with time zone NOT NULL,
     last_error text DEFAULT ''::text NOT NULL,
+    leased_until timestamp with time zone,
+    recovery_due_at timestamp with time zone,
     CONSTRAINT alert_channel_resolve_retries_attempts_check CHECK ((attempts > 0)),
     CONSTRAINT alert_channel_resolve_retries_last_error_check CHECK ((char_length(last_error) <= 512))
 );
@@ -33455,9 +34030,11 @@ CREATE TABLE public.alert_channel_stand_downs (
     observation_transition boolean DEFAULT false NOT NULL,
     pagerduty_target_sealed bytea,
     pagerduty_region text,
+    leased_until timestamp with time zone,
+    recovery_due_at timestamp with time zone,
     CONSTRAINT alert_channel_stand_downs_attempts_check CHECK ((attempts >= 0)),
     CONSTRAINT alert_channel_stand_downs_last_error_check CHECK ((char_length(last_error) <= 512)),
-    CONSTRAINT alert_channel_stand_downs_reason_check CHECK ((reason = ANY (ARRAY['disabled'::text, 'not_released'::text, 'app_deleted'::text, 'deleted'::text])))
+    CONSTRAINT alert_channel_stand_downs_reason_v2_check CHECK ((reason = ANY (ARRAY['disabled'::text, 'not_released'::text, 'app_deleted'::text, 'deleted'::text, 'route_changed'::text])))
 );
 
 
@@ -33473,6 +34050,9 @@ CREATE TABLE public.alert_deferred_fires (
     channel_only boolean DEFAULT false NOT NULL,
     started boolean DEFAULT false NOT NULL,
     next_attempt_at timestamp with time zone NOT NULL,
+    ordinary_due_at timestamp with time zone,
+    leased_until timestamp with time zone,
+    superseded boolean DEFAULT false NOT NULL,
     CONSTRAINT alert_deferred_fires_check CHECK (((channel_id IS NOT NULL) <> (webhook_url <> ''::text)))
 );
 
@@ -33499,6 +34079,8 @@ CREATE TABLE public.alert_deliveries (
     readiness_event_id text DEFAULT ''::text NOT NULL,
     readiness_destination text DEFAULT ''::text NOT NULL,
     readiness_failover_reason text DEFAULT ''::text NOT NULL,
+    webhook_url text,
+    webhook_recovered boolean DEFAULT false NOT NULL,
     CONSTRAINT alert_deliveries_readiness_destination_check CHECK ((readiness_destination = ANY (ARRAY[''::text, 'primary'::text, 'fallback'::text]))),
     CONSTRAINT alert_deliveries_readiness_event_id_check CHECK (((readiness_event_id = ''::text) OR (readiness_event_id ~ '^[0-9a-f-]{36}$'::text))),
     CONSTRAINT alert_deliveries_readiness_failover_reason_check CHECK ((readiness_failover_reason = ANY (ARRAY[''::text, 'primary_failure_threshold'::text, 'incident_sticky_fallback'::text, 'recovery_to_primary'::text, 'primary_queue_blocked'::text]))),
@@ -33519,6 +34101,10 @@ CREATE TABLE public.alert_episodes (
     rule_name text,
     rule_metric text,
     app_id uuid,
+    webhook_fire_receipts jsonb DEFAULT '{}'::jsonb NOT NULL,
+    delivered_pagerduty_channel_ids uuid[] DEFAULT '{}'::uuid[] NOT NULL,
+    unsettled_pagerduty_fires jsonb DEFAULT '{}'::jsonb NOT NULL,
+    legacy_pagerduty_channel_ids uuid[],
     CONSTRAINT alert_episodes_resolved_after_open CHECK (((resolved_at IS NULL) OR (resolved_at >= opened_at)))
 );
 
@@ -33540,7 +34126,10 @@ CREATE TABLE public.alert_historical_rollback_claims (
 CREATE TABLE public.alert_observation_checks (
     rule_id uuid NOT NULL,
     evaluated_at timestamp with time zone NOT NULL,
-    skip_reason text NOT NULL
+    skip_reason text NOT NULL,
+    scheduled_at timestamp with time zone,
+    schedule_anchor timestamp with time zone,
+    interval_seconds integer
 );
 
 
@@ -33648,6 +34237,13 @@ CREATE TABLE public.alert_rules (
     environment_id uuid,
     job_name text,
     cron_id uuid,
+    observation_started_at timestamp with time zone,
+    observation_ended_at timestamp with time zone,
+    observation_interval_seconds integer DEFAULT 60 NOT NULL,
+    observation_schedule_at timestamp with time zone,
+    anomaly_checked_at timestamp with time zone,
+    anomaly_episode_channels boolean,
+    environment_scope_id uuid,
     CONSTRAINT alert_rules_action_chk CHECK ((action = ANY (ARRAY['webhook'::text, 'rollback'::text, 'demote'::text, 'promote'::text]))),
     CONSTRAINT alert_rules_ai_budget_alerts_chk CHECK (((metric <> 'ai_budget_alerts'::text) OR ((app_id IS NOT NULL) AND (event_subscription_id IS NULL) AND (action = 'webhook'::text) AND (window_spec = ANY (ARRAY['5m'::text, '15m'::text, '1h'::text, '6h'::text, '24h'::text]))))),
     CONSTRAINT alert_rules_cache_metric_action_chk CHECK (((metric <> ALL (ARRAY['cache_memory_used_pct'::text, 'cache_evicted_keys'::text, 'cache_resets'::text])) OR (action = 'webhook'::text))),
@@ -33749,6 +34345,15 @@ CREATE TABLE public.alert_webhook_stand_downs (
     queued_at timestamp with time zone NOT NULL,
     next_attempt_at timestamp with time zone NOT NULL,
     attempts integer DEFAULT 0 NOT NULL,
+    leased_until timestamp with time zone,
+    recovery_due_at timestamp with time zone,
+    observed double precision,
+    environment_id uuid,
+    reason text DEFAULT ''::text NOT NULL,
+    episode_opened_at timestamp with time zone,
+    account_id uuid,
+    recipient_accepted boolean DEFAULT false NOT NULL,
+    pending_fire_delivery_ids uuid[] DEFAULT '{}'::uuid[] NOT NULL,
     CONSTRAINT alert_webhook_stand_downs_attempts_check CHECK ((attempts >= 0))
 );
 
@@ -53737,6 +54342,7 @@ CREATE TABLE public.notification_channels (
     last_error_at timestamp with time zone,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    pagerduty_route_generation bigint DEFAULT 0 NOT NULL,
     CONSTRAINT notification_channels_error_chk CHECK (((last_error IS NULL) OR (char_length(last_error) <= 256))),
     CONSTRAINT notification_channels_hint_chk CHECK ((char_length(target_hint) <= 64)),
     CONSTRAINT notification_channels_kind_chk CHECK ((((kind = 'slack'::text) AND (target_sealed IS NOT NULL) AND (pagerduty_region IS NULL) AND (email IS NULL)) OR ((kind = 'pagerduty'::text) AND (target_sealed IS NOT NULL) AND (pagerduty_region = ANY (ARRAY['us'::text, 'eu'::text])) AND (email IS NULL)) OR ((kind = 'email'::text) AND (target_sealed IS NULL) AND (pagerduty_region IS NULL) AND (email IS NOT NULL) AND (char_length(email) <= 254)))),
@@ -61838,7 +62444,12 @@ UNION ALL
  SELECT 'project'::text AS kind,
     (((((((p.account_id)::text || '/'::text) || (p.project_id)::text) || '/'::text) || p.environment_slug) || '/'::text) || p.key) AS id,
     public.release_secret_project_document(p.*) AS payload
-   FROM public.project_environment_secrets p;
+   FROM public.project_environment_secrets p
+UNION ALL
+ SELECT 'group'::text AS kind,
+    (((((g.account_id)::text || '/'::text) || (g.group_id)::text) || '/'::text) || g.key) AS id,
+    public.release_secret_group_document(g.*) AS payload
+   FROM public.secret_group_values g;
 
 
 --
@@ -64388,7 +64999,7 @@ CREATE TABLE public.sandbox_actions (
     idempotency_key text,
     CONSTRAINT sandbox_actions_args_check CHECK (((jsonb_typeof(args) = 'object'::text) AND (octet_length((args)::text) <= 8192))),
     CONSTRAINT sandbox_actions_check CHECK (((state = 'done'::text) = (finished_at IS NOT NULL))),
-    CONSTRAINT sandbox_actions_kind_v2_check CHECK ((kind = ANY (ARRAY['navigate'::text, 'click'::text, 'type'::text, 'press'::text, 'scroll'::text, 'back'::text, 'snapshot'::text, 'select'::text, 'hover'::text, 'wait'::text, 'upload'::text, 'tab_open'::text, 'tab_switch'::text, 'tab_close'::text]))),
+    CONSTRAINT sandbox_actions_kind_v3_check CHECK ((kind = ANY (ARRAY['navigate'::text, 'click'::text, 'type'::text, 'press'::text, 'scroll'::text, 'back'::text, 'snapshot'::text, 'select'::text, 'hover'::text, 'wait'::text, 'upload'::text, 'tab_open'::text, 'tab_switch'::text, 'tab_close'::text, 'desktop_screenshot'::text, 'desktop_click'::text, 'desktop_move'::text, 'desktop_drag'::text, 'desktop_mouse_down'::text, 'desktop_mouse_up'::text, 'desktop_scroll'::text, 'desktop_type'::text, 'desktop_key'::text, 'desktop_launch'::text, 'desktop_open'::text, 'desktop_windows'::text]))),
     CONSTRAINT sandbox_actions_origin_check CHECK ((((endpoint_id IS NOT NULL) AND (thread_id IS NOT NULL) AND (tool_call_id IS NOT NULL) AND (issued_at IS NOT NULL) AND (idempotency_key IS NULL)) OR ((endpoint_id IS NULL) AND (thread_id IS NULL) AND (tool_call_id IS NULL) AND (issued_at IS NULL) AND (idempotency_key IS NOT NULL) AND ((char_length(idempotency_key) >= 1) AND (char_length(idempotency_key) <= 255))))),
     CONSTRAINT sandbox_actions_output_check CHECK (((output IS NULL) OR (octet_length(output) <= 262144))),
     CONSTRAINT sandbox_actions_seq_check CHECK ((seq >= 1)),
@@ -64759,8 +65370,10 @@ CREATE TABLE public.sandbox_sessions (
     browser_profile_id uuid,
     browser_profile_mode text,
     record boolean DEFAULT false NOT NULL,
+    desktop_resolution text,
     CONSTRAINT sandbox_sessions_browser_profile_mode_check CHECK (((browser_profile_mode IS NULL) OR (browser_profile_mode = ANY (ARRAY['read_write'::text, 'read_only'::text])))),
     CONSTRAINT sandbox_sessions_closed_check CHECK (((state = ANY (ARRAY['closed'::text, 'expired'::text, 'failed'::text])) = (closed_at IS NOT NULL))),
+    CONSTRAINT sandbox_sessions_desktop_resolution_check CHECK (((desktop_resolution IS NULL) OR (desktop_resolution ~ '^[1-9][0-9]{2,3}x[1-9][0-9]{2,3}$'::text))),
     CONSTRAINT sandbox_sessions_durability_check CHECK (((durability IS NULL) OR (durability = ANY (ARRAY['node'::text, 'remote'::text])))),
     CONSTRAINT sandbox_sessions_idle_timeout_sec_check CHECK (((idle_timeout_sec >= 1) AND (idle_timeout_sec <= 86400))),
     CONSTRAINT sandbox_sessions_image_ref_check CHECK (((image_ref IS NULL) OR ((char_length(image_ref) >= 1) AND (char_length(image_ref) <= 512)))),
@@ -64823,6 +65436,13 @@ COMMENT ON COLUMN public.sandbox_sessions.task_kind IS 'ADR-20261116182615: the 
 --
 
 COMMENT ON COLUMN public.sandbox_sessions.task_output IS 'ADR-20261116182615: the task command''s standard output, capped at SandboxTaskOutputMaxBytes.';
+
+
+--
+-- Name: COLUMN sandbox_sessions.desktop_resolution; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.sandbox_sessions.desktop_resolution IS 'ADR-20261124075005: a desktop session''s screen as WIDTHxHEIGHT; agentd starts gregale-desktop at it. NULL: not a desktop.';
 
 
 --
@@ -65506,6 +66126,58 @@ CREATE TABLE public.secret_grants (
     granted_at timestamp with time zone DEFAULT now() NOT NULL,
     expires_at timestamp with time zone NOT NULL,
     CONSTRAINT secret_grants_expiry_check CHECK ((expires_at > granted_at))
+);
+
+
+--
+-- Name: secret_group_value_versions; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.secret_group_value_versions (
+    id bigint NOT NULL,
+    group_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    key text NOT NULL,
+    ciphertext bytea NOT NULL,
+    kid text NOT NULL,
+    value_hash text NOT NULL,
+    secret_version bigint NOT NULL,
+    replaced_by text NOT NULL,
+    replaced_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    CONSTRAINT secret_group_value_versions_ciphertext_check CHECK ((octet_length(ciphertext) > 0)),
+    CONSTRAINT secret_group_value_versions_key_check CHECK (((key ~ '^[A-Za-z][A-Za-z0-9_]*$'::text) AND (length(key) <= 128))),
+    CONSTRAINT secret_group_value_versions_replaced_by_check CHECK ((replaced_by = ANY (ARRAY['set'::text, 'delete'::text]))),
+    CONSTRAINT secret_group_value_versions_secret_version_check CHECK ((secret_version >= 1)),
+    CONSTRAINT secret_group_value_versions_value_hash_check CHECK (((length(value_hash) >= 1) AND (length(value_hash) <= 16)))
+);
+
+
+--
+-- Name: secret_group_value_versions_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE public.secret_group_value_versions ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME public.secret_group_value_versions_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
+-- Name: secret_groups; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.secret_groups (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    name text NOT NULL,
+    created_by uuid,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT secret_groups_name_shape CHECK ((name ~ '^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$'::text))
 );
 
 
@@ -82930,6 +83602,46 @@ ALTER TABLE ONLY public.secret_grants
 
 
 --
+-- Name: secret_group_links secret_group_links_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.secret_group_links
+    ADD CONSTRAINT secret_group_links_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: secret_group_value_versions secret_group_value_versions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.secret_group_value_versions
+    ADD CONSTRAINT secret_group_value_versions_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: secret_group_values secret_group_values_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.secret_group_values
+    ADD CONSTRAINT secret_group_values_pkey PRIMARY KEY (group_id, key);
+
+
+--
+-- Name: secret_groups secret_groups_account_name_unique; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.secret_groups
+    ADD CONSTRAINT secret_groups_account_name_unique UNIQUE (account_id, name);
+
+
+--
+-- Name: secret_groups secret_groups_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.secret_groups
+    ADD CONSTRAINT secret_groups_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: secret_open_audit secret_open_audit_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -84494,6 +85206,13 @@ CREATE UNIQUE INDEX agents_account_name_active_idx ON public.agents USING btree 
 
 
 --
+-- Name: alert_channel_resolve_recovery_due_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX alert_channel_resolve_recovery_due_idx ON public.alert_channel_resolve_retries USING btree (COALESCE(recovery_due_at, next_attempt_at));
+
+
+--
 -- Name: alert_channel_resolve_retries_channel_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -84505,6 +85224,13 @@ CREATE INDEX alert_channel_resolve_retries_channel_idx ON public.alert_channel_r
 --
 
 CREATE INDEX alert_channel_resolve_retries_due_idx ON public.alert_channel_resolve_retries USING btree (next_attempt_at);
+
+
+--
+-- Name: alert_channel_stand_down_recovery_due_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX alert_channel_stand_down_recovery_due_idx ON public.alert_channel_stand_downs USING btree (COALESCE(recovery_due_at, next_attempt_at));
 
 
 --
@@ -84533,6 +85259,13 @@ CREATE INDEX alert_channel_stand_downs_due_idx ON public.alert_channel_stand_dow
 --
 
 CREATE INDEX alert_deferred_fires_delivery_idx ON public.alert_deferred_fires USING btree (delivery_id);
+
+
+--
+-- Name: alert_deferred_fires_dispatch_due_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX alert_deferred_fires_dispatch_due_idx ON public.alert_deferred_fires USING btree (COALESCE(ordinary_due_at, next_attempt_at));
 
 
 --
@@ -84669,6 +85402,13 @@ CREATE INDEX alert_rules_environment_idx ON public.alert_rules USING btree (envi
 
 
 --
+-- Name: alert_rules_environment_scope_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX alert_rules_environment_scope_idx ON public.alert_rules USING btree (environment_scope_id) WHERE (environment_scope_id IS NOT NULL);
+
+
+--
 -- Name: alert_rules_org_id_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -84694,6 +85434,20 @@ CREATE INDEX alert_rules_synthetic_check_id_idx ON public.alert_rules USING btre
 --
 
 CREATE INDEX alert_test_sends_open ON public.alert_test_sends USING btree (created_at) WHERE (state <> 'done'::text);
+
+
+--
+-- Name: alert_webhook_stand_downs_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX alert_webhook_stand_downs_account_idx ON public.alert_webhook_stand_downs USING btree (account_id);
+
+
+--
+-- Name: alert_webhook_stand_downs_delivery_due_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX alert_webhook_stand_downs_delivery_due_idx ON public.alert_webhook_stand_downs USING btree (COALESCE(recovery_due_at, next_attempt_at));
 
 
 --
@@ -92695,13 +93449,6 @@ CREATE INDEX org_memberships_account_idx ON public.org_memberships USING btree (
 
 
 --
--- Name: org_memberships_one_owner_idx; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE UNIQUE INDEX org_memberships_one_owner_idx ON public.org_memberships USING btree (org_id) WHERE ((role = 'owner'::text) AND (removed_at IS NULL));
-
-
---
 -- Name: orgs_created_at_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -95859,6 +96606,62 @@ CREATE INDEX secret_grants_expires_idx ON public.secret_grants USING btree (expi
 
 
 --
+-- Name: secret_group_links_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX secret_group_links_account_idx ON public.secret_group_links USING btree (account_id);
+
+
+--
+-- Name: secret_group_links_app_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX secret_group_links_app_idx ON public.secret_group_links USING btree (app_id, scope) WHERE (target_kind = 'app'::text);
+
+
+--
+-- Name: secret_group_links_app_unique; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX secret_group_links_app_unique ON public.secret_group_links USING btree (group_id, app_id, scope) WHERE (target_kind = 'app'::text);
+
+
+--
+-- Name: secret_group_links_environment_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX secret_group_links_environment_idx ON public.secret_group_links USING btree (project_id, environment_slug) WHERE (target_kind = 'environment'::text);
+
+
+--
+-- Name: secret_group_links_environment_unique; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX secret_group_links_environment_unique ON public.secret_group_links USING btree (group_id, project_id, environment_slug) WHERE (target_kind = 'environment'::text);
+
+
+--
+-- Name: secret_group_value_versions_key_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX secret_group_value_versions_key_idx ON public.secret_group_value_versions USING btree (group_id, key, id DESC);
+
+
+--
+-- Name: secret_group_value_versions_replaced_at_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX secret_group_value_versions_replaced_at_idx ON public.secret_group_value_versions USING btree (replaced_at);
+
+
+--
+-- Name: secret_group_values_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX secret_group_values_account_idx ON public.secret_group_values USING btree (account_id);
+
+
+--
 -- Name: secret_open_audit_app_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -97501,10 +98304,38 @@ CREATE TRIGGER accounts_traffic_security_epoch AFTER INSERT OR DELETE OR UPDATE 
 
 
 --
+-- Name: alert_channel_resolve_retries alert_channel_resolve_keep_recovery; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER alert_channel_resolve_keep_recovery BEFORE INSERT OR DELETE OR UPDATE ON public.alert_channel_resolve_retries FOR EACH ROW EXECUTE FUNCTION public.alert_keep_leased_channel_recovery();
+
+
+--
+-- Name: alert_channel_stand_downs alert_channel_stand_down_keep_recovery; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER alert_channel_stand_down_keep_recovery BEFORE INSERT OR DELETE OR UPDATE ON public.alert_channel_stand_downs FOR EACH ROW EXECUTE FUNCTION public.alert_keep_leased_channel_recovery();
+
+
+--
+-- Name: alert_deliveries alert_deliveries_capture_legacy_route; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER alert_deliveries_capture_legacy_route BEFORE INSERT ON public.alert_deliveries FOR EACH ROW WHEN (((new.webhook_url IS NULL) AND (new.status = 'pending'::text) AND (NOT new.is_test) AND (current_setting('faas.alert_handoff_claim'::text, true) = 'on'::text))) EXECUTE FUNCTION public.alert_deliveries_capture_legacy_route();
+
+
+--
 -- Name: alert_deliveries alert_deliveries_live_scope; Type: TRIGGER; Schema: public; Owner: -
 --
 
 CREATE TRIGGER alert_deliveries_live_scope BEFORE INSERT ON public.alert_deliveries FOR EACH ROW EXECUTE FUNCTION public.guard_live_alert_delivery_scope();
+
+
+--
+-- Name: alert_episodes alert_episodes_capture_legacy_pagerduty; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER alert_episodes_capture_legacy_pagerduty BEFORE INSERT ON public.alert_episodes FOR EACH ROW WHEN (((new.legacy_pagerduty_channel_ids IS NULL) AND (new.resolved_at IS NULL) AND (current_setting('faas.alert_handoff_claim'::text, true) = 'on'::text))) EXECUTE FUNCTION public.alert_episodes_capture_legacy_pagerduty();
 
 
 --
@@ -97519,6 +98350,13 @@ CREATE TRIGGER alert_presets_set_updated_at_trg BEFORE UPDATE ON public.alert_pr
 --
 
 CREATE TRIGGER alert_rule_environment_guard BEFORE INSERT OR UPDATE OF environment_id, app_id, account_id ON public.alert_rules FOR EACH ROW EXECUTE FUNCTION public.guard_alert_rule_environment();
+
+
+--
+-- Name: alert_rules alert_rules_bind_anomaly_environment; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER alert_rules_bind_anomaly_environment BEFORE INSERT OR UPDATE OF environment_scope, enabled, observation_enabled ON public.alert_rules FOR EACH ROW EXECUTE FUNCTION public.alert_rules_bind_anomaly_environment();
 
 
 --
@@ -97540,6 +98378,20 @@ CREATE TRIGGER alert_rules_keep_episodes BEFORE DELETE ON public.alert_rules FOR
 --
 
 CREATE TRIGGER alert_rules_scoped_state BEFORE UPDATE OF state ON public.alert_rules FOR EACH ROW EXECUTE FUNCTION public.guard_scoped_alert_rule_state();
+
+
+--
+-- Name: alert_rules alert_rules_track_legacy_observation_session; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER alert_rules_track_legacy_observation_session BEFORE INSERT OR UPDATE OF observe_only, observation_enabled, metric, comparison, threshold, window_spec, environment_scope ON public.alert_rules FOR EACH ROW EXECUTE FUNCTION public.alert_rules_track_legacy_observation_session();
+
+
+--
+-- Name: alert_webhook_stand_downs alert_webhook_stand_downs_capture_legacy_episode; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER alert_webhook_stand_downs_capture_legacy_episode BEFORE INSERT ON public.alert_webhook_stand_downs FOR EACH ROW WHEN ((new.recovery_due_at IS NULL)) EXECUTE FUNCTION public.alert_webhook_stand_downs_capture_legacy_episode();
 
 
 --
@@ -97820,6 +98672,13 @@ CREATE TRIGGER app_runtime_generation_release_secret_snapshots AFTER UPDATE ON p
 --
 
 CREATE TRIGGER app_runtime_generation_release_sets AFTER DELETE OR UPDATE ON public.project_release_sets FOR EACH ROW EXECUTE FUNCTION public.app_runtime_generation_on_release_sets();
+
+
+--
+-- Name: secret_group_values app_runtime_generation_secret_group_values; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER app_runtime_generation_secret_group_values AFTER UPDATE ON public.secret_group_values FOR EACH ROW WHEN (((old.ciphertext IS DISTINCT FROM new.ciphertext) OR (old.kid IS DISTINCT FROM new.kid))) EXECUTE FUNCTION public.app_runtime_generation_on_secret_group_values();
 
 
 --
@@ -102341,6 +103200,20 @@ CREATE TRIGGER node_migration_source_guard BEFORE DELETE OR UPDATE OF lifecycle 
 
 
 --
+-- Name: notification_channels notification_channels_change_pagerduty_route; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER notification_channels_change_pagerduty_route BEFORE UPDATE OF updated_at ON public.notification_channels FOR EACH ROW WHEN (((old.kind = 'pagerduty'::text) AND ((old.target_sealed IS DISTINCT FROM new.target_sealed) OR (old.pagerduty_region IS DISTINCT FROM new.pagerduty_region)))) EXECUTE FUNCTION public.notification_channels_change_pagerduty_route();
+
+
+--
+-- Name: notification_channels notification_channels_keep_pagerduty_recovery; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER notification_channels_keep_pagerduty_recovery BEFORE DELETE ON public.notification_channels FOR EACH ROW WHEN ((old.kind = 'pagerduty'::text)) EXECUTE FUNCTION public.notification_channels_keep_pagerduty_recovery();
+
+
+--
 -- Name: object_storage_write_admissions object_aaa_write_key_fence; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -104462,6 +105335,62 @@ CREATE TRIGGER scenario_worker_fault_guard BEFORE DELETE OR UPDATE ON public.sce
 
 
 --
+-- Name: secret_group_links secret_group_link_runtime_change; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER secret_group_link_runtime_change AFTER INSERT OR DELETE ON public.secret_group_links FOR EACH ROW EXECUTE FUNCTION public.secret_group_link_runtime_change();
+
+
+--
+-- Name: apps secret_group_links_follow_app; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER secret_group_links_follow_app AFTER UPDATE OF status ON public.apps FOR EACH ROW WHEN (((new.status = 'deleted'::text) AND (old.status IS DISTINCT FROM 'deleted'::text))) EXECUTE FUNCTION public.delete_app_secret_group_links();
+
+
+--
+-- Name: project_environments secret_group_links_follow_environment; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER secret_group_links_follow_environment AFTER DELETE ON public.project_environments FOR EACH ROW EXECUTE FUNCTION public.delete_project_environment_secret_group_links();
+
+
+--
+-- Name: secret_group_values secret_group_value_change; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER secret_group_value_change AFTER UPDATE ON public.secret_group_values FOR EACH ROW WHEN (((old.secret_version IS DISTINCT FROM new.secret_version) OR (old.value_hash IS DISTINCT FROM new.value_hash))) EXECUTE FUNCTION public.secret_group_value_runtime_change();
+
+
+--
+-- Name: secret_group_values secret_group_value_runtime_change; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER secret_group_value_runtime_change AFTER INSERT OR DELETE ON public.secret_group_values FOR EACH ROW EXECUTE FUNCTION public.secret_group_value_runtime_change();
+
+
+--
+-- Name: secret_group_values secret_group_value_version_on_delete; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER secret_group_value_version_on_delete AFTER DELETE ON public.secret_group_values FOR EACH ROW EXECUTE FUNCTION public.record_secret_group_value_version();
+
+
+--
+-- Name: secret_group_values secret_group_value_version_on_update; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER secret_group_value_version_on_update AFTER UPDATE OF ciphertext ON public.secret_group_values FOR EACH ROW WHEN (((old.ciphertext IS DISTINCT FROM new.ciphertext) AND (old.value_hash IS DISTINCT FROM new.value_hash))) EXECUTE FUNCTION public.record_secret_group_value_version();
+
+
+--
+-- Name: secret_group_values secret_group_value_write_guard; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER secret_group_value_write_guard BEFORE INSERT OR UPDATE ON public.secret_group_values FOR EACH ROW EXECUTE FUNCTION public.guard_secret_group_value_write();
+
+
+--
 -- Name: app_secrets secret_key_retirement; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -105794,6 +106723,14 @@ ALTER TABLE ONLY public.alert_rules
 
 
 --
+-- Name: alert_rules alert_rules_environment_scope_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.alert_rules
+    ADD CONSTRAINT alert_rules_environment_scope_fkey FOREIGN KEY (environment_scope_id) REFERENCES public.project_environments(id) ON DELETE CASCADE;
+
+
+--
 -- Name: alert_rules alert_rules_org_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -105826,11 +106763,11 @@ ALTER TABLE ONLY public.alert_test_sends
 
 
 --
--- Name: alert_webhook_stand_downs alert_webhook_stand_downs_rule_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+-- Name: alert_webhook_stand_downs alert_webhook_stand_downs_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.alert_webhook_stand_downs
-    ADD CONSTRAINT alert_webhook_stand_downs_rule_id_fkey FOREIGN KEY (rule_id) REFERENCES public.alert_rules(id) ON DELETE CASCADE;
+    ADD CONSTRAINT alert_webhook_stand_downs_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
 
 
 --
@@ -122679,6 +123616,78 @@ ALTER TABLE ONLY public.secret_grants
 
 ALTER TABLE ONLY public.secret_grants
     ADD CONSTRAINT secret_grants_node_id_fkey FOREIGN KEY (node_id) REFERENCES public.compute_nodes(id) ON DELETE CASCADE;
+
+
+--
+-- Name: secret_group_links secret_group_links_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.secret_group_links
+    ADD CONSTRAINT secret_group_links_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.resource_namespaces(id) ON DELETE CASCADE;
+
+
+--
+-- Name: secret_group_links secret_group_links_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.secret_group_links
+    ADD CONSTRAINT secret_group_links_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: secret_group_links secret_group_links_group_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.secret_group_links
+    ADD CONSTRAINT secret_group_links_group_id_fkey FOREIGN KEY (group_id) REFERENCES public.secret_groups(id) ON DELETE CASCADE;
+
+
+--
+-- Name: secret_group_links secret_group_links_project_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.secret_group_links
+    ADD CONSTRAINT secret_group_links_project_id_fkey FOREIGN KEY (project_id) REFERENCES public.projects(id) ON DELETE CASCADE;
+
+
+--
+-- Name: secret_group_value_versions secret_group_value_versions_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.secret_group_value_versions
+    ADD CONSTRAINT secret_group_value_versions_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.resource_namespaces(id) ON DELETE CASCADE;
+
+
+--
+-- Name: secret_group_value_versions secret_group_value_versions_group_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.secret_group_value_versions
+    ADD CONSTRAINT secret_group_value_versions_group_id_fkey FOREIGN KEY (group_id) REFERENCES public.secret_groups(id) ON DELETE CASCADE;
+
+
+--
+-- Name: secret_group_values secret_group_values_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.secret_group_values
+    ADD CONSTRAINT secret_group_values_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.resource_namespaces(id) ON DELETE CASCADE;
+
+
+--
+-- Name: secret_group_values secret_group_values_group_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.secret_group_values
+    ADD CONSTRAINT secret_group_values_group_id_fkey FOREIGN KEY (group_id) REFERENCES public.secret_groups(id) ON DELETE CASCADE;
+
+
+--
+-- Name: secret_groups secret_groups_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.secret_groups
+    ADD CONSTRAINT secret_groups_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.resource_namespaces(id) ON DELETE CASCADE;
 
 
 --

@@ -80,7 +80,11 @@ func (s *PgStore) SweepSecretVersions(ctx context.Context, before time.Time) (in
 		return 0, mapErr(err)
 	}
 	projects, err := q.SweepProjectEnvironmentSecretVersions(ctx, s.pool, pgTimestamptzUTC(before))
-	return apps + projects, mapErr(err)
+	if err != nil {
+		return 0, mapErr(err)
+	}
+	groups, err := q.SweepSecretGroupValueVersions(ctx, s.pool, pgTimestamptzUTC(before))
+	return apps + projects + groups, mapErr(err)
 }
 
 // secretUpdateIsVersion mirrors the app_secret_version_on_update trigger's
@@ -161,5 +165,5 @@ func (m *MemStore) SweepSecretVersions(_ context.Context, before time.Time) (int
 		}
 		m.secretVersions[k] = kept
 	}
-	return n, nil
+	return n + m.sweepSecretGroupVersionsLocked(before), nil
 }

@@ -747,6 +747,7 @@ var CliSessionMetadataPath = cliSessionMetadataPath
 var CmdAI = cmdAI
 var CmdReleaseGates = cmdReleaseGates
 var CmdRedis = cmdRedis
+var CmdSecretGroup = cmdSecretGroup
 var CmdApprovals = cmdApprovals
 var CmdAITokens = cmdAITokens
 var CmdAccount = cmdAccount
@@ -3360,6 +3361,7 @@ var (
 	AddPackageDependency  = addPackageDependency
 	AuthDatabaseCost      = authDatabaseCost
 	WireAuthProject       = wireAuthProject
+	AuthNextSteps         = authNextSteps
 	DefaultAuthAppName    = defaultAuthAppName
 	AuthAllowsRedirectURL = func(siteURL string, redirects []string, target string) bool {
 		return authAllowsRedirect(authPublicSettings{SiteURL: siteURL, RedirectURLs: redirects}, target)

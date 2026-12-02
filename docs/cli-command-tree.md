@@ -531,6 +531,8 @@ touch them. The tables below map each earlier name.
 | `gregale orgs invitations` | `gregale org invitation` |
 | `gregale orgs keys` | `gregale org key` |
 | `gregale orgs members change-role` | `gregale org members update` |
+| `gregale orgs owner-add` | `gregale org owner grant` |
+| `gregale orgs owner-remove` | `gregale org owner revoke` |
 | `gregale orgs seat-usage` | `gregale org usage` |
 | `gregale orgs standards application` | `gregale org standards adoption get` |
 | `gregale orgs standards local-intent` | `gregale org standards local set` |
