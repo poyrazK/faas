@@ -10681,6 +10681,12 @@ const (
 	// groups it returns (ADR-831 amendment 13).
 	EdgeWAFReviewMaxEvents = 5000
 	EdgeWAFReviewMaxGroups = 50
+	// EdgeWAFEmergencyRulesMax bounds the WAF emergency rules in the
+	// platform's set and EdgeWAFEmergencyRuleBytes the SecLang of each
+	// (ADR-20261202210153): every request to every app is checked against
+	// the active ones, so the set stays small.
+	EdgeWAFEmergencyRulesMax  = 50
+	EdgeWAFEmergencyRuleBytes = 8 << 10
 	// EdgeWAFPromotionMinRuleAgeDays is how old an observe or warn WAF rule
 	// must be before suggestions offer to switch it to block
 	// (ADR-20261020105000 amendment 2). The review behind the offer reads
