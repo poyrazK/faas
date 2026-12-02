@@ -1,4 +1,4 @@
--- filename: 20261202105832100_sandbox_egress_proxies.sql
+-- filename: 20261202212615200_sandbox_egress_proxies.sql
 -- migration-compat: expand
 
 -- +goose Up
