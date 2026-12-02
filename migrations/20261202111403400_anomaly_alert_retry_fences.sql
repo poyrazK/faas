@@ -10,6 +10,60 @@ ALTER TABLE alert_deliveries ADD COLUMN IF NOT EXISTS webhook_url text;
 ALTER TABLE alert_episodes ADD COLUMN IF NOT EXISTS delivered_webhook_urls text[] NOT NULL DEFAULT '{}';
 ALTER TABLE alert_episodes ADD COLUMN IF NOT EXISTS delivered_pagerduty_channel_ids uuid[] NOT NULL DEFAULT '{}';
 ALTER TABLE alert_episodes ADD COLUMN IF NOT EXISTS legacy_pagerduty_channel_ids uuid[];
+
+-- An older meterd can still claim fires after the migration runs. Its claim
+-- holds the rule lock, sets alert_handoff_claim, and omits the webhook URL.
+-- Capture the route while the lock is held and reset any receipt mode left
+-- over from a closed episode before the old writer opens its next episode.
+-- +goose StatementBegin
+CREATE OR REPLACE FUNCTION alert_deliveries_capture_legacy_route() RETURNS trigger
+    LANGUAGE plpgsql AS $$
+BEGIN
+    SELECT r.webhook_url INTO NEW.webhook_url FROM alert_rules r
+     WHERE r.id = NEW.rule_id AND r.comparison IN ('above_baseline', 'below_baseline')
+       AND r.updated_at <= NEW.fired_at;
+
+    UPDATE alert_rules r SET anomaly_episode_channels = NULL
+     WHERE r.id = NEW.rule_id AND r.comparison IN ('above_baseline', 'below_baseline')
+       AND r.anomaly_episode_channels IS NOT NULL
+       AND NOT EXISTS (SELECT 1 FROM alert_episodes e WHERE e.rule_id = r.id AND e.resolved_at IS NULL);
+    RETURN NEW;
+END;
+$$;
+-- +goose StatementEnd
+CREATE OR REPLACE TRIGGER alert_deliveries_capture_legacy_route
+    BEFORE INSERT ON alert_deliveries FOR EACH ROW
+    WHEN (NEW.webhook_url IS NULL AND NEW.status = 'pending' AND NOT NEW.is_test
+          AND current_setting('faas.alert_handoff_claim', true) = 'on')
+    EXECUTE FUNCTION alert_deliveries_capture_legacy_route();
+
+-- Freeze the older claim's PagerDuty bindings at open. A guarded claim
+-- sets anomaly_episode_channels before inserting its episode and tracks
+-- accepted recipients separately.
+-- +goose StatementBegin
+CREATE OR REPLACE FUNCTION alert_episodes_capture_legacy_pagerduty() RETURNS trigger
+    LANGUAGE plpgsql AS $$
+BEGIN
+    IF EXISTS (
+        SELECT 1 FROM alert_rules r JOIN alert_deliveries d ON d.rule_id = r.id
+         WHERE r.id = NEW.rule_id AND r.comparison IN ('above_baseline', 'below_baseline')
+           AND r.anomaly_episode_channels IS NULL AND NOT d.is_test AND d.fired_at = NEW.opened_at
+    ) THEN
+        NEW.legacy_pagerduty_channel_ids = ARRAY(
+            SELECT c.id FROM alert_rule_channels b JOIN notification_channels c ON c.id = b.channel_id
+             WHERE b.rule_id = NEW.rule_id AND c.kind = 'pagerduty' ORDER BY c.id
+        );
+    END IF;
+    RETURN NEW;
+END;
+$$;
+-- +goose StatementEnd
+CREATE OR REPLACE TRIGGER alert_episodes_capture_legacy_pagerduty
+    BEFORE INSERT ON alert_episodes FOR EACH ROW
+    WHEN (NEW.legacy_pagerduty_channel_ids IS NULL AND NEW.resolved_at IS NULL
+          AND current_setting('faas.alert_handoff_claim', true) = 'on')
+    EXECUTE FUNCTION alert_episodes_capture_legacy_pagerduty();
+
 ALTER TABLE alert_webhook_stand_downs
     ADD COLUMN IF NOT EXISTS episode_opened_at timestamptz,
     ADD COLUMN IF NOT EXISTS account_id uuid,
@@ -257,6 +311,10 @@ ALTER TABLE alert_webhook_stand_downs ADD CONSTRAINT alert_webhook_stand_downs_r
     FOREIGN KEY (rule_id) REFERENCES alert_rules(id) ON DELETE CASCADE;
 DROP FUNCTION alert_webhook_fire_accepted(uuid, timestamptz, timestamptz, text);
 DROP FUNCTION alert_pagerduty_fire_accepted_or_active(uuid, uuid, timestamptz);
+DROP TRIGGER alert_episodes_capture_legacy_pagerduty ON alert_episodes;
+DROP FUNCTION alert_episodes_capture_legacy_pagerduty();
+DROP TRIGGER alert_deliveries_capture_legacy_route ON alert_deliveries;
+DROP FUNCTION alert_deliveries_capture_legacy_route();
 ALTER TABLE alert_webhook_stand_downs DROP COLUMN pending_fire_delivery_ids, DROP COLUMN recipient_accepted, DROP COLUMN account_id, DROP COLUMN episode_opened_at;
 ALTER TABLE alert_episodes DROP COLUMN legacy_pagerduty_channel_ids, DROP COLUMN delivered_pagerduty_channel_ids, DROP COLUMN delivered_webhook_urls;
 ALTER TABLE alert_deliveries DROP COLUMN webhook_url;

@@ -325,9 +325,10 @@ func anomalySamplesQuery(series requestSeries, window, metric string) string {
 	// window, but stop requiring fresh samples from them. At least one
 	// fresh series is still necessary to certify coverage or zero traffic.
 	scrapes := fmt.Sprintf(`count_over_time(%s[%s])`, appCounter, window)
+	// A retired counter still needs enough samples for increase to use it.
+	shortSeries := fmt.Sprintf(`count((%s) < %d)`, scrapes, api.AppHealthCounterMinSamples)
 	latest := fmt.Sprintf(`timestamp(%s) >= time() - %d`, appCounter, anomalyScrapeMaxAgeSeconds)
 	expected := fmt.Sprintf(`(%s) or (%s and on (job, instance) up)`, latest, scrapes)
-	coveredSeries := fmt.Sprintf(`(%s >= %d) and (%s)`, scrapes, api.AppHealthCounterMinSamples, latest)
 	var fleetCoverage, gaps string
 	if duration, _ := model.ParseDuration(window); int(time.Duration(duration).Seconds()) > anomalyScrapeMaxAgeSeconds {
 		const step = 30
@@ -345,7 +346,7 @@ func anomalySamplesQuery(series requestSeries, window, metric string) string {
 		// window. Either side of a handoff can provide those samples.
 		fleetCoverage = fmt.Sprintf(`max(%s) and (count_over_time((max(%s))[%ds:%ds]) >= %d)`, leading, presence, span, step, span/step)
 	}
-	covered := fmt.Sprintf(`count(%s) == count(%s)`, coveredSeries, expected)
+	covered := fmt.Sprintf(`(count(%s) == count(%s)) unless (%s)`, latest, expected, shortSeries)
 	if fleetCoverage != "" {
 		covered = fmt.Sprintf(`((%s) and (%s)) unless (%s)`, covered, fleetCoverage, gaps)
 	}

@@ -774,6 +774,50 @@ $$;
 
 
 --
+-- Name: alert_deliveries_capture_legacy_route(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.alert_deliveries_capture_legacy_route() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    SELECT r.webhook_url INTO NEW.webhook_url FROM alert_rules r
+     WHERE r.id = NEW.rule_id AND r.comparison IN ('above_baseline', 'below_baseline')
+       AND r.updated_at <= NEW.fired_at;
+
+    UPDATE alert_rules r SET anomaly_episode_channels = NULL
+     WHERE r.id = NEW.rule_id AND r.comparison IN ('above_baseline', 'below_baseline')
+       AND r.anomaly_episode_channels IS NOT NULL
+       AND NOT EXISTS (SELECT 1 FROM alert_episodes e WHERE e.rule_id = r.id AND e.resolved_at IS NULL);
+    RETURN NEW;
+END;
+$$;
+
+
+--
+-- Name: alert_episodes_capture_legacy_pagerduty(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.alert_episodes_capture_legacy_pagerduty() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF EXISTS (
+        SELECT 1 FROM alert_rules r JOIN alert_deliveries d ON d.rule_id = r.id
+         WHERE r.id = NEW.rule_id AND r.comparison IN ('above_baseline', 'below_baseline')
+           AND r.anomaly_episode_channels IS NULL AND NOT d.is_test AND d.fired_at = NEW.opened_at
+    ) THEN
+        NEW.legacy_pagerduty_channel_ids = ARRAY(
+            SELECT c.id FROM alert_rule_channels b JOIN notification_channels c ON c.id = b.channel_id
+             WHERE b.rule_id = NEW.rule_id AND c.kind = 'pagerduty' ORDER BY c.id
+        );
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+
+--
 -- Name: alert_episodes_keep_deleted_rule(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -97627,10 +97671,24 @@ CREATE TRIGGER accounts_traffic_security_epoch AFTER INSERT OR DELETE OR UPDATE 
 
 
 --
+-- Name: alert_deliveries alert_deliveries_capture_legacy_route; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER alert_deliveries_capture_legacy_route BEFORE INSERT ON public.alert_deliveries FOR EACH ROW WHEN (((new.webhook_url IS NULL) AND (new.status = 'pending'::text) AND (NOT new.is_test) AND (current_setting('faas.alert_handoff_claim'::text, true) = 'on'::text))) EXECUTE FUNCTION public.alert_deliveries_capture_legacy_route();
+
+
+--
 -- Name: alert_deliveries alert_deliveries_live_scope; Type: TRIGGER; Schema: public; Owner: -
 --
 
 CREATE TRIGGER alert_deliveries_live_scope BEFORE INSERT ON public.alert_deliveries FOR EACH ROW EXECUTE FUNCTION public.guard_live_alert_delivery_scope();
+
+
+--
+-- Name: alert_episodes alert_episodes_capture_legacy_pagerduty; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER alert_episodes_capture_legacy_pagerduty BEFORE INSERT ON public.alert_episodes FOR EACH ROW WHEN (((new.legacy_pagerduty_channel_ids IS NULL) AND (new.resolved_at IS NULL) AND (current_setting('faas.alert_handoff_claim'::text, true) = 'on'::text))) EXECUTE FUNCTION public.alert_episodes_capture_legacy_pagerduty();
 
 
 --

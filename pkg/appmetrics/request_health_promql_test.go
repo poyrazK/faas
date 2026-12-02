@@ -97,3 +97,55 @@ func TestRequestHealth_PromQL(t *testing.T) {
 		t.Fatalf("PromQL regression: %v\n%s", err, output)
 	}
 }
+
+func TestAnomalySamples_PromQL(t *testing.T) {
+	tool, err := exec.LookPath("promtool")
+	if err != nil {
+		t.Skip("promtool is not installed")
+	}
+	query := anomalySamplesQuery(requestSeriesForScope("app", ""), "5m", "request_count")
+	input := func(metric, gateway, values string) map[string]string {
+		return map[string]string{
+			"series": fmt.Sprintf(`%s,instance=%q}`, metric, gateway),
+			"values": values,
+		}
+	}
+	const counter = `gateway_request_duration_seconds_count{app="app",class="2xx",job="gateway"`
+	const target = `up{job="gateway"`
+	cases := []struct {
+		name string
+		up   string
+		data string
+		want float64
+	}{
+		{name: "one scrape before retirement", up: "_ _ _ _ _ _ _ _ _ _ 1 stale", data: "_ _ _ _ _ _ _ _ _ _ 175 stale", want: -1},
+		{name: "one scrape before evaluation", up: strings.Repeat("_ ", 20) + "1", data: strings.Repeat("_ ", 20) + "175", want: -1},
+		{name: "two scrapes before retirement", up: "_ _ _ _ _ _ _ _ _ 1 1 stale", data: "_ _ _ _ _ _ _ _ _ 0 0 stale", want: 200},
+	}
+	var tests []map[string]any
+	for _, tt := range cases {
+		tests = append(tests, map[string]any{
+			"name": tt.name, "interval": "15s",
+			"input_series": []map[string]string{
+				input(target, "stable", "1x20"), input(counter, "stable", "0+10x20"),
+				input(target, "short", tt.up), input(counter, "short", tt.data),
+			},
+			"promql_expr_test": []map[string]any{{
+				"expr": query, "eval_time": "5m",
+				"exp_samples": []map[string]any{{"labels": "{}", "value": tt.want}},
+			}},
+		})
+	}
+	raw, err := json.Marshal(map[string]any{"evaluation_interval": "15s", "tests": tests})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "anomaly-samples.yml")
+	if err := os.WriteFile(path, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(t.Context(), tool, "test", "rules", path) //nolint:gosec // fixed tool, generated test file; no customer input.
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("PromQL regression: %v\n%s", err, output)
+	}
+}

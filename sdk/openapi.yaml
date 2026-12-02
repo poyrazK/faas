@@ -50317,7 +50317,7 @@ components:
     AlertObservationCoverage:
       description: Live Observe only coverage for the current observation session over the preceding 24 hours.
       type: object
-      required: [expected, missed, attempted, completed]
+      required: [attempted, completed]
       properties:
         expected: {type: integer, minimum: 0, description: Expected checks for the active session time at the evaluator cadence.}
         missed: {type: integer, minimum: 0, description: Expected checks with no recorded attempt.}

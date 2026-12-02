@@ -16,6 +16,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/state/statetest"
 	"github.com/onebox-faas/faas/pkg/webhookout"
 )
 
@@ -126,7 +127,7 @@ func TestAnomalyQueuedWebhookRecoverySurvivesRuleDeletion(t *testing.T) {
 }
 
 type backloggedAnomalyStore struct {
-	*state.MemStore
+	MemStore *state.MemStore
 }
 
 func (s backloggedAnomalyStore) ListEnabledAlertRules(ctx context.Context) ([]state.AlertRule, error) {
@@ -165,7 +166,7 @@ func TestAnomalyFireLeaseStartsAfterTickBacklog(t *testing.T) {
 					return webhookout.Result{StatusCode: 200}
 				})
 				evaluator := alerts.NewEvaluator(alerts.EvaluatorOptions{
-					Store: backloggedAnomalyStore{store}, Identity: func() *age.X25519Identity { return identity }, Dispatcher: dispatch,
+					Store: statetest.NewMem(backloggedAnomalyStore{MemStore: store}), Identity: func() *age.X25519Identity { return identity }, Dispatcher: dispatch,
 					PromQL: &anomalyProm{currentSamples: 400, pastSamples: 100, trafficDays: 7}, Now: time.Now, Log: discardLog(),
 				})
 				if _, err := evaluator.RunOnce(t.Context()); err != nil || sent != 1 {
@@ -564,7 +565,7 @@ func TestAnomalyDeferredFireHonorsDowngradedPlanCap(t *testing.T) {
 }
 
 type cooldownEvaluationHook struct {
-	*state.MemStore
+	MemStore    *state.MemStore
 	afterRecord func()
 }
 
@@ -595,10 +596,10 @@ func TestAnomalyCooldownWriteCannotReopenPausedEpisode(t *testing.T) {
 
 		entered, unblock, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
 		older := options
-		older.Store = cooldownEvaluationHook{MemStore: store, afterRecord: func() {
+		older.Store = statetest.NewMem(cooldownEvaluationHook{MemStore: store, afterRecord: func() {
 			close(entered)
 			<-unblock
-		}}
+		}})
 		go func() {
 			defer close(done)
 			earlier := degradedAt.Add(time.Minute)

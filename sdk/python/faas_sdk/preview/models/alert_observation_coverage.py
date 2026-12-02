@@ -20,14 +20,14 @@ T = TypeVar("T", bound="AlertObservationCoverage")
 class AlertObservationCoverage:
     """Live Observe only coverage for the current observation session over the preceding 24 hours."""
 
-    expected: int
-    """Expected checks for the active session time at the evaluator cadence."""
-    missed: int
-    """Expected checks with no recorded attempt."""
     attempted: int
     """Recorded checks including skipped checks."""
     completed: int
     """Checks that evaluated the condition."""
+    expected: int | Unset = UNSET
+    """Expected checks for the active session time at the evaluator cadence."""
+    missed: int | Unset = UNSET
+    """Expected checks with no recorded attempt."""
     skipped: list[AlertObservationSkipCount] | Unset = UNSET
     """Recorded skips grouped by reason."""
     last_checked_at: datetime.datetime | Unset = UNSET
@@ -35,13 +35,13 @@ class AlertObservationCoverage:
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
-        expected = self.expected
-
-        missed = self.missed
-
         attempted = self.attempted
 
         completed = self.completed
+
+        expected = self.expected
+
+        missed = self.missed
 
         skipped: list[dict[str, Any]] | Unset = UNSET
         if not isinstance(self.skipped, Unset):
@@ -58,12 +58,14 @@ class AlertObservationCoverage:
         field_dict.update(self.additional_properties)
         field_dict.update(
             {
-                "expected": expected,
-                "missed": missed,
                 "attempted": attempted,
                 "completed": completed,
             }
         )
+        if expected is not UNSET:
+            field_dict["expected"] = expected
+        if missed is not UNSET:
+            field_dict["missed"] = missed
         if skipped is not UNSET:
             field_dict["skipped"] = skipped
         if last_checked_at is not UNSET:
@@ -76,13 +78,13 @@ class AlertObservationCoverage:
         from ..models.alert_observation_skip_count import AlertObservationSkipCount
 
         d = dict(src_dict)
-        expected = d.pop("expected")
-
-        missed = d.pop("missed")
-
         attempted = d.pop("attempted")
 
         completed = d.pop("completed")
+
+        expected = d.pop("expected", UNSET)
+
+        missed = d.pop("missed", UNSET)
 
         _skipped = d.pop("skipped", UNSET)
         skipped: list[AlertObservationSkipCount] | Unset = UNSET
@@ -101,10 +103,10 @@ class AlertObservationCoverage:
             last_checked_at = datetime.datetime.fromisoformat(_last_checked_at)
 
         alert_observation_coverage = cls(
-            expected=expected,
-            missed=missed,
             attempted=attempted,
             completed=completed,
+            expected=expected,
+            missed=missed,
             skipped=skipped,
             last_checked_at=last_checked_at,
         )

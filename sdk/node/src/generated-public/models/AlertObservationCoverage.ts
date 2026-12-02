@@ -10,11 +10,11 @@ export type AlertObservationCoverage = {
   /**
    * Expected checks for the active session time at the evaluator cadence.
    */
-  expected: number;
+  expected?: number;
   /**
    * Expected checks with no recorded attempt.
    */
-  missed: number;
+  missed?: number;
   /**
    * Recorded checks including skipped checks.
    */
