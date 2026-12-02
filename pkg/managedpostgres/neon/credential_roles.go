@@ -260,10 +260,7 @@ func (m *sqlCredentialRoles) Ensure(ctx context.Context, material managedpostgre
 				return err
 			}
 		}
-		if err := execStatements(ctx, tx, queries...); err != nil {
-			return err
-		}
-		if err := revokeCaptureTables(ctx, tx, role.name); err != nil {
+		if err := execStatements(ctx, tx, append(queries, revokeCaptureTablesStatement(role.name))...); err != nil {
 			return err
 		}
 		// GRANT may emit only a warning when an older object's owner differs.
@@ -415,23 +412,7 @@ func (i sqlRoleInfo) defaultCustomRole() string {
 // captureTables mirrors commit.CaptureTables: the Postgres change outbox
 // (ADR-20261112140000) is readable and writable only by its owner and its
 // relay, so an app login's "every public table" grant leaves it out.
-var captureTables = []string{"gregale_outbox", "gregale_commit_binding"}
-
-func revokeCaptureTables(ctx context.Context, tx pgx.Tx, name string) error {
-	for _, table := range captureTables {
-		var present bool
-		if err := tx.QueryRow(ctx, `SELECT to_regclass('public.' || quote_ident($1)) IS NOT NULL`, table).Scan(&present); err != nil {
-			return err
-		}
-		if !present {
-			continue
-		}
-		if _, err := tx.Exec(ctx, revokeCaptureTableStatement(table, name)); err != nil {
-			return err
-		}
-	}
-	return nil
-}
+var captureTables = []string{"gregale_outbox", "gregale_commit_binding", "gregale_changes_heads", "gregale_changes_row_lanes"}
 
 func initializeCredentialSchema(ctx context.Context, tx pgx.Tx, role credentialRole) error {
 	var exists bool

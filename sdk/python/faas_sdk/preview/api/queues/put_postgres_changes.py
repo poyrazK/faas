@@ -1,6 +1,7 @@
 from http import HTTPStatus
 from typing import Any
 from urllib.parse import quote
+from uuid import UUID
 
 import httpx
 
@@ -9,21 +10,32 @@ from ...client import AuthenticatedClient, Client
 from ...models.postgres_changes_response import PostgresChangesResponse
 from ...models.problem import Problem
 from ...models.put_postgres_changes_request import PutPostgresChangesRequest
-from ...types import Response
+from ...types import UNSET, Response, Unset
 
 
 def _get_kwargs(
     slug: str,
     *,
     body: PutPostgresChangesRequest,
+    deployment_id: UUID | Unset = UNSET,
 ) -> dict[str, Any]:
     headers: dict[str, Any] = {}
+
+    params: dict[str, Any] = {}
+
+    json_deployment_id: str | Unset = UNSET
+    if not isinstance(deployment_id, Unset):
+        json_deployment_id = str(deployment_id)
+    params["deployment_id"] = json_deployment_id
+
+    params = {k: v for k, v in params.items() if v is not UNSET and v is not None}
 
     _kwargs: dict[str, Any] = {
         "method": "put",
         "url": "/v1/apps/{slug}/postgres-changes".format(
             slug=quote(str(slug), safe=""),
         ),
+        "params": params,
     }
 
     _kwargs["json"] = body.to_dict()
@@ -109,6 +121,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
     body: PutPostgresChangesRequest,
+    deployment_id: UUID | Unset = UNSET,
 ) -> Response[PostgresChangesResponse | Problem]:
     """Capture Postgres row changes into one of the app's queues.
 
@@ -118,6 +131,7 @@ def sync_detailed(
 
     Args:
         slug (str):
+        deployment_id (UUID | Unset):
         body (PutPostgresChangesRequest): Declares the app's Postgres change capture.
 
     Raises:
@@ -131,6 +145,7 @@ def sync_detailed(
     kwargs = _get_kwargs(
         slug=slug,
         body=body,
+        deployment_id=deployment_id,
     )
 
     response = client.get_httpx_client().request(
@@ -145,6 +160,7 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
     body: PutPostgresChangesRequest,
+    deployment_id: UUID | Unset = UNSET,
 ) -> PostgresChangesResponse | Problem | None:
     """Capture Postgres row changes into one of the app's queues.
 
@@ -154,6 +170,7 @@ def sync(
 
     Args:
         slug (str):
+        deployment_id (UUID | Unset):
         body (PutPostgresChangesRequest): Declares the app's Postgres change capture.
 
     Raises:
@@ -168,6 +185,7 @@ def sync(
         slug=slug,
         client=client,
         body=body,
+        deployment_id=deployment_id,
     ).parsed
 
 
@@ -176,6 +194,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
     body: PutPostgresChangesRequest,
+    deployment_id: UUID | Unset = UNSET,
 ) -> Response[PostgresChangesResponse | Problem]:
     """Capture Postgres row changes into one of the app's queues.
 
@@ -185,6 +204,7 @@ async def asyncio_detailed(
 
     Args:
         slug (str):
+        deployment_id (UUID | Unset):
         body (PutPostgresChangesRequest): Declares the app's Postgres change capture.
 
     Raises:
@@ -198,6 +218,7 @@ async def asyncio_detailed(
     kwargs = _get_kwargs(
         slug=slug,
         body=body,
+        deployment_id=deployment_id,
     )
 
     response = await client.get_async_httpx_client().request(**kwargs)
@@ -210,6 +231,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
     body: PutPostgresChangesRequest,
+    deployment_id: UUID | Unset = UNSET,
 ) -> PostgresChangesResponse | Problem | None:
     """Capture Postgres row changes into one of the app's queues.
 
@@ -219,6 +241,7 @@ async def asyncio(
 
     Args:
         slug (str):
+        deployment_id (UUID | Unset):
         body (PutPostgresChangesRequest): Declares the app's Postgres change capture.
 
     Raises:
@@ -234,5 +257,6 @@ async def asyncio(
             slug=slug,
             client=client,
             body=body,
+            deployment_id=deployment_id,
         )
     ).parsed

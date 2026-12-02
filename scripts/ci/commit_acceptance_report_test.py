@@ -15,17 +15,25 @@ spec.loader.exec_module(commit_report)
 
 
 class CommitReportTest(unittest.TestCase):
-    def test_only_failure_counts_are_retained(self):
+    def test_failure_names_omit_subtest_names_and_output(self):
         output = [
             '{"Action":"fail","Test":"secret-test","Output":"postgres://user:password@host/db"}',
             '{"Action":"skip","Test":"another-secret"}',
             '{"Action":"fail","Package":"secret-package"}',
             'ordinary output containing password',
             '{"Action":"pass","Test":"passing-test"}',
+            '{"Action":"output","Package":"github.com/onebox-faas/faas/cmd/e2e","Test":"TestE2E_CommitHTTPConsumerCrashRecovery/private-customer","Output":"    commit_consumer_e2e_test.go:182: postgres://private"}',
+            '{"Action":"output","Package":"github.com/onebox-faas/faas/cmd/e2e","Test":"TestE2E_CommitHTTPConsumerCrashRecovery/private-customer","Output":"    private-customer.go:182: secret"}',
+            '{"Action":"fail","Package":"github.com/onebox-faas/faas/cmd/e2e","Test":"TestE2E_CommitHTTPConsumerCrashRecovery/private-customer","Output":"postgres://secret"}',
+            '{"Action":"fail","Package":"github.com/onebox-faas/faas/cmd/e2e"}',
         ]
-        self.assertEqual(commit_report.failure_counts(output), {
-            "failed_tests": 1, "skipped_tests": 1, "failed_packages": 1,
-        })
+        counts, failures = commit_report.failure_evidence(output)
+        self.assertEqual(counts, {"failed_tests": 2, "skipped_tests": 1, "failed_packages": 2})
+        self.assertEqual(failures, [
+            {"action": "fail", "package": "github.com/onebox-faas/faas/cmd/e2e",
+             "test": "TestE2E_CommitHTTPConsumerCrashRecovery", "locations": ["commit_consumer_e2e_test.go:182"]},
+            {"action": "fail", "package": "github.com/onebox-faas/faas/cmd/e2e"},
+        ])
 
     def test_gate_status_and_output_sanitization(self):
         for exit_code, status in ((0, "passed"), (1, "failed")):

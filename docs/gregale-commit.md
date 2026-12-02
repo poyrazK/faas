@@ -82,7 +82,12 @@ managed effect delivery and a dedicated operation timeline are subsequent work.
 
 ## Transaction contract
 
-Install `pkg/commit/schema.sql` explicitly in the customer database. Insert the
+Install `pkg/commit/schema.sql` explicitly in the customer database. For an
+existing outbox, run
+[`pkg/commit/schema_polling_upgrade.sql`](../pkg/commit/schema_polling_upgrade.sql)
+as the database owner in a dedicated `psql -f` session with autocommit enabled. It adds indexes for
+unaccepted rows, blocked events, and accepted-row cleanup. If an index build
+is interrupted, rerun the script to replace the invalid index. Insert the
 business write and `commit.Insert(ctx, tx, event)` using the same PostgreSQL
 transaction. The application owns commit/rollback. `created_at` records insertion
 time, not commit time. The platform relay observes only committed events.
@@ -93,6 +98,25 @@ the same source/event identity. Gregale commits the receipt and managed Operatio
 together and returns the original receipt for identical retries. Changed type
 or JSON content conflicts. Identity records currently have no expiry and survive
 operation/result retention; deleting the source/account deletes its identity history.
+
+The ordinary Commit pilot defaults to 10,000 retained receipts per account.
+New receipt payloads are limited to 64 KiB of PostgreSQL JSON text in UTF-8.
+These limits cover operation and publication sources. Postgres Changes
+separately allows up to 1,000,000 retained receipts and 1 GiB of retained
+JSON payload per account. The relay keeps new changes pending at either cap
+and can still recover existing receipts. Operators can raise either Changes
+limit within the [receipt recovery runbook](runbooks/FaasCommit.md#restore-postgres-changes-admission-at-its-receipt-limit). The relay blocks new oversized rows with
+`payload_too_large` before fetching their payload. If a receipt predates the
+payload limit, the relay can recover the checkpoint using a separate read
+bounded by the retained payload size. PostgreSQL JSONB-equivalent numbers
+with different trailing zeros still identify the same event.
+
+At the count limit, new rows remain pending and the source reports
+`receipt_capacity`. Relay retries back off from five seconds up to one minute,
+plus the configured poll interval. Existing receipts are still available.
+Gregale support can raise an individual account's limit within the pilot's
+storage budget while keeping its accepted identities. See the
+[Commit recovery runbook](runbooks/FaasCommit.md).
 
 Delivery is at least once. Consumers must transactionally record event IDs
 alongside their business effects. Acceptance does not imply execution completion.
@@ -145,6 +169,14 @@ fields must never confer identity.
 Integration tests cover the relay's database behavior and concurrent receipt
 creation. The process and native gates below additionally verify scheduler
 delivery and Firecracker execution in an isolated qualification environment.
+
+For each pilot revision, record passing strict Linux, sustained consumer load,
+and native KVM reports with the same source SHA. On the intended scheduler
+topology, verify connection with the deployed PostgreSQL CA, a DNS change to an
+approved address, a DNS change outside the approved prefixes, and recovery after
+a sustained source outage. Confirm that the outage and backlog alerts reach the
+pilot operator and clear after recovery. Record the source inventory, maximum
+event count and retirement plan in the pilot handoff.
 
 ## Revision qualification
 
@@ -217,6 +249,13 @@ The relay claims due sources from the shared platform database in poll-time
 order. Each scheduler runs up to four polls concurrently, with at most two
 customer connections per source, and closes each source pool after its poll.
 A source lease expires after 30 seconds so another scheduler can recover it.
+The relay evaluates the source owner's capability using the scheduler's applied
+platform flag snapshot. Postgres Changes sources use their own capability.
+Revoked sources are deferred before opening PostgreSQL. Admission rechecks the
+flag and poll lease before writing a receipt. Pause, resume and credential
+rotation invalidate earlier poll leases. After changing pilot access, wait for
+the relevant schedulers to apply the flag revision before verifying that
+polling has stopped.
 Connection and qualification failures add a per-source delay that starts at five
 seconds, doubles with each failed poll, and resets on recovery. The backoff
 ceiling is 55 to 60 seconds for retryable transport failures, temporary DNS
@@ -283,9 +322,12 @@ its credentials or paused state. Receipt recovery reports durable acceptance;
 use the referenced managed Operation to inspect execution status.
 
 Source info includes the latest relay health, observation timestamp, pending and
-blocked counts, and oldest pending insertion time. Unavailable database scans
-report unknown counts rather than zero. Credential revision fences stale status
-writes. These are observations, not a claim that every source row is accepted.
+blocked counts, and oldest pending insertion time. The scheduler samples up to
+1,025 rows per count and leaves a total unknown when it exceeds 1,024 rows
+or the database scan is unavailable. Credential revision fences stale status
+writes. Existing Realtime outboxes need the
+[Realtime polling index upgrade](../pkg/commit/realtime_polling_upgrade.sql)
+for backlog health, inspector sampling and delivered-row cleanup.
 
 `doctor` combines the latest scheduler observation with optional local read-only
 TLS, schema, binding and relay-role permission checks. The credential file is
@@ -735,8 +777,15 @@ health to observe unaccepted and blocked rows separately.
 Blocked-event snapshots contain at most 32 event IDs/types/reason codes, never
 payloads. `GET /v1/commit-sources/{source}/blocked-events` exposes this observation.
 After correcting an unaccepted source row, request replay through
-`POST /v1/commit-sources/{source}/events/{event}/replay`. The durable request waits
-for the source relay, preserves the event ID, and is fenced by generation.
+`POST /v1/commit-sources/{source}/events/{event}/replay`. Submit the exact UUID
+even when it falls outside the snapshot. The durable request waits for the
+source relay, which releases only a currently blocked, unaccepted row in the
+bound database. Missing, released and accepted rows require no replay. The
+request preserves the event ID and is fenced by generation. Each source can
+queue up to 128 pending requests. When the API reports `commit_replay_capacity`,
+wait for pending requests to drain before submitting more.
+The relay holds the current source lease lock while releasing the customer row.
+Pause and credential rotation serialize with this bounded database step.
 The relay budgets at most two seconds of each source pass for replay and
 reserves five seconds of the poll deadline for delivery. A failed replay stays
 pending and is eligible again after a five-second delay, on a later source poll.
@@ -910,8 +959,29 @@ binding and cannot change the destination. Missing or mismatched bindings show
 `source_binding_unqualified` in source health; those sources do not claim,
 replay, or clean up events. The managed first release supports one fixed source
 per database outbox, including when the same database has multiple credentials
-or DNS aliases. Do not rebind a live outbox: pause delivery and use a separately
-provisioned outbox/database for a new source.
+or DNS aliases. Keep that binding for the life of the outbox. For a managed
+Postgres Changes database cutover, declare a
+source on another app for the new database, stop writes to the original feeds,
+and drain that outbox before uninstalling its capture.
+
+### Recover a source after app purge
+
+App purge pauses and disconnects Commit sources and keeps their receipt and
+source IDs. Retrying an accepted event still returns its original receipt while
+the source is detached. For an operation or event-publication source, register its original
+name and contract on a replacement app in the same account, reconnect the
+original database, then resume the source. If the source uses an operation
+policy, add the replacement app to that policy first.
+
+For Postgres Changes, send `restore_source_id` with the original source UUID in
+`PUT /v1/apps/{slug}/postgres-changes`. The replacement app must be in the same
+account. For managed capture, specify the original database in the request.
+Restore can replace an unused reservation from a failed install when the
+database is still bound to the original source. For self-managed capture,
+reconnect the same outbox after restoring the source. The replacement app must declare the queue
+that will receive the pending rows. Reuse the customer-side binding and event
+IDs so the relay can recover existing receipts without delivering those rows
+again.
 
 ## Deliver operation effects
 
@@ -934,7 +1004,7 @@ gregale commit add invoices --name invoice-publications \
 
 The API accepts `destination: "event"`, `contract_version: 3`, and a source name.
 Omit `operation_policy` and `allow_tenant_selection`. The source is immutable;
-reusing a name with a different destination or app conflicts. The bound app does
+reusing a name with a different destination or with another active app conflicts. The bound app does
 not need a request-serving deployment because it publishes rather than receives
 an invocation. Tenant-required publisher applications and per-row routing are
 unsupported. Existing version 1/2 sources continue invoking managed Operations.
@@ -1171,9 +1241,11 @@ for large reports.
 
 Resume authenticates the source with the current account, validates publication
 source/event bindings and rejects duplicate saved publication/subscriber
-identities. It copies the saved report, skips completed coverage (`available`)
-and terminal unavailable/replaced evidence, and continues `partial`, `not_read`
-or `read_error` items from their saved recipient cursor. A partial receipt with
+identities. If the app was detached or replaced, it verifies the saved publisher
+and acceptance against the retained Commit receipt. It copies the saved report,
+skips completed coverage (`available`) and terminal unavailable or replaced
+evidence, and continues `partial`, `not_read` or `read_error` items from their
+saved recipient cursor. A partial receipt with
 no cursor is reread from the first page because its snapshot was incomplete.
 Previously read complete coverage is not refreshed.
 

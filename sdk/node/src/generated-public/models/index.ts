@@ -1188,6 +1188,7 @@ export type { PlatformTenantHostnameVerifiedWebhookPayload } from './PlatformTen
 export type { PlatformTenantReconciliationAppliedWebhookPayload } from './PlatformTenantReconciliationAppliedWebhookPayload.js';
 export type { PlatformTenantSurfaceCertificateChangedWebhookPayload } from './PlatformTenantSurfaceCertificateChangedWebhookPayload.js';
 export type { PlatformTenantSurfaceDeploymentChangedWebhookPayload } from './PlatformTenantSurfaceDeploymentChangedWebhookPayload.js';
+export type { PostgresChangeFeed } from './PostgresChangeFeed.js';
 export type { PreAuthEnforcementSuggestion } from './PreAuthEnforcementSuggestion.js';
 export type { PreAuthFailedResponseLimit } from './PreAuthFailedResponseLimit.js';
 export type { PreAuthObservationsResponse } from './PreAuthObservationsResponse.js';
@@ -1259,6 +1260,7 @@ export type { ProjectMigrationBaselineVerification } from './ProjectMigrationBas
 export type { ProjectMigrationContract } from './ProjectMigrationContract.js';
 export type { ProjectMigrationRecovery } from './ProjectMigrationRecovery.js';
 export type { ProjectMigrationRecoveryRequest } from './ProjectMigrationRecoveryRequest.js';
+export type { ProjectPostgresChangesInstall } from './ProjectPostgresChangesInstall.js';
 export type { ProjectReleaseAddition } from './ProjectReleaseAddition.js';
 export type { ProjectReleaseCommand } from './ProjectReleaseCommand.js';
 export type { ProjectReleaseConfigRequest } from './ProjectReleaseConfigRequest.js';
@@ -1325,6 +1327,7 @@ export type { PutOutboundCredentialRequest } from './PutOutboundCredentialReques
 export type { PutOutboundDailyRequestBudgetRequest } from './PutOutboundDailyRequestBudgetRequest.js';
 export type { PutOutboundRequestPolicyRequest } from './PutOutboundRequestPolicyRequest.js';
 export type { PutOutboundRunsBindingRequest } from './PutOutboundRunsBindingRequest.js';
+export type { PutPostgresChangesRequest } from './PutPostgresChangesRequest.js';
 export type { PutWebhookWorkflowBindingRequest } from './PutWebhookWorkflowBindingRequest.js';
 export type { QueueBindingCanary } from './QueueBindingCanary.js';
 export type { QueueReleaseRequirements } from './QueueReleaseRequirements.js';

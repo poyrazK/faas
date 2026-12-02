@@ -10,6 +10,7 @@ from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.deployment_configuration_status import DeploymentConfigurationStatus
+    from ..models.project_postgres_changes_install import ProjectPostgresChangesInstall
 
 
 T = TypeVar("T", bound="AppliedBuild")
@@ -34,6 +35,8 @@ class AppliedBuild:
     configuration: DeploymentConfigurationStatus | Unset = UNSET
     """Server-managed cron activation diagnostics. CLI-owned settings are additionally reflected in CLI receipt
     configuration_complete. Reads never create builds or modify schedules."""
+    postgres_changes: ProjectPostgresChangesInstall | Unset = UNSET
+    """Information the CLI uses to finish a workload’s self-managed capture after rollout."""
     error: str | Unset = UNSET
     """Staging or enqueue error message; partial-failure rows carry this in lieu of IDs."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
@@ -55,6 +58,10 @@ class AppliedBuild:
         if not isinstance(self.configuration, Unset):
             configuration = self.configuration.to_dict()
 
+        postgres_changes: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.postgres_changes, Unset):
+            postgres_changes = self.postgres_changes.to_dict()
+
         error = self.error
 
         field_dict: dict[str, Any] = {}
@@ -75,6 +82,8 @@ class AppliedBuild:
             field_dict["build_status"] = build_status
         if configuration is not UNSET:
             field_dict["configuration"] = configuration
+        if postgres_changes is not UNSET:
+            field_dict["postgres_changes"] = postgres_changes
         if error is not UNSET:
             field_dict["error"] = error
 
@@ -83,6 +92,7 @@ class AppliedBuild:
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.deployment_configuration_status import DeploymentConfigurationStatus
+        from ..models.project_postgres_changes_install import ProjectPostgresChangesInstall
 
         d = dict(src_dict)
         slug = d.pop("slug")
@@ -104,6 +114,13 @@ class AppliedBuild:
         else:
             configuration = DeploymentConfigurationStatus.from_dict(_configuration)
 
+        _postgres_changes = d.pop("postgres_changes", UNSET)
+        postgres_changes: ProjectPostgresChangesInstall | Unset
+        if isinstance(_postgres_changes, Unset):
+            postgres_changes = UNSET
+        else:
+            postgres_changes = ProjectPostgresChangesInstall.from_dict(_postgres_changes)
+
         error = d.pop("error", UNSET)
 
         applied_build = cls(
@@ -114,6 +131,7 @@ class AppliedBuild:
             deployment_status=deployment_status,
             build_status=build_status,
             configuration=configuration,
+            postgres_changes=postgres_changes,
             error=error,
         )
 

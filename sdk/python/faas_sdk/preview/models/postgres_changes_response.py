@@ -12,6 +12,7 @@ from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.postgres_change_feed import PostgresChangeFeed
+    from ..models.postgres_changes_pending_install import PostgresChangesPendingInstall
 
 
 T = TypeVar("T", bound="PostgresChangesResponse")
@@ -38,6 +39,10 @@ class PostgresChangesResponse:
     pending_events: int | Unset = UNSET
     blocked_events: int | Unset = UNSET
     oldest_pending_at: datetime.datetime | Unset = UNSET
+    capture_id: UUID | Unset = UNSET
+    """Marker of the active capture."""
+    pending_install: PostgresChangesPendingInstall | Unset = UNSET
+    """Self-managed capture staged for installation in the customer database."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -76,6 +81,14 @@ class PostgresChangesResponse:
         if not isinstance(self.oldest_pending_at, Unset):
             oldest_pending_at = self.oldest_pending_at.isoformat()
 
+        capture_id: str | Unset = UNSET
+        if not isinstance(self.capture_id, Unset):
+            capture_id = str(self.capture_id)
+
+        pending_install: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.pending_install, Unset):
+            pending_install = self.pending_install.to_dict()
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -101,12 +114,17 @@ class PostgresChangesResponse:
             field_dict["blocked_events"] = blocked_events
         if oldest_pending_at is not UNSET:
             field_dict["oldest_pending_at"] = oldest_pending_at
+        if capture_id is not UNSET:
+            field_dict["capture_id"] = capture_id
+        if pending_install is not UNSET:
+            field_dict["pending_install"] = pending_install
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.postgres_change_feed import PostgresChangeFeed
+        from ..models.postgres_changes_pending_install import PostgresChangesPendingInstall
 
         d = dict(src_dict)
         source_id = UUID(d.pop("source_id"))
@@ -152,6 +170,20 @@ class PostgresChangesResponse:
         else:
             oldest_pending_at = datetime.datetime.fromisoformat(_oldest_pending_at)
 
+        _capture_id = d.pop("capture_id", UNSET)
+        capture_id: UUID | Unset
+        if isinstance(_capture_id, Unset):
+            capture_id = UNSET
+        else:
+            capture_id = UUID(_capture_id)
+
+        _pending_install = d.pop("pending_install", UNSET)
+        pending_install: PostgresChangesPendingInstall | Unset
+        if isinstance(_pending_install, Unset):
+            pending_install = UNSET
+        else:
+            pending_install = PostgresChangesPendingInstall.from_dict(_pending_install)
+
         postgres_changes_response = cls(
             source_id=source_id,
             queue_name=queue_name,
@@ -167,6 +199,8 @@ class PostgresChangesResponse:
             pending_events=pending_events,
             blocked_events=blocked_events,
             oldest_pending_at=oldest_pending_at,
+            capture_id=capture_id,
+            pending_install=pending_install,
         )
 
         postgres_changes_response.additional_properties = d
