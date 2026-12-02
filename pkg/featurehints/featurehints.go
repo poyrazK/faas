@@ -322,7 +322,7 @@ func managedNoun(kind string) string {
 	case "bucket":
 		return "bucket"
 	case "redis":
-		return "managed Redis cache"
+		return "Redis-compatible cache"
 	default:
 		return "managed PostgreSQL database"
 	}

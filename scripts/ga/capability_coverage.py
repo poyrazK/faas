@@ -272,7 +272,7 @@ RULES = [
     (r"live-?quer|livequery|/live$|\{database\}/live", "Live queries"),
     (r"realtime", "Realtime channels"),
     (r"entit|durable-entity|__gregale/entities", "Durable entities"),
-    (r"redis|valkey|^resp$", "Managed Redis"),
+    (r"redis|valkey|^resp$", "Redis-compatible caches (Valkey)"),
     (r"data-api|dataapi|postgres-pool|pgpool", "Data API"),
     (r"postgres|database|^pg-|^pgarchive$|^pgexport$|managedpostgres|managed-postgres|/databases|pgbouncer", "Managed Postgres"),
     (r"bucket|object|s3|upload-route|storage", "Object storage"),
