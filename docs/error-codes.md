@@ -1868,7 +1868,7 @@ HTTP 422 Unprocessable Entity · Managed PostgreSQL plan unknown
 
 ### `managed_postgres_quota_exceeded`
 
-HTTP 403 Forbidden · Managed PostgreSQL quota exceeded
+HTTP 403 Forbidden · Managed PostgreSQL quota exceeded; Database class not in plan; Database limit reached
 
 Delete a database you no longer need or upgrade the plan, then try again; or restore the database with gregale postgres restore and attach the copy yourself.
 
