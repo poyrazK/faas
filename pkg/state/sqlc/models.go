@@ -3600,6 +3600,12 @@ type CommitBlockedEvent struct {
 	ObservedAt  pgtype.Timestamptz
 }
 
+type CommitChangesReceiptLimitOverride struct {
+	AccountID         pgtype.UUID
+	ReceiptLimit      int64
+	PayloadBytesLimit int64
+}
+
 type CommitChangesReceiptUsage struct {
 	AccountID    pgtype.UUID
 	ReceiptCount int64

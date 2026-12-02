@@ -4550,6 +4550,15 @@
     "kind": "operational"
   },
   {
+    "table": "commit_changes_receipt_limit_overrides",
+    "columns": [
+      "account_id",
+      "payload_bytes_limit",
+      "receipt_limit"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "commit_changes_receipt_usage",
     "columns": [
       "account_id",

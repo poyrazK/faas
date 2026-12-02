@@ -82,7 +82,7 @@ func validCommitChangesConfig(cfg CommitChangesConfig) bool {
 
 // lockCommitChangesDeployment serializes with cancellation and same-scope
 // supersession. Both production scopes share the app's capture configuration.
-func lockCommitChangesDeployment(ctx context.Context, tx pgx.Tx, app, deployment string, pendingOnly bool) error {
+func lockCommitChangesDeployment(ctx context.Context, tx pgx.Tx, app, deployment string, pendingOnly, stagedActivation bool) error {
 	// Match deployment creation's app-then-deployment lock order. A source
 	// reservation can take a foreign-key lock on the app after this check.
 	var current bool
@@ -95,10 +95,14 @@ func lockCommitChangesDeployment(ctx context.Context, tx pgx.Tx, app, deployment
 	}
 	err = tx.QueryRow(ctx, `SELECT true FROM deployments d
  WHERE d.id=$1 AND d.app_id=$2 AND d.scope IN ('','default','production')
- AND (d.status='pending' OR (NOT $3::boolean AND d.status IN ('building','imaging','snapshotting','live')))
+ AND (d.status='pending' OR (NOT $3::boolean AND d.status IN ('building','imaging','snapshotting','live'))
+      OR ($4::boolean AND d.status='superseded'))
+ AND ($4::boolean OR NOT (d.traffic_percent_explicit AND d.traffic_percent=0 AND d.canary_total_steps=0))
  AND NOT EXISTS (SELECT 1 FROM deployments newer
-    WHERE newer.app_id=d.app_id AND newer.scope IN ('','default','production') AND newer.revision>d.revision)
- FOR UPDATE OF d`, deployment, app, pendingOnly).Scan(&current)
+    WHERE newer.app_id=d.app_id AND newer.scope IN ('','default','production') AND newer.revision>d.revision
+    AND newer.status NOT IN ('failed','cancelled')
+    AND NOT (newer.traffic_percent_explicit AND newer.traffic_percent=0 AND newer.canary_total_steps=0))
+ FOR UPDATE OF d`, deployment, app, pendingOnly, stagedActivation).Scan(&current)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrCommitChangesDeploymentStale
 	}
@@ -142,7 +146,7 @@ func (s *PgStore) ConfigureCommitChangesSource(ctx context.Context, account, app
 			if _, err := reservation.Exec(ctx, `SELECT 1 FROM accounts WHERE id=$1::uuid FOR KEY SHARE`, account); err != nil {
 				return err
 			}
-			if err := lockCommitChangesDeployment(ctx, reservation, app, cfg.DeploymentID, cfg.RequirePendingDeployment); err != nil {
+			if err := lockCommitChangesDeployment(ctx, reservation, app, cfg.DeploymentID, cfg.RequirePendingDeployment, false); err != nil {
 				return err
 			}
 			if err := reserve(reservation); err != nil {
@@ -163,7 +167,7 @@ func (s *PgStore) ConfigureCommitChangesSource(ctx context.Context, account, app
 		return err
 	}
 	if cfg.DeploymentID != "" {
-		if err := lockCommitChangesDeployment(ctx, tx, app, cfg.DeploymentID, cfg.RequirePendingDeployment); err != nil {
+		if err := lockCommitChangesDeployment(ctx, tx, app, cfg.DeploymentID, cfg.RequirePendingDeployment, false); err != nil {
 			return err
 		}
 	}
@@ -265,7 +269,10 @@ func (s *PgStore) CompleteCommitChangesInstall(ctx context.Context, account, sou
 		return err
 	}
 	if deployment != "" {
-		if err := lockCommitChangesDeployment(ctx, tx, app, deployment, false); err != nil {
+		// A nonparticipating deployment may supersede the original's build
+		// without replacing this already staged capture. The marker must
+		// still match when the UPDATE below promotes it.
+		if err := lockCommitChangesDeployment(ctx, tx, app, deployment, false, true); err != nil {
 			return err
 		}
 	}
@@ -348,7 +355,7 @@ func (s *PgStore) uninstallCommitChangesSource(ctx context.Context, account, app
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	if deployment != "" {
-		if err := lockCommitChangesDeployment(ctx, tx, app, deployment, pendingOnly); err != nil {
+		if err := lockCommitChangesDeployment(ctx, tx, app, deployment, pendingOnly, false); err != nil {
 			return err
 		}
 	}
@@ -536,9 +543,11 @@ func (s *PgStore) AcceptCommitChange(ctx context.Context, account, source, event
 	// The account lock serializes the cap across all of its Changes sources.
 	// Existing receipts were already returned above.
 	var atCapacity bool
-	if err := tx.QueryRow(ctx, `SELECT COALESCE(usage.receipt_count,0)>=$2
-    OR COALESCE(usage.payload_bytes,0)+octet_length(convert_to($3::jsonb::text,'UTF8'))>$4
- FROM (SELECT $1::uuid AS account_id) account LEFT JOIN commit_changes_receipt_usage usage USING(account_id)`,
+	if err := tx.QueryRow(ctx, `SELECT COALESCE(usage.receipt_count,0)>=COALESCE(limits.receipt_limit,$2)
+    OR COALESCE(usage.payload_bytes,0)+octet_length(convert_to($3::jsonb::text,'UTF8'))>COALESCE(limits.payload_bytes_limit,$4)
+ FROM (SELECT $1::uuid AS account_id) account
+ LEFT JOIN commit_changes_receipt_usage usage USING(account_id)
+ LEFT JOIN commit_changes_receipt_limit_overrides limits USING(account_id)`,
 		account, commitChangesReceiptLimit, []byte(data), commitChangesReceiptBytes).Scan(&atCapacity); err != nil {
 		return CommitReceipt{}, err
 	}

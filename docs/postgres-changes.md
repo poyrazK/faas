@@ -67,8 +67,10 @@ declares it. Capture uses UTC for
 timestamps with a time zone. Reapplying capture normalizes numeric and
 timestamp primary-key ordering keys on pending outbox rows while preserving
 their event IDs and payloads. Changes that move a primary key keep the
-same ordering group for the lifetime of that row. Reapply the installation to
-enable indexed ordering groups on an existing customer outbox.
+same ordering group for the lifetime of that row. A new row can reuse its old
+primary key with an independent ordering group. Reapply the installation to
+enable indexed ordering groups and portable ordering aliases on an existing
+customer outbox.
 
 ### Managed databases
 

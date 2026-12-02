@@ -494,6 +494,35 @@ func TestChangesRejectsStaleProductionDeployment(t *testing.T) {
 	if err != nil || staged.PendingInstall == nil || staged.PendingInstall.QueueName != cfg.QueueName {
 		t.Fatalf("current deployment did not stage capture: %+v %v", staged, err)
 	}
+	dark, err := e.store.CreateDeployment(ctx, state.Deployment{
+		AppID: e.app.ID, Kind: state.DeploymentKindTarball, Status: state.DeployPending, Scope: "production",
+		TrafficPercent: 0, TrafficPercentExplicit: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.store.CompleteCommitChangesInstall(ctx, e.account.ID, e.source.ID, staged.PendingInstall.CaptureID, nil); err != nil {
+		t.Fatalf("a zero-traffic deployment stranded capture: %v", err)
+	}
+	cfg.DeploymentID = dark.ID
+	if err := e.store.ConfigureCommitChangesSource(ctx, e.account.ID, e.app.ID, e.source.Name, cfg, nil); !errors.Is(err, state.ErrCommitChangesDeploymentStale) {
+		t.Fatalf("zero-traffic deployment applied capture: %v", err)
+	}
+	retry, err := e.store.CreateDeployment(ctx, state.Deployment{
+		AppID: e.app.ID, Kind: state.DeploymentKindTarball, Status: state.DeployPending, Scope: "production",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.DeploymentID = retry.ID
+	if err := e.store.ConfigureCommitChangesSource(ctx, e.account.ID, e.app.ID, e.source.Name, cfg, nil); err != nil {
+		t.Fatal(err)
+	}
+	_, staged, err = e.store.CommitChangesSourceForApp(ctx, e.account.ID, e.app.ID)
+	if err != nil || staged.PendingInstall == nil {
+		t.Fatalf("re-stage before real supersession: %+v %v", staged, err)
+	}
+
 	latest, err := e.store.CreateDeployment(ctx, state.Deployment{
 		AppID: e.app.ID, Kind: state.DeploymentKindTarball, Status: state.DeployPending, Scope: "production",
 	})

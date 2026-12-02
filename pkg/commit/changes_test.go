@@ -478,6 +478,91 @@ func TestPostgresChangesKeepsOrderingLaneAcrossPrimaryKeyChanges(t *testing.T) {
 	}
 }
 
+func TestPostgresChangesReinstallLetsCaptureWriterFinish(t *testing.T) {
+	pool, _ := changesFixture(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	defer cancel()
+	in := ChangesInstall{SourceID: uuid.NewString(), Feeds: []ChangeFeed{
+		{Name: "orders", Table: "public.orders", Columns: []string{"id", "status"}},
+	}}
+	if _, err := install(t, pool, in); err != nil {
+		t.Fatal(err)
+	}
+	writer, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = writer.Rollback(ctx) }()
+	if _, err := writer.Exec(ctx, `LOCK TABLE public.orders IN ROW EXCLUSIVE MODE`); err != nil {
+		t.Fatal(err)
+	}
+	in.PreserveRelayPassword = true
+	done := make(chan error, 1)
+	go func() {
+		refresh, err := pool.Begin(ctx)
+		if err != nil {
+			done <- err
+			return
+		}
+		defer func() { _ = refresh.Rollback(ctx) }()
+		if _, err := InstallChanges(ctx, refresh, in); err != nil {
+			done <- err
+			return
+		}
+		done <- refresh.Commit(ctx)
+	}()
+	for {
+		var waiting bool
+		if err := pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_locks
+ WHERE relation='public.orders'::regclass AND mode='AccessExclusiveLock' AND NOT granted)`).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if waiting {
+			break
+		}
+		select {
+		case err := <-done:
+			t.Fatalf("reinstall exited before waiting for the writer: %v", err)
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	if _, err := writer.Exec(ctx, `INSERT INTO public.orders(id,status) VALUES(42,'concurrent')`); err != nil {
+		t.Fatalf("capture aborted the writer: %v", err)
+	}
+	if err := writer.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatalf("reinstall did not resume: %v", err)
+	}
+}
+
+func TestPostgresChangesKeepsReusedKeyIndependent(t *testing.T) {
+	pool, _ := changesFixture(t)
+	ctx := t.Context()
+	in := ChangesInstall{SourceID: uuid.NewString(), Feeds: []ChangeFeed{
+		{Name: "orders", Table: "public.orders", Columns: []string{"id", "status"}},
+	}}
+	if _, err := install(t, pool, in); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO public.orders(id,status) VALUES(1,'original');
+ UPDATE public.orders SET id=2 WHERE id=1;
+ INSERT INTO public.orders(id,status) VALUES(1,'replacement');
+ UPDATE public.orders SET status='replacement update' WHERE id=1`); err != nil {
+		t.Fatal(err)
+	}
+	var total, natural, replacement, replacementGroups int
+	if err := pool.QueryRow(ctx, `SELECT count(*),count(*) FILTER(WHERE group_key='orders:{"id": 1}'),
+ count(*) FILTER(WHERE group_key LIKE 'orders:row:%'),
+ count(DISTINCT group_key) FILTER(WHERE group_key LIKE 'orders:row:%') FROM public.gregale_outbox`).
+		Scan(&total, &natural, &replacement, &replacementGroups); err != nil || total != 4 || natural != 2 || replacement != 2 || replacementGroups != 1 {
+		t.Fatalf("wrong lanes: total=%d natural=%d replacement=%d groups=%d err=%v", total, natural, replacement, replacementGroups, err)
+	}
+}
+
 func TestPostgresChangesUnqualifiedTableAndRemove(t *testing.T) {
 	pool, writer := changesFixture(t)
 	ctx := t.Context()

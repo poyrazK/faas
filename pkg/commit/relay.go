@@ -151,19 +151,22 @@ func (r *Relay) tickRound(ctx context.Context, batch int, lease, delay time.Dura
 	if columns.groupHeads {
 		// The heads index skips blocked and leased lanes without walking their
 		// tails. Legacy outboxes keep the original query until reinstalled.
-		candidates = `SELECT o.event_id FROM (
- (SELECT event_id,next_attempt_at,created_at FROM public.gregale_outbox
-  WHERE accepted_at IS NULL AND blocked_code IS NULL AND group_key IS NULL
-    AND next_attempt_at<=statement_timestamp() AND (lease_until IS NULL OR lease_until<=statement_timestamp())
-  ORDER BY next_attempt_at,created_at,event_id LIMIT $1)
- UNION ALL
- (SELECT event_id,next_attempt_at,created_at FROM public.gregale_changes_heads
-  WHERE NOT blocked AND ready_at<=statement_timestamp()
-  ORDER BY ready_at,created_at,event_id LIMIT $1)
- ) eligible JOIN public.gregale_outbox o ON o.event_id=eligible.event_id
- WHERE ` + binding + ` AND o.accepted_at IS NULL AND o.blocked_code IS NULL
- AND o.next_attempt_at<=statement_timestamp() AND (o.lease_until IS NULL OR o.lease_until<=statement_timestamp())
- ORDER BY eligible.next_attempt_at,eligible.created_at,eligible.event_id FOR UPDATE OF o SKIP LOCKED LIMIT $1`
+		candidates = `WITH ungrouped AS MATERIALIZED (
+ SELECT o.event_id,o.next_attempt_at,o.created_at FROM public.gregale_outbox o
+  WHERE ` + binding + ` AND o.accepted_at IS NULL AND o.blocked_code IS NULL AND o.group_key IS NULL
+    AND o.next_attempt_at<=statement_timestamp() AND (o.lease_until IS NULL OR o.lease_until<=statement_timestamp())
+  ORDER BY o.next_attempt_at,o.created_at,o.event_id FOR UPDATE OF o SKIP LOCKED LIMIT $1
+ ), grouped AS MATERIALIZED (
+  SELECT o.event_id,h.next_attempt_at,h.created_at FROM public.gregale_changes_heads h
+  JOIN public.gregale_outbox o ON o.event_id=h.event_id
+  WHERE ` + binding + ` AND NOT h.blocked AND h.ready_at<=statement_timestamp()
+   AND o.accepted_at IS NULL AND o.blocked_code IS NULL
+   AND o.next_attempt_at<=statement_timestamp() AND (o.lease_until IS NULL OR o.lease_until<=statement_timestamp())
+  ORDER BY h.ready_at,h.created_at,h.event_id FOR UPDATE OF o SKIP LOCKED LIMIT $1
+ )
+ SELECT eligible.event_id FROM (
+  SELECT * FROM ungrouped UNION ALL SELECT * FROM grouped
+ ) eligible ORDER BY eligible.next_attempt_at,eligible.created_at,eligible.event_id LIMIT $1`
 	}
 	rows, err := r.Pool.Query(ctx, `WITH candidates AS (`+candidates+` ), claimed AS (
  UPDATE public.gregale_outbox o SET lease_token=$2::uuid,

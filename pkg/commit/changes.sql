@@ -18,11 +18,40 @@ CREATE INDEX IF NOT EXISTS gregale_outbox_ungrouped_due
     WHERE accepted_at IS NULL AND blocked_code IS NULL AND group_key IS NULL;
 CREATE TABLE IF NOT EXISTS public.gregale_changes_row_lanes (
     feed text NOT NULL,
-    target oid NOT NULL,
     row_key text NOT NULL,
     lane text NOT NULL,
-    PRIMARY KEY (feed,target,row_key)
+    PRIMARY KEY (feed,row_key)
 );
+-- Feed names are unique among the installed triggers. Keep live aliases when
+-- upgrading their old relation OIDs to the portable feed identity.
+DO $aliases$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_catalog.pg_attribute
+               WHERE attrelid='public.gregale_changes_row_lanes'::regclass AND attname='target' AND NOT attisdropped) THEN
+        DELETE FROM public.gregale_changes_row_lanes a WHERE NOT EXISTS (
+            SELECT 1 FROM pg_catalog.pg_trigger t WHERE NOT t.tgisinternal
+             AND t.tgname='gregale_changes_'||a.feed
+             AND t.tgfoid=to_regprocedure('public.gregale_changes_capture()'));
+        -- On a live database prefer the current relation over aliases left
+        -- by a previous feed move. A dump restored elsewhere may have no
+        -- OID match, but its unique aliases can still be recovered.
+        DELETE FROM public.gregale_changes_row_lanes a USING public.gregale_changes_row_lanes b
+         WHERE a.feed=b.feed AND a.row_key=b.row_key AND a.target<>b.target AND EXISTS (
+            SELECT 1 FROM pg_catalog.pg_trigger t WHERE t.tgrelid=b.target
+             AND NOT t.tgisinternal AND t.tgname='gregale_changes_'||b.feed
+             AND t.tgfoid=to_regprocedure('public.gregale_changes_capture()'));
+        DELETE FROM public.gregale_changes_row_lanes a USING public.gregale_changes_row_lanes b
+         WHERE a.feed=b.feed AND a.row_key=b.row_key AND a.lane=b.lane AND a.target>b.target;
+        IF EXISTS (SELECT 1 FROM public.gregale_changes_row_lanes GROUP BY feed,row_key HAVING count(*)>1) THEN
+            RAISE EXCEPTION 'Gregale cannot safely recover conflicting ordering aliases for a restored feed';
+        END IF;
+        ALTER TABLE public.gregale_changes_row_lanes DROP CONSTRAINT gregale_changes_row_lanes_pkey,
+            DROP COLUMN target, ADD PRIMARY KEY (feed,row_key);
+    END IF;
+END;
+$aliases$;
+CREATE INDEX IF NOT EXISTS gregale_changes_row_lanes_lane
+    ON public.gregale_changes_row_lanes(feed,lane);
 CREATE TABLE IF NOT EXISTS public.gregale_changes_heads (
     group_key text PRIMARY KEY,
     event_id uuid,
@@ -204,19 +233,27 @@ BEGIN
     key_lane := public.gregale_changes_group_key(cfg ->> 'name', row_key);
     change_group := key_lane;
     IF TG_OP = 'INSERT' THEN
-        DELETE FROM public.gregale_changes_row_lanes WHERE feed=cfg->>'name' AND target=TG_RELID AND gregale_changes_row_lanes.row_key=key_lane;
+        DELETE FROM public.gregale_changes_row_lanes
+         WHERE feed=cfg->>'name' AND gregale_changes_row_lanes.row_key=key_lane;
+        -- A row that moved away from this key can still own the natural lane.
+        -- Give the new row an independent lane and keep it for its lifetime.
+        IF EXISTS (SELECT 1 FROM public.gregale_changes_row_lanes WHERE feed=cfg->>'name' AND lane=key_lane) THEN
+            change_group := (cfg->>'name') || ':row:' || pg_catalog.gen_random_uuid()::text;
+            INSERT INTO public.gregale_changes_row_lanes(feed,row_key,lane)
+            VALUES(cfg->>'name',key_lane,change_group);
+        END IF;
     ELSE
         old_lane := public.gregale_changes_group_key(cfg ->> 'name', old_key);
         SELECT lane INTO change_group FROM public.gregale_changes_row_lanes
-         WHERE feed=cfg->>'name' AND target=TG_RELID AND gregale_changes_row_lanes.row_key=old_lane;
+         WHERE feed=cfg->>'name' AND gregale_changes_row_lanes.row_key=old_lane;
         change_group := COALESCE(change_group, old_lane);
         IF TG_OP = 'DELETE' OR key_lane <> old_lane THEN
             DELETE FROM public.gregale_changes_row_lanes
-             WHERE feed=cfg->>'name' AND target=TG_RELID AND gregale_changes_row_lanes.row_key=old_lane;
+             WHERE feed=cfg->>'name' AND gregale_changes_row_lanes.row_key=old_lane;
         END IF;
         IF TG_OP = 'UPDATE' AND key_lane <> old_lane THEN
-            INSERT INTO public.gregale_changes_row_lanes(feed,target,row_key,lane)
-            VALUES(cfg->>'name',TG_RELID,key_lane,change_group)
+            INSERT INTO public.gregale_changes_row_lanes(feed,row_key,lane)
+            VALUES(cfg->>'name',key_lane,change_group)
             ON CONFLICT ON CONSTRAINT gregale_changes_row_lanes_pkey DO UPDATE SET lane=excluded.lane;
         END IF;
     END IF;
@@ -341,6 +378,7 @@ BEGIN
         RAISE EXCEPTION 'invalid Gregale changes feed name';
     END IF;
     EXECUTE pg_catalog.format('DROP TRIGGER IF EXISTS %I ON %s', 'gregale_changes_' || feed, target);
+    DELETE FROM public.gregale_changes_row_lanes WHERE gregale_changes_row_lanes.feed=gregale_changes_remove_feed.feed;
 END;
 $$;
 REVOKE ALL ON FUNCTION public.gregale_changes_remove_feed(regclass, text) FROM PUBLIC;

@@ -167,6 +167,11 @@ func InstallChanges(ctx context.Context, tx pgx.Tx, in ChangesInstall) (ChangesI
 	if err := assumeSchemaOwner(ctx, tx, in.SchemaOwner); err != nil {
 		return ChangesInstallResult{}, err
 	}
+	// Capture writers take the application table before the outbox. Lock
+	// every affected table in the same order before the schema upgrade.
+	if err := lockChangesFeedTables(ctx, tx, in.Feeds); err != nil {
+		return ChangesInstallResult{}, err
+	}
 	if _, err := tx.Exec(ctx, Schema); err != nil {
 		return ChangesInstallResult{}, fmt.Errorf("commit: install outbox: %w", err)
 	}
@@ -331,6 +336,9 @@ func RemoveChanges(ctx context.Context, tx pgx.Tx, sourceID, schemaOwner string)
 	if !matches {
 		return nil, ErrDatabaseBound
 	}
+	if err := lockChangesFeedTables(ctx, tx, nil); err != nil {
+		return nil, err
+	}
 	var stamped bool
 	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_attribute
  WHERE attrelid='public.gregale_commit_binding'::regclass AND attname='changes_capture_id' AND NOT attisdropped)`).Scan(&stamped); err != nil {
@@ -441,6 +449,47 @@ func bindOutbox(ctx context.Context, tx pgx.Tx, sourceID string, requireBound bo
 	return nil
 }
 
+// lockChangesFeedTables locks desired and previous tables before any
+// outbox DDL. The trigger replacement needs an exclusive table lock.
+func lockChangesFeedTables(ctx context.Context, tx pgx.Tx, feeds []ChangeFeed) error {
+	rows, err := tx.Query(ctx, `WITH targets(oid) AS (
+ SELECT to_regclass(f->>'table')::oid FROM jsonb_array_elements($1::jsonb) f
+ UNION
+ SELECT tgrelid FROM pg_catalog.pg_trigger
+ WHERE NOT tgisinternal AND tgfoid=to_regprocedure('public.gregale_changes_capture()')
+ )
+ SELECT n.nspname,c.relname FROM targets
+ JOIN pg_catalog.pg_class c USING(oid)
+ JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+ WHERE c.relkind='r' AND c.relpersistence<>'t'
+ AND n.nspname NOT IN ('pg_catalog','information_schema','pg_toast')
+ AND NOT (n.nspname='public' AND c.relname IN ('gregale_outbox','gregale_commit_binding','gregale_changes_heads','gregale_changes_row_lanes'))
+ ORDER BY c.oid`, declaredFeeds(feeds))
+	if err != nil {
+		return fmt.Errorf("commit: resolve capture tables for locking: %w", err)
+	}
+	tables, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (pgx.Identifier, error) {
+		var schema, table string
+		err := row.Scan(&schema, &table)
+		return pgx.Identifier{schema, table}, err
+	})
+	if err != nil {
+		return fmt.Errorf("commit: read capture tables for locking: %w", err)
+	}
+	for i, table := range tables {
+		lock := "LOCK TABLE " + table.Sanitize() + " IN ACCESS EXCLUSIVE MODE"
+		if i != 0 {
+			// A writer can visit feed tables in any order. Once we hold a
+			// table lock, refuse contention so we cannot deadlock its writes.
+			lock += " NOWAIT"
+		}
+		if _, err := tx.Exec(ctx, lock); err != nil {
+			return fmt.Errorf("commit: lock capture table %s: %w", table.Sanitize(), err)
+		}
+	}
+	return nil
+}
+
 // removeUndeclaredFeeds drops capture triggers whose feed is no longer
 // declared or which moved to a different table.
 func removeUndeclaredFeeds(ctx context.Context, tx pgx.Tx, feeds []ChangeFeed) ([]string, error) {
@@ -473,9 +522,20 @@ func removeUndeclaredFeeds(ctx context.Context, tx pgx.Tx, feeds []ChangeFeed) (
 		return nil, err
 	}
 	var removed []string
+	var hasAliases bool
+	if len(stale) != 0 {
+		if err := tx.QueryRow(ctx, `SELECT to_regclass('public.gregale_changes_row_lanes') IS NOT NULL`).Scan(&hasAliases); err != nil {
+			return nil, err
+		}
+	}
 	for _, s := range stale {
 		if _, err := tx.Exec(ctx, "DROP TRIGGER IF EXISTS "+pgx.Identifier{s.name}.Sanitize()+" ON "+s.table); err != nil {
 			return nil, fmt.Errorf("commit: remove capture trigger %s: %w", s.name, err)
+		}
+		if hasAliases {
+			if _, err := tx.Exec(ctx, `DELETE FROM public.gregale_changes_row_lanes WHERE feed=$1`, strings.TrimPrefix(s.name, ChangesTriggerPrefix)); err != nil {
+				return nil, err
+			}
 		}
 		removed = append(removed, s.table+"."+s.name)
 	}

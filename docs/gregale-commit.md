@@ -104,7 +104,8 @@ New receipt payloads are limited to 64 KiB of PostgreSQL JSON text in UTF-8.
 These limits cover operation and publication sources. Postgres Changes
 separately allows up to 1,000,000 retained receipts and 1 GiB of retained
 JSON payload per account. The relay keeps new changes pending at either cap
-and can still recover existing receipts. The relay blocks new oversized rows with
+and can still recover existing receipts. Operators can raise either Changes
+limit within the [receipt recovery runbook](runbooks/FaasCommit.md#restore-postgres-changes-admission-at-its-receipt-limit). The relay blocks new oversized rows with
 `payload_too_large` before fetching their payload. If a receipt predates the
 payload limit, the relay can recover the checkpoint using a separate read
 bounded by the retained payload size. PostgreSQL JSONB-equivalent numbers

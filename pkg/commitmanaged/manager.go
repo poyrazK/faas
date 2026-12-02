@@ -417,6 +417,9 @@ func (m *Manager) tickSource(ctx context.Context, src state.CommitRelaySource, c
 	if errors.Is(err, state.ErrCommitReceiptCapacity) {
 		return relayPollResult{accepted: count, status: "receipt_capacity", backlog: snapshot}
 	}
+	if errors.Is(err, errRealtimePollingUpgrade) {
+		return relayPollResult{accepted: count, status: "realtime_polling_upgrade_required", backlog: snapshot}
+	}
 	if err != nil {
 		return relayPollResult{accepted: count, status: "handoff_pending", backlog: snapshot}
 	}

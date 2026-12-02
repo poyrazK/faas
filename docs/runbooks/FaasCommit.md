@@ -105,6 +105,56 @@ gets a receipt, and an already accepted event still returns its original
 receipt. At the maximum limit, use the source backlog to preserve pending
 events and review the pilot's storage budget with the service owner.
 
+### Restore Postgres Changes admission at its receipt limit
+
+Changes accounts have a separate receipt count and UTF-8 JSON payload budget.
+Read the two dimensions before setting an approved override. The default caps
+are 1,000,000 receipts and 1 GiB. The database limits overrides to 5,000,000
+receipts and 10 GiB per account.
+
+```sql
+SELECT coalesce(u.receipt_count,0) AS retained_receipts,
+       coalesce(u.payload_bytes,0) AS retained_payload_bytes,
+       coalesce(o.receipt_limit,1000000) AS receipt_limit,
+       coalesce(o.payload_bytes_limit,1073741824) AS payload_bytes_limit
+FROM public.accounts a
+LEFT JOIN public.commit_changes_receipt_usage u ON u.account_id=a.id
+LEFT JOIN public.commit_changes_receipt_limit_overrides o ON o.account_id=a.id
+WHERE a.id=:'account_id'::uuid;
+```
+
+Set both approved limits under the same account lock used by admission. Retain
+the existing limits in any dimension without a newly approved increase.
+
+```sql
+BEGIN;
+WITH account_to_update AS (
+  SELECT id FROM public.accounts WHERE id=:'account_id'::uuid FOR UPDATE
+)
+INSERT INTO public.commit_changes_receipt_limit_overrides AS previous
+       (account_id,receipt_limit,payload_bytes_limit)
+SELECT id,:'approved_receipt_limit'::bigint,:'approved_payload_bytes_limit'::bigint
+FROM account_to_update
+ON CONFLICT (account_id) DO UPDATE
+SET receipt_limit=greatest(previous.receipt_limit,excluded.receipt_limit),
+    payload_bytes_limit=greatest(previous.payload_bytes_limit,excluded.payload_bytes_limit);
+COMMIT;
+```
+
+Verify a fresh poll accepts a pending change and an existing event returns its
+original receipt. Keep pending events in the outbox if approval or platform
+capacity is still outstanding.
+
+### Realtime polling upgrade required
+
+A relay status of `realtime_polling_upgrade_required` means that the customer
+Realtime outbox lacks one or more of its polling indexes. Delivery continues
+and cleanup runs with a short budget. Apply the
+[Realtime polling index upgrade](../../pkg/commit/realtime_polling_upgrade.sql)
+as the database owner and verify that a fresh poll reports current health.
+
+### Relay metrics and retention
+
 The scheduler exposes aggregate source gauges without customer IDs or payloads.
 Each scheduler reads the same ledger; use `max`, not `sum`, across schedulers.
 Fresh known source totals are partial when `unknown_sources` is nonzero. Paused
