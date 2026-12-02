@@ -3716,6 +3716,13 @@ message RunSandboxStart {
   // recording records the session's browser (ADR-20261201081510 §1); vmmd
   // uploads each closed segment through a browser_recording persist.
   RunSandboxRecording recording = 32;
+  // egress_proxy_id and egress_proxy_sealed are a web session's customer
+  // egress proxy (ADR-20261202083459 §1): its URL sealed by apid to the
+  // fleet recipient, bound to the id. vmmd opens it and registers it with
+  // the agent egress gateway's proxy; a node that cannot refuses the
+  // session (egress_proxy_unavailable), never sending it out unproxied.
+  string egress_proxy_id = 33;
+  bytes egress_proxy_sealed = 34;
 }
 
 // RunSandboxAction is one browser action on a live session

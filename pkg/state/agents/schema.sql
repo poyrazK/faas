@@ -272,7 +272,8 @@ CREATE TABLE sandbox_sessions (
  durability text,
  resumed_cold boolean NOT NULL DEFAULT false,
  forked_from uuid,
- resume_not_before timestamptz
+ resume_not_before timestamptz,
+ egress_proxy_id uuid
 );
 
 CREATE TABLE sandbox_session_captures (
@@ -462,6 +463,19 @@ CREATE TABLE sandbox_browser_recording_segments (
  frames integer NOT NULL,
  created_at timestamptz NOT NULL DEFAULT now(),
  PRIMARY KEY (recording_id, n)
+);
+CREATE TABLE sandbox_egress_proxies (
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+ account_id uuid NOT NULL,
+ name text NOT NULL,
+ host text NOT NULL,
+ port integer NOT NULL,
+ scheme text NOT NULL,
+ sealed_url bytea NOT NULL,
+ aup_accepted_by uuid NOT NULL,
+ aup_accepted_at timestamptz NOT NULL,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ UNIQUE (account_id, name)
 );
 CREATE TABLE sandbox_browser_challenges (
  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),

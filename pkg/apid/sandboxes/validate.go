@@ -68,6 +68,7 @@ func (h *Handler) admission(ctx context.Context, acct state.Account, body create
 		func() *api.Problem { return validTenant(&a, in.Tenant) },
 		func() *api.Problem { return validNetwork(&a, in.Network, h.WebNetwork) },
 		func() *api.Problem { return h.applyEgress(ctx, acct, &a, in.Network) },
+		func() *api.Problem { return h.applyEgressProxy(ctx, acct, &a, in.Network) },
 		func() *api.Problem { return h.validPorts(acct, &a, in.Ports) },
 		func() *api.Problem { return h.validBrowser(acct, &a, in) },
 		func() *api.Problem { return h.validBrowserProfile(acct, &a, in.BrowserProfile) },

@@ -20,7 +20,7 @@ import (
 var ErrEgressProxyUnavailable = errors.New("egress_proxy_unavailable: this node cannot send a session through a customer egress proxy")
 
 // EgressProxyNamespace binds a sealed proxy URL to its proxy.
-func EgressProxyNamespace(proxyID string) string { return "sandbox_egress_proxy:" + proxyID }
+func EgressProxyNamespace(proxyID string) string { return api.SandboxEgressProxyNamespace(proxyID) }
 
 // EgressProxyURLMaxBytes bounds a sealed proxy URL's plaintext.
 const EgressProxyURLMaxBytes = 2048

@@ -112,6 +112,11 @@ Checks:
 - a metal check of a web session through a local CONNECT proxy;
 - a journey that registers a proxy, browses through it and sees the proxy's address.
 
+### Implementation notes (2026-12-02)
+
+- The first CAPTCHA alert emails the account's own verified address only. Org owners and admins, and notification channels bound to the event, follow in a later change on the same rows.
+- Slice 3 ships the HTTP API (`/v1/sandbox-egress-proxies`, `network.egress_proxy`). `egress_proxy` in the SDKs, the CLI and `gregale_browser` follows, as the account egress policy's did.
+
 ## Consequences
 
 - Sites that block Gregale's agent addresses can be reached through the customer's own egress without Gregale running or reselling one. Abuse through a customer proxy is still logged per session, and the AUP addendum puts it on the customer.

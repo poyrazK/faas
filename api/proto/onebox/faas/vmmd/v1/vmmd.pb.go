@@ -15520,9 +15520,16 @@ type RunSandboxStart struct {
 	BrowserProfile *RunSandboxBrowserProfile `protobuf:"bytes,31,opt,name=browser_profile,json=browserProfile,proto3" json:"browser_profile,omitempty"`
 	// recording records the session's browser (ADR-20261201081510 §1); vmmd
 	// uploads each closed segment through a browser_recording persist.
-	Recording     *RunSandboxRecording `protobuf:"bytes,32,opt,name=recording,proto3" json:"recording,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Recording *RunSandboxRecording `protobuf:"bytes,32,opt,name=recording,proto3" json:"recording,omitempty"`
+	// egress_proxy_id and egress_proxy_sealed are a web session's customer
+	// egress proxy (ADR-20261202083459 §1): its URL sealed by apid to the
+	// fleet recipient, bound to the id. vmmd opens it and registers it with
+	// the agent egress gateway's proxy; a node that cannot refuses the
+	// session (egress_proxy_unavailable), never sending it out unproxied.
+	EgressProxyId     string `protobuf:"bytes,33,opt,name=egress_proxy_id,json=egressProxyId,proto3" json:"egress_proxy_id,omitempty"`
+	EgressProxySealed []byte `protobuf:"bytes,34,opt,name=egress_proxy_sealed,json=egressProxySealed,proto3" json:"egress_proxy_sealed,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *RunSandboxStart) Reset() {
@@ -15775,6 +15782,20 @@ func (x *RunSandboxStart) GetBrowserProfile() *RunSandboxBrowserProfile {
 func (x *RunSandboxStart) GetRecording() *RunSandboxRecording {
 	if x != nil {
 		return x.Recording
+	}
+	return nil
+}
+
+func (x *RunSandboxStart) GetEgressProxyId() string {
+	if x != nil {
+		return x.EgressProxyId
+	}
+	return ""
+}
+
+func (x *RunSandboxStart) GetEgressProxySealed() []byte {
+	if x != nil {
+		return x.EgressProxySealed
 	}
 	return nil
 }
@@ -27578,7 +27599,8 @@ const file_onebox_faas_vmmd_v1_vmmd_proto_rawDesc = "" +
 	"capture_id\x18\x01 \x01(\tR\tcaptureId\"0\n" +
 	"\x0fRunSandboxPause\x12\x1d\n" +
 	"\n" +
-	"capture_id\x18\x01 \x01(\tR\tcaptureId\"\xfa\t\n" +
+	"capture_id\x18\x01 \x01(\tR\tcaptureId\"\xd2\n" +
+	"\n" +
 	"\x0fRunSandboxStart\x12\x1a\n" +
 	"\binstance\x18\x01 \x01(\tR\binstance\x12\x1d\n" +
 	"\n" +
@@ -27620,7 +27642,9 @@ const file_onebox_faas_vmmd_v1_vmmd_proto_rawDesc = "" +
 	"detachable\x12\x1a\n" +
 	"\breattach\x18\x1e \x01(\bR\breattach\x12V\n" +
 	"\x0fbrowser_profile\x18\x1f \x01(\v2-.onebox.faas.vmmd.v1.RunSandboxBrowserProfileR\x0ebrowserProfile\x12F\n" +
-	"\trecording\x18  \x01(\v2(.onebox.faas.vmmd.v1.RunSandboxRecordingR\trecording\"\xbd\x03\n" +
+	"\trecording\x18  \x01(\v2(.onebox.faas.vmmd.v1.RunSandboxRecordingR\trecording\x12&\n" +
+	"\x0fegress_proxy_id\x18! \x01(\tR\regressProxyId\x12.\n" +
+	"\x13egress_proxy_sealed\x18\" \x01(\fR\x11egressProxySealed\"\xbd\x03\n" +
 	"\x10RunSandboxAction\x12\x1b\n" +
 	"\taction_id\x18\x01 \x01(\tR\bactionId\x12\x12\n" +
 	"\x04kind\x18\x02 \x01(\tR\x04kind\x12\x10\n" +

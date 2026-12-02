@@ -143,6 +143,10 @@ var registry = []Spec{
 		// the source by vmmd to the fleet recipient (no secretd opener
 		// yet), opened by vmmd to load the profile into its next session.
 		cols("sandbox_browser_profiles", "sealed_key"),
+		// ADR-20261202083459 §1: a customer egress proxy's URL, sealed by
+		// apid to the fleet recipient, opened by vmmd to register a
+		// session's VM with the agent egress gateway.
+		cols("sandbox_egress_proxies", "sealed_url"),
 	)},
 	{Domain: Outbound, Readers: []string{"outboundd"}, Roles: cpOnly, Wired: true, Columns: join(
 		cols("outbound_integration_credentials", "authorization_sealed"),

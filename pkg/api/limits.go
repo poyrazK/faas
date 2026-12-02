@@ -12486,6 +12486,9 @@ var (
 	// log keeps (ADR-20261117091026 §4); its granted ones are bounded by
 	// SandboxWebDistinctDomains.
 	SandboxEgressRefusedLogMax = 1000
+	// SandboxEgressProxiesMax bounds the customer egress proxies an account
+	// registers (ADR-20261202083459 §1). Free registers none.
+	SandboxEgressProxiesMax = [4]int{0, 2, 5, 20}
 
 	// AgentEgressHandshakeMaxAgeSec bounds how old the agent tunnel's latest
 	// WireGuard handshake may be when a sandbox session boots on it

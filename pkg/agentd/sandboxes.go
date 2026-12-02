@@ -157,6 +157,10 @@ const (
 	// sandboxOutcomeImage: the seller image the session boots was deleted
 	// or evicted after the claim.
 	sandboxOutcomeImage = "image_unavailable"
+	// sandboxOutcomeEgressProxy: the session's customer egress proxy was
+	// deleted, or its node could not send it through one
+	// (ADR-20261202083459 §1).
+	sandboxOutcomeEgressProxy = "egress_proxy_unavailable"
 	// sandboxOutcomeTaskDone and sandboxOutcomeTaskFailed end a sandbox
 	// task (ADR-20261116182615 §3): its command ran, or could not, or never
 	// reported within its timeout.
@@ -404,6 +408,12 @@ func (s *Sandboxes) drive(ctx context.Context, claim agentstore.SandboxClaim) {
 		s.finish(ctx, claim, &sessionEnd{agentstore.SandboxFailed, sandboxOutcomeWorkspace, "the snapshot the session starts from was deleted or expired"})
 		return
 	}
+	// A session whose proxy was deleted never leaves from Gregale's
+	// addresses in its place (ADR-20261202083459 §1).
+	if claim.EgressProxyID != "" && len(claim.EgressProxySealed) == 0 {
+		s.finish(ctx, claim, &sessionEnd{agentstore.SandboxFailed, sandboxOutcomeEgressProxy, "the session's egress proxy was deleted"})
+		return
+	}
 	// A resume restores its image's drive from its capture.
 	if claim.ImageMissing && (!claim.Resuming || claim.Resume == nil) {
 		s.finish(ctx, claim, &sessionEnd{agentstore.SandboxFailed, sandboxOutcomeImage, "the image the session boots was deleted before it started"})
@@ -439,6 +449,7 @@ func (s *Sandboxes) drive(ctx context.Context, claim agentstore.SandboxClaim) {
 		Browser: claim.Browser, Task: sandboxTaskToProto(claim),
 		EgressAllow: claim.EgressAllow, EgressDeny: claim.EgressDeny, WebDomainLog: claim.Network == api.SandboxNetworkWeb,
 		Persistent: persistent, Base: sandboxBase(claim),
+		EgressProxyId: claim.EgressProxyID, EgressProxySealed: claim.EgressProxySealed,
 	}
 	profile, profileStart, err := s.sessionBrowserProfile(ctx, claim)
 	if err != nil {

@@ -1488,6 +1488,10 @@ message SandboxRunStart {
   SandboxBrowserProfile browser_profile = 28;
   // browser_recording records the session's browser (ADR-20261201081510 §1).
   SandboxBrowserRecording browser_recording = 29;
+  // egress_proxy_id and egress_proxy_sealed are a web session's customer
+  // egress proxy, passed through to vmmd (ADR-20261202083459 §1).
+  string egress_proxy_id = 30;
+  bytes egress_proxy_sealed = 31;
 }
 
 // SandboxRunTask is a sandbox task, as vmmd's RunSandboxTask.

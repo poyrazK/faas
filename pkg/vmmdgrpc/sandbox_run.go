@@ -801,6 +801,10 @@ func sandboxStartFromProto(start *vmmdpb.RunSandboxStart) (fcvm.SandboxWakeReque
 	if wake.Browser && wake.ImageKey != "" {
 		return fcvm.SandboxWakeRequest{}, invalid("browser goes with a preset session, not image_key")
 	}
+	wake.EgressProxyID, wake.EgressProxySealed = start.GetEgressProxyId(), start.GetEgressProxySealed()
+	if len(wake.EgressProxySealed) > 0 && wake.Network != api.SandboxNetworkWeb {
+		return fcvm.SandboxWakeRequest{}, invalid("egress_proxy needs network_mode web")
+	}
 	if problem := sandboxEgressPolicy(start, &wake, invalid); problem != nil {
 		return fcvm.SandboxWakeRequest{}, problem
 	}

@@ -3790,8 +3790,12 @@ type SandboxRunStart struct {
 	BrowserProfile *SandboxBrowserProfile `protobuf:"bytes,28,opt,name=browser_profile,json=browserProfile,proto3" json:"browser_profile,omitempty"`
 	// browser_recording records the session's browser (ADR-20261201081510 §1).
 	BrowserRecording *SandboxBrowserRecording `protobuf:"bytes,29,opt,name=browser_recording,json=browserRecording,proto3" json:"browser_recording,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	// egress_proxy_id and egress_proxy_sealed are a web session's customer
+	// egress proxy, passed through to vmmd (ADR-20261202083459 §1).
+	EgressProxyId     string `protobuf:"bytes,30,opt,name=egress_proxy_id,json=egressProxyId,proto3" json:"egress_proxy_id,omitempty"`
+	EgressProxySealed []byte `protobuf:"bytes,31,opt,name=egress_proxy_sealed,json=egressProxySealed,proto3" json:"egress_proxy_sealed,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *SandboxRunStart) Reset() {
@@ -4023,6 +4027,20 @@ func (x *SandboxRunStart) GetBrowserProfile() *SandboxBrowserProfile {
 func (x *SandboxRunStart) GetBrowserRecording() *SandboxBrowserRecording {
 	if x != nil {
 		return x.BrowserRecording
+	}
+	return nil
+}
+
+func (x *SandboxRunStart) GetEgressProxyId() string {
+	if x != nil {
+		return x.EgressProxyId
+	}
+	return ""
+}
+
+func (x *SandboxRunStart) GetEgressProxySealed() []byte {
+	if x != nil {
+		return x.EgressProxySealed
 	}
 	return nil
 }
@@ -11735,7 +11753,8 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"\frequire_node\x18\x06 \x01(\bR\vrequireNode\x12\x12\n" +
 	"\x04fork\x18\a \x01(\bR\x04fork\x12\x1f\n" +
 	"\vforked_from\x18\b \x01(\tR\n" +
-	"forkedFrom\"\xc5\t\n" +
+	"forkedFrom\"\x9d\n" +
+	"\n" +
 	"\x0fSandboxRunStart\x12\x1d\n" +
 	"\n" +
 	"sandbox_id\x18\x01 \x01(\tR\tsandboxId\x12\x1d\n" +
@@ -11771,7 +11790,9 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"\breattach\x18\x1a \x01(\v2).onebox.faas.schedd.v1.SandboxRunReattachR\breattach\x12\x12\n" +
 	"\x04base\x18\x1b \x01(\tR\x04base\x12U\n" +
 	"\x0fbrowser_profile\x18\x1c \x01(\v2,.onebox.faas.schedd.v1.SandboxBrowserProfileR\x0ebrowserProfile\x12[\n" +
-	"\x11browser_recording\x18\x1d \x01(\v2..onebox.faas.schedd.v1.SandboxBrowserRecordingR\x10browserRecording\"\x9c\x01\n" +
+	"\x11browser_recording\x18\x1d \x01(\v2..onebox.faas.schedd.v1.SandboxBrowserRecordingR\x10browserRecording\x12&\n" +
+	"\x0fegress_proxy_id\x18\x1e \x01(\tR\regressProxyId\x12.\n" +
+	"\x13egress_proxy_sealed\x18\x1f \x01(\fR\x11egressProxySealed\"\x9c\x01\n" +
 	"\x0eSandboxRunTask\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x10\n" +
 	"\x03url\x18\x02 \x01(\tR\x03url\x12\x1b\n" +

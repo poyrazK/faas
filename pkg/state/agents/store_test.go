@@ -75,7 +75,9 @@ func open(t *testing.T) *pgxpool.Pool {
 		"20261130084554500_sandbox_actions_api_validate.sql", "20261130084554600_sandbox_browser_profiles_validate.sql",
 		"20261130084554700_sandbox_storage_hours_browser_profiles.sql", "20261130084554800_sandbox_storage_hours_browser_profiles_validate.sql",
 		"20261201164451100_sandbox_browser_recordings.sql", "20261201164451200_sandbox_storage_hours_browser_recordings.sql",
-		"20261201164451300_sandbox_storage_hours_browser_recordings_validate.sql"} {
+		"20261201164451300_sandbox_storage_hours_browser_recordings_validate.sql",
+		// ADR-20261202083459: browser challenges, egress proxies.
+		"20261202102323100_sandbox_browser_challenges.sql", "20261202105832100_sandbox_egress_proxies.sql"} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)
