@@ -96,3 +96,47 @@ func TestCloneIsDeep(t *testing.T) {
 		t.Fatal("clone shares backing array")
 	}
 }
+
+func TestRealtimeConnectionGrantIsExplicitAndSelfOnly(t *testing.T) {
+	self := Target{Self: true, Slug: "web"}
+	sibling := Target{Slug: "other", SameProject: true}
+	u := Uses{RealtimeConnections: []RealtimeConnectionGrant{
+		{Endpoint: " endpoint-one ", Channels: " job:* "},
+		{Endpoint: "endpoint-two", Send: true},
+	}}
+	normalized := u.Normalized()
+	if err := normalized.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		name string
+		got  bool
+		want bool
+	}{
+		{"allowed subscription", u.PermitsRealtimeSubscribe(self, "endpoint-one", "job:123"), true},
+		{"wrong channel", u.PermitsRealtimeSubscribe(self, "endpoint-one", "chat:123"), false},
+		{"wrong endpoint", u.PermitsRealtimeSubscribe(self, "endpoint-two", "job:123"), false},
+		{"sibling", u.PermitsRealtimeSubscribe(sibling, "endpoint-one", "job:123"), false},
+		{"send allowed", u.PermitsRealtimeSend(self, "endpoint-two"), true},
+		{"subscribe grant does not send", u.PermitsRealtimeSend(self, "endpoint-one"), false},
+		{"sibling send", u.PermitsRealtimeSend(sibling, "endpoint-two"), false},
+		{"connection grants do not publish", u.PermitsRealtime(self, "job:123"), false},
+	} {
+		if tt.got != tt.want {
+			t.Errorf("%s: got %v, want %v", tt.name, tt.got, tt.want)
+		}
+	}
+	if u.IsZero() || !Equal(&u, u.Clone()) || !u.PermitsAny(KindRealtimeSubscribe, self) || !u.PermitsAny(KindRealtimeSend, self) {
+		t.Fatal("a connection-only uses block must be retained and recognized")
+	}
+	for _, invalid := range []RealtimeConnectionGrant{
+		{Endpoint: "*", Send: true},
+		{Endpoint: "one", Channels: "job:**"},
+		{Endpoint: "one"},
+		{Send: true},
+	} {
+		if err := (Uses{RealtimeConnections: []RealtimeConnectionGrant{invalid}}).Normalized().Validate(); err == nil {
+			t.Errorf("invalid grant accepted: %+v", invalid)
+		}
+	}
+}
