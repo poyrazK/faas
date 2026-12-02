@@ -420,3 +420,41 @@ test('an action waits for a download it started', async () => {
   };
   assert.deepEqual(await rec.actionDownloads(10_000, state, () => clock, sleep), [{ state: 'completed', bytes: 3, path: 'downloads/a.txt' }]);
 });
+
+// adr: 20261202083459 §2 — the browser says desktop Chrome, not HeadlessChrome,
+// and drops navigator.webdriver; nothing else changes.
+test('the browser presents an ordinary desktop Chrome', async () => {
+  const { desktopUserAgent, browserIdentityArgs } = await import('./gregale-browser.mjs');
+  const ua = desktopUserAgent('Chromium 131.0.6778.85 Alpine Linux\n');
+  assert.equal(ua, 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36');
+  assert.ok(!ua.includes('Headless'));
+  assert.equal(desktopUserAgent('no version here'), '');
+  assert.deepEqual(browserIdentityArgs(ua), [`--user-agent=${ua}`, '--disable-blink-features=AutomationControlled']);
+  assert.deepEqual(browserIdentityArgs(''), ['--disable-blink-features=AutomationControlled']);
+});
+
+// adr: 20261202083459 §3 — challenge pages are recognized from markers only;
+// an invisible score-based CAPTCHA on an ordinary page is not one.
+test('challenge pages are recognized from their markers', async () => {
+  const { classifyChallenge } = await import('./gregale-browser.mjs');
+  const cases = [
+    [{ title: 'Just a moment...', frames: [], marks: [] }, 'cloudflare'],
+    [{ title: 'Log in', frames: ['https://challenges.cloudflare.com/cdn-cgi/challenge-platform/h/b/turnstile/if/ov2/av0/rcv/x'], marks: [] }, 'cloudflare'],
+    [{ title: 'Sign up', frames: ['https://www.google.com/recaptcha/api2/anchor?ar=1&k=abc&size=normal'], marks: [] }, 'recaptcha'],
+    [{ title: 'Sign up', frames: ['https://newassets.hcaptcha.com/captcha/v1/abc/static/hcaptcha.html#frame=checkbox'], marks: [] }, 'hcaptcha'],
+    [{ title: 'Shop', frames: ['https://client-api.arkoselabs.com/fc/gc/?token=x'], marks: [] }, 'arkose'],
+    [{ title: 'Blocked', frames: ['https://geo.captcha-delivery.com/captcha/?initialCid=x'], marks: [] }, 'datadome'],
+    [{ title: 'Access', frames: [], marks: ['perimeterx'] }, 'perimeterx'],
+  ];
+  for (const [signals, provider] of cases) {
+    assert.deepEqual(classifyChallenge(signals), { kind: 'captcha', provider }, JSON.stringify(signals));
+  }
+  for (const signals of [
+    { title: 'Home', frames: ['https://www.google.com/recaptcha/api2/anchor?ar=1&k=abc&size=invisible'], marks: [] },
+    { title: 'News', frames: ['https://www.youtube.com/embed/x'], marks: [] },
+    { title: 'Just a moment, loading your cart', frames: [], marks: [] },
+    undefined,
+  ]) {
+    assert.equal(classifyChallenge(signals), undefined, JSON.stringify(signals));
+  }
+});

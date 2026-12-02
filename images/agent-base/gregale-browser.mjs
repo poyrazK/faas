@@ -63,7 +63,7 @@
 // GREGALE_BROWSER_DOWNLOAD_MAX_MB (vmmd sets the plan's; 0 denies them).
 //
 // Only Node built-ins: it runs from the read-only agent-base drive0.
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { accessSync, appendFileSync, constants as fsConstants, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, statfsSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import http from 'node:http';
@@ -189,6 +189,34 @@ function profileDir() {
   return process.env.GREGALE_BROWSER_PROFILE || '/tmp/gregale-browser';
 }
 
+// desktopUserAgent is the user agent desktop Chrome on Linux sends, for the
+// Chromium whose --version printed text: Chromium otherwise says
+// HeadlessChrome, which sites refuse or degrade (ADR-20261202083459 §2). It
+// disguises nothing else. Without a version it answers ''.
+export function desktopUserAgent(text) {
+  const m = /(\d+)\.\d+\.\d+\.\d+/.exec(String(text));
+  return m ? `Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${m[1]}.0.0.0 Safari/537.36` : '';
+}
+
+let userAgent;
+
+// browserIdentityArgs are the flags that make the browser an ordinary
+// desktop Chrome: its user agent, and no navigator.webdriver.
+export function browserIdentityArgs(ua) {
+  return [...(ua ? [`--user-agent=${ua}`] : []), '--disable-blink-features=AutomationControlled'];
+}
+
+function chromiumUserAgent(path) {
+  if (userAgent === undefined) {
+    try {
+      userAgent = desktopUserAgent(execFileSync(path, ['--version'], { encoding: 'utf8', timeout: 10_000 }));
+    } catch {
+      userAgent = '';
+    }
+  }
+  return userAgent;
+}
+
 // launch starts Chromium with CDP on CDP_PORT.
 function launch(profile, extra) {
   mkdirSync(profile, { recursive: true });
@@ -198,7 +226,7 @@ function launch(profile, extra) {
   const args = ['--headless=new', '--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage', '--no-first-run',
     '--no-default-browser-check', '--window-size=1280,800', '--disable-background-networking', '--disable-component-update', '--disable-sync',
     '--disable-domain-reliability', '--metrics-recording-only', '--no-pings', '--remote-debugging-address=127.0.0.1', `--remote-debugging-port=${CDP_PORT}`,
-    '--remote-allow-origins=*', `--user-data-dir=${profile}`, ...extra, 'about:blank'];
+    '--remote-allow-origins=*', `--user-data-dir=${profile}`, ...browserIdentityArgs(chromiumUserAgent(chromiumPath())), ...extra, 'about:blank'];
   return spawn(chromiumPath(), args, { stdio: ['ignore', 'inherit', 'inherit'] });
 }
 
@@ -407,11 +435,68 @@ export async function fetchPage(port, { url, maxChars, timeout }) {
     await Promise.race([load, new Promise((r) => setTimeout(r, wait))]);
     const { result } = await cdp.send('Runtime.evaluate', { expression: PAGE_TEXT, returnByValue: true });
     const page = result.value || {};
-    return pageResult(url, page.url, status, page.title, page.text, maxChars);
+    const out = pageResult(url, page.url, status, page.title, page.text, maxChars);
+    const signals = await cdp.send('Runtime.evaluate', { expression: CHALLENGE_SIGNALS, returnByValue: true });
+    const challenge = classifyChallenge(signals.result && signals.result.value);
+    if (challenge) {
+      out.challenge = challenge;
+    }
+    return out;
   } finally {
     ws.close();
     http.get({ host: '127.0.0.1', port, path: `/json/close/${target.id}` }).on('error', () => {});
   }
+}
+
+// ---- Challenge pages (ADR-20261202083459 §3) -------------------------------
+//
+// A page that puts a CAPTCHA in front of its content is reported, never
+// touched: a person solves it in the live view. CHALLENGE_SIGNALS reads only
+// markers: the title, the visible frames' and challenge widgets' origins.
+// Scripts alone do not count, since invisible score-based CAPTCHAs load on
+// ordinary pages.
+export const CHALLENGE_SIGNALS = `(() => {
+  const seen = (el) => { const b = el.getBoundingClientRect(); return b.width > 0 && b.height > 0; };
+  const frames = Array.from(document.querySelectorAll('iframe[src]')).filter(seen).map((f) => f.src).slice(0, 50);
+  const marks = [];
+  for (const [sel, provider] of [['#challenge-form,#cf-challenge-running,.cf-turnstile', 'cloudflare'], ['.g-recaptcha', 'recaptcha'],
+    ['.h-captcha', 'hcaptcha'], ['#px-captcha', 'perimeterx']]) {
+    if (Array.from(document.querySelectorAll(sel)).some(seen)) marks.push(provider);
+  }
+  return { title: document.title, frames, marks };
+})()`;
+
+const CHALLENGE_FRAMES = [
+  [/^https:\/\/challenges\.cloudflare\.com\//, 'cloudflare'],
+  [/^https:\/\/(www\.)?(google\.com|recaptcha\.net)\/recaptcha\/.*\/(anchor|bframe)/, 'recaptcha'],
+  [/^https:\/\/([a-z0-9-]+\.)*hcaptcha\.com\//, 'hcaptcha'],
+  [/^https:\/\/([a-z0-9-]+\.)*(arkoselabs\.com|funcaptcha\.com)\//, 'arkose'],
+  [/^https:\/\/([a-z0-9-]+\.)*captcha-delivery\.com\//, 'datadome'],
+  [/^https:\/\/([a-z0-9-]+\.)*(px-cdn\.net|perimeterx\.net|px-cloud\.net)\//, 'perimeterx'],
+];
+
+// classifyChallenge answers {kind: 'captcha', provider} when the signals show
+// a challenge, else undefined.
+export function classifyChallenge(signals) {
+  if (!signals || typeof signals !== 'object') {
+    return undefined;
+  }
+  const title = String(signals.title || '');
+  if (/^just a moment\.\.\.$/i.test(title.trim()) || /^attention required! \| cloudflare$/i.test(title.trim())) {
+    return { kind: 'captcha', provider: 'cloudflare' };
+  }
+  for (const src of Array.isArray(signals.frames) ? signals.frames : []) {
+    if (/[?&]size=invisible\b/.test(String(src))) {
+      continue;
+    }
+    for (const [re, provider] of CHALLENGE_FRAMES) {
+      if (re.test(String(src))) {
+        return { kind: 'captcha', provider };
+      }
+    }
+  }
+  const marks = Array.isArray(signals.marks) ? signals.marks : [];
+  return marks.length > 0 ? { kind: 'captcha', provider: String(marks[0]) } : undefined;
 }
 
 // fetchMain runs a browse task: it uses the session's Chromium, starting one
@@ -1086,6 +1171,10 @@ export async function actOn(port, args) {
     if (waitMet !== undefined) {
       page.wait_met = waitMet;
     }
+    const challenge = classifyChallenge(await evaluate(CHALLENGE_SIGNALS));
+    if (challenge) {
+      page.challenge = challenge;
+    }
     if (args.screenshot) {
       const shot = await cdp.send('Page.captureScreenshot', { format: 'jpeg', quality: 70 });
       const image = Buffer.from(shot.data, 'base64');
@@ -1635,6 +1724,9 @@ async function actMain(argv) {
     recordEvent('action', { action_id: args.actionId, kind: args.kind });
     began = true;
     const page = await Promise.race([actOn(CDP_PORT, args), late]);
+    if (page.challenge) {
+      recordEvent('challenge', { action_id: args.actionId, url: page.url, ...page.challenge });
+    }
     const downloads = await actionDownloads(deadline);
     if (downloads.length > 0) {
       page.downloads = downloads;

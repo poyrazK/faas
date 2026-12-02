@@ -387,6 +387,58 @@ func (q *Queries) ClaimDetachedSandboxSession(ctx context.Context, db DBTX, arg 
 	return i, err
 }
 
+const claimSandboxBrowserChallenges = `-- name: ClaimSandboxBrowserChallenges :many
+UPDATE sandbox_browser_challenges c SET lease_until=now() + make_interval(secs => $1::integer)
+ WHERE c.id IN (SELECT d.id FROM sandbox_browser_challenges d
+                 WHERE d.state='pending' AND d.available_at <= now() AND (d.lease_until IS NULL OR d.lease_until < now())
+                 ORDER BY d.available_at LIMIT $2::integer FOR UPDATE SKIP LOCKED)
+RETURNING c.id::text AS id, c.account_id::text AS account_id, c.sandbox_id::text AS sandbox_id, c.provider, c.page_origin, c.attempts, c.created_at
+`
+
+type ClaimSandboxBrowserChallengesParams struct {
+	LeaseSec int32
+	MaxRows  int32
+}
+
+type ClaimSandboxBrowserChallengesRow struct {
+	ID         string
+	AccountID  string
+	SandboxID  string
+	Provider   string
+	PageOrigin string
+	Attempts   int32
+	CreatedAt  pgtype.Timestamptz
+}
+
+// meterd leases due challenge notifications.
+func (q *Queries) ClaimSandboxBrowserChallenges(ctx context.Context, db DBTX, arg ClaimSandboxBrowserChallengesParams) ([]ClaimSandboxBrowserChallengesRow, error) {
+	rows, err := db.Query(ctx, claimSandboxBrowserChallenges, arg.LeaseSec, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ClaimSandboxBrowserChallengesRow{}
+	for rows.Next() {
+		var i ClaimSandboxBrowserChallengesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.AccountID,
+			&i.SandboxID,
+			&i.Provider,
+			&i.PageOrigin,
+			&i.Attempts,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const clearSandboxScreenshot = `-- name: ClearSandboxScreenshot :exec
 UPDATE sandbox_actions SET screenshot_key = NULL WHERE id = $1::text::uuid
 `
@@ -1303,6 +1355,26 @@ func (q *Queries) FinishSandboxAction(ctx context.Context, db DBTX, arg FinishSa
 		arg.ID,
 		arg.LeaseToken,
 	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const finishSandboxBrowserChallenge = `-- name: FinishSandboxBrowserChallenge :execrows
+UPDATE sandbox_browser_challenges SET state=$1::text, finished_at=now(), lease_until=NULL,
+  last_error=$2::text
+ WHERE id=$3::text::uuid AND state='pending'
+`
+
+type FinishSandboxBrowserChallengeParams struct {
+	State     string
+	LastError pgtype.Text
+	ID        string
+}
+
+func (q *Queries) FinishSandboxBrowserChallenge(ctx context.Context, db DBTX, arg FinishSandboxBrowserChallengeParams) (int64, error) {
+	result, err := db.Exec(ctx, finishSandboxBrowserChallenge, arg.State, arg.LastError, arg.ID)
 	if err != nil {
 		return 0, err
 	}
@@ -5804,6 +5876,40 @@ func (q *Queries) RecordAgentRunUsage(ctx context.Context, db DBTX, arg RecordAg
 	return result.RowsAffected(), nil
 }
 
+const recordSandboxBrowserChallenge = `-- name: RecordSandboxBrowserChallenge :execrows
+INSERT INTO sandbox_browser_challenges (account_id, sandbox_id, provider, page_origin)
+SELECT sb.account_id, sb.id, $1::text, $2::text
+  FROM sandbox_sessions sb
+ WHERE sb.id=$3::text::uuid AND sb.lease_token=$4::text
+   AND NOT EXISTS (SELECT 1 FROM sandbox_browser_challenges c
+                    WHERE c.sandbox_id=sb.id AND c.created_at > now() - make_interval(secs => $5::integer))
+`
+
+type RecordSandboxBrowserChallengeParams struct {
+	Provider    string
+	PageOrigin  string
+	SandboxID   string
+	LeaseToken  string
+	IntervalSec int32
+}
+
+// agentd asks a person to solve a CAPTCHA a session's action reached
+// (ADR-20261202083459 §3), under the session's lease and at most once per
+// interval per session.
+func (q *Queries) RecordSandboxBrowserChallenge(ctx context.Context, db DBTX, arg RecordSandboxBrowserChallengeParams) (int64, error) {
+	result, err := db.Exec(ctx, recordSandboxBrowserChallenge,
+		arg.Provider,
+		arg.PageOrigin,
+		arg.SandboxID,
+		arg.LeaseToken,
+		arg.IntervalSec,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const recordSandboxSessionDomains = `-- name: RecordSandboxSessionDomains :execrows
 INSERT INTO sandbox_session_domains (sandbox_id, domain, refused, first_seen)
 SELECT s.id, x.domain, x.refused, x.first_seen
@@ -6468,6 +6574,35 @@ type RetireSandboxBrowserProfileGenerationParams struct {
 func (q *Queries) RetireSandboxBrowserProfileGeneration(ctx context.Context, db DBTX, arg RetireSandboxBrowserProfileGenerationParams) error {
 	_, err := db.Exec(ctx, retireSandboxBrowserProfileGeneration, arg.SandboxID, arg.ProfileID)
 	return err
+}
+
+const retrySandboxBrowserChallenge = `-- name: RetrySandboxBrowserChallenge :execrows
+UPDATE sandbox_browser_challenges SET attempts=attempts + 1, lease_until=NULL, last_error=$1::text,
+  available_at=now() + make_interval(secs => $2::integer),
+  state=CASE WHEN attempts + 1 >= $3::integer THEN 'failed' ELSE 'pending' END,
+  finished_at=CASE WHEN attempts + 1 >= $3::integer THEN now() ELSE NULL END
+ WHERE id=$4::text::uuid AND state='pending'
+`
+
+type RetrySandboxBrowserChallengeParams struct {
+	LastError   string
+	DelaySec    int32
+	MaxAttempts int32
+	ID          string
+}
+
+// A failed delivery waits and is tried again, until max_attempts fail.
+func (q *Queries) RetrySandboxBrowserChallenge(ctx context.Context, db DBTX, arg RetrySandboxBrowserChallengeParams) (int64, error) {
+	result, err := db.Exec(ctx, retrySandboxBrowserChallenge,
+		arg.LastError,
+		arg.DelaySec,
+		arg.MaxAttempts,
+		arg.ID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const returnExpiredResumingSandboxSessions = `-- name: ReturnExpiredResumingSandboxSessions :execrows

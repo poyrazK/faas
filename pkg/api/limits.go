@@ -12465,6 +12465,10 @@ var (
 	// SandboxBrowserDownloadDefaultMB.
 	SandboxBrowserDownloadMaxMB     = [4]int{0, 100, 500, 1024}
 	SandboxBrowserDownloadDefaultMB = 100
+	// SandboxBrowserChallengeNotifyIntervalSec: a session whose browser
+	// reaches a CAPTCHA asks a person to solve it at most once per interval
+	// (ADR-20261202083459 §3).
+	SandboxBrowserChallengeNotifyIntervalSec = 900
 	// SandboxScreenshotMaxBytes caps one gregale_browser screenshot; a larger
 	// one is not kept. SandboxScreenshotRetentionSec is how long a session's
 	// screenshots outlive it (ADR-20261117065818 §5).

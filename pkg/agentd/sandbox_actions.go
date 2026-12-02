@@ -8,7 +8,10 @@ package agentd
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"net/url"
+	"regexp"
 	"sync"
 	"time"
 
@@ -28,6 +31,12 @@ type SandboxActionStore interface {
 	EndOpenSandboxActions(ctx context.Context, sessionID, token string, states ...string) error
 	ExpiredSandboxScreenshots(ctx context.Context, retention time.Duration, limit int) ([]agentstore.ExpiredSandboxScreenshot, error)
 	ClearSandboxScreenshot(ctx context.Context, actionID string) error
+}
+
+// sandboxChallengeRecorder records that an action reached a CAPTCHA
+// (ADR-20261202083459 §3); *agentstore.Store implements it.
+type sandboxChallengeRecorder interface {
+	RecordSandboxBrowserChallenge(ctx context.Context, sandboxID, token, provider, pageOrigin string, interval time.Duration) (bool, error)
 }
 
 // sandboxActionSlack is the time past an action's own timeout agentd waits
@@ -198,8 +207,61 @@ func (s *Sandboxes) endAction(ctx context.Context, as *actionSession, id string,
 		if err := store.FinishSandboxAction(context.WithoutCancel(ctx), id, as.ss.claim.LeaseToken, code, output, shot); err != nil {
 			s.log.Warn("agentd: finish sandbox action", "sandbox_id", as.ss.claim.ID, "action_id", id, "err", err)
 		}
+		if code != nil && *code == 0 {
+			s.recordChallenge(ctx, store, as.ss.claim, output)
+		}
 	}
 }
+
+// recordChallenge asks a person to solve the CAPTCHA an action's page
+// shows, when it shows one (ADR-20261202083459 §3).
+func (s *Sandboxes) recordChallenge(ctx context.Context, store SandboxActionStore, claim agentstore.SandboxClaim, output []byte) {
+	rec, ok := store.(sandboxChallengeRecorder)
+	if !ok {
+		return
+	}
+	provider, origin, ok := actionChallenge(output)
+	if !ok {
+		return
+	}
+	asked, err := rec.RecordSandboxBrowserChallenge(context.WithoutCancel(ctx), claim.ID, claim.LeaseToken, provider, origin,
+		time.Duration(api.SandboxBrowserChallengeNotifyIntervalSec)*time.Second)
+	if err != nil {
+		s.log.Warn("agentd: record browser challenge", "sandbox_id", claim.ID, "err", err)
+		return
+	}
+	if asked && s.metrics != nil {
+		s.metrics.browserChallenges.WithLabelValues(provider).Inc()
+	}
+}
+
+// actionChallenge reads the challenge an action's snapshot reports: its
+// provider, and the page's origin (never its path or query).
+func actionChallenge(output []byte) (provider, origin string, ok bool) {
+	var snap struct {
+		URL       string `json:"url"`
+		Challenge *struct {
+			Kind     string `json:"kind"`
+			Provider string `json:"provider"`
+		} `json:"challenge"`
+	}
+	if json.Unmarshal(output, &snap) != nil || snap.Challenge == nil || snap.Challenge.Kind != "captcha" {
+		return "", "", false
+	}
+	provider = snap.Challenge.Provider
+	if !challengeProvider.MatchString(provider) {
+		provider = "unknown"
+	}
+	if u, err := url.Parse(snap.URL); err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != "" {
+		origin = u.Scheme + "://" + u.Host
+	}
+	if len(origin) > 512 {
+		origin = ""
+	}
+	return provider, origin, true
+}
+
+var challengeProvider = regexp.MustCompile(`^[a-z]{1,32}$`)
 
 // endOpenActions ends a session's actions in states: running ones as a
 // fresh claim starts, since their VM is gone, and every open one as the

@@ -277,3 +277,25 @@ func TestBrowserActionResultsListDownloads(t *testing.T) {
 		t.Fatalf("shortened downloads: %d", len(d))
 	}
 }
+
+// adr: 20261202083459 §3 — an action whose page shows a CAPTCHA tells the
+// model a person was asked to solve it, with no live link.
+func TestBrowserActionResultsReportAChallenge(t *testing.T) {
+	f, _, sessions := newBrowserFixture(t)
+	zero := 0
+	out, _ := json.Marshal(map[string]any{"url": "https://shop.example/", "title": "Just a moment...", "status": 403,
+		"challenge": map[string]any{"kind": "captcha", "provider": "cloudflare"}})
+	sessions.ends = []agentstore.SandboxActionEnd{actionEnd("a-1", "sbx-1", "call_1", "navigate", 2, &zero, string(out))}
+	sessions.ends[0].Call.IssuedAt = f.now
+	if settled, err := f.h.DeliverSandboxActions(context.Background()); err != nil || settled != 1 {
+		t.Fatalf("deliver = %d, %v", settled, err)
+	}
+	r := runResult(t, f.inbox.messages[0])
+	if c, ok := r["challenge"].(map[string]any); !ok || c["provider"] != "cloudflare" {
+		t.Fatalf("challenge %v", r["challenge"])
+	}
+	notice, _ := r["notice"].(string)
+	if !strings.Contains(notice, "a person has been asked to solve it") || strings.Contains(notice, "http") {
+		t.Fatalf("notice %q", notice)
+	}
+}

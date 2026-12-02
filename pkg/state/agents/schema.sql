@@ -463,6 +463,20 @@ CREATE TABLE sandbox_browser_recording_segments (
  created_at timestamptz NOT NULL DEFAULT now(),
  PRIMARY KEY (recording_id, n)
 );
+CREATE TABLE sandbox_browser_challenges (
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+ account_id uuid NOT NULL,
+ sandbox_id uuid NOT NULL,
+ provider text NOT NULL,
+ page_origin text NOT NULL,
+ state text NOT NULL DEFAULT 'pending',
+ attempts integer NOT NULL DEFAULT 0,
+ available_at timestamptz NOT NULL DEFAULT now(),
+ lease_until timestamptz,
+ finished_at timestamptz,
+ last_error text,
+ created_at timestamptz NOT NULL DEFAULT now()
+);
 CREATE TABLE sandbox_ports (
  sandbox_id uuid NOT NULL,
  account_id uuid NOT NULL,

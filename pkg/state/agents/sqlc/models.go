@@ -306,6 +306,21 @@ type SandboxAction struct {
 	ScreenshotBytes pgtype.Int8
 }
 
+type SandboxBrowserChallenge struct {
+	ID          pgtype.UUID
+	AccountID   pgtype.UUID
+	SandboxID   pgtype.UUID
+	Provider    string
+	PageOrigin  string
+	State       string
+	Attempts    int32
+	AvailableAt pgtype.Timestamptz
+	LeaseUntil  pgtype.Timestamptz
+	FinishedAt  pgtype.Timestamptz
+	LastError   pgtype.Text
+	CreatedAt   pgtype.Timestamptz
+}
+
 type SandboxBrowserProfile struct {
 	ID                pgtype.UUID
 	AccountID         pgtype.UUID
