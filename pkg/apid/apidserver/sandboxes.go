@@ -27,6 +27,10 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 	}
 	h := &sandboxes.Handler{
 		PreviewDomain: domain,
+		// ADR-20261027090013 item 17: public TCP ports are on once the
+		// operator names the edge host gatewayd-public's sandbox tcpd
+		// listens on.
+		TCPHost: strings.TrimSpace(getenv("FAAS_SANDBOX_TCP_HOST")),
 		// ADR-20261112121456 §6: web egress is on only where the operator
 		// says the fleet routes tenant egress through its gateway.
 		WebNetwork: strings.TrimSpace(getenv("FAAS_SANDBOX_WEB_NETWORK")) == "1",

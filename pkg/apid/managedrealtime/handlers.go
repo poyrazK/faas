@@ -431,6 +431,16 @@ func (s *Service) CreateManagedRealtimeEndpoint(w http.ResponseWriter, r *http.R
 		api.WriteProblem(w, prob)
 		return
 	}
+	// Prod hunt r86: an endpoint without auth_mode used to default to none,
+	// so any client from any Origin reached the connect callbacks of an app
+	// that requires authentication. Such an app must choose its mode; none
+	// stays possible when asked for by name.
+	if app.RequireAuthn && strings.TrimSpace(req.AuthMode) == "" && req.AuthToken == "" {
+		api.WriteProblem(w, api.ErrRealtimeInvalid(fmt.Sprintf(
+			"app %s requires authentication, so choose who may connect: auth_mode %s (with auth_token) or %s, or %s for a public endpoint (CLI: --auth-mode)",
+			app.Slug, api.RealtimeAuthModeStaticBearer, api.RealtimeAuthModeOIDCJWT, api.RealtimeAuthModeNone)))
+		return
+	}
 	authMode, err := api.NormalizeRealtimeAuthMode(req.AuthMode, req.AuthToken != "")
 	if err != nil {
 		api.WriteProblem(w, api.ErrRealtimeInvalid(err.Error()))

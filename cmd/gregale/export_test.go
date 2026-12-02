@@ -15,6 +15,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -521,6 +522,8 @@ const UploadSessionOffsetConflictCode = uploadSessionOffsetConflictCode
 
 // Package-level vars
 var TerminalSafe = terminalSafe
+var AppCopyFallbackDest = appCopyFallbackDest
+var PostgresDisplayState = postgresDisplayState
 var ParsePostgresSuspendTimeout = parsePostgresSuspendTimeout
 var RenderPostgresSuspendTimeout = renderPostgresSuspendTimeout
 var RenderPostgresActivity = renderPostgresActivity
@@ -538,6 +541,13 @@ var AuthSigningKeyName = &authSigningKeyName
 var BillingRunPollInterval = &billingRunPollInterval
 var SandboxTemplatePoll = &sandboxTemplatePoll
 var SandboxSessionPoll = &sandboxSessionPoll
+
+// SandboxPortForward serves `sandbox session port-forward` on ln until ctx ends.
+func SandboxPortForward(ctx context.Context, apiURL, token, id string, port int, ln net.Listener) error {
+	f := &sandboxForward{client: api.NewClient(apiURL, token), id: id, port: port}
+	return f.serve(ctx, ln)
+}
+
 var CampaignTrendTemplate = &campaignTrendTemplate
 var CliCommands = &cliCommands
 var CorsDefaultMethods = &corsDefaultMethods
@@ -1345,7 +1355,7 @@ var EnableDataAPILive = enableDataAPILive
 var EncodeCustomerOperationRecoveryReceipt = encodeCustomerOperationRecoveryReceipt
 var EndpointRecoveryReport = endpointRecoveryReport
 var EndpointRecoverySpec = endpointRecoverySpec
-var EnsurePostgresEgress = ensurePostgresEgress
+var AnnouncePostgresEgress = announcePostgresEgress
 var EnsureSourceRefApp = ensureSourceRefApp
 var DeployPreviewSource = deployPreviewSource
 var ErrAuth = errAuth
@@ -2156,6 +2166,7 @@ var ValidateProductCustomerActivity = validateProductCustomerActivity
 var ValidateProductOnboardingPreview = validateProductOnboardingPreview
 var ValidateProjectEnvironmentFlag = validateProjectEnvironmentFlag
 var ValidateProjectManifestConfig = validateProjectManifestConfig
+var ProjectManifestDatabaseWarnings = projectManifestDatabaseWarnings
 var ValidateQueueRetryPolicy = validateQueueRetryPolicy
 var ValidateRepoDeployFlags = validateRepoDeployFlags
 var ValidateRollbackFlags = validateRollbackFlags
@@ -3357,6 +3368,9 @@ var (
 		return overrideAuthProject(project, authInitOptions{typescript: typescript, src: src, nextMajor: nextMajor, fastapi: fastapi, esm: esm})
 	}
 )
+
+var EmptyBucket = emptyBucket
+var CommittedProjectName = committedProjectName
 
 // MCPListingRunChecks exposes mcpListingRunChecks (ADR-20261129075023).
 var MCPListingRunChecks = mcpListingRunChecks

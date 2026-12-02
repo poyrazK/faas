@@ -2,6 +2,7 @@ package main_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -22,6 +23,8 @@ type fakeSessionAPI struct {
 	calls     []string
 	listQuery string
 	fork      api.ForkSandboxRequest
+	created   api.CreateSandboxRequest
+	batch     api.CreateSandboxesRequest
 }
 
 func (f *fakeSessionAPI) view() api.Sandbox {
@@ -64,6 +67,18 @@ func (f *fakeSessionAPI) serve(t *testing.T) *httptest.Server {
 			_ = json.NewDecoder(r.Body).Decode(&f.fork)
 			w.WriteHeader(http.StatusAccepted)
 			_ = json.NewEncoder(w).Encode(api.ForkSandboxResponse{Forks: []api.Sandbox{{ID: "f0f0f0f0-0000-4000-8000-000000000001", State: "queued", Kind: "ephemeral", Token: "sbx-fork"}}})
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/sandboxes":
+			_ = json.NewDecoder(r.Body).Decode(&f.created)
+			w.WriteHeader(http.StatusCreated)
+			_ = json.NewEncoder(w).Encode(api.Sandbox{ID: sessionID, State: "queued", Kind: "ephemeral", Token: "sbx-new"})
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/sandboxes:batch_create":
+			_ = json.NewDecoder(r.Body).Decode(&f.batch)
+			out := api.CreateSandboxesResponse{}
+			for i := range f.batch.Count {
+				out.Sandboxes = append(out.Sandboxes, api.Sandbox{ID: fmt.Sprintf("0b0e6a1c-2f6a-4c8e-9d43-%012d", i+1), State: "queued", Kind: "ephemeral", Token: "sbx-new"})
+			}
+			w.WriteHeader(http.StatusCreated)
+			_ = json.NewEncoder(w).Encode(out)
 		case r.Method == http.MethodDelete && r.URL.Path == base:
 			f.state = "closed"
 			_ = json.NewEncoder(w).Encode(f.view())
@@ -157,5 +172,30 @@ func TestSandboxSessionListJSON(t *testing.T) {
 	var s api.Sandbox
 	if code != 0 || json.Unmarshal([]byte(strings.TrimSpace(out.String())), &s) != nil || s.ID != sessionID || s.Token != "" || s.StoredBytes == 0 {
 		t.Fatalf("list --json = %d %q", code, out.String())
+	}
+}
+
+// `gregale sandbox session create` queues one session, or with --count a
+// batch in one request; it never prints a session token.
+func TestSandboxSessionCreate(t *testing.T) {
+	f := &fakeSessionAPI{state: "ready"}
+	srv := f.serve(t)
+	code, out := runSessionCLI(t, srv, "sandbox", "session", "create", "--label", "eval=run-7")
+	if code != 0 || f.created.Preset != "codex" || f.created.Labels["eval"] != "run-7" || !strings.Contains(out, sessionID) || strings.Contains(out, "sbx-new") {
+		t.Fatalf("create = %d %q (request %+v)", code, out, f.created)
+	}
+	code, out = runSessionCLI(t, srv, "--json", "sandbox", "session", "create", "--count", "3", "--template", "evals", "--kind", "ephemeral")
+	if code != 0 || f.batch.Count != 3 || f.batch.Template != "evals" || f.batch.Preset != "" || strings.Count(out, `"id"`) != 3 || strings.Contains(out, "sbx-new") {
+		t.Fatalf("create --count 3 = %d %q (request %+v)", code, out, f.batch)
+	}
+	for _, args := range [][]string{
+		{"--count", "0"},
+		{"--preset", "codex", "--template", "evals"},
+		{"--label", "novalue"},
+		{"extra"},
+	} {
+		if code, _ := runSessionCLI(t, srv, append([]string{"sandbox", "session", "create"}, args...)...); code != 1 {
+			t.Errorf("create %v = %d, want 1", args, code)
+		}
 	}
 }

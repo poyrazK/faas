@@ -1,6 +1,9 @@
 package api
 
-import "testing"
+import (
+	"slices"
+	"testing"
+)
 
 func TestMatchEdgeRulePath(t *testing.T) {
 	for _, tc := range []struct {
@@ -116,6 +119,32 @@ func TestEdgeRuleHostMatchesAndKindPath(t *testing.T) {
 // adr: 091 — amendment 2026-11-02 (later): servlet containers and Spring
 // drop a segment's ";" parameters before routing, so a protective rule must
 // cover the path they route.
+// Prod hunt r87: an ip deny on /admin let /admin%00, /admin%20, /admin. and
+// /admin#x through to an app that served them as /admin.
+func TestMatchProtectiveEdgeRulePathTrimsIgnoredSuffixes(t *testing.T) {
+	for _, tc := range []struct {
+		glob, path string
+		want       bool
+	}{
+		{"/admin", "/admin\x00", true},
+		{"/admin", "/admin ", true},
+		{"/admin", "/admin.", true},
+		{"/admin", "/admin#x", true},
+		{"/admin/**", "/admin./users", true},
+		{"/admin/**", "/ADMIN%20/users", false}, // still encoded: the gateway matches decoded paths
+		{"/admin/**", "/ADMIN /users", true},
+		{"/admin", "/administrator", false},
+		{"/admin", "/public/admin.", false},
+	} {
+		if got, _ := MatchProtectiveEdgeRulePath(tc.glob, tc.path); got != tc.want {
+			t.Errorf("MatchProtectiveEdgeRulePath(%q, %q) = %v, want %v", tc.glob, tc.path, got, tc.want)
+		}
+		if got := slices.ContainsFunc(ProtectiveEdgeRulePaths(tc.path), func(p string) bool { ok, _ := MatchEdgeRulePath(tc.glob, p); return ok }); got != tc.want {
+			t.Errorf("ProtectiveEdgeRulePaths(%q) match %q = %v, want %v", tc.path, tc.glob, got, tc.want)
+		}
+	}
+}
+
 func TestMatchProtectiveEdgeRulePathDropsPathParameters(t *testing.T) {
 	for _, tc := range []struct {
 		glob, path string

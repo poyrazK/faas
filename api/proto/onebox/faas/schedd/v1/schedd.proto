@@ -1260,6 +1260,9 @@ message InstanceTelemetry {
   // vmmd's InstanceStats.open_inbound_conns: the open flows a peer opened
   // toward the instance. Absent on older nodes; zero is a real value.
   google.protobuf.Int64Value open_inbound_conns = 27;
+  // vmmd's InstanceStats.open_conns_unavailable: conntrack could not be read,
+  // so open_conns is not a real zero.
+  bool open_conns_unavailable = 28;
 }
 
 // ReportCapacityAck is the typed "I consumed all your messages"

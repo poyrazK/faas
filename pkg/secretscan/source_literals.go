@@ -66,6 +66,15 @@ func sourceEntropyToken(value []byte) bool {
 	if slash := bytes.IndexByte(value, '/'); slash > 1 && value[0] == '$' && isKeyShaped(value[1:slash]) {
 		return false
 	}
+	// A markup tag (`</DropdownMenuPrimitive.CheckboxItem>`) or a property
+	// path (`STORAGE_CONFIG.maxImagesPerListing`) is code. Redacting either
+	// line broke the customer's build (compose deploy, 2026-12-01).
+	if value[0] == '<' && value[len(value)-1] == '>' {
+		return false
+	}
+	if isPropertyPath(value) {
+		return false
+	}
 	for _, c := range value {
 		if c <= ' ' || c >= 127 {
 			return false
@@ -73,6 +82,27 @@ func sourceEntropyToken(value []byte) bool {
 		switch c {
 		case '{', '}', '[', ']', '(', ')', ';', ',', ':', '"', '\'', '`', '\\':
 			return false
+		}
+	}
+	return true
+}
+
+// isPropertyPath reports a dotted chain of at least two identifiers made of
+// letters, '_' and '$' only. Digits are excluded so a dotted token such as a
+// JWT still reaches the entropy check.
+func isPropertyPath(value []byte) bool {
+	segments := bytes.Split(value, []byte{'.'})
+	if len(segments) < 2 {
+		return false
+	}
+	for _, segment := range segments {
+		if len(segment) == 0 {
+			return false
+		}
+		for _, c := range segment {
+			if (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && c != '_' && c != '$' {
+				return false
+			}
 		}
 	}
 	return true

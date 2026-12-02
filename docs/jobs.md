@@ -25,6 +25,12 @@ Image pulls may use account-owned private-registry credentials configured with
 `gregale job registry`; passwords are sealed at rest and never returned by
 the API.
 
+A job task has the same outbound network as an app: it resolves names
+through Gregale's resolver and connects to what it resolved on ports 80 and
+443, under your account's egress
+allowlist and the platform denylist. Connections to a bare IP address that
+was never resolved are refused, as for apps.
+
 Cancelling a task while its job VM is still starting also cancels that boot; a
 late boot result cannot start a runnable VM after cancellation.
 

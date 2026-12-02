@@ -47,6 +47,11 @@ const EnvExecOpensPerHour = 30
 // (ADR-20261201020000).
 const AsyncHopLimit = 16
 
+// MaxProjectLocalImages bounds how many services one `deploy --local-images`
+// may supply from local Docker, on every plan (ADR-20261130140000). Each
+// image still counts against the plan's app layer cap.
+const MaxProjectLocalImages = 32
+
 // Sealed value history (ADR-20261128195037 §2), on every plan: a replaced or
 // removed value is kept at most SecretVersionRetentionDays, and at most
 // SecretVersionsPerKey per key. The app_secrets version trigger and the
@@ -12522,12 +12527,31 @@ var (
 	SandboxPersistentRunMaxSec    = [4]int{0, 86_400, 259_200, 604_800}
 	SandboxPausedRetentionDays    = [4]int{0, 7, 30, 90}
 	SandboxResumeWaitSec          = 30
+	// SandboxTCPConnsPerSession bounds a session's open TCP tunnels per
+	// gateway, and SandboxTCPMaxMessageBytes one tunnel message
+	// (ADR-20261027090013 item 17).
+	SandboxTCPConnsPerSession = 32
+	SandboxTCPMaxMessageBytes = 1 << 20
+	// SandboxFileLinkDefaultSec is a sandbox file link's lifetime when none
+	// is asked for, and SandboxFileLinkMaxSec the longest one may ask for
+	// (ADR-20261027090013 amendment "file links"); a link also stops working
+	// when its session ends. SandboxFileLinkMaxPathBytes bounds the
+	// workspace path a link names, which rides in the link.
+	SandboxFileLinkDefaultSec   = 900
+	SandboxFileLinkMaxSec       = 86_400
+	SandboxFileLinkMaxPathBytes = 512
 	// SandboxReattachGraceSec is how long vmmd keeps a persistent session's VM
 	// running after its stream ended without a close or a pause, for agentd
 	// to take it over again (§7: schedd and agentd restarts).
 	SandboxReattachGraceSec = 120
 	// SandboxForkMax bounds the forks one request makes (§3).
 	SandboxForkMax = [4]int{0, 1, 10, 100}
+	// SandboxBatchCreateMax bounds the sessions one batch create starts
+	// (ADR-20261027090013 item 16); the queued and persistent caps still
+	// hold for the whole batch. It equals AgentRunConcurrentPerAccount: the
+	// clients wait for every session of a batch to run, so a larger batch
+	// would leave some queued until the clients gave up on all of it.
+	SandboxBatchCreateMax = [4]int{0, 2, 5, 20}
 	// SandboxVolumeMaxGB bounds a persistent session's workspace volume, and
 	// SandboxVolumeDefaultGB is its size when create names none (§4). A
 	// running volume is backed up every SandboxVolumeBackupSec.
@@ -12559,6 +12583,11 @@ var (
 	SandboxExposedPortsMax       = [4]int{0, 2, 5, 10}
 	SandboxPreviewRequestsPerSec = [4]int{0, 20, 50, 200}
 	SandboxPublicPreview         = [4]bool{false, false, true, true}
+	// SandboxTCPPublicPortsMax bounds an account's public TCP ports: raw TCP
+	// listeners on the edge, from 50000-59999, in front of live sessions'
+	// exposed ports (ADR-20261027090013 item 17). Anyone who knows the
+	// address connects; the preview token does not apply to them.
+	SandboxTCPPublicPortsMax = [4]int{0, 2, 10, 50}
 	// SandboxReservedPorts are guest-init's own loopback listeners
 	// (workload identity, the outbound relay, tracing, profile health and
 	// profiles); no preview may expose them.
@@ -21703,4 +21732,14 @@ const (
 	SandboxPersistentOverrunSec = 1800
 	SandboxCaptureUploadSec     = 86_400
 	SandboxResumeRetrySec       = 30
+)
+
+// On-demand schema runs (ADR-20261201151132, `gregale postgres migrate`), on
+// every plan: the script is at most PostgresSchemaRunMaxBytes, and the task
+// runs PostgresSchemaRunDefaultTimeoutSeconds unless the caller asks for up
+// to PostgresSchemaRunMaxTimeoutSeconds.
+const (
+	PostgresSchemaRunMaxBytes              = 1 << 20
+	PostgresSchemaRunDefaultTimeoutSeconds = 600
+	PostgresSchemaRunMaxTimeoutSeconds     = 1800
 )

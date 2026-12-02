@@ -3,6 +3,7 @@ package api
 import (
 	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/onebox-faas/faas/pkg/lazyregexp"
 )
@@ -35,5 +36,25 @@ func ValidateCronPath(path string) *Problem {
 			"path must start with a single / and contain no whitespace, control characters, backslashes or #; a cron always calls its own app").
 			WithDocs(docsBase + "/crons")
 	}
+	if cronPathHasDotSegment(path) {
+		// Prod hunt r86: "/a/../admin" was stored as typed, so the schedule
+		// listed one path and the app was called on another.
+		return NewProblem(http.StatusBadRequest, CodeCronInvalid, "Invalid cron path",
+			"path must not contain . or .. segments; write the path the app should receive").
+			WithDocs(docsBase + "/crons")
+	}
 	return nil
+}
+
+// cronPathHasDotSegment reports a "." or ".." segment in the path part,
+// spelled plainly or percent-encoded.
+func cronPathHasDotSegment(path string) bool {
+	p, _, _ := strings.Cut(path, "?")
+	for _, segment := range strings.Split(p, "/") {
+		switch strings.ReplaceAll(strings.ToLower(segment), "%2e", ".") {
+		case ".", "..":
+			return true
+		}
+	}
+	return false
 }

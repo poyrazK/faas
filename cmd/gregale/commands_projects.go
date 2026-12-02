@@ -1049,12 +1049,14 @@ func cmdProjectsEnvironmentCreate(args []string) int {
 // cmdProjectsEnvironmentDelete removes a non-production environment (Hunt 32
 // H32-36: the API existed but the CLI had no command, so a stage environment
 // could not be removed). apid refuses protected and production environments
-// and ones with live or in-progress deployments.
+// and ones with in-progress work. Prod hunt r89: --yes also stops and removes
+// the environment's deployments, as `app delete` does; without --yes the
+// command lists what would go and deletes nothing.
 func cmdProjectsEnvironmentDelete(args []string) int {
 	flags, positional := splitArgsForFlags(args, "yes")
 	fs := newFlagSet("projects-environments-delete", flag.ContinueOnError)
 	yes := fs.Bool("yes", false, "confirm environment deletion")
-	if err := fs.Parse(flags); err != nil || len(positional) != 2 || !*yes {
+	if err := fs.Parse(flags); err != nil || len(positional) != 2 {
 		PrintUsage(os.Stderr, "usage: gregale environment delete <project-slug> <environment-slug> --yes", "projects environments")
 		return 1
 	}
@@ -1065,7 +1067,10 @@ func cmdProjectsEnvironmentDelete(args []string) int {
 	if err != nil {
 		return printErr("Not logged in", err)
 	}
-	if err := client.DeleteProjectEnvironment(context.Background(), positional[0], positional[1]); err != nil {
+	if !*yes {
+		return previewProjectEnvironmentDelete(client, positional[0], positional[1])
+	}
+	if err := client.DeleteProjectEnvironmentRetiringDeployments(context.Background(), positional[0], positional[1]); err != nil {
 		return printErr("Could not delete environment", err)
 	}
 	if jsonOutput {
@@ -1331,4 +1336,29 @@ func printProjectServices(w io.Writer, workloads []api.ProjectWorkloadResponse, 
 			projectWorkloadDeploymentStatus(workload, parked), orDash(strings.Join(workload.DependsOn, ", ")))
 	}
 	_ = tw.Flush()
+}
+
+// previewProjectEnvironmentDelete lists the deployments a confirmed delete
+// would stop and remove, then exits 1 without deleting anything.
+func previewProjectEnvironmentDelete(client *api.Client, project, environment string) int {
+	releases, err := client.GetProjectEnvironmentReleases(context.Background(), project, environment)
+	if err != nil {
+		return printErr("Could not read environment", err)
+	}
+	var live []api.ProjectEnvironmentReleaseWorkloadResponse
+	for _, workload := range releases.Workloads {
+		if workload.DeploymentID != "" {
+			live = append(live, workload)
+		}
+	}
+	if jsonOutput {
+		_ = writeJSON(map[string]any{"project": project, "environment": environment, "deleted": false, "would_remove": live})
+		return 1
+	}
+	_, _ = fmt.Fprintf(os.Stderr, "Deleting environment %s of project %s also stops and removes %d deployment(s):\n", environment, project, len(live))
+	for _, workload := range live {
+		_, _ = fmt.Fprintf(os.Stderr, "  %s  %s  %s\n", workload.WorkloadSlug, workload.DeploymentID, workload.Status)
+	}
+	_, _ = fmt.Fprintf(os.Stderr, "Repeat with --yes to delete: gregale environment delete %s %s --yes\n", project, environment)
+	return 1
 }

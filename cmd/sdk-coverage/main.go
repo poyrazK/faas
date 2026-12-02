@@ -364,6 +364,7 @@ var routeExclude = map[string]bool{
 	"POST /v1/agent-tools/invoke":                               true,
 	"POST /v1/agent-tools/close_thread":                         true,
 	"POST /v1/sandboxes":                                        true,
+	"POST /v1/sandboxes:batch_create":                           true,
 	"GET /v1/sandboxes":                                         true,
 	"GET /v1/sandboxes/{id}":                                    true,
 	"PATCH /v1/sandboxes/{id}":                                  true,
@@ -375,6 +376,7 @@ var routeExclude = map[string]bool{
 	"GET /v1/sandbox-templates/{name}":                          true,
 	"PUT /v1/sandbox-templates/{name}":                          true,
 	"DELETE /v1/sandbox-templates/{name}":                       true,
+	"POST /v1/sandboxes/{id}/file-links":                        true,
 	"POST /v1/sandboxes/{id}/ports":                             true,
 	"GET /v1/sandboxes/{id}/ports":                              true,
 	"GET /v1/sandboxes/{id}/ports/{port}":                       true,
@@ -800,6 +802,18 @@ var methodRouteMap = map[string]string{
 
 	"POST /v1/orgs/{organization}/projects":                             "ApplyOrgProjectPlan",
 	"DELETE /v1/orgs/{organization}/projects/{slug}/exclusions/{slug2}": "DeleteOrgProjectDeploymentScopeExclusion",
+
+	// Compose --local-images staged uploads (ADR-20261130140000): literal
+	// hyphen. One client method serves both forms; projectRoute adds the
+	// organization when the context names one.
+	"POST /v1/projects/_image-uploads":                       "StartProjectImageUpload",
+	"GET /v1/projects/_image-uploads":                        "GetProjectImageUpload",
+	"PATCH /v1/projects/_image-uploads":                      "AppendProjectImageUpload",
+	"DELETE /v1/projects/_image-uploads":                     "CancelProjectImageUpload",
+	"POST /v1/orgs/{organization}/projects/_image-uploads":   "StartProjectImageUpload",
+	"GET /v1/orgs/{organization}/projects/_image-uploads":    "GetProjectImageUpload",
+	"PATCH /v1/orgs/{organization}/projects/_image-uploads":  "AppendProjectImageUpload",
+	"DELETE /v1/orgs/{organization}/projects/_image-uploads": "CancelProjectImageUpload",
 
 	// Reviewed organization billing, project and PostgreSQL routes (ADRs 1348–1350).
 	"GET /v1/orgs/{slug}/billing/status":                                                                 "GetOrgBillingStatus",

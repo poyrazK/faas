@@ -41,6 +41,8 @@ type fakeVmmd struct {
 	// persists are the persist requests seen; persistErr fails them.
 	persists   []*vmmdpb.PersistSandboxWorkspaceRequest
 	persistErr error
+	// noWorkspace makes the guest's image lack the workspace directory.
+	noWorkspace bool
 	// profileSaves are the browser profile saves seen; profileErr fails
 	// them.
 	profileSaves []*vmmdpb.SaveSandboxBrowserProfileRequest
@@ -127,6 +129,24 @@ func (f *fakeVmmd) guest(_ context.Context, req sandboxproto.Request, call *sand
 		}
 	case sandboxproto.OpFileRename:
 		return struct{}{}, nil
+	case sandboxproto.OpFileStat:
+		if req.Path == "." && f.noWorkspace {
+			return nil, &sandboxproto.GuestError{Code: sandboxproto.CodeNotFound, Message: "no such file or directory"}
+		}
+		if req.Path == "." {
+			return sandboxproto.FileInfo{Path: ".", Type: "dir"}, nil
+		}
+	case sandboxproto.OpPortConnect:
+		// Port 7 echoes until the host half-closes; nothing listens on
+		// any other.
+		if req.Port != 7 {
+			return nil, &sandboxproto.GuestError{Code: sandboxproto.CodePortClosed, Message: "connection refused"}
+		}
+		n, err := call.ReadUpload(call.Data(), 1<<20)
+		if err != nil {
+			return nil, err
+		}
+		return sandboxproto.PortResult{BytesIn: n, BytesOut: n}, nil
 	case sandboxproto.OpExecInput:
 		return sandboxproto.Command{Handle: req.Handle, Running: true, TTY: true}, nil
 	case sandboxproto.OpSessionEnv:
@@ -183,7 +203,7 @@ type fixture struct {
 	mux    *http.ServeMux
 }
 
-func newFixture(t *testing.T) fixture {
+func newFixture(t *testing.T, configure ...func(*sandboxdata.Handler)) fixture {
 	t.Helper()
 	vmmd := &fakeVmmd{files: map[string][]byte{}}
 	srv := grpc.NewServer()
@@ -199,7 +219,11 @@ func newFixture(t *testing.T) fixture {
 	t.Cleanup(func() { _ = conn.Close() })
 	signer := newSigner(t, "a")
 	mux := http.NewServeMux()
-	(&sandboxdata.Handler{Tokens: sandboxtoken.NewVerifier(signer.PublicKey()), Nodes: nodes{client: vmmdpb.NewVmmdClient(conn)}, Now: func() time.Time { return testNow }}).Routes(mux)
+	h := &sandboxdata.Handler{Tokens: sandboxtoken.NewVerifier(signer.PublicKey()), Nodes: nodes{client: vmmdpb.NewVmmdClient(conn)}, Now: func() time.Time { return testNow }}
+	for _, c := range configure {
+		c(h)
+	}
+	h.Routes(mux)
 	return fixture{vmmd: vmmd, signer: signer, mux: mux}
 }
 
@@ -527,6 +551,7 @@ func TestIsSandboxDataPath(t *testing.T) {
 		"/v1/sandboxes/sbx-1/files:list":        true,
 		"/v1/sandboxes/sbx-1/stdin":             true,
 		"/v1/sandboxes/sbx-1/workspace:persist": true,
+		"/v1/sandboxes/sbx-1/tcp/5432":          true,
 		"/v1/sandboxes":                         false,
 		"/v1/sandboxes/sbx-1":                   false,
 		"/v1/sandboxes/sbx-1/ports":             false,
