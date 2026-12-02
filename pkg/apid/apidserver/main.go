@@ -1881,6 +1881,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		return fmt.Errorf("apid sandbox sessions: %w", err)
 	}
 	srv.configureDataAPIUsage(deps.pool)
+	srv.configureDataAPIMCP(deps.pool)
 	if err := srv.configureDataPipelines(*cfg, deps.pool); err != nil {
 		return err
 	}

@@ -17,7 +17,7 @@ const columnsQuery = `SELECT n.nspname AS schema, c.relname AS relation, c.relki
  FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
  JOIN pg_attribute a ON a.attrelid=c.oid
  LEFT JOIN pg_attrdef d ON d.adrelid=c.oid AND d.adnum=a.attnum
- WHERE n.nspname=ANY($1::text[]) AND c.relkind IN ('r','p','v','m') AND c.relname NOT IN ('gregale_change_events','gregale_change_drops','gregale_storage_uploads')
+ WHERE n.nspname=ANY($1::text[]) AND c.relkind IN ('r','p','v','m') AND c.relname NOT IN ('gregale_change_events','gregale_change_drops','gregale_storage_uploads','gregale_embed_jobs','gregale_embed_targets')
  AND a.attnum>0 AND NOT a.attisdropped AND has_schema_privilege(COALESCE($2::name,current_user),n.oid,'USAGE')
  AND has_column_privilege(COALESCE($2::name,current_user),c.oid,a.attnum,'SELECT')
  ORDER BY n.nspname,c.relname,a.attnum LIMIT ${limits.columns + 1}`

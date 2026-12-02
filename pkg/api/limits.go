@@ -12399,14 +12399,13 @@ var (
 	SandboxBrowseMaxChars     = 100_000
 	SandboxBrowseDefaultChars = 20_000
 	// Interactive browser sessions (ADR-20261117065818). A session gregale_browser
-	// opens closes after SandboxBrowserIdleCloseSec with no action, and at
-	// SandboxBrowserLifetimeSec at the latest; it runs at most
-	// SandboxBrowserActionsMax actions, each within
+	// opens closes after SandboxBrowserIdleCloseSec with no action, and at the
+	// plan's SandboxMaxLifetimeSec at the latest (ADR-20261201180101 §3); it
+	// runs at most SandboxBrowserActionsMax actions, each within
 	// SandboxBrowserActionTimeoutSec. A snapshot's page text defaults to
 	// SandboxBrowserSnapshotDefaultChars, and type enters at most
 	// SandboxBrowserTypeMaxChars.
 	SandboxBrowserIdleCloseSec         = [4]int{0, 300, 600, 600}
-	SandboxBrowserLifetimeSec          = [4]int{0, 1800, 3600, 3600}
 	SandboxBrowserActionsMax           = [4]int{0, 200, 500, 500}
 	SandboxBrowserActionTimeoutSec     = [4]int{0, 30, 30, 30}
 	SandboxBrowserSnapshotDefaultChars = 4000
@@ -12458,6 +12457,14 @@ var (
 	SandboxBrowserRecordingGBPerAccount  = [4]int{0, 5, 50, 200}
 	SandboxBrowserRecordingFPS           = 2
 	SandboxBrowserRecordingSegmentSec    = 10
+	// ADR-20261201180101 §2: the session browser saves downloads into the
+	// workspace, each at most SandboxBrowserDownloadMaxMB (a larger one is
+	// canceled and its partial file deleted). Downloads count toward
+	// SandboxWorkspaceMaxMB like any workspace file. A browser started
+	// without the plan's value (from an SDK) uses
+	// SandboxBrowserDownloadDefaultMB.
+	SandboxBrowserDownloadMaxMB     = [4]int{0, 100, 500, 1024}
+	SandboxBrowserDownloadDefaultMB = 100
 	// SandboxScreenshotMaxBytes caps one gregale_browser screenshot; a larger
 	// one is not kept. SandboxScreenshotRetentionSec is how long a session's
 	// screenshots outlive it (ADR-20261117065818 §5).
@@ -12596,6 +12603,11 @@ var (
 	// (ADR-20261027090013): each is a platform-managed app that builds an
 	// image, counted in this pool instead of DeployedApps.
 	SandboxTemplatesMax = [4]int{0, 3, 20, 100}
+	// RedisCachesMax caps an account's managed Redis caches by plan
+	// (ADR-20261116192126): Free none, Hobby 1, Pro 3, Scale 10. Each is a
+	// platform-managed app counted in this pool instead of DeployedApps
+	// (amendment 4, owner 2026-12-01).
+	RedisCachesMax = [4]int{0, 1, 3, 10}
 	// SandboxTemplateReadyTimeoutSecMax bounds how long a template's ready
 	// command may hold a new session in starting.
 	SandboxTemplateReadyTimeoutSecMax = 600
@@ -18468,6 +18480,32 @@ const (
 	DataAPIChangeHookReportClockSkew = 5 * time.Minute
 	DataAPIChangeHookReportInterval  = time.Minute
 	DataAPIChangeHookReportHeartbeat = 10 * time.Minute
+
+	// Embedding progress reports (ADR-20261129170000), mirrored in the
+	// runtime: the body bound and the most embedded tables one lists.
+	DataAPIEmbeddingReportMaxBytes  = 16 << 10
+	DataAPIEmbeddingReportTablesMax = 64
+
+	// The runtime's embedder (ADR-20261129170000), mirrored in its limits:
+	// rows claimed per batch and their lease, one embedding call's deadline,
+	// idle backoff, the per-minute row rate, the text sent per row and per
+	// search query, the largest provider response, how often it rereads the
+	// embedded tables, the query-embedding cache, and the report cadence.
+	DataAPIEmbedBatch               = 32
+	DataAPIEmbedLease               = 2 * time.Minute
+	DataAPIEmbedRequestTimeout      = 30 * time.Second
+	DataAPIEmbedIdleMin             = time.Second
+	DataAPIEmbedIdleMax             = 30 * time.Second
+	DataAPIEmbedRowsPerMinute       = 600
+	DataAPIEmbedTextMaxChars        = 24000
+	DataAPIEmbedQueryMaxChars       = 4000
+	DataAPIEmbedResponseMaxBytes    = 8 << 20
+	DataAPIEmbedTargetsRefresh      = time.Minute
+	DataAPIEmbedQueryCacheEntries   = 256
+	DataAPIEmbedQueryCacheTTL       = 10 * time.Minute
+	DataAPIEmbeddingReportInterval  = time.Minute
+	DataAPIEmbeddingReportHeartbeat = 10 * time.Minute
+
 	// A drain schedule (a cron the CLI creates) wakes a parked Data API so
 	// changes recorded by other writers publish: each run waits at most
 	// DataAPIChangeHooksDrainWait for the backlog and the cron allows
@@ -18476,6 +18514,21 @@ const (
 	DataAPIChangeHooksDrainWait        = 45 * time.Second
 	DataAPIChangeHooksDrainCronTimeout = 60 * time.Second
 	DataAPIChangeHooksDrainPath        = "/__gregale/hooks/drain"
+	// Scheduled jobs (ADR-20261130160000): each is one cron on the Data API
+	// app whose path starts with DataAPIJobsPathPrefix. A job name is at
+	// most DataAPIJobNameMaxLen of [a-z0-9_] and its arguments a JSON object
+	// of at most DataAPIJobArgsMaxBytes. A job runs within the request
+	// deadline; its cron allows DataAPIJobCronTimeout. A failure alert counts
+	// failed runs over DataAPIJobAlertWindow.
+	DataAPIJobsPathPrefix  = "/__gregale/jobs/"
+	DataAPIJobNameMaxLen   = 32
+	DataAPIJobArgsMaxBytes = 4096
+	// A job's stored definition (function, args, subject) and the part of
+	// its result the runtime logs (ADR-20261130160000).
+	DataAPIJobDefinitionMaxBytes = 8192
+	DataAPIJobResultMaxBytes     = 1024
+	DataAPIJobCronTimeout        = 30 * time.Second
+	DataAPIJobAlertWindow        = "24h"
 	// The change event table stops recording while this many changes wait to
 	// publish (ADR-20261022121642 amendment 2): a stage or an installation
 	// without workload identity never publishes, and the trigger would
@@ -18484,6 +18537,19 @@ const (
 	// DataAPIChangeHooksBacklogWarnPercent of it.
 	DataAPIChangeHooksBacklogMax         = 100_000
 	DataAPIChangeHooksBacklogWarnPercent = 90
+	// A webhook's data_change filter (ADR-20261129210000) holds at most
+	// this many rules, each naming at most this many changed columns. The
+	// migration's CHECK repeats the rule bound.
+	AppWebhookDataChangeRulesMax   = 16
+	AppWebhookDataChangeColumnsMax = 32
+	// A rule's when filter (ADR-20261130140000) names at most this many
+	// columns, each with a JSON scalar of at most this many bytes.
+	AppWebhookDataChangeWhenMax           = 8
+	AppWebhookDataChangeWhenValueMaxBytes = 256
+	// The whole filter, as compact JSON, is at most this many bytes. The
+	// migration's CHECK allows 16 KiB of jsonb text, which prints a space
+	// after every ':' and ',', so twice this always fits.
+	AppWebhookDataChangeMaxBytes = 8 << 10
 	// The runtime rereads its access gate (which relations are row-secured,
 	// whether public reads and RPCs are still safe) at most this often while
 	// it serves, and after every snapshot restore (ADR 20261026140223
@@ -18579,9 +18645,37 @@ const (
 	DataAPIHealthHTTPTimeout    = 5 * time.Second
 	DataAPIHealthReportTimeout  = 30 * time.Second
 	DataAPIHealthMaxTimeout     = time.Hour
-	DataAPIMaxRelations         = 1000
-	DataAPIMaxColumns           = 10000
-	DataAPIMaxTypes             = 20000
+
+	// MCP data tools (ADR-20261129150000): one request apid sends to a Data
+	// API with the key it holds for the app, and what it hands back.
+	DataAPIMCPQueryMaxBytes    = 4 << 10
+	DataAPIMCPBodyMaxBytes     = 256 << 10
+	DataAPIMCPResponseMaxBytes = 1 << 20
+	DataAPIMCPTimeout          = 20 * time.Second
+	DataAPIMCPSubjectMaxBytes  = 255
+	DataAPIMCPKeyMaxBytes      = 256
+	// A select that names no limit gets DataAPIMCPDefaultRows; one may ask
+	// for at most DataAPIMCPMaxRows, the Data API's own row cap. A request
+	// envelope adds at most DataAPIMCPEnvelopeBytes to its query and body.
+	DataAPIMCPDefaultRows   = 100
+	DataAPIMCPMaxRows       = 1000
+	DataAPIMCPEnvelopeBytes = 4 << 10
+	// Query insights (ADR-20261130200000): shapes shown by default and at
+	// most (the MCP tool returns fewer than the CLI), the p95 below which a
+	// shape gets no index advice, and the lookback window. The runtime lists
+	// at most DataAPIIndexesMaxTables tables in its index inventory.
+	DataAPIInsightsDefaultShapes   = 10
+	DataAPIInsightsMaxShapes       = 100
+	DataAPIInsightsMCPMaxShapes    = 50
+	DataAPIInsightsDefaultMinMS    = 20
+	DataAPIInsightsDefaultLookback = 24 * time.Hour
+	DataAPIInsightsMinLookback     = time.Minute
+	DataAPIInsightsMaxLookback     = 7 * 24 * time.Hour
+	DataAPIIndexesMaxTables        = 500
+
+	DataAPIMaxRelations = 1000
+	DataAPIMaxColumns   = 10000
+	DataAPIMaxTypes     = 20000
 	// Optional per-subject token buckets are local to one Data API runtime.
 	DataAPIRateLimitDefaultPerSecond = 10
 	DataAPIRateLimitDefaultBurst     = 20

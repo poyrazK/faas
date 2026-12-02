@@ -382,8 +382,8 @@ func TestDataAPIAuthFlagReplacesManualIssuer(t *testing.T) {
 	if code := main.CmdDataAPI([]string{"create", "notes-data", "--database", "db", "--auth", "shop-auth", "--issuer", "https://other.example"}); code == 0 {
 		t.Fatal("--auth combined with an explicit issuer")
 	}
-	if code := main.CmdDataAPI([]string{"create", "notes-data", "--database", "db"}); code == 0 {
-		t.Fatal("create accepted without an issuer or --auth")
+	if code := main.CmdDataAPI([]string{"create", "notes-data", "--database", "db", "--issuer", "https://id.example"}); code == 0 {
+		t.Fatal("create accepted a partial issuer without --jwks-url and --audience")
 	}
 	t.Setenv("HOME", t.TempDir())
 	resolved := false

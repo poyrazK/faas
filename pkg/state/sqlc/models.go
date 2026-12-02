@@ -2517,6 +2517,8 @@ type AppWebhook struct {
 	CreatedByAccountID              pgtype.UUID
 	PreviousSecretSealed            []byte
 	PreviousSecretExpiresAt         pgtype.Timestamptz
+	// ADR-20261129210000 Data API change rules {"rules":[{"table","ops","changed"}]} for event data_api.change; NULL otherwise.
+	DataChangeFilter []byte
 }
 
 type AppWebhookDelivery struct {
@@ -4436,6 +4438,13 @@ type DataApiChangeHookReport struct {
 	LastDroppedAt pgtype.Timestamptz
 }
 
+// ADR-20261129170000 embedding progress last reported by each Data API runtime (counts and codes only).
+type DataApiEmbeddingReport struct {
+	AppID      pgtype.UUID
+	ReportedAt pgtype.Timestamptz
+	Report     []byte
+}
+
 type DataApiInspectionAdmission struct {
 	TaskID               pgtype.UUID
 	AccountID            pgtype.UUID
@@ -4458,6 +4467,15 @@ type DataApiInspectionExecution struct {
 	ProtocolVersion int16
 	StdoutSha256    []byte
 	FinishedAt      pgtype.Timestamptz
+}
+
+// ADR-20261129150000 sealed Data API server key (slot m) apid uses for MCP data tools.
+type DataApiMcpKey struct {
+	AppID     pgtype.UUID
+	SealedKey []byte
+	Subject   string
+	ReadOnly  bool
+	UpdatedAt pgtype.Timestamptz
 }
 
 type DataApiRuntimeConnectionObservation struct {

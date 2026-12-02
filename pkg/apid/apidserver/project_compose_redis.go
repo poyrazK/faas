@@ -24,7 +24,7 @@ import (
 const (
 	composeRedisUnavailable   = "managed Redis is not available to this account"
 	composeRedisNoServiceTCP  = "managed Redis needs private TCP between services, which this installation has not enabled"
-	composeRedisPlan          = "the plan includes no more managed Redis caches"
+	composeRedisPlan          = "the plan includes no more Redis-compatible caches"
 	composeRedisNotReferenced = "no selected service uses it"
 	composeRedisConfigured    = api.ComposeRedisConfiguredReason
 )

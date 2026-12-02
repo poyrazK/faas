@@ -33,6 +33,12 @@ CREATE TABLE data_api_access_configs (
  config jsonb NOT NULL,
  reported_at timestamptz NOT NULL DEFAULT now()
 );
+CREATE TABLE data_api_embedding_reports (
+ app_id uuid PRIMARY KEY,
+ reported_at timestamptz NOT NULL,
+ report jsonb NOT NULL
+);
+
 CREATE TABLE data_api_change_hook_reports (
  app_id uuid PRIMARY KEY,
  reported_at timestamptz NOT NULL,

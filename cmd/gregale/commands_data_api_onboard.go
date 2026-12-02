@@ -33,13 +33,14 @@ func cmdDataAPIOnboard(args []string) int {
 	template := fs.String("template", "data-api-starter", "starter template (data-api-starter or data-api-teams)")
 	path := fs.String("path", "", "new starter project directory")
 	bundle := fs.String("bundle", "", "approved local data-api-bundle.json")
-	sdkVersion := fs.String("sdk-version", "", "exact public @gregale/data version (alternative to --bundle)")
+	sdkVersion := fs.String("sdk-version", "", "exact public @gregale/data version (default "+dataAPISDKVersion+")")
 	start := fs.Bool("start", false, "start the verified API and browser example")
 	if parseInterspersed(fs, args) != nil {
 		return 1
 	}
+	defaultDataAPISDKVersion(*bundle, sdkVersion)
 	if fs.NArg() != 0 || *path == "" || (*bundle == "") == (*sdkVersion == "") || (*sdkVersion != "" && !regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?$`).MatchString(*sdkVersion)) || (*template != "data-api-starter" && *template != "data-api-teams") {
-		PrintUsage(os.Stderr, "usage: gregale data-api onboard --path DIR (--bundle MANIFEST | --sdk-version VERSION) [--start] [--template data-api-starter|data-api-teams]", "data-api")
+		PrintUsage(os.Stderr, "usage: gregale data-api onboard --path DIR [--sdk-version VERSION | --bundle MANIFEST] [--start] [--template data-api-starter|data-api-teams]", "data-api")
 		return 1
 	}
 	root, err := filepath.Abs(*path)
