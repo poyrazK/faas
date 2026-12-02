@@ -3066,6 +3066,16 @@
     }
   },
   {
+    "table": "app_waf_emergency_exclusions",
+    "columns": [
+      "app_id",
+      "created_at",
+      "created_by",
+      "rule_id"
+    ],
+    "kind": "configuration"
+  },
+  {
     "table": "app_wake_transitions",
     "columns": [
       "app_id",
