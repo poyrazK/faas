@@ -60,8 +60,12 @@ type authApp struct {
 	keys      []map[string]any
 	jwksHits  atomic.Int32
 	jwksFails atomic.Bool
-	authorize func(w http.ResponseWriter, r *http.Request)
-	server    *httptest.Server
+	// jwksGate, when set, holds each JWKS request until it is closed;
+	// jwksEntered gets a value as each held request arrives.
+	jwksGate    chan struct{}
+	jwksEntered chan struct{}
+	authorize   func(w http.ResponseWriter, r *http.Request)
+	server      *httptest.Server
 }
 
 func newAuthApp(t *testing.T, keys ...signingKey) *authApp {
@@ -71,6 +75,13 @@ func newAuthApp(t *testing.T, keys ...signingKey) *authApp {
 		switch r.URL.Path {
 		case "/auth/v1/.well-known/jwks.json":
 			app.jwksHits.Add(1)
+			app.mu.Lock()
+			gate, entered := app.jwksGate, app.jwksEntered
+			app.mu.Unlock()
+			if gate != nil {
+				entered <- struct{}{}
+				<-gate
+			}
 			if app.jwksFails.Load() {
 				http.Error(w, "down", http.StatusBadGateway)
 				return
@@ -243,6 +254,115 @@ func TestVerifyKeepsCachedKeysWhileTheAuthAppIsDown(t *testing.T) {
 	clk.advance(jwksTTL)
 	if _, err := c.Verify(ctx, key.sign(t, header(key.kid), userClaims(c, clk))); err != nil {
 		t.Fatalf("stale keys refused while the Auth app is down: %v", err)
+	}
+}
+
+func TestVerifyRetriesAFailedFirstKeyFetchAfterFiveSeconds(t *testing.T) {
+	key := newKey(t, "0A1B2C3D")
+	app := newAuthApp(t, key)
+	c, clk := newClient(t, app)
+	ctx := context.Background()
+	app.jwksFails.Store(true)
+	if _, err := c.Verify(ctx, key.sign(t, header(key.kid), userClaims(c, clk))); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("no keys: %v, want ErrUnavailable", err)
+	}
+	app.jwksFails.Store(false)
+	clk.advance(jwksColdRefetch - time.Second)
+	if _, err := c.Verify(ctx, key.sign(t, header(key.kid), userClaims(c, clk))); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("retried too soon: %v", err)
+	}
+	clk.advance(time.Second)
+	if _, err := c.Verify(ctx, key.sign(t, header(key.kid), userClaims(c, clk))); err != nil {
+		t.Fatal(err)
+	}
+	if hits := app.jwksHits.Load(); hits != 2 {
+		t.Fatalf("JWKS fetched %d times, want 2", hits)
+	}
+}
+
+func TestVerifyDoesNotQueueBehindAKeyFetchAfterAFailure(t *testing.T) {
+	key := newKey(t, "0A1B2C3D")
+	app := newAuthApp(t, key)
+	c, clk := newClient(t, app)
+	ctx := context.Background()
+	token := key.sign(t, header(key.kid), userClaims(c, clk))
+	app.jwksFails.Store(true)
+	if _, err := c.Verify(ctx, token); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("no keys: %v, want ErrUnavailable", err)
+	}
+	clk.advance(jwksColdRefetch)
+	gate, entered := make(chan struct{}), make(chan struct{}, 1)
+	app.mu.Lock()
+	app.jwksGate, app.jwksEntered = gate, entered
+	app.mu.Unlock()
+	done := make(chan error, 1)
+	go func() { _, err := c.Verify(ctx, token); done <- err }()
+	<-entered
+	// The retry hangs; a second request answers with the last failure
+	// instead of waiting for it.
+	if _, err := c.Verify(ctx, token); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("during a hanging retry: %v, want ErrUnavailable", err)
+	}
+	close(gate)
+	if err := <-done; !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("hanging retry: %v, want ErrUnavailable", err)
+	}
+	if hits := app.jwksHits.Load(); hits != 2 {
+		t.Fatalf("JWKS fetched %d times, want 2", hits)
+	}
+}
+
+func TestVerifyANewKeyAfterAFailedFetchIsUnavailable(t *testing.T) {
+	old, rotated := newKey(t, "0A1B2C3D"), newKey(t, "1F2E3D4C")
+	app := newAuthApp(t, old)
+	c, clk := newClient(t, app)
+	ctx := context.Background()
+	if _, err := c.Verify(ctx, old.sign(t, header(old.kid), userClaims(c, clk))); err != nil {
+		t.Fatal(err)
+	}
+	app.jwksFails.Store(true)
+	clk.advance(jwksTTL)
+	if _, err := c.Verify(ctx, old.sign(t, header(old.kid), userClaims(c, clk))); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Verify(ctx, rotated.sign(t, header(rotated.kid), userClaims(c, clk))); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("new key while the Auth app is down: %v, want ErrUnavailable", err)
+	}
+}
+
+func TestVerifyWaitsForAFetchWhenTheLastFailureIsOld(t *testing.T) {
+	old, rotated := newKey(t, "0A1B2C3D"), newKey(t, "1F2E3D4C")
+	app := newAuthApp(t, old)
+	c, clk := newClient(t, app)
+	ctx := context.Background()
+	if _, err := c.Verify(ctx, old.sign(t, header(old.kid), userClaims(c, clk))); err != nil {
+		t.Fatal(err)
+	}
+	app.jwksFails.Store(true)
+	clk.advance(jwksTTL)
+	if _, err := c.Verify(ctx, old.sign(t, header(old.kid), userClaims(c, clk))); err != nil {
+		t.Fatal(err)
+	}
+	// Ten minutes later the Auth app is back with a rotated-in key.
+	clk.advance(10 * time.Minute)
+	app.jwksFails.Store(false)
+	app.setKeys(old, rotated)
+	gate, entered := make(chan struct{}), make(chan struct{}, 1)
+	app.mu.Lock()
+	app.jwksGate, app.jwksEntered = gate, entered
+	app.mu.Unlock()
+	oldToken, newToken := old.sign(t, header(old.kid), userClaims(c, clk)), rotated.sign(t, header(rotated.kid), userClaims(c, clk))
+	first, second := make(chan error, 1), make(chan error, 1)
+	go func() { _, err := c.Verify(ctx, oldToken); first <- err }()
+	<-entered
+	go func() { _, err := c.Verify(ctx, newToken); second <- err }()
+	time.Sleep(50 * time.Millisecond) // let the second request reach the fetch lock
+	close(gate)
+	if err := <-first; err != nil {
+		t.Fatal(err)
+	}
+	if err := <-second; err != nil {
+		t.Fatalf("a stale failure answered a request the running fetch serves: %v", err)
 	}
 }
 

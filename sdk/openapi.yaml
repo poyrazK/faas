@@ -51130,10 +51130,12 @@ components:
         trigger_value: {type: number, format: double, description: Trigger derived from the baseline and rule threshold at opening.}
         baseline_days: {type: integer, minimum: 1, maximum: 7, description: Number of days that qualified for the baseline.}
     AlertObservationCoverage:
-      description: Recorded live Observe only checks during the 24 hours before this response.
+      description: Live Observe only coverage for the current observation session over the preceding 24 hours.
       type: object
       required: [attempted, completed]
       properties:
+        expected: {type: integer, minimum: 0, description: Expected checks for the active session time at the evaluator cadence.}
+        missed: {type: integer, minimum: 0, description: Expected checks with no recorded attempt.}
         attempted: {type: integer, minimum: 0, description: Recorded checks including skipped checks.}
         completed: {type: integer, minimum: 0, description: Checks that evaluated the condition.}
         skipped:
@@ -51146,7 +51148,7 @@ components:
       type: object
       required: [reason, count]
       properties:
-        reason: {type: string, enum: [insufficient_traffic, insufficient_history, telemetry_missing_or_stale, telemetry_unavailable]}
+        reason: {type: string, enum: [insufficient_traffic, insufficient_history, telemetry_missing_or_stale, telemetry_unavailable, minimum_impact_not_reached, zero_baseline]}
         count: {type: integer, minimum: 1}
     AlertAnomalyEvaluation:
       description: Why the latest anomaly evaluation did not trigger a fire.

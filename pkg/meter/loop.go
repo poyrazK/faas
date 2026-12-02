@@ -328,7 +328,7 @@ func (l *Loop) Run(ctx context.Context) error {
 	finalLag := newUsageFinalLagGauge(l.ops.Registry())
 	// One result slot per possible worker, including monitoring and delivery;
 	// a cancelled Run must not strand workers trying to report their exit.
-	errc := make(chan error, 13)
+	errc := make(chan error, 14)
 	go func() {
 		errc <- l.runTicksImmediately(ctx, l.cfg.SampleInterval, func(c context.Context) error {
 			// PR-A (ADR-060, issue #515): capture the
@@ -404,12 +404,34 @@ func (l *Loop) Run(ctx context.Context) error {
 		}()
 	}
 	if l.evaluator != nil {
+		recoveries := make(chan struct{}, 1)
 		go func() {
 			errc <- l.runScheduledTicks(ctx, l.cfg.AlertEvalInterval,
 				func(c context.Context, scheduled time.Time) error {
-					_, err := l.evaluator.RunOnceAt(c, scheduled)
+					_, err := l.evaluator.RunEvaluationAt(state.WithAlertObservationInterval(c, l.cfg.AlertEvalInterval), scheduled)
+					select {
+					case recoveries <- struct{}{}:
+					default:
+					}
 					return err
 				}, "alerts")
+		}()
+		go func() {
+			ticker := time.NewTicker(l.cfg.AlertEvalInterval)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					errc <- nil
+					return
+				case <-recoveries:
+				case <-ticker.C:
+				}
+				l.runTick(ctx, func(c context.Context) error {
+					l.evaluator.RunChannelRecoveries(c)
+					return nil
+				}, "alert_channel_recoveries")
+			}
 		}()
 	}
 	// ADR-098 PR-C: connection-aware upstream probe + partition
