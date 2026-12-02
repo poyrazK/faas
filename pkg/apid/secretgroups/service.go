@@ -237,7 +237,8 @@ func (s Service) admitKey(w http.ResponseWriter, r *http.Request, groups state.S
 }
 
 // DeleteValue removes a key; with purge_history=true it also drops every
-// retained earlier value, so undo can no longer bring it back.
+// retained earlier value, so undo can no longer bring it back. A purge of a
+// key already removed (a retry after a failed purge) only purges.
 func (s Service) DeleteValue(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	owner := ownerOf(r, acct)
 	name, key := r.PathValue("name"), r.PathValue("key")
@@ -249,26 +250,40 @@ func (s Service) DeleteValue(w http.ResponseWriter, r *http.Request, acct state.
 	if !ok {
 		return
 	}
-	if err := groups.DeleteSecretGroupValue(r.Context(), owner.ID, name, key); err != nil {
+	purge := r.URL.Query().Get("purge_history") == "true"
+	err := groups.DeleteSecretGroupValue(r.Context(), owner.ID, name, key)
+	if err == nil {
+		s.audit(r.Context(), "secret_group.value_deleted", owner, name, map[string]any{"key": key})
+	} else if !purge || !errors.Is(err, state.ErrNotFound) || !groupExists(r, groups, owner, name) {
 		writeStoreProblem(w, err, name, key)
 		return
 	}
-	data := map[string]any{"key": key}
-	if r.URL.Query().Get("purge_history") == "true" {
-		versions, ok := s.Host.Store().(state.SecretGroupVersionStore)
-		if !ok {
-			api.WriteProblem(w, api.ErrCapacity("secret history is unavailable"))
-			return
-		}
-		purged, err := versions.PurgeSecretGroupValueVersions(r.Context(), owner.ID, name, key)
-		if err != nil {
-			api.WriteProblem(w, api.ErrCapacity("the key was removed but its history could not be purged; retry with purge_history=true"))
-			return
-		}
-		data["purged_versions"] = purged
+	if purge && !s.purgeHistory(w, r, owner, name, key) {
+		return
 	}
-	s.audit(r.Context(), "secret_group.value_deleted", owner, name, data)
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// purgeHistory deletes a key's retained versions and audits the purge apart
+// from the removal, so a failed purge never hides the removal.
+func (s Service) purgeHistory(w http.ResponseWriter, r *http.Request, owner Owner, name, key string) bool {
+	versions, ok := s.Host.Store().(state.SecretGroupVersionStore)
+	if !ok {
+		api.WriteProblem(w, api.ErrCapacity("secret history is unavailable; the key was removed, retry with purge_history=true"))
+		return false
+	}
+	purged, err := versions.PurgeSecretGroupValueVersions(r.Context(), owner.ID, name, key)
+	if err != nil {
+		api.WriteProblem(w, api.ErrCapacity("the key was removed but its history could not be purged; retry with purge_history=true"))
+		return false
+	}
+	s.audit(r.Context(), "secret_group.history_purged", owner, name, map[string]any{"key": key, "versions": purged})
+	return true
+}
+
+func groupExists(r *http.Request, groups state.SecretGroupStore, owner Owner, name string) bool {
+	_, err := groups.GetSecretGroup(r.Context(), owner.ID, name)
+	return err == nil
 }
 
 func (s Service) store(w http.ResponseWriter) (state.SecretGroupStore, bool) {

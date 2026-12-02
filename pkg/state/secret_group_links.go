@@ -51,6 +51,30 @@ func (t SecretGroupLinkTarget) valid() bool {
 
 func (t SecretGroupLinkTarget) same(o SecretGroupLinkTarget) bool { return t == o }
 
+// SecretGroupAppScope is the scope an app link stores and matches. An app has
+// one production lane whether its deployments say default or production, so
+// the production aliases fold into DefaultEnvScope.
+func SecretGroupAppScope(scope string) string {
+	if IsProductionScope(scope) {
+		return DefaultEnvScope
+	}
+	return scope
+}
+
+// canonical folds an app link's production alias into DefaultEnvScope.
+func (t SecretGroupLinkTarget) canonical() SecretGroupLinkTarget {
+	if t.Kind == SecretGroupTargetApp {
+		t.Scope = SecretGroupAppScope(t.Scope)
+	}
+	return t
+}
+
+// secretGroupAppLinkReaches reports whether an app link's scope reaches a
+// deployment scope.
+func secretGroupAppLinkReaches(linkScope, deploymentScope string) bool {
+	return SecretGroupAppScope(linkScope) == SecretGroupAppScope(deploymentScope)
+}
+
 var secretGroupEnvironmentPattern = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,31}[a-z0-9])?$`)
 
 // SecretGroupLink is one link of a group. ProjectSlug and AppSlug are filled
@@ -103,34 +127,44 @@ func (m *MemStore) SecretGroupReach(_ context.Context, accountID, name string) (
 	if !ok {
 		return nil, ErrNotFound
 	}
-	var latest time.Time
-	for _, value := range m.secretGroupValuesLocked(group.ID) {
-		if value.UpdatedAt.After(latest) {
-			latest = value.UpdatedAt
+	latest := m.secretGroupLatestChangeLocked(group.ID)
+	type appScope struct{ app, scope string }
+	// reached maps each app scope to when what it should hold last changed:
+	// the group's latest change or the newest link that reaches it.
+	reached := map[appScope]time.Time{}
+	reach := func(target appScope, linked time.Time) {
+		changed := latest
+		if linked.After(changed) {
+			changed = linked
+		}
+		if prev, ok := reached[target]; !ok || changed.After(prev) {
+			reached[target] = changed
 		}
 	}
-	type appScope struct{ app, scope string }
-	reached := map[appScope]bool{}
 	for _, link := range m.secretGroupLinksSortedLocked() {
 		if link.GroupID != group.ID {
 			continue
 		}
 		if link.Target.Kind == SecretGroupTargetApp {
-			reached[appScope{link.Target.AppID, link.Target.Scope}] = true
+			reach(appScope{link.Target.AppID, link.Target.Scope}, link.CreatedAt)
+			if link.Target.Scope == DefaultEnvScope {
+				reach(appScope{link.Target.AppID, "production"}, link.CreatedAt)
+			}
 			continue
 		}
 		for _, app := range m.apps {
-			if app.AccountID != link.AccountID || app.ProjectID != link.Target.ProjectID || !inheritsProjectEnvironment(app) {
+			if app.AccountID != link.AccountID || app.ProjectID != link.Target.ProjectID || !inheritsProjectEnvironment(app) ||
+				app.Status == "deleted" {
 				continue
 			}
-			reached[appScope{app.ID, link.Target.EnvironmentSlug}] = true
+			reach(appScope{app.ID, link.Target.EnvironmentSlug}, link.CreatedAt)
 			if link.Target.EnvironmentSlug == "production" {
-				reached[appScope{app.ID, DefaultEnvScope}] = true
+				reach(appScope{app.ID, DefaultEnvScope}, link.CreatedAt)
 			}
 		}
 	}
 	out := []SecretGroupReach{}
-	for target := range reached {
+	for target, changed := range reached {
 		row := SecretGroupReach{AppID: target.app, AppSlug: m.apps[target.app].Slug, Scope: target.scope}
 		for _, inst := range m.instances {
 			d, ok := m.deployments[inst.DeploymentID]
@@ -138,7 +172,7 @@ func (m *MemStore) SecretGroupReach(_ context.Context, accountID, name string) (
 				continue
 			}
 			row.Booted++
-			if inst.StartedAt.Before(latest) {
+			if inst.StartedAt.Before(changed) {
 				row.Stale++
 			}
 		}
@@ -153,6 +187,25 @@ func (m *MemStore) SecretGroupReach(_ context.Context, accountID, name string) (
 		return out[i].Scope < out[j].Scope
 	})
 	return out, nil
+}
+
+// secretGroupLatestChangeLocked is when a group's values last changed: a
+// value set, or a key unset (its retained 'delete' version).
+func (m *MemStore) secretGroupLatestChangeLocked(groupID string) time.Time {
+	var latest time.Time
+	for _, value := range m.secretGroupValuesLocked(groupID) {
+		if value.UpdatedAt.After(latest) {
+			latest = value.UpdatedAt
+		}
+	}
+	for k, list := range m.secretGroupVersions {
+		for _, v := range list {
+			if v.ReplacedBy == "delete" && v.ReplacedAt.After(latest) && k == secretGroupValueKey(groupID, v.Key) {
+				latest = v.ReplacedAt
+			}
+		}
+	}
+	return latest
 }
 
 func normalizedScope(scope string) string {
@@ -170,6 +223,7 @@ type LinkedSecretGroupValue struct {
 }
 
 func (m *MemStore) LinkedSecretGroupValues(_ context.Context, accountID string, environment, app SecretGroupLinkTarget) ([]LinkedSecretGroupValue, error) {
+	app = app.canonical()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	out := []LinkedSecretGroupValue{}
@@ -199,6 +253,7 @@ func (m *MemStore) LinkedSecretGroupValues(_ context.Context, accountID string, 
 var _ SecretGroupLinkStore = (*MemStore)(nil)
 
 func (m *MemStore) LinkSecretGroup(_ context.Context, name string, link SecretGroupLink, max int) (SecretGroupLink, bool, error) {
+	link.Target = link.Target.canonical()
 	if link.AccountID == "" || !link.Target.valid() || max < 1 {
 		return SecretGroupLink{}, false, ErrInvalidArgument
 	}
@@ -209,7 +264,7 @@ func (m *MemStore) LinkSecretGroup(_ context.Context, name string, link SecretGr
 		return SecretGroupLink{}, false, ErrNotFound
 	}
 	count := 0
-	for _, existing := range m.secretGroupLinks {
+	for _, existing := range m.secretGroupLinksSortedLocked() {
 		if existing.GroupID != group.ID {
 			continue
 		}
@@ -232,10 +287,12 @@ func (m *MemStore) LinkSecretGroup(_ context.Context, name string, link SecretGr
 	link.ID, link.GroupID, link.CreatedAt = newID(), group.ID, time.Now().UTC()
 	link.ProjectSlug, link.AppSlug = "", ""
 	m.secretGroupLinks[link.ID] = link
+	m.secretGroupLinkChangedLocked(link)
 	return m.decorateSecretGroupLinkLocked(link), true, nil
 }
 
 func (m *MemStore) UnlinkSecretGroup(_ context.Context, accountID, name string, target SecretGroupLinkTarget) error {
+	target = target.canonical()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	group, ok := m.secretGroupByNameLocked(accountID, name)
@@ -245,6 +302,7 @@ func (m *MemStore) UnlinkSecretGroup(_ context.Context, accountID, name string, 
 	for id, link := range m.secretGroupLinks {
 		if link.GroupID == group.ID && link.Target.same(target) {
 			delete(m.secretGroupLinks, id)
+			m.secretGroupLinkChangedLocked(link)
 			return nil
 		}
 	}
@@ -278,8 +336,9 @@ func (m *MemStore) ListSecretGroupLinks(_ context.Context, accountID, name strin
 }
 
 // secretGroupLinksSortedLocked returns the live links ordered by ID, dropping
-// those whose target is gone, as the foreign keys and the environment trigger
-// do in PostgreSQL.
+// those whose app is deleted, as the PostgreSQL reads do. A deleted
+// environment's links are removed with it (deleteProjectEnvironmentSecretsLocked),
+// as the environment trigger does.
 func (m *MemStore) secretGroupLinksSortedLocked() []SecretGroupLink {
 	out := make([]SecretGroupLink, 0, len(m.secretGroupLinks))
 	for _, link := range m.secretGroupLinks {
@@ -301,7 +360,7 @@ func (m *MemStore) secretGroupTargetLiveLocked(accountID string, target SecretGr
 		}
 	case SecretGroupTargetApp:
 		app, ok := m.apps[target.AppID]
-		return ok && app.AccountID == accountID
+		return ok && app.AccountID == accountID && app.Status != "deleted"
 	}
 	return false
 }
@@ -369,6 +428,25 @@ func (m *MemStore) secretGroupKeyConflictLocked(groupID, key string) error {
 	}
 	sort.Strings(others)
 	return &SecretGroupKeyConflict{Key: key, OtherGroup: others[0]}
+}
+
+// secretGroupLinkChangedLocked mirrors secret_group_link_stamp's advance of
+// an environment's shared secret generation: what the environment inherits
+// changed, so qualification evidence against the old set no longer holds.
+func (m *MemStore) secretGroupLinkChangedLocked(link SecretGroupLink) {
+	if link.Target.Kind == SecretGroupTargetEnvironment {
+		m.advanceProjectSharedSecretGenerationLocked(link.Target.ProjectID, link.Target.EnvironmentSlug)
+	}
+}
+
+// secretGroupValuesChangedLocked stamps every link of a group whose values
+// changed.
+func (m *MemStore) secretGroupValuesChangedLocked(groupID string) {
+	for _, link := range m.secretGroupLinksSortedLocked() {
+		if link.GroupID == groupID {
+			m.secretGroupLinkChangedLocked(link)
+		}
+	}
 }
 
 func (m *MemStore) secretGroupLinkedLocked(groupID string) bool {

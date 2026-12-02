@@ -179,4 +179,11 @@ func (m *MemStore) deleteProjectEnvironmentSecretsLocked(projectID, environmentS
 			delete(m.projectEnvironmentSecrets, id)
 		}
 	}
+	// Mirrors secret_group_links_follow_environment (ADR-20261130214124).
+	for id, link := range m.secretGroupLinks {
+		if link.Target.Kind == SecretGroupTargetEnvironment && link.Target.ProjectID == projectID &&
+			link.Target.EnvironmentSlug == environmentSlug {
+			delete(m.secretGroupLinks, id)
+		}
+	}
 }

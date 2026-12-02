@@ -44,7 +44,8 @@ func (s Service) Versions(w http.ResponseWriter, r *http.Request, acct state.Acc
 // Undo restores the newest retained value of a key that differs from its
 // current one, so every app the group reaches gets it on its next boot. The
 // stored envelope is copied back; nothing is opened. The replaced value is
-// itself retained, so a second undo goes back again.
+// itself retained, so a second undo swaps back to it: undo toggles between
+// the last two values, and `history` plus a set reaches older ones.
 func (s Service) Undo(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	owner := ownerOf(r, acct)
 	name, key := r.PathValue("name"), r.PathValue("key")
@@ -71,6 +72,14 @@ func (s Service) Undo(w http.ResponseWriter, r *http.Request, acct state.Account
 		Ciphertext: pick.Ciphertext, Kid: pick.Kid, ValueHash: pick.ValueHash}, owner.Limits.SecretGroupKeyCountMax)
 	if errors.Is(err, state.ErrSecretGroupKeyLimit) {
 		api.WriteProblem(w, api.ErrPlanLimitSecretGroupKeys(owner.Limits, owner.Limits.SecretGroupKeyCountMax))
+		return
+	}
+	if errors.Is(err, state.ErrConflict) {
+		// The kept envelope is copied as stored; once its sealing key is
+		// retired no retry can store it again.
+		api.WriteProblem(w, api.NewProblem(http.StatusConflict, api.CodeConflict, "Earlier value cannot be restored",
+			"the earlier value of "+key+" is sealed under a retired key and can no longer be restored").
+			WithHint("Set the value again with `gregale secret-group set`."))
 		return
 	}
 	if err != nil {

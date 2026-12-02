@@ -122,6 +122,8 @@ var registry = []Spec{
 		// rollback restores them; copied as stored, never opened by apid.
 		cols("app_secret_versions", "ciphertext"),
 		cols("project_environment_secret_versions", "ciphertext"),
+		// ADR-20261130214124 §7: retained group values, copied back by undo.
+		cols("secret_group_value_versions", "ciphertext"),
 		cols("managed_postgres_cutover_credentials", "ciphertext"),
 		cols("deployment_release_secret_snapshots", "values_json"),
 		cols("project_release_secret_bundles", "values_json"),

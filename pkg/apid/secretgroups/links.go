@@ -120,9 +120,7 @@ func (s Service) resolveTarget(r *http.Request, owner Owner, req api.CreateSecre
 	switch {
 	case req.App != "" && req.Project == "" && req.Environment == "":
 		scope := req.Scope
-		if scope == "" {
-			scope = state.DefaultEnvScope
-		}
+		scope = state.SecretGroupAppScope(scope)
 		if !state.ValidSecretGroupName(scope) {
 			return state.SecretGroupLinkTarget{}, api.ErrValidation("scope must be 1-40 lower-case letters, digits or dashes")
 		}

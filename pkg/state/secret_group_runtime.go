@@ -105,7 +105,7 @@ func (m *MemStore) runtimeSecretGroupValuesLocked(snapshot RuntimeAppValuesSnaps
 		case SecretGroupTargetEnvironment:
 			reaches = inheritsProjectEnvironment(app) && link.Target.ProjectID == app.ProjectID && link.Target.EnvironmentSlug == environment
 		case SecretGroupTargetApp:
-			reaches = link.Target.AppID == snapshot.AppID && link.Target.Scope == snapshot.Scope
+			reaches = link.Target.AppID == snapshot.AppID && secretGroupAppLinkReaches(link.Target.Scope, snapshot.Scope)
 		}
 		group, ok := m.secretGroups[link.GroupID]
 		if !reaches || !ok || group.AccountID != snapshot.AccountID {

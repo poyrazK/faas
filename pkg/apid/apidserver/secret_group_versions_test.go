@@ -13,7 +13,7 @@ import (
 )
 
 // A group key's history lists earlier values without them; undo copies the
-// previous envelope back (and a second undo goes back again), restores an
+// previous envelope back (and a second undo swaps back), restores an
 // unset key, and is refused once the history is purged.
 func TestPersonalSecretGroupHistoryUndo(t *testing.T) {
 	e := apidserver.Setup(t, api.PlanPro)

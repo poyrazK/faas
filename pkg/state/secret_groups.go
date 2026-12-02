@@ -186,6 +186,7 @@ func (m *MemStore) SetSecretGroupValue(_ context.Context, name string, value Sec
 	value.UpdatedAt = now
 	value.Ciphertext = append([]byte(nil), value.Ciphertext...)
 	m.secretGroupValues[id] = value
+	m.secretGroupValuesChangedLocked(group.ID)
 	group.UpdatedAt = now
 	m.secretGroups[group.ID] = group
 	listed := value
@@ -207,6 +208,7 @@ func (m *MemStore) DeleteSecretGroupValue(_ context.Context, accountID, name, ke
 	}
 	m.recordSecretGroupVersionLocked(previous, "delete")
 	delete(m.secretGroupValues, id)
+	m.secretGroupValuesChangedLocked(group.ID)
 	group.UpdatedAt = time.Now().UTC()
 	m.secretGroups[group.ID] = group
 	return nil

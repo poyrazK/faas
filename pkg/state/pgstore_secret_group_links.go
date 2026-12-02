@@ -29,6 +29,7 @@ func secretGroupTargetArgsOf(t SecretGroupLinkTarget) secretGroupTargetArgs {
 // namespace (the owner lock, then the group row), so two groups never come to
 // give one target the same key.
 func (s *PgStore) LinkSecretGroup(ctx context.Context, name string, link SecretGroupLink, max int) (SecretGroupLink, bool, error) {
+	link.Target = link.Target.canonical()
 	if link.AccountID == "" || !link.Target.valid() || max < 1 {
 		return SecretGroupLink{}, false, ErrInvalidArgument
 	}
@@ -109,6 +110,7 @@ func (s *PgStore) findSecretGroupLink(ctx context.Context, db sqlc.DBTX, groupID
 }
 
 func (s *PgStore) UnlinkSecretGroup(ctx context.Context, accountID, name string, target SecretGroupLinkTarget) error {
+	target = target.canonical()
 	if !target.valid() {
 		return ErrNotFound
 	}
@@ -160,7 +162,7 @@ func (s *PgStore) secretGroupLinks(ctx context.Context, db sqlc.DBTX, groupID pg
 }
 
 func (s *PgStore) LinkedSecretGroupValues(ctx context.Context, accountID string, environment, app SecretGroupLinkTarget) ([]LinkedSecretGroupValue, error) {
-	env, own := secretGroupTargetArgsOf(environment), secretGroupTargetArgsOf(app)
+	env, own := secretGroupTargetArgsOf(environment), secretGroupTargetArgsOf(app.canonical())
 	rows, err := sqlc.New().LinkedSecretGroupValues(ctx, s.pool, sqlc.LinkedSecretGroupValuesParams{
 		AccountID: mustPgUUID(accountID), ProjectID: env.ProjectID, EnvironmentSlug: env.EnvironmentSlug,
 		AppID: own.AppID, Scope: own.Scope,

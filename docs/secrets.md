@@ -205,8 +205,8 @@ printf 'STRIPE_KEY=%s\n' "$NEW_KEY" | gregale secret-group rotate stripe-live --
 
 A bad rotation is one command to take back. Each key keeps its earlier values,
 sealed, for 30 days (at most 10 per key); `rotate --undo` restores the previous
-one everywhere the group reaches, and running it again goes back again.
-`secret-group history` lists them, metadata only:
+one everywhere the group reaches. Running it again swaps back, so undo toggles
+between the last two values. `secret-group history` lists them, metadata only:
 
 ```bash
 gregale secret-group history stripe-live STRIPE_KEY
