@@ -2290,7 +2290,7 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 	image := fs.String("image", "", "digest-pinned image reference")
 	localImageName := fs.String("local-image", "", "deploy a linux/amd64 image from this machine's Docker without a registry")
 	localImages := fs.Bool("local-images", false, "deploy a Compose project from local Docker: build its build: services locally and upload them, with image: tags that exist only on this machine")
-	bootLocalImage := fs.Bool("boot", false, "with --local-image, first run the image with local Docker and stop the deploy if it crashes, listens on the wrong address, runs out of memory or fails its HTTP or gRPC health check")
+	bootLocalImage := fs.Bool("boot", false, "with --local-image (or --local-images: the whole Compose project), first run it with local Docker and stop the deploy if it crashes, listens on the wrong address, runs out of memory or fails its HTTP or gRPC health check")
 	bootEnvFile := fs.String("boot-env-file", "", "with --boot, KEY=VALUE lines for the local boot only, docker env-file format; nothing in it is uploaded")
 	dockerConfigPath := fs.String("docker-config", "", "with --image, save the credential `docker login` stored for the image's registry to the app")
 	imageArchivePath := fs.String("image-archive", "", "deploy a linux/amd64 image from a `docker save` archive without a registry")
@@ -2583,7 +2583,7 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 	if localImageCode != 0 {
 		return localImageCode
 	}
-	if err := deployBootFlagProblem(*localImageName, *bootLocalImage, *createOnly, explicit); err != nil {
+	if err := deployBootFlagProblem(*localImageName, *localImages, *bootLocalImage, *createOnly, explicit); err != nil {
 		return printErr("Invalid flags", err)
 	}
 	if *localImages {
@@ -4392,6 +4392,11 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 			composeImages, err = prepareComposeLocalImages(ctx, sourceDir, onlyList, excludeList)
 			if err != nil {
 				return printErr("Could not prepare local images", err)
+			}
+			if *bootLocalImage {
+				if code := runComposeDeployBootCheck(ctx, composeBootFlags{dir: sourceDir, only: onlyList, exclude: excludeList, envFile: *bootEnvFile, ramMB: deployBootRAMMB(*profile), deploy: true}); code != 0 {
+					return code
+				}
 			}
 			ctx = localImagesScanContext(ctx, composeImages)
 		}

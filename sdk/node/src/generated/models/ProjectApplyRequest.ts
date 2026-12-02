@@ -19,6 +19,10 @@ export type ProjectApplyRequest = {
    */
   migration?: boolean;
   /**
+   * Each local-image service the plan names, mapped to its staged upload ID from POST /v1/projects/_image-uploads. The names must equal the plan's local-image services. Multipart clients send this field as JSON.
+   */
+  local_images?: Record<string, string>;
+  /**
    * Reviewed repository service-to-app allocations for this apply. Preserve existing project app names and repeat the exact selected names from review; multipart clients encode this object as JSON.
    */
   app_slugs?: Record<string, string>;

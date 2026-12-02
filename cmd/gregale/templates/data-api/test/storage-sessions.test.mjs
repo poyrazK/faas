@@ -7,6 +7,7 @@ test('upload sessions retain custom claim and token-ID isolation across timestam
   const claims={sub:'alice',tenant:'a',gregale_tenant:'private-a',jti:'session-a',exp:10,iat:1,gregale_sql_deadline:{expires_at_ms:10}}
   const actor=storageActor(claims)
   assert.equal(storageActor({...claims,exp:20,iat:11,gregale_sql_deadline:{expires_at_ms:20}}),actor)
+  assert.equal(storageActor({...claims,gregale_request_id:'req-2'}),storageActor({...claims,gregale_request_id:'req-1'}),'each request has its own id; the session stays the caller\'s')
   for(const changes of [{sub:'bob'},{tenant:'b'},{gregale_tenant:'private-b'},{jti:'session-b'}])assert.notEqual(storageActor({...claims,...changes}),actor)
   assert.equal(storageActor({sub:'alice',context:{b:2,a:1}}),storageActor({context:{a:1,b:2},sub:'alice'}))
 })
