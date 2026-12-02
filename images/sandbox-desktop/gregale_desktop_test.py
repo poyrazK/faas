@@ -383,6 +383,24 @@ class Recording(unittest.TestCase):
             f.write("   2: 0100007F:170C 0100007F:9C41 01 00000000:00000000 00:00000000 00000000  1000\n")
         self.assertTrue(gd.vnc_client_connected(5900, (table,)))
 
+    def test_focused_window(self):
+        saved = gd.subprocess.run, gd.run
+        calls = []
+
+        class Out:
+            returncode, stdout = 0, b"73400323\n"
+
+        gd.subprocess.run = lambda argv, **kw: (calls.append(argv), Out())[1]
+        gd.run = lambda argv, capture=False: (b"0x04600003  0 mousepad.Mousepad  host  notes - Mousepad\n"
+                                              b"0x01e00004 -1 xfce4-panel.Xfce4-panel  host  xfce4-panel\n")
+        try:
+            self.assertEqual(gd.focused_window(), ("mousepad.Mousepad", "notes - Mousepad"))
+            Out.stdout = b"12\n"
+            self.assertIsNone(gd.focused_window())
+        finally:
+            gd.subprocess.run, gd.run = saved
+        self.assertEqual(calls[0], ["xdotool", "getactivewindow"])
+
     def test_recorder_is_supervised(self):
         procs = dict(gd.desktop_processes())
         self.assertEqual(procs["recorder"][-1], "record-loop")

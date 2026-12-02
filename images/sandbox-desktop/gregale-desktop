@@ -863,13 +863,18 @@ def cmd_recording_ack(args):
 
 
 def focused_window():
-    """The focused window's class and title, or None."""
-    out = subprocess.run(["xdotool", "getactivewindow", "getwindowclassname", "getwindowname"], env=x_env(),
-                         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=False, timeout=5)
-    if out.returncode != 0:
+    """The focused window's class and title, or None. Debian's xdotool has
+    no getwindowclassname, so the class comes from wmctrl's window list."""
+    out = subprocess.run(["xdotool", "getactivewindow"], env=x_env(), stdout=subprocess.PIPE,
+                         stderr=subprocess.DEVNULL, check=False, timeout=5)
+    wid = out.stdout.decode(errors="replace").strip()
+    if out.returncode != 0 or not wid.isdigit():
         return None
-    lines = out.stdout.decode(errors="replace").splitlines() + ["", ""]
-    return lines[0].strip()[:WINDOW_TITLE_MAX], lines[1].strip()[:WINDOW_TITLE_MAX]
+    for line in window_lines(None):
+        win, cls, title = (line.split("\t", 2) + ["", ""])[:3]
+        if win == wid:
+            return cls[:WINDOW_TITLE_MAX], title[:WINDOW_TITLE_MAX]
+    return None
 
 
 def recording_frame_jpeg():
