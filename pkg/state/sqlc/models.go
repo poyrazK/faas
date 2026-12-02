@@ -631,6 +631,8 @@ type AlertChannelResolveRetry struct {
 	Attempts      int32
 	NextAttemptAt pgtype.Timestamptz
 	LastError     string
+	LeasedUntil   pgtype.Timestamptz
+	RecoveryDueAt pgtype.Timestamptz
 }
 
 type AlertChannelStandDown struct {
@@ -648,6 +650,8 @@ type AlertChannelStandDown struct {
 	ObservationTransition bool
 	PagerdutyTargetSealed []byte
 	PagerdutyRegion       pgtype.Text
+	LeasedUntil           pgtype.Timestamptz
+	RecoveryDueAt         pgtype.Timestamptz
 }
 
 type AlertDeferredFire struct {
@@ -658,6 +662,9 @@ type AlertDeferredFire struct {
 	ChannelOnly   bool
 	Started       bool
 	NextAttemptAt pgtype.Timestamptz
+	OrdinaryDueAt pgtype.Timestamptz
+	LeasedUntil   pgtype.Timestamptz
+	Superseded    bool
 }
 
 type AlertDelivery struct {
@@ -678,17 +685,23 @@ type AlertDelivery struct {
 	ReadinessEventID        string
 	ReadinessDestination    string
 	ReadinessFailoverReason string
+	WebhookUrl              pgtype.Text
+	WebhookRecovered        bool
 }
 
 type AlertEpisode struct {
-	ID         pgtype.UUID
-	RuleID     pgtype.UUID
-	AccountID  pgtype.UUID
-	OpenedAt   pgtype.Timestamptz
-	ResolvedAt pgtype.Timestamptz
-	RuleName   pgtype.Text
-	RuleMetric pgtype.Text
-	AppID      pgtype.UUID
+	ID                           pgtype.UUID
+	RuleID                       pgtype.UUID
+	AccountID                    pgtype.UUID
+	OpenedAt                     pgtype.Timestamptz
+	ResolvedAt                   pgtype.Timestamptz
+	RuleName                     pgtype.Text
+	RuleMetric                   pgtype.Text
+	AppID                        pgtype.UUID
+	WebhookFireReceipts          []byte
+	DeliveredPagerdutyChannelIds []pgtype.UUID
+	UnsettledPagerdutyFires      []byte
+	LegacyPagerdutyChannelIds    []pgtype.UUID
 }
 
 type AlertHistoricalRollbackClaim struct {
@@ -697,9 +710,12 @@ type AlertHistoricalRollbackClaim struct {
 }
 
 type AlertObservationCheck struct {
-	RuleID      pgtype.UUID
-	EvaluatedAt pgtype.Timestamptz
-	SkipReason  string
+	RuleID          pgtype.UUID
+	EvaluatedAt     pgtype.Timestamptz
+	SkipReason      string
+	ScheduledAt     pgtype.Timestamptz
+	ScheduleAnchor  pgtype.Timestamptz
+	IntervalSeconds pgtype.Int4
 }
 
 type AlertPreset struct {
@@ -770,6 +786,13 @@ type AlertRule struct {
 	EnvironmentID                   pgtype.UUID
 	JobName                         pgtype.Text
 	CronID                          pgtype.UUID
+	ObservationStartedAt            pgtype.Timestamptz
+	ObservationEndedAt              pgtype.Timestamptz
+	ObservationIntervalSeconds      int32
+	ObservationScheduleAt           pgtype.Timestamptz
+	AnomalyCheckedAt                pgtype.Timestamptz
+	AnomalyEpisodeChannels          pgtype.Bool
+	EnvironmentScopeID              pgtype.UUID
 }
 
 type AlertRuleChannel struct {
@@ -793,20 +816,29 @@ type AlertTestSend struct {
 }
 
 type AlertWebhookStandDown struct {
-	ID                  pgtype.UUID
-	RuleID              pgtype.UUID
-	AppID               pgtype.UUID
-	RuleName            string
-	Metric              string
-	Comparison          string
-	Threshold           float64
-	WindowSpec          string
-	EnvironmentScope    string
-	WebhookUrl          string
-	WebhookSecretSealed []byte
-	QueuedAt            pgtype.Timestamptz
-	NextAttemptAt       pgtype.Timestamptz
-	Attempts            int32
+	ID                     pgtype.UUID
+	RuleID                 pgtype.UUID
+	AppID                  pgtype.UUID
+	RuleName               string
+	Metric                 string
+	Comparison             string
+	Threshold              float64
+	WindowSpec             string
+	EnvironmentScope       string
+	WebhookUrl             string
+	WebhookSecretSealed    []byte
+	QueuedAt               pgtype.Timestamptz
+	NextAttemptAt          pgtype.Timestamptz
+	Attempts               int32
+	LeasedUntil            pgtype.Timestamptz
+	RecoveryDueAt          pgtype.Timestamptz
+	Observed               pgtype.Float8
+	EnvironmentID          pgtype.UUID
+	Reason                 string
+	EpisodeOpenedAt        pgtype.Timestamptz
+	AccountID              pgtype.UUID
+	RecipientAccepted      bool
+	PendingFireDeliveryIds []pgtype.UUID
 }
 
 type AnalyticsCohort struct {
@@ -11682,19 +11714,20 @@ type NodeMemoryReport struct {
 }
 
 type NotificationChannel struct {
-	ID              pgtype.UUID
-	AccountID       pgtype.UUID
-	Name            string
-	Kind            string
-	TargetSealed    []byte
-	TargetHint      string
-	PagerdutyRegion pgtype.Text
-	Email           pgtype.Text
-	LastDeliveredAt pgtype.Timestamptz
-	LastError       pgtype.Text
-	LastErrorAt     pgtype.Timestamptz
-	CreatedAt       pgtype.Timestamptz
-	UpdatedAt       pgtype.Timestamptz
+	ID                       pgtype.UUID
+	AccountID                pgtype.UUID
+	Name                     string
+	Kind                     string
+	TargetSealed             []byte
+	TargetHint               string
+	PagerdutyRegion          pgtype.Text
+	Email                    pgtype.Text
+	LastDeliveredAt          pgtype.Timestamptz
+	LastError                pgtype.Text
+	LastErrorAt              pgtype.Timestamptz
+	CreatedAt                pgtype.Timestamptz
+	UpdatedAt                pgtype.Timestamptz
+	PagerdutyRouteGeneration int64
 }
 
 type NotificationOutbox struct {

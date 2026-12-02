@@ -42,7 +42,7 @@ func (s *PgStore) rollbackProjectEnvironmentCloneOnce(ctx context.Context, accou
 		return ErrConflict
 	}
 
-	var hasDeployments, hasManagedSecrets bool
+	var hasDeployments, hasManagedSecrets, hasAnomalyRules bool
 	if err := tx.QueryRow(ctx, `
 		select exists (
 			select 1 from apps a join deployments d on d.app_id = a.id
@@ -52,11 +52,14 @@ func (s *PgStore) rollbackProjectEnvironmentCloneOnce(ctx context.Context, accou
 			 where a.account_id = $1 and a.project_id = $2 and s.scope = $3
 			   and (s.managed_postgres_binding_id is not null
 			        or s.managed_object_storage_credential_id is not null)
+		), exists (
+			select 1 from project_environments e join alert_rules r on r.environment_scope_id = e.id
+			 where e.account_id = $1 and e.project_id = $2 and e.slug = $3
 		)
-	`, accountID, projectID, slug).Scan(&hasDeployments, &hasManagedSecrets); err != nil {
+	`, accountID, projectID, slug).Scan(&hasDeployments, &hasManagedSecrets, &hasAnomalyRules); err != nil {
 		return mapErr(err)
 	}
-	if hasDeployments || hasManagedSecrets {
+	if hasDeployments || hasManagedSecrets || hasAnomalyRules {
 		return ErrConflict
 	}
 	if err := cleanupEnvironmentInvocationsDB(ctx, tx, accountID, projectID, slug); err != nil {

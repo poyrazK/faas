@@ -126,7 +126,7 @@ func checkPagerDutyRepromotion(t *testing.T, originalKey string, tc pagerDutyHan
 	t.Helper()
 	ctx := t.Context()
 	store := state.NewMemStore()
-	rule, ident, _ := seedRule(t, store, state.AlertMetricRequestCount, state.AlertAboveBaseline, 3)
+	rule, ident, _ := seedAnomalyRule(t, store, "orders", state.AlertMetricRequestCount, state.AlertAboveBaseline, 3, true)
 	sealed, err := secretbox.SealBytes(ident.Recipient(), alertchannels.SealNamespace, []byte(originalKey), 256)
 	if err != nil {
 		t.Fatal(err)
@@ -148,7 +148,7 @@ func checkPagerDutyRepromotion(t *testing.T, originalKey string, tc pagerDutyHan
 		}
 		return updated
 	}
-	edit(true, new("production"))
+	edit(true, new(api.DefaultEnvScope))
 	live := edit(false, nil)
 	now := live.UpdatedAt.Add(time.Minute)
 	channels := &recordingChannels{fail: map[string]error{}}

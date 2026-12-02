@@ -112,7 +112,7 @@ Each webhook delivery is a JSON body with `event` (`alert.fired`), the rule, met
 
 A rule's cool-down (15 minutes by default) limits repeat notices for one incident: while the metric stays in breach, the rule fires again only after the cool-down. Once the rule recovers and its resolve goes out, the next breach is a new incident and fires at once, even inside the old cool-down, so every resolve follows a fire you received.
 
-Add `--notify-resolved` (`notify_resolved` in the API) to also receive a signed `alert.resolved` event, with the same headers, when the rule recovers. It is off by default because receivers written before it count every delivery as a fire; turn it on once yours checks `event`. Notification channels always receive resolves. A firing rule that stops being evaluated (you disable it, the plan or account no longer covers it, or its app is deleted) gets an `alert.resolved` with `reason` (`disabled`, `not_released` or `app_deleted`) and a null `observed`; a deleted rule sends none, since its webhook secret goes with it.
+Add `--notify-resolved` (`notify_resolved` in the API) to also receive a signed `alert.resolved` event, with the same headers, when the rule recovers. Webhook recovery is opt-in. Turn it on once your receiver checks `event`. Notification channels receive resolves without this setting. When a firing rule stops being evaluated because you disable it, its plan or account loses access, or you delete its app, the webhook recovery includes a `reason` of `disabled`, `not_released`, or `app_deleted` and a null `observed`. An already queued anomaly recovery can still reach its webhook after rule deletion, including when the original fire is acknowledged during deletion.
 
 For dashboards and SLOs, use the app metrics endpoint and correlate alert event ids with deployment ids. Never put credentials in an alert URL.
 
@@ -178,10 +178,13 @@ retried for a few seconds. After that a fire is retried while the rule is
 still firing (30 seconds, doubling, at most five minutes apart) until its
 cool-down ends, when the next fire takes over, and a resolve is retried with backoff (a
 minute, doubling, at most an hour apart) for up to a day, so a PagerDuty
-incident is not left open by a short outage; a new fire of the rule replaces
-the pending resolve. Every failed channel notice is recorded in the audit log
-as `notification_channel.delivery_failed`, and a resolve given up after a
-day as `notification_channel.resolve_abandoned`.
+incident is not left open by a short outage. For an anomaly rule, PagerDuty
+must accept the new fire before it replaces a pending resolve. If delivery is
+interrupted before Gregale records the outcome, a later recovery can still
+close any PagerDuty incident the trigger opened. Other channels replace
+pending resolves when the rule fires again. The audit log records each
+failed channel notice as `notification_channel.delivery_failed` and each
+resolve abandoned after a day as `notification_channel.resolve_abandoned`.
 
 A resolve goes out whenever an incident ends, not only when the metric
 recovers on the next read: a recovery after a read Gregale could not make
@@ -270,6 +273,9 @@ as `unknown` if fewer than five historical windows qualify.
   50 ms latency, 5% cold starts, or 50 current requests, depending on the metric.
 - A traffic drop requires a historical median of at least 50 requests. A
   current window with confirmed zero requests can fire the rule.
+- A spike above the impact floor with a zero baseline, or a traffic drop with
+  a baseline below 50 requests, is indeterminate. These checks leave open
+  incidents open and reset any recovery confirmation in progress.
 
 The rule's **Latest evaluation** explains why a check was skipped or stayed
 within the rule's limits. Skipped checks show how many requests or historical
@@ -287,7 +293,10 @@ over the past seven days using the selected window length
 and the same baseline and telemetry checks as the live evaluator. The preview
 shows evaluated and skipped windows and the observed value and trigger for
 each threshold breach. Several breaches can belong to one incident. The
-preview is read-only.
+preview is read-only. Two-hour replay uses checks from before the selected
+window to carry in an active incident and its cooldown. Notification counts
+cover the selected window. The carry-in is an estimate when the incident
+began before the lookback or older telemetry is missing.
 
 Choose **Observe only** on an app-scoped baseline rule to run it on live
 traffic with delivery and automated actions off. The rule page keeps the
@@ -303,10 +312,11 @@ Notifications or actions already in flight can finish after a mode change.
 Switching into **Observe only** also queues a stand-down for any open
 live incident's notification channels.
 
-**Evaluation coverage** shows how many live checks completed in the last
-24 hours, why checks were skipped, and when Gregale last checked the rule.
-The notification confirmation shows the same coverage for the saved
-condition and environment. Changing either starts a fresh summary.
+**Evaluation coverage** reports expected, attempted, completed, and missed
+live checks over the last 24 hours of the current observation session. Missed
+checks include scheduler gaps. Recorded skips include the reason and still
+count as attempts. Pausing stops the expected count from growing. Resuming or
+changing the condition or environment starts a new session.
 
 App-scoped baseline rules recover after one healthy check by default. Set
 **Healthy checks to recover** to **Two consecutive healthy checks** to keep
@@ -318,8 +328,13 @@ scheduler restart preserves the count.
 For an environment-scoped rule, **Notify** keeps the saved environment and
 sends to the configured channels and webhook. Switch to **Observe only** to
 change the environment of a notifying rule. Channel messages identify the
-environment. Scoped webhook fire and resolve events include
-`environment_scope`.
+environment. If an older scoped rule was paused because its original environment could not
+be verified, switch to **Observe only** and explicitly select the environment
+again before switching back to **Notify**. Scoped webhook fire and resolve
+events include
+`environment_scope`. Deleting a named environment removes its scoped anomaly
+rules. A replacement with the same name builds a baseline from its own
+traffic history.
 
 The webhook payload adds `baseline` (the usual value), `baseline_days`, and
 `ratio` (observed divided by baseline) to the usual fields. The app's delivery
