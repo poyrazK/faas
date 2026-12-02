@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { rootCertificates } from 'node:tls'
 
 // Mirrors pkg/api/limits.go; TestDataAPIRuntimeBounds checks this contract.
-export const limits = Object.freeze({ sharedBudgetMs: 1000, sharedBudgetMaxRequests: 1000000, sharedBudgetMaxWindowSeconds: 3600, storageChunkBytes: 5242880, storageSessionMaxActive: 16, storageSessionHours: 24, changeEventsOwnerRequests: 1, pool: 2, poolMax: 8, connectionReportMs: 5000, connectionReportIntervalMs: 15000, connectionReportBytes: 4096, rows: 1000, bodyBytes: 1048576, responseBytes: 16777216, outputBytes: 1048576, queryMs: 15000, lockMs: 5000, relations: 1000, columns: 10000, types: 20000, queuedRequests: 8, admissionWaitMs: 1000, overloadRetrySeconds: 1, healthProbeMs: 2000, healthBytes: 8192, rateLimitDefaultPerSecond: 10, rateLimitDefaultBurst: 20, rateLimitMaxPerSecond: 1000, rateLimitMaxBurst: 1000, rateLimitMaxSubjects: 4096, rateLimitSweepMs: 1000, anonymousCoarseSubjects: 3072, userConcurrencyMaxSubjects: 4096, userConcurrencyCooldownMs: 15000, publicReadMaxRelations: 64, serverKeySubjectMaxBytes: 255, publicReadMaxAgeSeconds: 3600, cacheTagMaxBytes: 128, cacheTagsMax: 32, serverKeyPermissionsBytes: 4096, serverKeyPermissionsEntries: 64, publicRpcMaxFunctions: 64, usageReportMs: 5000, usageReportIntervalMs: 15000, usageReportMaxHours: 48, usageMonthlyCapMax: 1000000000000, usageRestoreJumpMs: 5000, storageObjectDefaultBytes: 26214400, storageObjectMaxBytes: 104857600, storageTransfers: 4, storageTransferMs: 120000, storageSignSeconds: 60, changeEventsBatch: 100, changeEventsBatchBytes: 1048576, changeEventDataBytes: 65536, changeEventsLeaseMs: 60000, changeEventsPublishMs: 10000, changeEventsIdleMinMs: 1000, changeEventsIdleMaxMs: 30000, changeHookReportBytes: 4096, changeHookReportIntervalMs: 60000, changeHookReportHeartbeatMs: 600000, changeHooksDrainWaitMs: 45000, accessRecheckMs: 60000, storageTransfersPerClient: 2, healthCacheMs: 5000, sqlDeadlineClockSkewMs: 2000 })
+export const limits = Object.freeze({ sharedBudgetMs: 1000, sharedBudgetMaxRequests: 1000000, sharedBudgetMaxWindowSeconds: 3600, storageChunkBytes: 5242880, storageSessionMaxActive: 16, storageSessionHours: 24, changeEventsOwnerRequests: 1, pool: 2, poolMax: 8, connectionReportMs: 5000, connectionReportIntervalMs: 15000, connectionReportBytes: 4096, rows: 1000, bodyBytes: 1048576, responseBytes: 16777216, outputBytes: 1048576, queryMs: 15000, lockMs: 5000, relations: 1000, columns: 10000, types: 20000, queuedRequests: 8, admissionWaitMs: 1000, overloadRetrySeconds: 1, healthProbeMs: 2000, healthBytes: 8192, rateLimitDefaultPerSecond: 10, rateLimitDefaultBurst: 20, rateLimitMaxPerSecond: 1000, rateLimitMaxBurst: 1000, rateLimitMaxSubjects: 4096, rateLimitSweepMs: 1000, anonymousCoarseSubjects: 3072, userConcurrencyMaxSubjects: 4096, userConcurrencyCooldownMs: 15000, publicReadMaxRelations: 64, serverKeySubjectMaxBytes: 255, publicReadMaxAgeSeconds: 3600, cacheTagMaxBytes: 128, cacheTagsMax: 32, serverKeyPermissionsBytes: 4096, serverKeyPermissionsEntries: 64, publicRpcMaxFunctions: 64, usageReportMs: 5000, usageReportIntervalMs: 15000, usageReportMaxHours: 48, usageMonthlyCapMax: 1000000000000, usageRestoreJumpMs: 5000, storageObjectDefaultBytes: 26214400, storageObjectMaxBytes: 104857600, storageTransfers: 4, storageTransferMs: 120000, storageSignSeconds: 60, changeEventsBatch: 100, changeEventsBatchBytes: 1048576, changeEventDataBytes: 65536, changeEventsLeaseMs: 60000, changeEventsPublishMs: 10000, changeEventsIdleMinMs: 1000, changeEventsIdleMaxMs: 30000, changeHookReportBytes: 4096, changeHookReportIntervalMs: 60000, changeHookReportHeartbeatMs: 600000, changeHooksDrainWaitMs: 45000, accessRecheckMs: 60000, embedBatch: 32, embedLeaseMs: 120000, embedRequestMs: 30000, embedIdleMinMs: 1000, embedIdleMaxMs: 30000, embedRowsPerMinute: 600, embedTextMaxChars: 24000, embedQueryMaxChars: 4000, embedResponseBytes: 8388608, embedTargetsRefreshMs: 60000, embedQueryCacheEntries: 256, embedQueryCacheMs: 600000, embedReportIntervalMs: 60000, embedReportHeartbeatMs: 600000, embedReportBytes: 16384, embedReportTables: 64, storageTransfersPerClient: 2, healthCacheMs: 5000, sqlDeadlineClockSkewMs: 2000, jobDefinitionBytes: 8192, jobArgsBytes: 4096, jobResultBytes: 1024, indexesMaxTables: 500 })
 
 export const relationPart = /^[A-Za-z_][A-Za-z0-9_]{0,62}$/
 
@@ -99,17 +99,18 @@ export function serverKeyPermissions(value, name) {
   return Object.freeze({ access: permissions.access ?? 'write', relations: entries(permissions.relations, relationPart), rpcs: entries(permissions.rpcs, functionPart), subjects: permissions.subjects ?? true })
 }
 
-// Only SHA-256 hashes of server keys reach the runtime, in two rotation slots.
+// Only SHA-256 hashes of server keys reach the runtime: two rotation slots,
+// and slot m, the key apid holds for MCP data tools (ADR-20261129150000).
 export function serverKeyConfig(env) {
   const slots = []
-  for (const [slot, name] of [['a', 'DATA_API_SERVER_KEY_A_SHA256'], ['b', 'DATA_API_SERVER_KEY_B_SHA256']]) {
+  for (const [slot, name] of [['a', 'DATA_API_SERVER_KEY_A_SHA256'], ['b', 'DATA_API_SERVER_KEY_B_SHA256'], ['m', 'DATA_API_SERVER_KEY_M_SHA256']]) {
     const value = env[name]
     if (value === undefined) continue
     if (typeof value !== 'string' || !/^[a-f0-9]{64}$/.test(value)) throw new Error(`Invalid ${name}`)
     const permissionsName = `DATA_API_SERVER_KEY_${slot.toUpperCase()}_PERMISSIONS`
     slots.push(Object.freeze({ slot, hash: Buffer.from(value, 'hex'), permissions: serverKeyPermissions(env[permissionsName], permissionsName) }))
   }
-  if (slots.length === 2 && slots[0].hash.equals(slots[1].hash)) throw new Error('Server key slots must differ')
+  if (slots.some((entry, i) => slots.slice(i + 1).some(other => other.hash.equals(entry.hash)))) throw new Error('Server key slots must differ')
   return slots.length ? Object.freeze(slots) : null
 }
 
@@ -314,6 +315,18 @@ export function changeEventsConfig(env, schemas) {
   return Object.freeze({ schema: schemas[0], endpoint: new URL('/v1/runtime/data-api/events', api).href, status: new URL('/v1/runtime/data-api/change-status', api).href, identity: identity.href })
 }
 
+// Embeddings (ADR-20261129170000): embeddingsConfig names the AI gateway endpoint the embedder calls: the
+// app's bound AI integration (GREGALE_AI_BASE_URL, set by gregale add ai) or
+// an explicit DATA_API_EMBED_BASE_URL, such as an OpenAI-format route.
+export function embeddingsConfig(env, schemas) {
+  const raw = env.DATA_API_EMBED_BASE_URL ?? env.GREGALE_AI_BASE_URL
+  if (raw === undefined || raw === '') return null
+  let base
+  try { base = new URL(raw) } catch { throw new Error('Invalid Data API embeddings configuration') }
+  if (!['http:', 'https:'].includes(base.protocol) || base.username || base.password || base.search || base.hash) throw new Error('Invalid Data API embeddings configuration')
+  return Object.freeze({ schema: schemas[0], endpoint: new URL(`${base.pathname.replace(/\/+$/, '')}/v1/embeddings`, base).href })
+}
+
 // File storage (ADR-20261021101510): a bucket binding's secret suffixes.
 const suffixes = ['ENDPOINT', 'REGION', 'BUCKET', 'ACCESS_KEY_ID', 'SECRET_ACCESS_KEY']
 
@@ -356,6 +369,49 @@ export function storageConfig(env, schemas) {
   return Object.freeze({ buckets, maxObjectBytes, schema: schemas[0] })
 }
 
+const identifierPattern = /^[a-z_][a-z0-9_]{0,62}$/
+
+// jobsConfig reads scheduled jobs (ADR-20261130160000): one sealed
+// DATA_API_JOB_<NAME> secret per job, {"function":"schema.name","args":{},
+// "subject":"..."}. The owner sets them; a cron request only names the job.
+export function jobsConfig(env, schemas) {
+  const jobs = new Map()
+  for (const [key, value] of Object.entries(env)) {
+    const named = /^DATA_API_JOB_([A-Z][A-Z0-9_]{0,31})$/.exec(key)
+    if (!named) continue
+    const name = named[1].toLowerCase()
+    // A job that no longer fits the API (its schema was unexposed, say)
+    // fails alone when it runs; it never stops the API from starting.
+    try {
+      jobs.set(name, Object.freeze({ name, ...jobDefinition(key, value, schemas) }))
+    } catch (error) {
+      jobs.set(name, Object.freeze({ name, invalid: error.message }))
+    }
+  }
+  return jobs.size ? jobs : null
+}
+
+function jobDefinition(key, value, schemas) {
+  if (typeof value !== 'string' || Buffer.byteLength(value) > limits.jobDefinitionBytes) throw new Error(`Invalid ${key}`)
+  let job
+  try { job = JSON.parse(value) } catch { throw new Error(`Invalid ${key}`) }
+  const [schema, name, extra] = typeof job?.function === 'string' ? job.function.split('.') : []
+  const args = job?.args ?? {}
+  if (extra !== undefined || !identifierPattern.test(schema ?? '') || !identifierPattern.test(name ?? '')) throw new Error(`Invalid ${key} function`)
+  if (!schemas.includes(schema)) throw new Error(`${key} function ${schema}.${name} is in schema ${schema}, which the API does not expose`)
+  if (args === null || typeof args !== 'object' || Array.isArray(args) || Buffer.byteLength(JSON.stringify(args)) > limits.jobArgsBytes) throw new Error(`Invalid ${key} args`)
+  const subject = job.subject ?? null
+  if (subject !== null && (typeof subject !== 'string' || !subject || Buffer.byteLength(subject) > limits.serverKeySubjectMaxBytes || /[\x00-\x1f\x7f]/.test(subject))) throw new Error(`Invalid ${key} subject`)
+  return { schema, function: name, args, subject }
+}
+
+// Slow-query logging threshold in milliseconds (ADR-20261130200000).
+export function slowQueryConfig(value) {
+  if (value === undefined) return null
+  if (!/^[1-9][0-9]{0,4}$/.test(value) || Number(value) < 10 || Number(value) > 60000) throw new Error('Invalid slow-query threshold')
+  return Number(value)
+}
+
 export function runtimeConfig(env) {
   const connection = databaseURL(env.DATABASE_URL)
   const role = decodeURIComponent(new URL(connection).username)
@@ -365,6 +421,7 @@ export function runtimeConfig(env) {
   if (env.DATA_API_SQL_DEADLINE !== undefined && env.DATA_API_SQL_DEADLINE !== '1') throw new Error('Invalid SQL deadline setting')
   if (env.DATA_API_QUERY_SHAPES !== undefined && env.DATA_API_QUERY_SHAPES !== '1') throw new Error('Invalid query-shape logging setting')
   const queryShapes = env.DATA_API_QUERY_SHAPES === '1'
+  const slowQueryMs = slowQueryConfig(env.DATA_API_SLOW_QUERY_MS)
   if (env.DATA_API_READ_ONLY !== undefined && !['true', 'false'].includes(env.DATA_API_READ_ONLY)) throw new Error('Invalid read-only setting')
   const readOnly = env.DATA_API_READ_ONLY === 'true'
   const coordinatedRefresh = env.DATA_API_COORDINATED_REFRESH === '1'
@@ -378,8 +435,8 @@ export function runtimeConfig(env) {
   const storage = storageConfig(env, schemas)
   const pool = poolConfig(env.DATA_API_POOL, coordinatedRefresh)
   const engine = coordinatedRefresh ? pool - 1 : pool
-  return { connection, role, schemas, auth, secret, storage, pool, engine, serverKeyConcurrency: serverKeyConcurrencyConfig(env.DATA_API_SERVER_KEY_CONCURRENCY, engine), serverKeyRateLimit: rateLimitConfig(env, 'DATA_API_SERVER_KEY_RATE_LIMIT'), coordinatedRefresh, sqlDeadline, queryShapes, readOnly, aggregates, publicRead: publicReadConfig(env.DATA_API_PUBLIC_READ, schemas), allowWithoutRLS: allowWithoutRLSConfig(env.DATA_API_ALLOW_WITHOUT_RLS, schemas), serverKeys: serverKeyConfig(env),
-    publicRpc: publicRpcConfig(env.DATA_API_PUBLIC_RPC, schemas), usage: usageConfig(env), changeEvents: changeEventsConfig(env, schemas), publicReadMaxAge: publicReadMaxAge(env.DATA_API_PUBLIC_READ_MAX_AGE, env.DATA_API_PUBLIC_READ !== undefined || env.DATA_API_PUBLIC_RPC !== undefined), connectionObservation: connectionObservationConfig(env), rateLimit: rateLimitConfig(env), userConcurrency: userConcurrencyConfig(env, engine), acceptedContracts: acceptedContracts(env.DATA_API_ACCEPTED_CONTRACTS), origins: (env.DATA_API_ALLOWED_ORIGINS ?? '').split(',').filter(Boolean),
+  return { connection, role, schemas, auth, secret, storage, pool, engine, serverKeyConcurrency: serverKeyConcurrencyConfig(env.DATA_API_SERVER_KEY_CONCURRENCY, engine), serverKeyRateLimit: rateLimitConfig(env, 'DATA_API_SERVER_KEY_RATE_LIMIT'), coordinatedRefresh, sqlDeadline, queryShapes, slowQueryMs, readOnly, aggregates, publicRead: publicReadConfig(env.DATA_API_PUBLIC_READ, schemas), allowWithoutRLS: allowWithoutRLSConfig(env.DATA_API_ALLOW_WITHOUT_RLS, schemas), serverKeys: serverKeyConfig(env),
+    publicRpc: publicRpcConfig(env.DATA_API_PUBLIC_RPC, schemas), usage: usageConfig(env), changeEvents: changeEventsConfig(env, schemas), embeddings: embeddingsConfig(env, schemas), jobs: jobsConfig(env, schemas), publicReadMaxAge: publicReadMaxAge(env.DATA_API_PUBLIC_READ_MAX_AGE, env.DATA_API_PUBLIC_READ !== undefined || env.DATA_API_PUBLIC_RPC !== undefined), connectionObservation: connectionObservationConfig(env), rateLimit: rateLimitConfig(env), userConcurrency: userConcurrencyConfig(env, engine), acceptedContracts: acceptedContracts(env.DATA_API_ACCEPTED_CONTRACTS), origins: (env.DATA_API_ALLOWED_ORIGINS ?? '').split(',').filter(Boolean),
     postgrestEnv: { PGRST_DB_URI: engineDatabaseURL(connection, env), PGRST_DB_SCHEMAS: schemas.join(','), PGRST_JWT_SECRET: secret.toString('base64url'),
       PGRST_SERVER_HOST: '127.0.0.1', PGRST_SERVER_PORT: '3000', PGRST_ADMIN_SERVER_PORT: '3001', PGRST_SERVER_TIMING_ENABLED: 'true',
       PGRST_DB_POOL: String(engine), PGRST_DB_MAX_ROWS: String(limits.rows), ...(sqlDeadline ? { PGRST_DB_PRE_REQUEST: 'gregale_data_api.check_deadline_request', PGRST_DB_CONFIG: 'false' } : coordinatedRefresh ? { PGRST_DB_PRE_REQUEST: 'gregale_data_api.check_request' } : {}), PGRST_DB_CHANNEL_ENABLED: 'false', PGRST_DB_PREPARED_STATEMENTS: 'false', ...(aggregates ? { PGRST_DB_AGGREGATES_ENABLED: 'true' } : {}),

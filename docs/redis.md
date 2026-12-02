@@ -1,7 +1,7 @@
-# Managed Redis
+# Redis-compatible caches (Valkey)
 
-> Preview. Managed Redis is available on Hobby, Pro and Scale once it is
-> enabled for your account.
+> Preview. Redis-compatible caches are available on Hobby, Pro and Scale
+> once they are enabled for your account.
 
 Gregale runs Redis-compatible caches on [Valkey](https://valkey.io), the
 open-source fork of Redis. Every Redis client library and `redis-cli` work
@@ -34,7 +34,14 @@ gregale redis create sessions --memory 128
 | Pro | 3 |
 | Scale | 10 |
 
-A cache counts as an app towards your plan's app limit.
+Caches have their own limit and do not use any of your plan's app slots.
+
+A running cache is billed like an app: its VM's memory plus 8 MB for every
+second it runs, counted against your plan's included GB-h. A parked cache
+costs nothing but snapshot storage. `gregale redis create` and `gregale redis
+get` print the VM size and how many GB-h a month the cache uses if it never
+parks (a 128 MB cache: a 208 MB VM, about 154 GB-h). `gregale billing costs`
+lists each cache on its own line, marked `(Redis cache)`, with a subtotal.
 
 ## Declare it in gregale.yaml
 

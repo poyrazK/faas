@@ -27,7 +27,7 @@ func TestDryRunListsAProvidedRedisCacheAsRedis(t *testing.T) {
 	var out strings.Builder
 	main.PrintPlanText(&out, plan, nil, false)
 	got := out.String()
-	pg, redis, _ := strings.Cut(got, "Managed Redis (provided by this deploy):")
+	pg, redis, _ := strings.Cut(got, "Redis-compatible caches (provided by this deploy):")
 	if !strings.Contains(redis, "cache") || !strings.Contains(redis, "creates cache compose-cache, bound to api.REDIS_URL") {
 		t.Fatalf("redis cache not listed as managed Redis:\n%s", got)
 	}

@@ -123,7 +123,9 @@ func EmitTo(ctx context.Context, store state.Store, appID, webhookID string, eve
 
 func matches(filter []string, event state.AppWebhookEvent) bool {
 	if len(filter) == 0 {
-		return event != state.AppWebhookEventAppHealthChanged
+		// Health changes and Data API row changes are selected explicitly;
+		// row changes also need data_change rules (ADR-20261129210000).
+		return event != state.AppWebhookEventAppHealthChanged && event != state.AppWebhookEventDataAPIChange
 	}
 	for _, candidate := range filter {
 		if candidate == string(event) {

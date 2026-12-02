@@ -31,11 +31,15 @@ func (s *server) appDataAPIStatus(w http.ResponseWriter, r *http.Request, acct s
 		reports = api.DataAPIRuntimeReportsAvailable
 	}
 	var hooks *api.DataAPIChangeHookStatus
+	var embeddings *api.DataAPIEmbeddingStatus
 	if s.dataAPIUsage != nil {
 		var err error
 		if hooks, err = s.dataAPIUsage.ChangeHooks(r.Context(), app.ID); err != nil {
 			s.log.Warn("data api change hook report unavailable", "app_id", app.ID, "err", err)
 		}
+		if embeddings, err = s.dataAPIUsage.Embeddings(r.Context(), app.ID); err != nil {
+			s.log.Warn("data api embedding report unavailable", "app_id", app.ID, "err", err)
+		}
 	}
-	dataapiruntime.ServeStatus(w, reports, hooks)
+	dataapiruntime.ServeStatus(w, reports, hooks, embeddings)
 }

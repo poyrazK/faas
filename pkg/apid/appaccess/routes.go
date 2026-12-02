@@ -224,8 +224,10 @@ var routeActions = map[string]authz.OrgAction{
 	"GET /v1/apps/{slug}/webhooks/{id}/deliveries":                authz.OrgActionReadApp,
 	"GET /v1/apps/{slug}/webhooks/{id}/deliveries/{did}/attempts": authz.OrgActionReadApp,
 	"POST /v1/apps/{slug}/webhooks/{id}/deliveries/{did}/retry":   authz.OrgActionManageAppSecurity,
-	"GET /v1/apps/{slug}/outbound-bindings":                       authz.OrgActionReadApp,
-	"DELETE /v1/apps/{slug}/outbound-bindings/{integration}":      authz.OrgActionManageAppSecurity,
+	// Sends a sample data_api.change delivery to the endpoint (ADR-20261130140000).
+	"POST /v1/apps/{slug}/webhooks/{id}/data-change-test":    authz.OrgActionManageAppSecurity,
+	"GET /v1/apps/{slug}/outbound-bindings":                  authz.OrgActionReadApp,
+	"DELETE /v1/apps/{slug}/outbound-bindings/{integration}": authz.OrgActionManageAppSecurity,
 
 	// Standalone issue deletion complements the Issues feature route inventory.
 	"DELETE /v1/apps/{slug}/issues/{issue_id}": authz.OrgActionDeployApp,

@@ -32,6 +32,12 @@ type DataApiChangeHookReport struct {
 	LastDroppedAt   pgtype.Timestamptz
 }
 
+type DataApiEmbeddingReport struct {
+	AppID      pgtype.UUID
+	ReportedAt pgtype.Timestamptz
+	Report     []byte
+}
+
 type DataApiUsageHourly struct {
 	AppID             pgtype.UUID
 	Hour              pgtype.Timestamptz
