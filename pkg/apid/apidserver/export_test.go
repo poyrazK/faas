@@ -88,6 +88,12 @@ import (
 
 var ResolveAlertmanagerURL = resolveAlertmanagerURL
 
+var DeploymentChangeSummary = deploymentChangeSummary
+
+var AuditChangeLabel = auditChangeLabel
+
+var HealthConfidenceFlap = healthConfidenceFlap
+
 var ValidateWebhookURL = validateWebhookURL
 
 var WebhookTargetProblem = webhookTargetProblem

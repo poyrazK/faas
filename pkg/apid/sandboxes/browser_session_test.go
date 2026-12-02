@@ -80,7 +80,7 @@ func TestAdmitBrowserSession(t *testing.T) {
 		a.IdleTimeoutSec != api.SandboxBrowserIdleCloseSec[idx] || !reflect.DeepEqual(f.store.openArgs, agentstore.SandboxActionArgs{URL: "https://example.com/", MaxChars: 4000}) {
 		t.Fatalf("admitted %+v, %v, %+v, args %+v", a, existing, p, f.store.openArgs)
 	}
-	if want := f.now.Add(time.Duration(api.SandboxBrowserLifetimeSec[idx]) * time.Second); !a.ExpiresAt.Equal(want) {
+	if want := f.now.Add(time.Duration(api.SandboxMaxLifetimeSec[idx]) * time.Second); !a.ExpiresAt.Equal(want) {
 		t.Fatalf("expires at %v, want %v", a.ExpiresAt, want)
 	}
 	again, existing, p := f.h.AdmitBrowserSession(ctx, pro(), "https://example.com/", 4000, false, call)

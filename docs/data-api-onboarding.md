@@ -2,9 +2,7 @@
 
 Start with a working typed application, then replace its domain and policies
 with your own. The local journey requires Node.js 22+, npm, a running local
-Docker daemon, Gregale and an approved matching CLI/SDK bundle. It needs no
-Gregale account or hosted credentials. Bundle creation and verification are
-described in [Data API packaging](data-api-packaging.md).
+Docker daemon and Gregale. It needs no Gregale account or hosted credentials.
 
 ## Create and verify
 
@@ -13,19 +11,20 @@ local identity selector, add `--start`. It prints one private browser link; no
 token copying or second server is required:
 
 ```sh
-gregale data-api onboard --path notes --bundle /path/to/data-api-bundle.json --start
+gregale data-api onboard --path notes --start
 # Start an existing project:
 gregale data-api serve --directory notes --port 0 --browser
 ```
 
-Once the SDK version is published to npm, `--sdk-version 0.1.0` can replace
-`--bundle`. It installs that exact public version with lifecycle scripts disabled
-and records npm integrity in the client lockfile. It does not fall back to an
-unpublished version. Bundle installation and its stronger CLI/SDK pairing remain
-available. Node 22+, npm and a local Docker daemon are still required.
+The command installs the exact published `@gregale/data` version this CLI was
+built with, with lifecycle scripts disabled, and records npm integrity in the
+client lockfile. `--sdk-version VERSION` picks another exact published version.
+For offline or regulated installs, `--bundle /path/to/data-api-bundle.json`
+installs a checksum-verified CLI/SDK pair instead; see
+[Data API packaging](data-api-packaging.md).
 
 ```sh
-gregale data-api onboard --path notes --bundle /path/to/data-api-bundle.json
+gregale data-api onboard --path notes
 cd notes
 ```
 
@@ -45,17 +44,15 @@ does not count as activation. Existing nonempty projects are refused by
 For an existing npm TypeScript project, preview the integration first:
 
 ```sh
-gregale --json data-api integrate --directory ./my-app \
-  --bundle /approved/data-api-bundle.json --dry-run
-gregale data-api integrate --directory ./my-app \
-  --bundle /approved/data-api-bundle.json
+gregale --json data-api integrate --directory ./my-app --dry-run
+gregale data-api integrate --directory ./my-app
 ```
 
 Use `--client-directory web` when the npm package is in `my-app/web`. The
 flow supports standalone npm packages and npm workspace members, with
 TypeScript 5+ declared in the client or workspace root. Other package-manager
-lockfiles are refused before any writes. Once the SDK is published, an exact
-`--sdk-version` can replace `--bundle`, as for onboarding.
+lockfiles are refused before any writes. As for onboarding, the published SDK
+is the default; `--sdk-version` or `--bundle` choose another source.
 
 Use `--numeric-mode exact` when integrating a client that handles large integer
 IDs or precise decimals. The integration records `"numeric_mode": "exact"` in
@@ -73,7 +70,7 @@ For a bundled SDK in an npm workspace, restore the pin with the workspace root
 and member selected:
 
 ```sh
-gregale data-api install --restore --directory ./my-app \
+gregale data-api advanced install --restore --directory ./my-app \
   --client-directory apps/web --workspace-root . --from /path/to/data-api-bundle
 ```
 
@@ -130,13 +127,13 @@ The generated read returns at most 100 rows.
 export NOTES_JWT='APPLICATION_JWT'
 gregale data-api integrate --hosted notes-data --receipt .gregale-data-api-notes-data.connect.json \
   --directory ./my-app --client-directory apps/web \
-  --bundle /approved/data-api-bundle.json --relation notes --order-by id \
+  --relation notes --order-by id \
   --assertion /private/path/expected-notes.json --token-env NOTES_JWT --dry-run
 # Repeat without --dry-run to install, generate, type-check and verify.
 ```
 
-Use an exact `--sdk-version` instead of `--bundle` when that SDK is published.
-Preview is offline and does not require the JWT to be set; apply requires a
+The published SDK is the default; `--sdk-version` or `--bundle` choose another
+source. Preview is offline and does not require the JWT to be set; apply requires a
 real application JWT, the unchanged verified connection, Node.js and npm.
 The assertion file is read locally and its digest is recorded; its contents,
 JWT and database credentials are not written into generated source. Protect the
@@ -259,7 +256,7 @@ For an existing managed database, `connect` offers a read-only public-schema
 preview without an existing app or binding. Sign in to Gregale and run:
 
 ```sh
-gregale data-api connect notes-data --database notes-db
+gregale data-api advanced connect notes-data --database notes-db
 ```
 
 The preview lists up to 1,000 public relations, their kinds, RLS and forced-RLS
@@ -270,7 +267,7 @@ the actual policies and view definitions separately. Catalog metadata does not
 test authorization or isolation. The preview reads no customer rows and creates
 no app or binding, but it may create or refresh a persistent provider-managed
 read-only login and wake the database, which can incur compute charges. A
-truncated preview exits unsuccessfully; use `gregale --json data-api connect ...`
+truncated preview exits unsuccessfully; use `gregale --json data-api advanced connect ...`
 for a machine-readable report. The account needs data:read and any required MFA.
 
 On an older control plane where the backend cannot run managed preview, use
@@ -295,7 +292,7 @@ status to `reviewed`:
 Generate a new request collection locally:
 
 ```sh
-gregale data-api connect notes-data --prepare-checks connect.matrix.json \
+gregale data-api advanced connect notes-data --prepare-checks connect.matrix.json \
   --collection connect.requests.json
 ```
 
@@ -319,7 +316,7 @@ Store only environment variable names in `connect.identities.json`, for example
 application JWTs in those environment variables. Then run:
 
 ```sh
-gregale data-api connect notes-data --database notes-db \
+gregale data-api advanced connect notes-data --database notes-db \
   --apply --issuer HTTPS_ISSUER --jwks-url HTTPS_JWKS --audience AUDIENCE \
   --origins HTTPS_APPLICATION_ORIGIN --output client/src/database.types.ts \
   --collection connect.requests.json --identities connect.identities.json
@@ -339,10 +336,10 @@ not JWTs, database credentials, identity mappings or request bodies. Use
 `--receipt FILE` to choose another path. Keep it as a local recovery artifact.
 
 ```sh
-gregale data-api connect notes-data --status
-gregale data-api connect notes-data --verify \
+gregale data-api advanced connect notes-data --status
+gregale data-api advanced connect notes-data --verify \
   --collection connect.requests.json --identities connect.identities.json
-gregale data-api connect notes-data --resume \
+gregale data-api advanced connect notes-data --resume \
   --collection connect.requests.json --identities connect.identities.json
 ```
 
@@ -373,7 +370,7 @@ coordinate deployments and configuration changes while resuming.
 To requalify the same connected app after a deployment, first prepare a plan:
 
 ```sh
-gregale data-api connect notes-data --requalify-plan candidate.plan.json \
+gregale data-api advanced connect notes-data --requalify-plan candidate.plan.json \
   --receipt .gregale-data-api-notes-data.connect.json \
   --new-receipt candidate.receipt.json --output candidate.types.ts \
   --collection connect.requests.json --identities connect.identities.json
@@ -392,7 +389,7 @@ are written, inspect the retained types file before retrying.
 Apply the exact reviewed plan with its printed digest:
 
 ```sh
-gregale data-api connect notes-data --requalify-apply candidate.plan.json \
+gregale data-api advanced connect notes-data --requalify-apply candidate.plan.json \
   --plan-sha256 REVIEWED_PLAN_SHA256 \
   --receipt .gregale-data-api-notes-data.connect.json \
   --collection connect.requests.json --identities connect.identities.json
@@ -424,7 +421,7 @@ A successful local command is not evidence of a separate staging run.
 To inspect one existing managed database table before considering writes:
 
 ```sh
-gregale --json data-api write readiness --database notes-db --table notes \
+gregale --json data-api advanced write readiness --database notes-db --table notes \
   --operations insert,update,delete
 ```
 
@@ -440,7 +437,7 @@ For an **existing** writable `data_api` binding on a deployed Data API, inspect
 the task's actual database role and `api` table metadata instead:
 
 ```sh
-gregale --json data-api write readiness --database notes-db --app notes-data \
+gregale --json data-api advanced write readiness --database notes-db --app notes-data \
   --binding BINDING_ID --schema api --table notes \
   --operations insert,update,delete
 ```
@@ -485,7 +482,7 @@ subjects must also appear in the read baseline. All mutation checks must target
 the selected table and requested operations.
 
 ```sh
-gregale --json data-api write check --directory ./local-data-api \
+gregale --json data-api advanced write check --directory ./local-data-api \
   --schema api --table notes --operations insert,update,delete \
   --access-checks data-api.mutations.json --fixture fixture.sql
 ```

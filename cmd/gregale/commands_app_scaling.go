@@ -5,6 +5,7 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"io"
 	"strings"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -70,7 +71,25 @@ func cmdAppScaling(slug string, args []string) int {
 	if err != nil {
 		return printErr("Could not complete scaling request; recover or retry the original request ID", err)
 	}
+	if snapshot, ok := out.(api.AppScalingSnapshot); ok && !jsonOutput {
+		// Prod hunt r84: a plain read printed raw JSON.
+		renderAppScaling(osStdout, slug, snapshot)
+		return 0
+	}
 	return jsonOut(writeJSON(out))
+}
+
+func renderAppScaling(w io.Writer, slug string, s api.AppScalingSnapshot) {
+	_, _ = fmt.Fprintf(w, "Scaling for %s (%s, revision %d)\n", slug, s.Scope, s.Revision)
+	_, _ = fmt.Fprintf(w, "  RAM:             %d MB\n", s.Settings.RAMMB)
+	_, _ = fmt.Fprintf(w, "  CPU:             %d millicores\n", s.Settings.CPUMillicores)
+	_, _ = fmt.Fprintf(w, "  Max concurrency: %d\n", s.Settings.MaxConcurrency)
+	_, _ = fmt.Fprintf(w, "  Min instances:   %d\n", s.Settings.MinInstances)
+	_, _ = fmt.Fprintf(w, "  App ID:          %s\n", s.AppID)
+	if s.EnvironmentID != "" {
+		_, _ = fmt.Fprintf(w, "  Environment ID:  %s\n", s.EnvironmentID)
+	}
+	_, _ = fmt.Fprintf(w, "Change with --expected-app-id %s --expected-revision %d --request-id <uuid> and a setting; --json prints the snapshot.\n", s.AppID, s.Revision)
 }
 
 // appScalingFlagNames spells the request's JSON fields as this command's
