@@ -14,6 +14,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/apidserver"
 	"github.com/onebox-faas/faas/pkg/middleware"
+	"github.com/onebox-faas/faas/pkg/platformflags"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
@@ -165,5 +166,74 @@ func TestDashboardEdgeWAFReview(t *testing.T) {
 	updated, err := store.GetEdgeRuleByID(ctx, rule.ID)
 	if err != nil || updated.Action.WAF == nil || !slices.Contains(updated.Action.WAF.ExcludeRuleIDs, 942190) {
 		t.Fatalf("rule after exclude = %+v, %v", updated.Action.WAF, err)
+	}
+}
+
+// adr: 20261020105000 — amendment 2 on the dashboard: "Switch to block"
+// re-reads the WAF rule and changes only its mode, at paranoia level 1,
+// keeping the exclusions it has.
+func TestDashboardEdgeWAFSwitchToBlock(t *testing.T) {
+	ctx := context.Background()
+	_, cookie, store, sessions := apidserver.NewAuthedDashboardServerFull(t)
+	srv := apidserver.NewServerWithDeps(store, apidserver.DiscardLogger(), "gregale.dev", apidserver.NoopNotifier{}, "", apidserver.NoopMailer{}, apidserver.StubGithubdClient{}, sessions, nil, 15*time.Minute, "")
+	h := srv.Handler()
+	acct, err := store.AccountByEmail(ctx, "alice@example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	app, err := store.CreateApp(ctx, state.App{AccountID: acct.ID, Slug: "edge-waf-block", Type: state.AppTypeApp, Runtime: "node22", Status: state.AppActive})
+	if err != nil {
+		t.Fatal(err)
+	}
+	params := wafReviewRuleParams(acct.ID, app.ID)
+	params.Action.WAF.ParanoiaLevel = 2
+	rule, err := store.CreateEdgeRule(ctx, params)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := "/dashboard/apps/edge-waf-block/edge-rules/" + rule.ID + "/waf-block"
+	if rec := apidserver.DashboardPOST(t, h, cookie, path, map[string]string{}); rec.Code == http.StatusSeeOther {
+		t.Fatal("switch to block without a CSRF token must be refused")
+	}
+	token, err := middleware.IssueForAuthenticatedNamed(sessions, apidserver.DashboardEdgeRulesAction, acct.ID, apidserver.DashboardEdgeRulesCSRFCookie)
+	if err != nil {
+		t.Fatal(err)
+	}
+	post := func() *httptest.ResponseRecorder {
+		return apidserver.DashboardPOST(t, h, cookie, path, map[string]string{middleware.FormFieldName: token},
+			&http.Cookie{Name: apidserver.DashboardEdgeRulesCSRFCookie, Value: token})
+	}
+	// The API's release gate holds: block is refused until edge_waf_blocking
+	// is released to the account.
+	if rec := post(); rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "edge_feature_unavailable") {
+		t.Fatalf("unreleased switch to block = %d %s", rec.Code, rec.Body.String())
+	}
+	srv.SeedPlatformFlag(platformflags.EdgeWAFBlocking, platformflags.Definition{Enabled: true, Default: true})
+	rec := post()
+	if rec.Code != http.StatusSeeOther || !strings.Contains(rec.Header().Get("Location"), "action=waf_blocking") {
+		t.Fatalf("switch to block = %d %q\n%s", rec.Code, rec.Header().Get("Location"), rec.Body.String())
+	}
+	updated, err := store.GetEdgeRuleByID(ctx, rule.ID)
+	if err != nil || updated.Action.WAF == nil {
+		t.Fatalf("rule after switch: %v", err)
+	}
+	if w := updated.Action.WAF; w.Mode != api.EdgeWAFModeBlock || w.ParanoiaLevel != 1 || !slices.Equal(w.ExcludeRuleIDs, []int{920350}) {
+		t.Fatalf("waf action after switch = %+v, want block at level 1 with the exclusion kept", w)
+	}
+
+	// A log-mode rule was never scored, so nothing vouches for blocking it.
+	logParams := wafReviewRuleParams(acct.ID, app.ID)
+	logParams.Mode = state.EdgeRuleModeLog
+	logRule, err := store.CreateEdgeRule(ctx, logParams)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec = apidserver.DashboardPOST(t, h, cookie, "/dashboard/apps/edge-waf-block/edge-rules/"+logRule.ID+"/waf-block",
+		map[string]string{middleware.FormFieldName: token}, &http.Cookie{Name: apidserver.DashboardEdgeRulesCSRFCookie, Value: token})
+	if rec.Code < 400 || rec.Code >= 500 {
+		t.Fatalf("switch a log-mode rule to block = %d %s", rec.Code, rec.Body.String())
+	}
+	if got, err := store.GetEdgeRuleByID(ctx, logRule.ID); err != nil || got.Action.WAF.Mode != api.EdgeWAFModeObserve {
+		t.Fatalf("log-mode rule after refused switch = %+v, %v", got.Action.WAF, err)
 	}
 }
