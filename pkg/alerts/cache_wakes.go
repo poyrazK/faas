@@ -55,11 +55,13 @@ func (e *Evaluator) observeCacheRefreshWakes(ctx context.Context, rule state.Ale
 		return 0, false, skipDegraded
 	}
 	series := fmt.Sprintf(`gateway_response_cache_rule_activity_total{app=%q,rule=%q,outcome="refresh_wake"}`, edge.AppID, edge.ID)
-	// A counter first scraped during the window may already include a wake.
-	// Use its observed total when there is no pre-window baseline, and keep
-	// the reset-aware increase for counters with a baseline or a reset.
-	query := fmt.Sprintf(`sum((max_over_time(%[1]s[%[2]s]) unless count_over_time(%[1]s[5m] offset %[2]s) unless (resets(%[1]s[%[2]s]) > 0)) or increase(%[1]s[%[2]s]))`,
-		series, window)
+	created := fmt.Sprintf(`gateway_response_cache_rule_activity_created_timestamp_seconds{app=%q,rule=%q}`, edge.AppID, edge.ID)
+	start := float64(e.windowStart(rule.WindowSpec, now).UnixNano()) / float64(time.Second)
+	// Count the first observed wake only when the gateway reports that the
+	// series started inside the window. A scrape gap does not establish
+	// that baseline. Counters without creation telemetry still use increase.
+	query := fmt.Sprintf(`sum((max_over_time(%[1]s[%[2]s]) and ignoring(outcome) (last_over_time(%[3]s[%[2]s]) > %[4]f) unless (resets(%[1]s[%[2]s]) > 0)) or increase(%[1]s[%[2]s]))`,
+		series, window, created, start)
 	samples, err := client.QueryVectorStrictAt(ctx, query, now)
 	if err != nil {
 		e.log.Warn("alerts: read cache refresh wake counts", "rule", rule.ID, "err", err)

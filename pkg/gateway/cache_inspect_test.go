@@ -34,12 +34,13 @@ func TestInspectCachePreservesKeyAndKeepsAppParked(t *testing.T) {
 	h.WithResponseCache(cache)
 	weights := []DeploymentWeightsRow{{ID: "production", TrafficPercent: 100}}
 	var stageID string
+	var routingErr error
 	h.WithPublicRoutingPolicy(func(_ context.Context, app App, inputs PublicRoutingInputs) (PublicRoutingSnapshot, error) {
 		snapshot := PublicRoutingSnapshot{AppID: app.ID, AccountID: app.AccountID, Scope: inputs.Scope, Weights: weights}
 		if stageID != "" {
 			snapshot.CacheStageID, snapshot.CacheStageRevision = stageID, 42
 		}
-		return snapshot, nil
+		return snapshot, routingErr
 	})
 	backend.app.Slug = "shop"
 	const path = "/api/%70ricing?currency=USD&currency=CAD"
@@ -104,6 +105,11 @@ func TestInspectCachePreservesKeyAndKeepsAppParked(t *testing.T) {
 	if out := inspect(); out.State != "unavailable" || out.Reason != "shared_cache_unavailable" {
 		t.Fatalf("failed shared read was reported as a miss: %+v", out)
 	}
+	routingErr = context.DeadlineExceeded
+	if out := inspect(); out.State != "unavailable" || out.Reason != "gateway_unavailable" {
+		t.Fatalf("routing timeout was not reported as a retryable gateway failure: %+v", out)
+	}
+	routingErr = nil
 	weights = []DeploymentWeightsRow{{ID: "production", TrafficPercent: 95}, {ID: "candidate", TrafficPercent: 5}}
 	if out := inspect(); out.State != "unavailable" || out.Reason != "routing_unavailable" {
 		t.Fatalf("a split did not fail closed: %+v", out)

@@ -30,13 +30,22 @@ func (h *Handler) InspectResponseCache(ctx context.Context, slug string, input a
 	*r = *r.WithContext(WithEdgeRuleMatchContext(ctx, NewEdgeRuleMatchContext(r, nil, nil, nil)))
 	sink := &cacheRefreshSink{header: make(http.Header)}
 	if h.pinHostTrafficPolicy(sink, r, host) {
-		return cacheInspectionUnavailable("routing_unavailable")
+		return cacheInspectionUnavailable("gateway_unavailable")
 	}
 	app, found, err := h.lookupAppPolicy(r, host)
-	if err != nil || !found || app.ID != input.AppID || app.Slug != slug {
+	if err != nil {
+		return cacheInspectionUnavailable("gateway_unavailable")
+	}
+	if !found || app.ID != input.AppID || app.Slug != slug {
 		return cacheInspectionUnavailable("routing_unavailable")
 	}
-	if !cacheInspectionPublicApp(app) || h.pinAppTrafficPolicy(sink, r, &app) || !cacheInspectionPublicApp(app) {
+	if !cacheInspectionPublicApp(app) {
+		return cacheInspectionUnavailable("request_policy")
+	}
+	if h.pinAppTrafficPolicy(sink, r, &app) {
+		return cacheInspectionUnavailable("gateway_unavailable")
+	}
+	if !cacheInspectionPublicApp(app) {
 		return cacheInspectionUnavailable("request_policy")
 	}
 	ctx = WithEdgeRuleScope(r.Context(), app)
@@ -51,7 +60,10 @@ func (h *Handler) InspectResponseCache(ctx context.Context, slug string, input a
 	if rule.DataAPIPublicRead && !dataAPIAllowsCacheLookup(r.Header) {
 		return cacheInspectionUnavailable("request_policy")
 	}
-	routing, deployment := h.cacheInspectionRouting(r, app)
+	routing, deployment, err := h.cacheInspectionRouting(r, app)
+	if err != nil {
+		return cacheInspectionUnavailable("gateway_unavailable")
+	}
 	if deployment == "" {
 		return cacheInspectionUnavailable("routing_unavailable")
 	}
@@ -80,28 +92,34 @@ func (h *Handler) cacheInspectionBlocked(r *http.Request) bool {
 		h.matchAsyncRoute(r, "") != nil
 }
 
-func (h *Handler) cacheInspectionRouting(r *http.Request, app App) (PublicRoutingSnapshot, string) {
+func (h *Handler) cacheInspectionRouting(r *http.Request, app App) (PublicRoutingSnapshot, string, error) {
 	if h.publicRoutingPolicy == nil {
-		return PublicRoutingSnapshot{}, ""
+		return PublicRoutingSnapshot{}, "", nil
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), api.TrafficPublicRoutingColdReadTimeout)
 	defer cancel()
 	inputs := publicRoutingInputs(r, app, "", "", false)
 	routing, err := h.publicRoutingPolicy(ctx, app, inputs)
-	if err != nil || ctx.Err() != nil || validatePublicRoutingSnapshot(routing, app, inputs) != nil ||
+	if err != nil {
+		return PublicRoutingSnapshot{}, "", err
+	}
+	if err := ctx.Err(); err != nil {
+		return PublicRoutingSnapshot{}, "", err
+	}
+	if validatePublicRoutingSnapshot(routing, app, inputs) != nil ||
 		!state.IsProductionRoutingScope(routing.Scope) || routing.ReleaseVerdict == "gone" || routing.ReleaseVerdict == "conflict" {
-		return PublicRoutingSnapshot{}, ""
+		return PublicRoutingSnapshot{}, "", nil
 	}
 	if routing.ReleaseDeploymentID != "" {
 		if routing.ReleaseExclusive {
-			return routing, routing.ReleaseDeploymentID
+			return routing, routing.ReleaseDeploymentID, nil
 		}
-		return PublicRoutingSnapshot{}, ""
+		return PublicRoutingSnapshot{}, "", nil
 	}
 	if len(routing.Weights) == 1 && routing.Weights[0].TrafficPercent == 100 {
-		return routing, routing.Weights[0].ID
+		return routing, routing.Weights[0].ID, nil
 	}
-	return PublicRoutingSnapshot{}, ""
+	return PublicRoutingSnapshot{}, "", nil
 }
 
 func (c *ResponseCache) inspect(ctx context.Context, key CacheKey, host string, routing PublicRoutingSnapshot) api.CacheInspectResult {

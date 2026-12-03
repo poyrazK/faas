@@ -137,3 +137,38 @@ func TestInspectCacheGatewayBatchKeepsRouteAndGatewayOrder(t *testing.T) {
 		}
 	}
 }
+
+func TestInspectCacheGatewayBatchAccommodatesLargerServingRoster(t *testing.T) {
+	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var input api.CacheInspectControlRequest
+		if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+			t.Error(err)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		time.Sleep(400 * time.Millisecond)
+		_ = json.NewEncoder(w).Encode(api.CacheInspectControlResponse{
+			AppID: input.AppID, RuleID: input.RuleID,
+			Result: api.CacheInspectResult{State: "missing", Tier: "local"},
+		})
+	}))
+	defer gateway.Close()
+
+	targets := make([]string, 40)
+	for i := range targets {
+		targets[i] = gateway.URL
+	}
+	inputs := make([]api.CacheInspectControlRequest, api.CacheRefreshMaxRoutes)
+	for i := range inputs {
+		inputs[i] = api.CacheInspectControlRequest{AppID: "app", RuleID: "rule"}
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	defer cancel()
+	for i, route := range InspectCacheGatewayBatch(ctx, targets, "shop", inputs) {
+		for j, gateway := range route {
+			if !gateway.Responded {
+				t.Fatalf("route %d gateway %d did not respond: %+v", i, j, gateway)
+			}
+		}
+	}
+}

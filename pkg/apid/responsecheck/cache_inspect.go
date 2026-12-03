@@ -28,16 +28,25 @@ func InspectCacheGateways(ctx context.Context, targets []string, slug string, in
 // InspectCacheGatewayBatch shares the probe limit across all routes. The
 // result is indexed by input and then by gateway, both in the given order.
 func InspectCacheGatewayBatch(ctx context.Context, targets []string, slug string, inputs []api.CacheInspectControlRequest) [][]api.CacheSavedCheckGatewayResult {
-	const maxParallel = 8
 	const gatewayTimeout = 2 * time.Second
 	results := make([][]api.CacheSavedCheckGatewayResult, len(inputs))
 	for i := range inputs {
 		results[i] = make([]api.CacheSavedCheckGatewayResult, len(targets))
 	}
 	count := len(inputs) * len(targets)
+	if count == 0 {
+		return results
+	}
+	parallel := min(count, max(8, min(len(targets), 32)))
+	waves := (count + parallel - 1) / parallel
+	// Keep the fan-out bounded while allowing more probe waves on larger
+	// rosters. The cap leaves room for validation within the SDK timeout.
+	budget := min(20*time.Second, max(8*time.Second, time.Duration(waves)*gatewayTimeout+time.Second))
+	ctx, cancel := context.WithTimeout(ctx, budget)
+	defer cancel()
 	jobs := make(chan int)
 	var workers sync.WaitGroup
-	for range min(maxParallel, count) {
+	for range parallel {
 		workers.Go(func() {
 			for index := range jobs {
 				route, gateway := index/len(targets), index%len(targets)

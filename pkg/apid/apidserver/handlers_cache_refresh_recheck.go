@@ -119,7 +119,7 @@ func (s *server) recheckAllCacheRefreshRoutes(w http.ResponseWriter, r *http.Req
 				run.Routes[i].Detail = api.CacheRefreshGatewayDiscoveryDetail
 			}
 		} else {
-			results := responsecheck.InspectCacheGatewayBatch(ctx, targets, app.Slug, inputs)
+			results := responsecheck.InspectCacheGatewayBatch(r.Context(), targets, app.Slug, inputs)
 			for offset, i := range indexes {
 				run.Routes[i].Gateways = results[offset]
 			}

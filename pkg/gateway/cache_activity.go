@@ -57,11 +57,13 @@ func (m *Metrics) recordCacheActivity(appID, ruleID, outcome string, count int64
 	if m == nil || m.cacheActivitySeries == nil || appID == "" || ruleID == "" || count <= 0 {
 		return
 	}
-	ok, fresh := m.cacheActivitySeries.admit(appID, routeSeriesKey{}, ruleID, time.Now())
+	now := time.Now()
+	ok, fresh := m.cacheActivitySeries.admit(appID, routeSeriesKey{}, ruleID, now)
 	if !ok {
 		return
 	}
 	if fresh {
+		m.responseCacheRuleActivityCreated.WithLabelValues(appID, ruleID).Set(float64(now.UnixNano()) / float64(time.Second))
 		for _, known := range cacheActivityOutcomes {
 			m.responseCacheRuleActivity.WithLabelValues(appID, ruleID, known)
 		}
@@ -71,6 +73,7 @@ func (m *Metrics) recordCacheActivity(appID, ruleID, outcome string, count int64
 
 func (m *Metrics) dropCacheActivitySeries(appID string, rules map[string]map[routeSeriesKey]struct{}) {
 	for ruleID := range rules {
+		m.responseCacheRuleActivityCreated.DeleteLabelValues(appID, ruleID)
 		for _, outcome := range cacheActivityOutcomes {
 			m.responseCacheRuleActivity.DeleteLabelValues(appID, ruleID, outcome)
 		}

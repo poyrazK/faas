@@ -466,13 +466,14 @@ type Metrics struct {
 	// historical global shape; this one adds the app label needed by the
 	// per-app metrics API without changing existing PromQL consumers.
 	// Outcomes use the same closed vocabulary as responseCache.
-	responseCacheByApp        *prometheus.CounterVec
-	responseCacheRefresh      *prometheus.CounterVec
-	responseCacheRuleActivity *prometheus.CounterVec
-	cacheActivitySeries       *routeSeriesBudget
-	responseCacheCutover      *prometheus.CounterVec
-	responseCacheLastFreshHit *prometheus.GaugeVec
-	cacheCutoverSeries        *routeSeriesBudget
+	responseCacheByApp               *prometheus.CounterVec
+	responseCacheRefresh             *prometheus.CounterVec
+	responseCacheRuleActivity        *prometheus.CounterVec
+	responseCacheRuleActivityCreated *prometheus.GaugeVec
+	cacheActivitySeries              *routeSeriesBudget
+	responseCacheCutover             *prometheus.CounterVec
+	responseCacheLastFreshHit        *prometheus.GaugeVec
+	cacheCutoverSeries               *routeSeriesBudget
 	// responseCacheWakesAvoided (ADR-122 §Decision) counts cache
 	// hits that genuinely displaced a cold boot — i.e. a hit
 	// against an app with zero healthy instances at the moment
@@ -1260,6 +1261,10 @@ func NewMetrics() *Metrics {
 			Name: "gateway_response_cache_rule_activity_total",
 			Help: "Observed response-cache activity by app, matched rule and outcome.",
 		}, []string{"app", "rule", "outcome"}),
+		responseCacheRuleActivityCreated: prometheus.NewGaugeVec(prometheus.GaugeOpts{
+			Name: "gateway_response_cache_rule_activity_created_timestamp_seconds",
+			Help: "Creation time of this gateway's cache activity counters by app and rule.",
+		}, []string{"app", "rule"}),
 		responseCacheRefresh: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "gateway_response_cache_refresh_total",
 			Help: "Background response cache refresh events by app and outcome (origin_request, wake, deferred).",
@@ -2298,7 +2303,7 @@ func NewMetrics() *Metrics {
 	}, m.geoipDBBuildTimestamp)
 	reg.MustRegister(m.requests, m.platformErrors, m.capacityRefusals, m.appInflight, m.smokeChallenge, m.smokeValidation, m.versionAffinityKeys, m.notificationPayloadRejected, m.logDrainDropped, m.logDrainDelivered, m.logDrainFailed, m.logDrainActive, m.logDrainQueueDepth, m.logDrainQueueCapacity, m.logDrainPendingRecords, m.logDrainPendingBytes, m.logDrainPendingCapacity, m.logDrainDeadLetters, m.logDrainOldestPending, m.logDrainDeliveryLatency, m.logDrainRetries, m.logDrainStreamReconnects, m.logDrainGaps, m.logDrainLastSuccess, m.logDrainLastFailure, m.requestTelemetryDropped, m.requestTelemetryPlatformDropped, m.serviceRequests, m.requestIDJournalEvicted, m.requestTelemetryShipped, m.requestAnalyticsRollups, m.instanceRouteMinutesDropped, m.requestTelemetryOverwritten, m.requestDuration, m.requestDurationByDeployment, m.wakeLatency, m.wakeRequestLatency, m.platformWakeLatency, m.platformWakeExcluded, m.wakeLatencyByNode, m.appWakeLatency, m.wakeQueueWait, m.wakePhaseDuration, m.queueDepth, m.wakeQueueDepth, m.wakeAdmissionQueueDepth, m.wakeAdmissionTotal, m.wakeAdmissionWait, m.wakeAdmissionPreemptTotal, m.concurrencyThrottled, m.trafficFenceOff, m.trafficRefusals, m.concurrencyQueueDepth, m.concurrencyQueueWait, m.rateLimited, m.rateLimitDegraded, m.rateLimitLocalFallback, m.rateLimitLeaseRequests, m.rateLimitLeaseTokens, m.rateLimitSyncConsults, m.rateLimitShared, m.accountRateLimited, m.coldBoot, m.tlsCertExpiry, m.tlsCertExpiryByHost, m.tlsCertExpiryRefresherWalkComplete, m.tlsOnDemandDenied, m.tenantSurfaceCert, m.wakeLocality, m.wakeSnapshotTier, m.computeNodeChangedSubscriberAlive, m.responseBytes, m.streamFlushes, m.streamActive, m.vmInflightRequests, m.edgeRuleMatch, m.edgeRuleLoadedGeneration, m.edgeRuleConvergingHosts, m.edgeRuleGenerationLag, m.edgeRuleListenerHeartbeat, m.edgeRuleApply, m.publicAuthConfigErrors, m.edgeRuleValidateFailures, m.validateFailures, m.retryAttempts, m.retryExhausted, m.retryBudgetShared, m.retryBudgetBackend, m.circuitTransitions, m.circuitOpenTargets, m.edgeRuleCompileError, m.edgeRuleLoad, m.responseBodyWarnTotal, m.internalAuthMatch, m.appMaintenance, m.requestsByRoute, m.durationByRoute, m.failuresByRoute, m.leaderBootstrapAborts, m.wsUpgradeTotal, m.wsActiveSessions, m.wsSessionDuration, m.wsSessionBytes, m.geoipDBBuildTime, m.routeConsumerThrottleDecisions, m.responseCache, m.responseCacheByApp, m.responseCacheWakesAvoided, m.cacheStaleWhileWaking, m.responseCacheBytes, m.responseCacheEntries, m.edgeAnswered, m.corsPreflightEdge, m.healthEdgeAnswered, m.mirrorDispatched, m.mirrorLatency, m.mirrorBodyDiff, m.serviceCallTotal, m.serviceChaosInjected, m.serviceDependencyCalls, m.serviceWakeLatency)
 	reg.MustRegister(m.environmentRequests.duration, m.environmentRequests.refusals, m.environmentRequests.coldBoots)
-	reg.MustRegister(m.responseCacheRuleActivity, m.responseCacheCutover, m.responseCacheLastFreshHit, m.responseCacheRefresh)
+	reg.MustRegister(m.responseCacheRuleActivity, m.responseCacheRuleActivityCreated, m.responseCacheCutover, m.responseCacheLastFreshHit, m.responseCacheRefresh)
 	reg.MustRegister(m.retryBudgetBackendInfo)
 	reg.MustRegister(m.requestIDJournalWrites, m.requestIDJournalWriteTime)
 	reg.MustRegister(m.preAuthRateLimited, m.preAuthPolicyShadow, m.edgeRejections)
