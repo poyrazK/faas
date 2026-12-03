@@ -3,6 +3,7 @@ package apidserver
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -15,7 +16,16 @@ import (
 
 type cacheRecheckTestStore struct {
 	*state.MemStore
-	publish state.ResponseCachePublication
+	cachePublicationStore
+	publish           state.ResponseCachePublication
+	unavailableRuleID string
+}
+
+func (s *cacheRecheckTestStore) GetEdgeRuleByID(ctx context.Context, id string) (state.EdgeRule, error) {
+	if s.unavailableRuleID != "" && id == s.unavailableRuleID {
+		return state.EdgeRule{}, errors.New("rule lookup temporarily unavailable")
+	}
+	return s.MemStore.GetEdgeRuleByID(ctx, id)
 }
 
 func (s *cacheRecheckTestStore) GetResponseCachePublication(_ context.Context, appID, ruleID, receiptID string) (state.ResponseCachePublication, error) {
@@ -73,6 +83,7 @@ func TestCacheRefreshRecheckUsesConfirmedReceiptAndSelectedRoute(t *testing.T) {
 		case input.RuleID == primary.ID && input.Path == primary.MatchPath:
 			version = "pricing-42"
 		case input.RuleID == secondary.ID && input.Path == secondary.MatchPath:
+		case input.RuleID == removed.ID && input.Path == removed.MatchPath:
 		default:
 			t.Errorf("gateway received a route that could not be checked: %+v", input)
 		}
@@ -161,6 +172,20 @@ func TestCacheRefreshRecheckUsesConfirmedReceiptAndSelectedRoute(t *testing.T) {
 		}
 	})
 
+	t.Run("temporary route validation is retryable", func(t *testing.T) {
+		store.unavailableRuleID = secondary.ID
+		defer func() { store.unavailableRuleID = "" }()
+		groupPath := "/v1/apps/shop/edge-rules/" + primary.ID + "/cache-refresh/" + id + "/recheck-all"
+		rec := env.do(t, http.MethodPost, groupPath, nil, nil)
+		var group api.CacheRefreshGroupRecheckResult
+		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &group) != nil || len(group.Routes) != 3 {
+			t.Fatalf("group recheck: %d %s", rec.Code, rec.Body)
+		}
+		if len(group.Routes[0].Gateways) != 1 || !group.Routes[1].Retryable || group.Routes[1].Detail == "" || group.Routes[2].Retryable {
+			t.Fatalf("unexpected group results: %+v", group.Routes)
+		}
+	})
+
 	t.Run("save the selected route and confirm a changed version", func(t *testing.T) {
 		savePath := "/v1/apps/shop/edge-rules/" + primary.ID + "/cache-refresh/" + id + "/save-check"
 		save := func(path, checkID string, version *string) *httptest.ResponseRecorder {
@@ -242,4 +267,25 @@ func TestCacheRefreshRecheckUsesConfirmedReceiptAndSelectedRoute(t *testing.T) {
 		}
 	})
 
+	t.Run("receipt and remaining routes survive primary rule deletion", func(t *testing.T) {
+		if err := env.store.DeleteEdgeRule(t.Context(), primary.ID); err != nil {
+			t.Fatal(err)
+		}
+		path := "/v1/apps/shop/edge-rules/" + primary.ID + "/cache-refresh"
+		rec := env.do(t, http.MethodGet, path+"?receipt_id="+id, nil, nil)
+		var receipt api.CacheRefreshReceipt
+		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &receipt) != nil || receipt.ID != id || receipt.RuleID != primary.ID {
+			t.Fatalf("historical receipt: %d %s", rec.Code, rec.Body)
+		}
+		rec = env.do(t, http.MethodPost, path+"/"+id+"/recheck-all", nil, nil)
+		var group api.CacheRefreshGroupRecheckResult
+		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &group) != nil || len(group.Routes) != 3 {
+			t.Fatalf("historical group recheck: %d %s", rec.Code, rec.Body)
+		}
+		missing, surviving := group.Routes[0], group.Routes[1]
+		if missing.Path != primary.MatchPath || missing.Detail == "" || missing.Retryable || len(missing.Gateways) != 0 ||
+			surviving.Path != secondary.MatchPath || len(surviving.Gateways) != 1 || surviving.Gateways[0].Result.ContentVersion != "pricing-41" {
+			t.Fatalf("unexpected historical group results: %+v", group.Routes)
+		}
+	})
 }

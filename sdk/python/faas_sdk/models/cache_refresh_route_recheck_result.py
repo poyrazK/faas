@@ -23,6 +23,8 @@ class CacheRefreshRouteRecheckResult:
     gateways: list[CacheSavedCheckGatewayResult] | Unset = UNSET
     detail: str | Unset = UNSET
     """Why Gregale could not check this route when gateway observations are absent."""
+    retryable: bool | Unset = UNSET
+    """Whether a temporary failure prevented this route from being checked."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -37,6 +39,8 @@ class CacheRefreshRouteRecheckResult:
 
         detail = self.detail
 
+        retryable = self.retryable
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -48,6 +52,8 @@ class CacheRefreshRouteRecheckResult:
             field_dict["gateways"] = gateways
         if detail is not UNSET:
             field_dict["detail"] = detail
+        if retryable is not UNSET:
+            field_dict["retryable"] = retryable
 
         return field_dict
 
@@ -69,10 +75,13 @@ class CacheRefreshRouteRecheckResult:
 
         detail = d.pop("detail", UNSET)
 
+        retryable = d.pop("retryable", UNSET)
+
         cache_refresh_route_recheck_result = cls(
             path=path,
             gateways=gateways,
             detail=detail,
+            retryable=retryable,
         )
 
         cache_refresh_route_recheck_result.additional_properties = d

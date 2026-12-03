@@ -280,6 +280,15 @@ func TestCmdCacheVerifyWait(t *testing.T) {
 			wantStatus: "verified",
 		},
 		{
+			name: "retries temporary route validation",
+			wait: "8s",
+			samples: [][]api.CacheRefreshRouteRecheckResult{
+				{pricingOK, {Path: plans, Detail: "hostname verification", Retryable: true}},
+				{pricingOK, plansOK},
+			},
+			wantStatus: "verified",
+		},
+		{
 			name: "retries a capacity error",
 			wait: "8s",
 			samples: [][]api.CacheRefreshRouteRecheckResult{

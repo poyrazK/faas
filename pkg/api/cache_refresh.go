@@ -103,9 +103,10 @@ type CacheRefreshGroupRecheckResult struct {
 // CacheRefreshRouteRecheckResult reports an individual route, including
 // validation failures that leave other routes available to check.
 type CacheRefreshRouteRecheckResult struct {
-	Path     string                         `json:"path"`
-	Gateways []CacheSavedCheckGatewayResult `json:"gateways,omitempty"`
-	Detail   string                         `json:"detail,omitempty"`
+	Path      string                         `json:"path"`
+	Gateways  []CacheSavedCheckGatewayResult `json:"gateways,omitempty"`
+	Detail    string                         `json:"detail,omitempty"`
+	Retryable bool                           `json:"retryable,omitempty"`
 }
 
 // CacheRefreshGatewayDiscoveryDetail identifies a gateway discovery failure

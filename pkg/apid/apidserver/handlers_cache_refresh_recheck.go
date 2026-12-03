@@ -14,7 +14,7 @@ import (
 
 func (s *server) loadConfirmedCacheRefreshReceipt(w http.ResponseWriter, r *http.Request, acct state.Account) (state.App, state.ResponseCachePublication, bool) {
 	w.Header().Set("Cache-Control", "no-store")
-	app, receiptRule, ok := s.cacheRefreshTarget(w, r, acct)
+	app, ruleID, ok := s.cacheRefreshReceiptTarget(w, r, acct)
 	if !ok {
 		return app, state.ResponseCachePublication{}, false
 	}
@@ -31,7 +31,7 @@ func (s *server) loadConfirmedCacheRefreshReceipt(w http.ResponseWriter, r *http
 		api.WriteProblem(w, api.ErrCapacity("cache refresh receipt"))
 		return app, state.ResponseCachePublication{}, false
 	}
-	publish, err := reader.GetResponseCachePublication(ctx, app.ID, receiptRule.ID, id.String())
+	publish, err := reader.GetResponseCachePublication(ctx, app.ID, ruleID, id.String())
 	if errors.Is(err, state.ErrNotFound) {
 		s.notFound(w, "no cache refresh receipt")
 		return app, state.ResponseCachePublication{}, false
@@ -103,6 +103,7 @@ func (s *server) recheckAllCacheRefreshRoutes(w http.ResponseWriter, r *http.Req
 		run.Routes[i].Path = route.Path
 		input, problem := s.validateCacheRefreshReceiptRoute(ctx, app, publish.Host, route)
 		if problem != nil {
+			run.Routes[i].Retryable = problem.Code == api.CodeCapacity
 			run.Routes[i].Detail = problem.Detail
 			if run.Routes[i].Detail == "" {
 				run.Routes[i].Detail = problem.Title
@@ -117,6 +118,7 @@ func (s *server) recheckAllCacheRefreshRoutes(w http.ResponseWriter, r *http.Req
 		if err != nil || len(targets) == 0 {
 			for _, i := range indexes {
 				run.Routes[i].Detail = api.CacheRefreshGatewayDiscoveryDetail
+				run.Routes[i].Retryable = true
 			}
 		} else {
 			results := responsecheck.InspectCacheGatewayBatch(r.Context(), targets, app.Slug, inputs)

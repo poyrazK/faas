@@ -3,7 +3,6 @@ package alerts
 import (
 	"context"
 	"errors"
-	"fmt"
 	"math"
 	"net/url"
 	"slices"
@@ -54,14 +53,7 @@ func (e *Evaluator) observeCacheRefreshWakes(ctx context.Context, rule state.Ale
 	if !ok {
 		return 0, false, skipDegraded
 	}
-	series := fmt.Sprintf(`gateway_response_cache_rule_activity_total{app=%q,rule=%q,outcome="refresh_wake"}`, edge.AppID, edge.ID)
-	created := fmt.Sprintf(`gateway_response_cache_rule_activity_created_timestamp_seconds{app=%q,rule=%q}`, edge.AppID, edge.ID)
-	start := float64(e.windowStart(rule.WindowSpec, now).UnixNano()) / float64(time.Second)
-	// Count the first observed wake only when the gateway reports that the
-	// series started inside the window. A scrape gap does not establish
-	// that baseline. Counters without creation telemetry still use increase.
-	query := fmt.Sprintf(`sum((max_over_time(%[1]s[%[2]s]) and ignoring(outcome) (last_over_time(%[3]s[%[2]s]) > %[4]f) unless (resets(%[1]s[%[2]s]) > 0)) or increase(%[1]s[%[2]s]))`,
-		series, window, created, start)
+	query := "sum(" + promql.CacheRefreshWakeIncrease(edge.AppID, edge.ID, window, e.windowStart(rule.WindowSpec, now)) + ")"
 	samples, err := client.QueryVectorStrictAt(ctx, query, now)
 	if err != nil {
 		e.log.Warn("alerts: read cache refresh wake counts", "rule", rule.ID, "err", err)

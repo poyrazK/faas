@@ -53670,6 +53670,9 @@ components:
         detail:
           type: string
           description: Why Gregale could not check this route when gateway observations are absent.
+        retryable:
+          type: boolean
+          description: Whether a temporary failure prevented this route from being checked.
     CacheRefreshRecheckRequest:
       description: "Selection of a single route to inspect from a confirmed refresh receipt."
       type: object

@@ -13,5 +13,9 @@ export type CacheRefreshRouteRecheckResult = {
    * Why Gregale could not check this route when gateway observations are absent.
    */
   detail?: string;
+  /**
+   * Whether a temporary failure prevented this route from being checked.
+   */
+  retryable?: boolean;
 };
 

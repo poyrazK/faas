@@ -221,7 +221,8 @@ func (report *cacheVerifyReport) applyObservation(observation api.CacheRefreshGr
 		}
 		if route.Detail != "" || len(observed.Gateways) == 0 || len(observed.Gateways) != gatewayCount {
 			route.Status = cacheVerifyIncomplete
-			retryable = retryable && route.Detail == api.CacheRefreshGatewayDiscoveryDetail && len(observed.Gateways) == 0
+			routeRetryable := observed.Retryable || route.Detail == api.CacheRefreshGatewayDiscoveryDetail
+			retryable = retryable && routeRetryable && len(observed.Gateways) == 0
 			if route.Detail == "" {
 				route.Detail = "The recheck did not return a complete set of gateway observations."
 			}
