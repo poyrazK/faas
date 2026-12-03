@@ -51855,7 +51855,11 @@ paths:
         '400': { $ref: '#/components/responses/ValidationFailed' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
-        '409': { $ref: '#/components/responses/Conflict' }
+        '409':
+          description: The app already excludes 50 emergency rules (`edge_waf_emergency_exclusion_limit`, with `limit` and `observed`).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
     delete:
       tags: [edge_rules]
@@ -51864,7 +51868,7 @@ paths:
       description: Removes the app's exclusion of the rule; removing one the app does not have changes nothing.
       responses:
         '200':
-          description: The app's rules and exclusions after the change.
+          description: The app's rules and exclusions once the exclusion is removed.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/EdgeWAFEmergencyAppResponse' }

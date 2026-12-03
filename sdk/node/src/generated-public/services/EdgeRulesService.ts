@@ -1573,7 +1573,7 @@ export class EdgeRulesService {
   /**
    * Let an excluded Gregale WAF emergency rule check the app's requests again.
    * Removes the app's exclusion of the rule; removing one the app does not have changes nothing.
-   * @returns EdgeWAFEmergencyAppResponse The app's rules and exclusions after the change.
+   * @returns EdgeWAFEmergencyAppResponse The app's rules and exclusions once the exclusion is removed.
    * @throws ApiError
    */
   public static includeEdgeWafEmergencyRule({
