@@ -32,7 +32,7 @@ func TestRouteReleaseVerdictComparesOnlyCoveredSamples(t *testing.T) {
 		{name: "one request dominates the weights", weightedSupport: 10, errors: 46, requests: 501, minutes: 2, p95: 300, status: routeVerdictUnknown, reason: "insufficient_weighted_support"},
 		{name: "cutover in one minute", baselineErrors: 3, errors: 8, requests: 100, minutes: 1, p95: 180, status: routeVerdictUnknown, reason: "insufficient_shared_minutes"},
 		{name: "unattributed traffic", baselineErrors: 3, errors: 8, requests: 100, minutes: 2, p95: 180, unattributed: true, status: routeVerdictUnknown, reason: "telemetry_unattributed"},
-		{name: "unclassified server errors", requests: 100, minutes: 2, p95: 120, routeUnknown: true, status: routeVerdictUnknown, reason: "telemetry_route_unknown"},
+		{name: "unclassified requests", requests: 100, minutes: 2, p95: 120, routeUnknown: true, status: routeVerdictUnknown, reason: "telemetry_route_unknown"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			out := api.RouteReleaseVerdict{Status: routeVerdictUnknown, Signals: newRouteVerdictSignals(budget)}

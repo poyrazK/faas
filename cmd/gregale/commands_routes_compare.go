@@ -242,7 +242,7 @@ func renderRouteReleaseVerdict(w io.Writer, verdict *api.RouteReleaseVerdict) {
 	case "telemetry_unattributed":
 		_, _ = fmt.Fprintln(w, "Some requests lack a deployment ID. Check deployment attribution for this route.")
 	case "telemetry_route_unknown":
-		_, _ = fmt.Fprintln(w, "Some server errors lack a route label. The selected route's evidence is incomplete.")
+		_, _ = fmt.Fprintln(w, "Some requests lack a route label. The selected route's evidence is incomplete.")
 	case "telemetry_admission_unknown":
 		_, _ = fmt.Fprintln(w, "Some requests lack an admission timestamp. Select a window collected by gateways that report request admission time.")
 	}

@@ -214,9 +214,14 @@ func TestRouteTrafficProductionCutoverPG(t *testing.T) {
 		deployment string
 		at         time.Time
 		count      int
-	}{{legacy.ID, from, 12}, {named.ID, cutover, 20}, {legacy.ID, cutover, 100}} {
-		productionMonitorExec(t, pool, `INSERT INTO request_telemetry(account_id,app_id,deployment_id,route,method,status,latency_ms,received_at,count)
-			VALUES($1,$2,$3,'/orders','GET',200,10,$4,$5)`, account.ID, app.ID, sample.deployment, sample.at, sample.count)
+		admitted   pgtype.Timestamptz
+	}{
+		{deployment: legacy.ID, at: from, count: 12},
+		{deployment: named.ID, at: cutover, count: 20},
+		{deployment: legacy.ID, at: cutover, count: 100, admitted: state.NewPgtypeTime(cutover)},
+	} {
+		productionMonitorExec(t, pool, `INSERT INTO request_telemetry(account_id,app_id,deployment_id,route,method,status,latency_ms,received_at,count,admitted_minute)
+			VALUES($1,$2,$3,'/orders','GET',200,10,$4,$5,$6)`, account.ID, app.ID, sample.deployment, sample.at, sample.count, sample.admitted)
 	}
 	for _, window := range []struct {
 		from, until time.Time
@@ -255,15 +260,16 @@ func TestRouteTrafficProductionCutoverPG(t *testing.T) {
 	productionMonitorExec(t, pool, "UPDATE deployments SET serving_ended_at=$2 WHERE id=$1", legacy.ID, cutover.Add(30*time.Second))
 	for _, sample := range []struct {
 		path, note string
-		admitted   time.Time
+		admitted   pgtype.Timestamptz
 		requests   int64
 		ambiguous  bool
 	}{
-		{path: "/inflight", note: "admitted before cutover", admitted: from, requests: 20},
-		{path: "/boundary", note: "cutover split its admission minute", admitted: cutover, ambiguous: true},
+		{path: "/inflight", note: "admitted before cutover", admitted: state.NewPgtypeTime(from), requests: 20},
+		{path: "/boundary", note: "cutover split its admission minute", admitted: state.NewPgtypeTime(cutover), ambiguous: true},
+		{path: "/older-gateway", note: "missing admission minute", ambiguous: true},
 	} {
 		productionMonitorExec(t, pool, `INSERT INTO request_telemetry(account_id,app_id,deployment_id,route,method,status,latency_ms,received_at,admitted_minute,count)
-			VALUES($1,$2,$3,$4,'GET',200,10,$5,$6,20)`,
+			VALUES($1,$2,$3,$4,'GET',200,120000,$5,$6,20)`,
 			account.ID, app.ID, legacy.ID, sample.path, cutover.Add(40*time.Second), sample.admitted)
 		row, err := store.ReadRouteTraffic(ctx, sqlc.ReadRouteTrafficParams{
 			AccountID: state.NewPgtypeUUID(uuid.MustParse(account.ID)), AppID: state.NewPgtypeUUID(uuid.MustParse(app.ID)),
@@ -275,7 +281,7 @@ func TestRouteTrafficProductionCutoverPG(t *testing.T) {
 		}
 	}
 	routes, err = store.ListScopedObservedRoutes(ctx, account.ID, app.ID, env.Slug, env.ID, cutover, until)
-	if err != nil || !slices.Contains(routes, "GET /inflight") || slices.Contains(routes, "GET /boundary") {
+	if err != nil || !slices.Contains(routes, "GET /inflight") || slices.Contains(routes, "GET /boundary") || slices.Contains(routes, "GET /older-gateway") {
 		t.Fatalf("production inventory should include only proven late completions: %v (%v)", routes, err)
 	}
 
@@ -402,9 +408,18 @@ func TestRouteReleaseOverlapIncludesLateCompletionsPG(t *testing.T) {
 	if err != nil || len(rows) != 2 || !rows[0].Unattributed || !rows[1].Unattributed || rows[0].AdmissionUnknown || rows[1].AdmissionUnknown {
 		t.Fatalf("a late row with a known admission and unknown deployment must make attribution incomplete: %+v (%v)", rows, err)
 	}
-	productionMonitorExec(t, pool, `UPDATE request_telemetry SET deployment_id=$2,route='__route_other__' WHERE app_id=$1 AND status=500`, app.ID, candidate.ID)
-	rows, err = store.ReadRouteReleaseOverlap(ctx, params)
-	if err != nil || len(rows) != 2 || !rows[0].RouteUnknown || !rows[1].RouteUnknown || rows[0].Requests != 400 || rows[1].Requests != 400 {
-		t.Fatalf("unclassified server errors must invalidate the route comparison without joining either release's samples: %+v (%v)", rows, err)
+	for _, sample := range []struct {
+		label  string
+		status int
+	}{
+		{label: "__route_other__", status: 500},
+		{label: "GET __route_other__", status: 200},
+	} {
+		productionMonitorExec(t, pool, `UPDATE request_telemetry SET deployment_id=$2,route=$3,status=$4 WHERE app_id=$1 AND latency_ms=20000`,
+			app.ID, candidate.ID, sample.label, sample.status)
+		rows, err = store.ReadRouteReleaseOverlap(ctx, params)
+		if err != nil || len(rows) != 2 || !rows[0].RouteUnknown || !rows[1].RouteUnknown || rows[0].Requests != 400 || rows[1].Requests != 400 {
+			t.Fatalf("unclassified status %d must invalidate the route comparison without joining either release's samples: %+v (%v)", sample.status, rows, err)
+		}
 	}
 }

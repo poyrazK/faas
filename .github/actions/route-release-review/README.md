@@ -62,6 +62,8 @@ The combined request volume of both releases determines each shared minute's
 weight. The displayed request counts reflect the requests observed for each
 release. Each signal also requires enough weighted sample support to keep a
 few heavily weighted requests from dominating its verdict.
+An unclassified request can leave a budgeted route's verdict unknown,
+including when the response succeeded.
 
 | Mode | Release behavior |
 | --- | --- |

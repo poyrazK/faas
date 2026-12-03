@@ -562,17 +562,9 @@ WITH routes AS (
   SELECT m.method, p.path, m.route_ordinal
   FROM unnest($1::text[]) WITH ORDINALITY AS m(method,route_ordinal)
   JOIN unnest($2::text[]) WITH ORDINALITY AS p(path,path_ordinal) ON p.path_ordinal=m.route_ordinal
-), exact AS (
-  -- The gateway stores missing attribution as the zero UUID.
-  SELECT r.route_ordinal, nullif(t.deployment_id, '00000000-0000-0000-0000-000000000000'::uuid) AS deployment_id,
-         t.latency_ms, t.status, t.count, t.admitted_minute,
-         (t.route IN ('__route_other__', t.method || ' __route_other__')) AS route_unknown,
-         coalesce(t.admitted_minute,date_bin('1 minute',t.received_at,'epoch'::timestamptz)) AS bucket
-  FROM routes r
-  JOIN request_telemetry t ON t.method=r.method AND (
-    t.route IN (r.path, r.method || ' ' || r.path)
-    OR (t.status BETWEEN 500 AND 599 AND t.route IN ('__route_other__', t.method || ' __route_other__'))
-  )
+), telemetry AS NOT MATERIALIZED (
+  SELECT t.method, t.route, t.deployment_id, t.latency_ms, t.status, t.count, t.admitted_minute, t.received_at
+  FROM request_telemetry t
   WHERE t.account_id=$3::uuid AND t.app_id=$4::uuid
     AND t.deployment_id IN ($5::uuid, $6::uuid, '00000000-0000-0000-0000-000000000000'::uuid)
     AND t.received_at>=$7::timestamptz
@@ -580,12 +572,19 @@ WITH routes AS (
     AND (t.admitted_minute IS NULL OR (t.admitted_minute>=$7::timestamptz
       AND t.admitted_minute<$9::timestamptz))
     AND NOT t.deployment_pinned AND NOT t.platform_refusal AND NOT t.long_lived
+), exact AS (
+  -- The gateway stores missing attribution as the zero UUID.
+  SELECT r.route_ordinal, nullif(t.deployment_id, '00000000-0000-0000-0000-000000000000'::uuid) AS deployment_id,
+         t.latency_ms, t.status, t.count, t.admitted_minute,
+         coalesce(t.admitted_minute,date_bin('1 minute',t.received_at,'epoch'::timestamptz)) AS bucket
+  FROM routes r
+  JOIN telemetry t ON t.method=r.method AND t.route IN (r.path, r.method || ' ' || r.path)
 ), attributed AS (
-  SELECT e.route_ordinal, e.deployment_id, e.latency_ms, e.status, e.count, e.admitted_minute, e.route_unknown, e.bucket FROM exact e JOIN deployments d ON d.id=e.deployment_id AND d.app_id=$4::uuid
+  SELECT e.route_ordinal, e.deployment_id, e.latency_ms, e.status, e.count, e.admitted_minute, e.bucket FROM exact e JOIN deployments d ON d.id=e.deployment_id AND d.app_id=$4::uuid
   -- Overlap is historical. Rolling back to a deployment rewrites its
   -- rollout and serving timestamps. Use attributed ordinary traffic from
   -- the requested window, bounded only by the deployment's creation.
-  WHERE NOT e.route_unknown AND e.bucket>=date_bin('1 minute',d.created_at,'epoch'::timestamptz)
+  WHERE e.bucket>=date_bin('1 minute',d.created_at,'epoch'::timestamptz)
     AND e.bucket<$9::timestamptz
 ), shared AS (
   SELECT route_ordinal, bucket, sum(count)::numeric AS minute_requests
@@ -593,7 +592,7 @@ WITH routes AS (
 ), weighted AS (
   -- Give both releases the same combined traffic mix across shared minutes.
   -- Keep the original counts for minimum sample checks.
-  SELECT a.route_ordinal, a.deployment_id, a.latency_ms, a.status, a.count, a.admitted_minute, a.route_unknown, a.bucket, s.minute_requests
+  SELECT a.route_ordinal, a.deployment_id, a.latency_ms, a.status, a.count, a.admitted_minute, a.bucket, s.minute_requests
     / sum(a.count) OVER (PARTITION BY a.route_ordinal,a.bucket,a.deployment_id) AS request_weight
   FROM attributed a JOIN shared s USING (route_ordinal,bucket)
 ), latencies AS (
@@ -615,10 +614,12 @@ WITH routes AS (
          -- minute even if its deployment is also missing.
          EXISTS (SELECT 1 FROM exact e WHERE e.route_ordinal=s.route_ordinal
                  AND e.admitted_minute IS NULL) AS admission_unknown,
-         -- An unclassified server error could belong to this budgeted route.
-         EXISTS (SELECT 1 FROM exact e WHERE e.route_ordinal=s.route_ordinal
-                 AND e.route_unknown) AS route_unknown
-  FROM shared s GROUP BY s.route_ordinal
+         -- Unclassified requests can change latency or the error rate,
+         -- even when their responses succeeded.
+         (r.method IN (SELECT DISTINCT t.method FROM telemetry t
+           WHERE t.route IN ('__route_other__', t.method || ' __route_other__')))::boolean AS route_unknown
+  FROM shared s JOIN routes r USING (route_ordinal)
+  GROUP BY s.route_ordinal,r.method
 )
 SELECT ranked.route_ordinal::bigint AS route_ordinal, deployment_id::text AS deployment_id,
        sum(requests)::bigint AS requests,
@@ -855,9 +856,9 @@ WITH route_rows AS (
                 CASE WHEN t.received_at<date_bin('1 minute',d.created_at,'epoch'::timestamptz) THEN false
                      WHEN d.serving_ended_at IS NULL OR t.received_at<d.serving_ended_at
                           OR t.admitted_minute + interval '1 minute'<=d.serving_ended_at THEN true
-                     -- The cutover split the admission minute. The stored
-                     -- precision cannot place this later completion.
-                     WHEN t.admitted_minute<d.serving_ended_at THEN NULL
+                     -- A later completion without an admission minute, or
+                     -- from the minute that spans cutover, is ambiguous.
+                     WHEN t.admitted_minute IS NULL OR t.admitted_minute<d.serving_ended_at THEN NULL
                      ELSE false END
               WHEN d.scope<>$2::text THEN false
               WHEN d.scope='default' THEN true
