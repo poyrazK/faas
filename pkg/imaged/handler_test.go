@@ -1839,6 +1839,7 @@ func TestBaseRefFor_Runtimes(t *testing.T) {
 		{"go124-alpine → go124-alpine base (Tier 2 PR row)", RuntimeGo124Alpine, BaseRefGo124Alpine},
 		{"node24 → node24 base (Tier 1 PR 1 row)", RuntimeNode24, BaseRefNode24},
 		{"python313 → python313 base (Tier 1 PR 1 row)", RuntimePython313, BaseRefPython313},
+		{"node22-debian → node22-debian base (ADR-1500 amendment 5)", RuntimeNode22Debian, BaseRefNode22Debian},
 		{"binary → go124 base (ADR-987 alias)", RuntimeBinary, BaseRefGo124},
 		{"empty runtime → minimal base", "", BaseRefMinimal},
 		{"unknown runtime → minimal base", "ruby33", BaseRefMinimal},

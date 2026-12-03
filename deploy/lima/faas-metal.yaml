@@ -340,6 +340,7 @@ provision:
       install -m 0644 -o faas-vmmd -g faas "$V6_BASE" /srv/fc/base/runner-python312.ext4
       install -m 0644 -o faas-vmmd -g faas "$V6_BASE" /srv/fc/base/runner-go124.ext4
       install -m 0644 -o faas-vmmd -g faas "$V6_BASE" /srv/fc/base/runner-node24.ext4
+      install -m 0644 -o faas-vmmd -g faas "$V6_BASE" /srv/fc/base/runner-node22-debian.ext4
       install -m 0644 -o faas-vmmd -g faas "$V6_BASE" /srv/fc/base/runner-python313.ext4
 
       # Writable layer upper — the guest's overlay writes here. Small is fine.

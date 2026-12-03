@@ -32,9 +32,13 @@ const (
 	BaseRefGo124       = "ghcr.io/poyrazk/runner-go124:latest"
 	BaseRefGo124Alpine = "ghcr.io/poyrazk/runner-go124-alpine:latest"
 	BaseRefNode24      = "ghcr.io/poyrazk/runner-node24:latest"
-	BaseRefPython313   = "ghcr.io/poyrazk/runner-python313:latest"
-	BaseRefMinimal     = "ghcr.io/poyrazk/base-minimal:latest"
-	BaseRefBuilder     = "ghcr.io/poyrazk/builder-base:latest"
+	// BaseRefNode22Debian is the Debian (glibc) Node 22 base that only
+	// shared-runtime source apps run on (ADR-1500 amendment 5); Node 22
+	// functions stay on the Alpine BaseRefNode22.
+	BaseRefNode22Debian = "ghcr.io/poyrazk/runner-node22-debian:latest"
+	BaseRefPython313    = "ghcr.io/poyrazk/runner-python313:latest"
+	BaseRefMinimal      = "ghcr.io/poyrazk/base-minimal:latest"
+	BaseRefBuilder      = "ghcr.io/poyrazk/builder-base:latest"
 	// BaseRefDebianParent (ADR-053) is the staging-only parent
 	// runtime — its ext4 carries the shared debian:13-slim userland
 	// (~150 MB of libc/openssl/ca-certs/busybox) that the four
@@ -56,11 +60,14 @@ const (
 	// version-neutral /app/handler.py. Naming them as constants keeps
 	// the baseRefFor switch and the production callers (cmd/imaged's
 	// deploy path) in lockstep.
-	RuntimeNode22       = "node22"
-	RuntimePython312    = "python312"
-	RuntimeGo124        = "go124"
-	RuntimeGo124Alpine  = "go124-alpine"
-	RuntimeNode24       = "node24"
+	RuntimeNode22      = "node22"
+	RuntimePython312   = "python312"
+	RuntimeGo124       = "go124"
+	RuntimeGo124Alpine = "go124-alpine"
+	RuntimeNode24      = "node24"
+	// RuntimeNode22Debian is a shared runner base for Node 22 source apps,
+	// never an app's runtime (ADR-1500 amendment 5).
+	RuntimeNode22Debian = "node22-debian"
 	RuntimePython313    = "python313"
 	RuntimeDebianParent = "base-debian-parent" // ADR-053: shared parent runtime id
 	// RuntimeBinary runs a static executable built from the function's
@@ -246,6 +253,8 @@ func baseRefFor(runtime string) string {
 		return BaseRefGo124Alpine
 	case RuntimeNode24:
 		return BaseRefNode24
+	case RuntimeNode22Debian:
+		return BaseRefNode22Debian
 	case RuntimePython313:
 		return BaseRefPython313
 	case RuntimeDebianParent:

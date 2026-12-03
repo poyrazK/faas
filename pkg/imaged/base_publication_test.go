@@ -250,7 +250,7 @@ func TestJudgeBaseAdoptionLeavesTheCachedScanAlone(t *testing.T) {
 // vmmd's configuredRuntimeBaseGenerations iterates this list, so the
 // pre-stage publishes exactly the bases the boot gate checks.
 func TestGatedRuntimeBases(t *testing.T) {
-	want := []string{"", RuntimeNode22, RuntimePython312, RuntimeGo124, RuntimeGo124Alpine, RuntimeNode24, RuntimePython313}
+	want := []string{"", RuntimeNode22, RuntimePython312, RuntimeGo124, RuntimeGo124Alpine, RuntimeNode24, RuntimeNode22Debian, RuntimePython313}
 	if got := GatedRuntimeBases(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("GatedRuntimeBases() = %q, want %q", got, want)
 	}

@@ -1937,6 +1937,7 @@ func validateRuntimeBasesEnv(path string, expected map[string]string) error {
 		"FAAS_DEPLOY_BASE_REF_GO124_ALPINE":  "go124_alpine",
 		"FAAS_DEPLOY_BASE_REF_NODE24":        "node24",
 		"FAAS_DEPLOY_BASE_REF_PYTHON313":     "python313",
+		"FAAS_DEPLOY_BASE_REF_NODE22_DEBIAN": "node22_debian",
 	}
 	values := make(map[string]string, len(required))
 	for _, line := range strings.Split(string(body), "\n") {

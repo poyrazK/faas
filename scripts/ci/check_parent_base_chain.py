@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Check that the Debian parent base is a layer prefix of its children (ADR-053).
 
-imaged stages runner-node24 and runner-python312 as a delta over the staged
+imaged stages runner-node24, runner-node22-debian and runner-python312 as a delta over the staged
 base-debian-parent ext4 (pkg/imaged/base_stage.go, ensureBaseExt4ParentRef):
 the parent image's layers must be the first layers of each child image, or
 oci.LayersAboveBase refuses the chain and the node cannot stage the child.
@@ -37,7 +37,8 @@ ACCEPT = ", ".join([
 def child_dockerfiles(base_stage_go: str) -> list[str]:
     """Dockerfiles of the runtimes DefaultRuntimeBaseRefs stages over the Debian parent."""
     runtimes = re.findall(r"\{Runtime:\s*Runtime(\w+),[^}]*ParentRef:\s*BaseRefDebianParent\}", base_stage_go)
-    return [f"images/runner-{name.lower()}.Dockerfile" for name in runtimes]
+    # RuntimeNode22Debian -> images/runner-node22-debian.Dockerfile
+    return [f"images/runner-{re.sub(r'(?<=[0-9a-z])(?=[A-Z])', '-', name).lower()}.Dockerfile" for name in runtimes]
 
 
 #: Build stages whose bytes are only copied into a base, never its parent layer

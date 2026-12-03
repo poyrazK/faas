@@ -450,6 +450,7 @@ release:
     go124_alpine: __RUNTIME_BASE_REF_GO124_ALPINE__
     node24: __RUNTIME_BASE_REF_NODE24__
     python313: __RUNTIME_BASE_REF_PYTHON313__
+    node22_debian: __RUNTIME_BASE_REF_NODE22_DEBIAN__
 
 storage:
   fast_root: /srv/fc

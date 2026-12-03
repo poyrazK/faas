@@ -141,6 +141,16 @@
       "pinned_in_dockerfile": "FROM mirror.gcr.io/library/node:24-trixie-slim@sha256:60587baa7c895cf438d44f691e4ac8248b36c13b26be77332f874bebb3a64201"
     },
     {
+      "dockerfile": "images/runner-node22-debian.Dockerfile",
+      "instruction": "FROM",
+      "alias": "mirror.gcr.io/library/node:22-trixie-slim",
+      "resolved_repo": "mirror.gcr.io/library/node",
+      "resolved_tag": "22-trixie-slim",
+      "platform": "linux/amd64",
+      "digest": "sha256:8658a93ea0778be81c513e04eba758202973b91f8c83144f5a41efbb5d2bf0a9",
+      "pinned_in_dockerfile": "FROM mirror.gcr.io/library/node:22-trixie-slim@sha256:8658a93ea0778be81c513e04eba758202973b91f8c83144f5a41efbb5d2bf0a9"
+    },
+    {
       "dockerfile": "images/runner-python313.Dockerfile",
       "instruction": "FROM",
       "alias": "cgr.dev/chainguard/wolfi-base:latest",
@@ -248,6 +258,17 @@
     },
     {
       "dockerfile": "images/runner-node24.Dockerfile",
+      "instruction": "FROM",
+      "alias": "mirror.gcr.io/library/busybox:1.37.0-musl",
+      "resolved_repo": "mirror.gcr.io/library/busybox",
+      "resolved_tag": "1.37.0-musl",
+      "platform": "linux/amd64",
+      "multi_arch": true,
+      "digest": "sha256:f6a95d611e0a8780fabdb2aec43e31275b2720dfefa3e41b16835bfc42454478",
+      "pinned_in_dockerfile": "FROM mirror.gcr.io/library/busybox:1.37.0-musl@sha256:f6a95d611e0a8780fabdb2aec43e31275b2720dfefa3e41b16835bfc42454478 AS gregale-debug-tools"
+    },
+    {
+      "dockerfile": "images/runner-node22-debian.Dockerfile",
       "instruction": "FROM",
       "alias": "mirror.gcr.io/library/busybox:1.37.0-musl",
       "resolved_repo": "mirror.gcr.io/library/busybox",

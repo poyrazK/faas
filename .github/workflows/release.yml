@@ -935,6 +935,7 @@ jobs:
             images/base-minimal.Dockerfile \
             images/runner-node22.Dockerfile \
             images/runner-node24.Dockerfile \
+            images/runner-node22-debian.Dockerfile \
             images/runner-python312.Dockerfile \
             images/runner-python313.Dockerfile \
             images/runner-go124.Dockerfile \
@@ -1002,6 +1003,7 @@ jobs:
             "GO124 runner-go124"
             "GO124_ALPINE runner-go124-alpine"
             "NODE24 runner-node24"
+            "NODE22_DEBIAN runner-node22-debian"
             "PYTHON313 runner-python313"
           )
           : > "$OUT_DIR/runtime-bases.env"

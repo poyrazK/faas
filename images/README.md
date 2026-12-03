@@ -7,7 +7,7 @@ image or enabling CI. Run repository steps only in Jobs microVMs; a container
 image build or portable fake-executor test is not native execution acceptance.
 See [internal CI](../docs/ops/internal-ci.md#guest-runner-and-scoped-transfers).
 
-`agent-base`, `base-debian-parent`, `base-minimal`, `runner-node22`, `runner-node24`, `runner-python312`, `runner-python313`, `runner-go124`, `runner-go124-alpine`, `builder-base`. Built in CI,
+`agent-base`, `base-debian-parent`, `base-minimal`, `runner-node22`, `runner-node24`, `runner-node22-debian`, `runner-python312`, `runner-python313`, `runner-go124`, `runner-go124-alpine`, `builder-base`. Built in CI,
 staged to /srv/fc/base/ (inside the 60 GB reserve, counted once). drive0 is one of
 these shared read-only base rootfs; per-app layers stack over it via overlayfs.
 Never flatten into one rootfs per app (breaks the 130 MB fleet target).

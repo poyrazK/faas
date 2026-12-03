@@ -20,14 +20,15 @@ func TestConfiguredRuntimeBaseGenerations(t *testing.T) {
 		"FAAS_DEPLOY_BASE_REF_GO124_ALPINE":  "ghcr.io/example/go124-alpine@sha256:" + digest,
 		"FAAS_DEPLOY_BASE_REF_NODE24":        "ghcr.io/example/node24@sha256:" + digest,
 		"FAAS_DEPLOY_BASE_REF_PYTHON313":     "ghcr.io/example/python313@sha256:" + digest,
+		"FAAS_DEPLOY_BASE_REF_NODE22_DEBIAN": "ghcr.io/example/node22-debian@sha256:" + digest,
 		"FAAS_DEPLOY_BASE_REF_DEBIAN_PARENT": "ghcr.io/example/parent@sha256:" + digest,
 	}
 	got, err := configuredRuntimeBaseGenerations(func(key string) string { return env[key] })
 	if err != nil {
 		t.Fatalf("configuredRuntimeBaseGenerations: %v", err)
 	}
-	if len(got) != 7 {
-		t.Fatalf("generation count = %d, want 7", len(got))
+	if len(got) != 8 {
+		t.Fatalf("generation count = %d, want 8", len(got))
 	}
 	key := sched.BaseKeyForArch(imaged.RuntimeGo124, runtime.GOARCH)
 	if got[key] != env["FAAS_DEPLOY_BASE_REF_GO124"] {

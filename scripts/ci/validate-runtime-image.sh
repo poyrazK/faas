@@ -21,7 +21,7 @@ case "${runtime_image}" in
   base-minimal)
     required=(etc/passwd bin/busybox bin/sh usr/bin/env usr/bin/dirname usr/bin/basename)
     ;;
-  runner-node22|runner-node24)
+  runner-node22|runner-node22-debian|runner-node24)
     required=(etc/passwd usr/local/bin/node)
     ;;
   runner-python312|runner-python313|execution-python-data-v1)

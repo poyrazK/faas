@@ -1004,6 +1004,7 @@ func TestValidateRuntimeBasesEnvRequiresAllPinnedRefs(t *testing.T) {
 		"FAAS_DEPLOY_BASE_REF_GO124_ALPINE=ghcr.io/example/runner-go124-alpine@sha256:" + strings.Repeat("d", 64),
 		"FAAS_DEPLOY_BASE_REF_NODE24=ghcr.io/example/runner-node24@sha256:" + strings.Repeat("e", 64),
 		"FAAS_DEPLOY_BASE_REF_PYTHON313=ghcr.io/example/runner-python313@sha256:" + strings.Repeat("f", 64),
+		"FAAS_DEPLOY_BASE_REF_NODE22_DEBIAN=ghcr.io/example/runner-node22-debian@sha256:" + strings.Repeat("9", 64),
 	}, "\n") + "\n"
 	if err := os.WriteFile(path, []byte(valid), 0o600); err != nil {
 		t.Fatal(err)
@@ -1032,6 +1033,7 @@ func TestValidateRuntimeBasesEnvMatchesSignedManifestRefs(t *testing.T) {
 		"FAAS_DEPLOY_BASE_REF_GO124_ALPINE=ghcr.io/example/runner-go124-alpine@sha256:" + strings.Repeat("d", 64),
 		"FAAS_DEPLOY_BASE_REF_NODE24=ghcr.io/example/runner-node24@sha256:" + strings.Repeat("e", 64),
 		"FAAS_DEPLOY_BASE_REF_PYTHON313=ghcr.io/example/runner-python313@sha256:" + strings.Repeat("f", 64),
+		"FAAS_DEPLOY_BASE_REF_NODE22_DEBIAN=ghcr.io/example/runner-node22-debian@sha256:" + strings.Repeat("9", 64),
 	} {
 		body += line + "\n"
 	}
@@ -1047,6 +1049,7 @@ func TestValidateRuntimeBasesEnvMatchesSignedManifestRefs(t *testing.T) {
 		"go124_alpine":  "ghcr.io/example/runner-go124-alpine@sha256:" + strings.Repeat("d", 64),
 		"node24":        "ghcr.io/example/runner-node24@sha256:" + strings.Repeat("e", 64),
 		"python313":     "ghcr.io/example/runner-python313@sha256:" + strings.Repeat("f", 64),
+		"node22_debian": "ghcr.io/example/runner-node22-debian@sha256:" + strings.Repeat("9", 64),
 	}
 	if err := validateRuntimeBasesEnv(path, expected); err != nil {
 		t.Fatalf("signed runtime contract rejected: %v", err)
@@ -1735,7 +1738,7 @@ func TestDeployJoinApply_RendersProviderConnectionOverride(t *testing.T) {
 	if err := os.WriteFile(runtimeBasesEnv, []byte(
 		"FAAS_DEPLOY_BASE_REF_MINIMAL=ghcr.io/example/base-minimal@sha256:0000000000000000000000000000000000000000000000000000000000000000\n"+
 			"FAAS_DEPLOY_BASE_REF_DEBIAN_PARENT=ghcr.io/example/base-debian-parent@sha256:7777777777777777777777777777777777777777777777777777777777777777\n"+
-			"FAAS_DEPLOY_BASE_REF_NODE22=ghcr.io/example/runner-node22@sha256:1111111111111111111111111111111111111111111111111111111111111111\n"+"FAAS_DEPLOY_BASE_REF_PYTHON312=ghcr.io/example/runner-python312@sha256:2222222222222222222222222222222222222222222222222222222222222222\n"+"FAAS_DEPLOY_BASE_REF_GO124=ghcr.io/example/runner-go124@sha256:3333333333333333333333333333333333333333333333333333333333333333\n"+"FAAS_DEPLOY_BASE_REF_GO124_ALPINE=ghcr.io/example/runner-go124-alpine@sha256:4444444444444444444444444444444444444444444444444444444444444444\n"+"FAAS_DEPLOY_BASE_REF_NODE24=ghcr.io/example/runner-node24@sha256:5555555555555555555555555555555555555555555555555555555555555555\n"+"FAAS_DEPLOY_BASE_REF_PYTHON313=ghcr.io/example/runner-python313@sha256:6666666666666666666666666666666666666666666666666666666666666666\n"), 0o600); err != nil {
+			"FAAS_DEPLOY_BASE_REF_NODE22=ghcr.io/example/runner-node22@sha256:1111111111111111111111111111111111111111111111111111111111111111\n"+"FAAS_DEPLOY_BASE_REF_PYTHON312=ghcr.io/example/runner-python312@sha256:2222222222222222222222222222222222222222222222222222222222222222\n"+"FAAS_DEPLOY_BASE_REF_GO124=ghcr.io/example/runner-go124@sha256:3333333333333333333333333333333333333333333333333333333333333333\n"+"FAAS_DEPLOY_BASE_REF_GO124_ALPINE=ghcr.io/example/runner-go124-alpine@sha256:4444444444444444444444444444444444444444444444444444444444444444\n"+"FAAS_DEPLOY_BASE_REF_NODE24=ghcr.io/example/runner-node24@sha256:5555555555555555555555555555555555555555555555555555555555555555\n"+"FAAS_DEPLOY_BASE_REF_PYTHON313=ghcr.io/example/runner-python313@sha256:6666666666666666666666666666666666666666666666666666666666666666\n"+"FAAS_DEPLOY_BASE_REF_NODE22_DEBIAN=ghcr.io/example/runner-node22-debian@sha256:8888888888888888888888888888888888888888888888888888888888888888\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	fleetIdentity, err := age.GenerateX25519Identity()

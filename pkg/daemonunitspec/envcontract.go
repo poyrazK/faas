@@ -322,6 +322,7 @@ var EnvContract = []EnvVar{
 	{Name: "FAAS_DEPLOY_BASE_REF_GO124_ALPINE", Owners: []string{"shared"}, Source: EnvSourceEnvFile},
 	{Name: "FAAS_DEPLOY_BASE_REF_MINIMAL", Owners: []string{"shared"}, Source: EnvSourceEnvFile},
 	{Name: "FAAS_DEPLOY_BASE_REF_NODE22", Owners: []string{"shared"}, Source: EnvSourceEnvFile},
+	{Name: "FAAS_DEPLOY_BASE_REF_NODE22_DEBIAN", Owners: []string{"shared"}, Source: EnvSourceEnvFile},
 	{Name: "FAAS_DEPLOY_BASE_REF_NODE24", Owners: []string{"shared"}, Source: EnvSourceEnvFile},
 	{Name: "FAAS_DEPLOY_BASE_REF_PYTHON312", Owners: []string{"shared"}, Source: EnvSourceEnvFile},
 	{Name: "FAAS_DEPLOY_BASE_REF_PYTHON313", Owners: []string{"shared"}, Source: EnvSourceEnvFile},

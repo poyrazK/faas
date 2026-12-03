@@ -1095,6 +1095,8 @@ var DefaultRuntimeBaseRefs = []RuntimeBaseRef{
 	{Runtime: RuntimeGo124, Ref: BaseRefGo124, EnvOverride: "FAAS_DEPLOY_BASE_REF_GO124"},
 	{Runtime: RuntimeGo124Alpine, Ref: BaseRefGo124Alpine, EnvOverride: "FAAS_DEPLOY_BASE_REF_GO124_ALPINE"},
 	{Runtime: RuntimeNode24, Ref: BaseRefNode24, EnvOverride: "FAAS_DEPLOY_BASE_REF_NODE24", ParentRef: BaseRefDebianParent},
+	// ADR-1500 amendment 5: Debian Node 22 for shared-runtime source apps.
+	{Runtime: RuntimeNode22Debian, Ref: BaseRefNode22Debian, EnvOverride: "FAAS_DEPLOY_BASE_REF_NODE22_DEBIAN", ParentRef: BaseRefDebianParent},
 	{Runtime: RuntimePython313, Ref: BaseRefPython313, EnvOverride: "FAAS_DEPLOY_BASE_REF_PYTHON313"},
 }
 

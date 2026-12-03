@@ -24,6 +24,7 @@ images=(
   base-minimal
   runner-node22
   runner-node24
+  runner-node22-debian
   runner-python312
   runner-python313
   execution-python-data-v1

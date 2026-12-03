@@ -21,7 +21,7 @@ class ChildDockerfileTests(unittest.TestCase):
     def test_reads_parent_rows_from_default_runtime_base_refs(self):
         source = (check.ROOT / "pkg/imaged/base_stage.go").read_text()
         self.assertEqual(sorted(check.child_dockerfiles(source)),
-                         ["images/runner-node24.Dockerfile", "images/runner-python312.Dockerfile"])
+                         ["images/runner-node22-debian.Dockerfile", "images/runner-node24.Dockerfile", "images/runner-python312.Dockerfile"])
 
 
 class ChainProblemTests(unittest.TestCase):

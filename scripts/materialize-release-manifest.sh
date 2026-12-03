@@ -124,7 +124,8 @@ GO124_REF=$(runtime_ref FAAS_DEPLOY_BASE_REF_GO124)
 GO124_ALPINE_REF=$(runtime_ref FAAS_DEPLOY_BASE_REF_GO124_ALPINE)
 NODE24_REF=$(runtime_ref FAAS_DEPLOY_BASE_REF_NODE24)
 PYTHON313_REF=$(runtime_ref FAAS_DEPLOY_BASE_REF_PYTHON313)
-for runtime_ref_value in "$MINIMAL_REF" "$DEBIAN_PARENT_REF" "$NODE22_REF" "$PYTHON312_REF" "$GO124_REF" "$GO124_ALPINE_REF" "$NODE24_REF" "$PYTHON313_REF"; do
+NODE22_DEBIAN_REF=$(runtime_ref FAAS_DEPLOY_BASE_REF_NODE22_DEBIAN)
+for runtime_ref_value in "$MINIMAL_REF" "$DEBIAN_PARENT_REF" "$NODE22_REF" "$PYTHON312_REF" "$GO124_REF" "$GO124_ALPINE_REF" "$NODE24_REF" "$PYTHON313_REF" "$NODE22_DEBIAN_REF"; do
   if [[ ! "$runtime_ref_value" =~ ^[^#[:space:]=]+@sha256:[0-9a-f]{64}$ ]]; then
     echo "materialize-release-manifest: runtime contract contains an invalid digest-pinned OCI reference" >&2
     exit 2
@@ -147,7 +148,8 @@ awk -v release_id="$release_id" -v release_sha="$GIT_SHA" \
   -v go124_ref="$GO124_REF" \
   -v go124_alpine_ref="$GO124_ALPINE_REF" \
   -v node24_ref="$NODE24_REF" \
-  -v python313_ref="$PYTHON313_REF" '
+  -v python313_ref="$PYTHON313_REF" \
+  -v node22_debian_ref="$NODE22_DEBIAN_REF" '
   function fail(message) {
     print "materialize-release-manifest: " message > "/dev/stderr"
     exit 1
@@ -234,6 +236,11 @@ awk -v release_id="$release_id" -v release_sha="$GIT_SHA" \
     runtime_base_refs++
     next
   }
+  in_release && /^    node22_debian:[[:space:]]/ {
+    print "    node22_debian: " node22_debian_ref
+    runtime_base_refs++
+    next
+  }
   in_release && /^[^[:space:]#]/ {
     in_release = 0
   }
@@ -251,8 +258,8 @@ awk -v release_id="$release_id" -v release_sha="$GIT_SHA" \
     if (firecracker_digest != "" && firecracker_digests != 1) {
       fail("template must contain one indented release.firecracker_digest when an override is supplied")
     }
-    if (runtime_base_refs != 8) {
-      fail("template must contain the eight runtime_base_refs entries")
+    if (runtime_base_refs != 9) {
+      fail("template must contain the nine runtime_base_refs entries")
     }
   }
 ' "$TEMPLATE" > "$tmp"
