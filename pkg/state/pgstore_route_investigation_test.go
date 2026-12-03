@@ -3,6 +3,7 @@ package state_test
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -15,6 +16,65 @@ import (
 	"github.com/onebox-faas/faas/pkg/state"
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
 )
+
+func TestPgRouteReleaseMarkersSurviveRepromotion(t *testing.T) {
+	store, pool, ctx := pgStoreWithPool(t)
+	account, app, recorded, legacy := healthFixture(t, store)
+	start := time.Now().UTC().Truncate(time.Minute).Add(-time.Hour)
+	created, firstTraffic := start.Add(-time.Minute), start
+	until, repromoted := start.Add(15*time.Minute), start.Add(30*time.Minute)
+	if _, err := pool.Exec(ctx, `
+		UPDATE deployments
+		SET created_at=$1, rollout_started_at=NULL, promoted_at=$2
+		WHERE id IN ($3, $4)`, created, firstTraffic, recorded.ID, legacy.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO deployment_first_traffic (deployment_id, recorded_at, serving_before, entered_at_full_traffic)
+		VALUES ($1, $2, '[]'::jsonb, true)
+		ON CONFLICT (deployment_id) DO UPDATE
+		SET recorded_at=excluded.recorded_at, entered_at_full_traffic=true`, recorded.ID, firstTraffic); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, "DELETE FROM deployment_first_traffic WHERE deployment_id=$1", legacy.ID); err != nil {
+		t.Fatal(err)
+	}
+	args := sqlc.ListRouteTrafficReleasesParams{
+		AccountID: mustPgUUID(t, account.ID), AppID: mustPgUUID(t, app.ID),
+		Scope: api.DefaultEnvScope, WindowUntil: state.NewPgtypeTime(until),
+	}
+	readMarkers := func() []sqlc.ListRouteTrafficReleasesRow {
+		t.Helper()
+		rows, err := store.ListRouteTrafficReleases(ctx, args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rows
+	}
+	checkMarker := func(rows []sqlc.ListRouteTrafficReleasesRow, id, kind string, at time.Time) {
+		t.Helper()
+		index := slices.IndexFunc(rows, func(row sqlc.ListRouteTrafficReleasesRow) bool { return row.ID == id })
+		if index < 0 {
+			t.Fatalf("release %s missing from historical window: %+v", id, rows)
+		}
+		row := rows[index]
+		if row.MarkerKind != kind || !row.MarkerAt.Time.Equal(at) {
+			t.Fatalf("release %s marker = %s at %s, want %s at %s", id, row.MarkerKind, row.MarkerAt.Time, kind, at)
+		}
+	}
+	before := readMarkers()
+	checkMarker(before, recorded.ID, "promoted", firstTraffic)
+	checkMarker(before, legacy.ID, "promoted", firstTraffic)
+	if _, err := pool.Exec(ctx, `
+		UPDATE deployments
+		SET status='superseded', traffic_percent=0, promoted_at=$1
+		WHERE id IN ($2, $3)`, repromoted, recorded.ID, legacy.ID); err != nil {
+		t.Fatal(err)
+	}
+	after := readMarkers()
+	checkMarker(after, recorded.ID, "promoted", firstTraffic)
+	checkMarker(after, legacy.ID, "created", created)
+}
 
 func TestPgRouteReleaseOverlapSurvivesRollbackPreparation(t *testing.T) {
 	store, pool, ctx := pgStoreWithPool(t)

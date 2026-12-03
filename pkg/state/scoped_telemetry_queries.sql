@@ -49,13 +49,22 @@ SELECT coalesce(sum(requests),0)::bigint AS requests,
 FROM ranked;
 
 -- name: ListRouteTrafficReleases :many
+-- First-traffic receipts survive later promotions. For deployments without a
+-- receipt, use the creation marker when the mutable timestamps are too recent.
 WITH releases AS (
   SELECT d.id, d.scope, d.revision, d.commit_sha, d.status, d.traffic_percent,
-         d.created_at, coalesce(d.rollout_started_at, d.promoted_at, d.created_at)::timestamptz AS marker_at,
-         (CASE WHEN d.rollout_started_at IS NOT NULL THEN 'rollout_started'
-               WHEN d.promoted_at IS NOT NULL THEN 'promoted' ELSE 'created' END)::text AS marker_kind,
+         coalesce(f.recorded_at,
+                  CASE WHEN d.rollout_started_at<sqlc.arg(window_until)::timestamptz THEN d.rollout_started_at END,
+                  CASE WHEN d.promoted_at<sqlc.arg(window_until)::timestamptz THEN d.promoted_at END,
+                  d.created_at)::timestamptz AS marker_at,
+         (CASE WHEN f.recorded_at IS NOT NULL THEN
+                 CASE WHEN f.entered_at_full_traffic THEN 'promoted' ELSE 'rollout_started' END
+               WHEN d.rollout_started_at<sqlc.arg(window_until)::timestamptz THEN 'rollout_started'
+               WHEN d.promoted_at<sqlc.arg(window_until)::timestamptz THEN 'promoted'
+               ELSE 'created' END)::text AS marker_kind,
          (d.id IN (sqlc.arg(baseline_id)::uuid, sqlc.arg(candidate_id)::uuid)) AS selected
   FROM deployments d JOIN apps a ON a.id=d.app_id
+  LEFT JOIN deployment_first_traffic f ON f.deployment_id=d.id
   WHERE a.id=sqlc.arg(app_id)::uuid AND a.account_id=sqlc.arg(account_id)::uuid AND a.status<>'deleted'
   AND d.deleted_at IS NULL
   AND (d.status IN ('live', 'superseded') OR d.promoted_at IS NOT NULL OR d.rollout_started_at IS NOT NULL)

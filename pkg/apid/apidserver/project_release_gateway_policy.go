@@ -27,7 +27,11 @@ func (s *server) projectReleaseGatewayPolicy(r *http.Request, acct state.Account
 		logCustomerFailure(s.log, "read activation membership for gateway policy comparison", err)
 		return out
 	}
-	if members == nil {
+	switch {
+	case members == nil:
+		return out
+	case len(members) == 0:
+		out.Coverage = api.ProjectReleaseImpactComplete
 		return out
 	}
 	apps, err := s.projectGatewayPolicyApps(r, acct, project, members)
@@ -36,7 +40,6 @@ func (s *server) projectReleaseGatewayPolicy(r *http.Request, acct state.Account
 		return out
 	}
 	if len(apps) == 0 {
-		out.Coverage = api.ProjectReleaseImpactComplete
 		return out
 	}
 	ids := make([]string, 0, len(apps))
@@ -53,6 +56,9 @@ func (s *server) projectReleaseGatewayPolicy(r *http.Request, acct state.Account
 		byApp[pair.AppID] = pair
 	}
 	out.Coverage = api.ProjectReleaseImpactComplete
+	if len(apps) < len(members) {
+		out.Coverage = api.ProjectReleaseImpactPartial
+	}
 	compared := 0
 	for _, app := range apps {
 		pair := byApp[app.ID]

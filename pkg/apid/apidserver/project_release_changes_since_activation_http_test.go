@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/apidserver"
 	"github.com/onebox-faas/faas/pkg/cursor"
@@ -24,6 +25,23 @@ type projectSinceActivationLedgerFixture struct {
 	sealedUnavailable   bool
 	sealedReads         int
 	snapshotUnavailable bool
+	missingWorkloadID   string
+	omitWorkloads       bool
+}
+
+func (f *projectSinceActivationLedgerFixture) ProjectReleaseActivationMembers(ctx context.Context, accountID, projectID, environment, activationID string) (map[string]string, error) {
+	members, err := f.MemStore.ProjectReleaseActivationMembers(ctx, accountID, projectID, environment, activationID)
+	if err == nil && members != nil && f.missingWorkloadID != "" {
+		members[f.missingWorkloadID] = f.missingWorkloadID
+	}
+	return members, err
+}
+
+func (f *projectSinceActivationLedgerFixture) AppsForProject(ctx context.Context, accountID, projectID string) ([]state.App, error) {
+	if f.omitWorkloads {
+		return nil, nil
+	}
+	return f.MemStore.AppsForProject(ctx, accountID, projectID)
 }
 
 func TestProjectReleaseChangesSinceActivationAfterDeactivation(t *testing.T) {
@@ -304,6 +322,18 @@ func TestProjectReleaseChangesSinceOneActivation(t *testing.T) {
 	}
 	initialDiff := readDiff("")
 	checkGatewayNet(initialDiff.GatewayPolicy, 3, 60)
+	fixture.missingWorkloadID = uuid.NewString()
+	gateway := readDiff("").GatewayPolicy
+	if gateway == nil || gateway.Coverage != api.ProjectReleaseImpactPartial || len(gateway.Workloads) != 1 {
+		t.Fatalf("gateway comparison with one omitted workload = %+v", gateway)
+	}
+	fixture.omitWorkloads = true
+	gateway = readDiff("").GatewayPolicy
+	if gateway == nil || gateway.Coverage != api.ProjectReleaseImpactUnavailable || len(gateway.Workloads) != 0 {
+		t.Fatalf("gateway comparison without readable workloads = %+v", gateway)
+	}
+	fixture.missingWorkloadID = ""
+	fixture.omitWorkloads = false
 	checkSealedSummary(initialDiff.SealedVariables, 2, 2)
 	first := initialDiff.ChangeTimeline
 	changes := []api.ProjectReleaseEnvironmentConfigChange{{Key: "CHECKOUT_TIMEOUT_MS", Kind: "added"}}
