@@ -321,8 +321,15 @@ func TestHiddenDebuggerSubcommandsLeaveDebugUsage(t *testing.T) {
 
 	api.setHidden()
 	t.Setenv("FAAS_COMPLETION_CACHE_PATH", filepath.Join(t.TempDir(), "cache2.json"))
-	if usage := debugUsageOutput(t, "debug"); !strings.Contains(usage, "<status|start|incidents|rollout|requests|coverage|dependencies|running|regressions|compare|bundle|verify|continue|investigate|handoff|evidence>") {
+	if usage := debugUsageOutput(t, "debug"); !strings.Contains(usage, "usage: gregale debug <command>") ||
+		!strings.Contains(usage, "All options: gregale debug --help") {
 		t.Fatalf("debug usage with every capability shown = %q", usage)
+	}
+	help = debugUsageOutput(t, "debug", "--help")
+	for _, exposed := range []string{"  requests list ", "  compare ", "  bundle ", "  evidence "} {
+		if !strings.Contains(help, exposed) {
+			t.Fatalf("debug --help with every capability shown is missing %q:\n%s", exposed, help)
+		}
 	}
 }
 
@@ -353,7 +360,7 @@ func TestMetricsServicesFollowsServiceMapVisibility(t *testing.T) {
 func debugUsageOutput(t *testing.T, args ...string) string {
 	t.Helper()
 	stdout, stderr, restore := main.SwapIO(t)
+	defer restore()
 	main.Run(args)
-	restore()
 	return stdout.String() + stderr()
 }
