@@ -71,8 +71,8 @@ groups:
           )
           unless (timestamp(up{job="gatewayd-internal"} offset 2m)
             > faas_cache_activity_scrape_gap_candidate_timestamp_seconds)
-      # Coverage must use a current HTTP-SD snapshot. Keep the gaps so an
-      # updated roster cannot make the previous window appear complete.
+      # Coverage requires a current HTTP-SD snapshot with no rejected targets.
+      # Keep the gaps so a repaired roster cannot certify the previous window.
       - record: faas_cache_activity_discovery_gap
         expr: |
           (
@@ -81,8 +81,10 @@ groups:
               (faas_compute_metrics_discovery_last_success_timestamp_seconds:by_job{job="gatewayd-internal"} > 0)
               and (time() - faas_compute_metrics_discovery_last_success_timestamp_seconds:by_job{job="gatewayd-internal"} >= 0)
               and (time() - faas_compute_metrics_discovery_last_success_timestamp_seconds:by_job{job="gatewayd-internal"} <= 120)
+              and (faas_compute_metrics_discovery_invalid_targets:by_job{job="gatewayd-internal"} == 0)
             )
           )
+          or group(faas_compute_metrics_discovery_invalid_targets:by_job{job="gatewayd-internal"} > 0)
           or (group(up{job="gatewayd-internal",gateway_topology!="single-box"}) * 0)
       # A failure can sit between the checkpoint and several healthy scrapes
       # if rule evaluations are delayed. Only emit on a new successful scrape.

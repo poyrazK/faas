@@ -147,6 +147,8 @@ tests:
         values: '1x28'
       - series: 'apid_metrics_discovery_targets{job="apid",exported_job="gatewayd-internal"}'
         values: '1x28'
+      - series: 'apid_metrics_discovery_invalid_targets{job="apid",exported_job="gatewayd-internal"}'
+        values: '0x28'
       - series: 'apid_metrics_discovery_last_success_timestamp_seconds{job="apid",exported_job="gatewayd-internal"}'
         values: '15x13 210x14'
     promql_expr_test:
@@ -167,6 +169,39 @@ tests:
             value: 1
       - expr: faas_cache_activity_discovery_gap
         eval_time: 4m
+        exp_samples:
+          - labels: faas_cache_activity_discovery_gap
+            value: 0
+  - interval: 15s
+    input_series:
+      - series: 'up{job="gatewayd-internal",instance="online"}'
+        values: '1x9 stale _x4 1x12'
+      - series: 'apid_metrics_discovery_registry_nodes{job="apid",exported_job="gatewayd-internal"}'
+        values: '2x9 1x18'
+      - series: 'apid_metrics_discovery_targets{job="apid",exported_job="gatewayd-internal"}'
+        values: '1x9 0x5 1x12'
+      - series: 'apid_metrics_discovery_invalid_targets{job="apid",exported_job="gatewayd-internal"}'
+        values: '1x15 0x12'
+      - series: 'apid_metrics_discovery_last_success_timestamp_seconds{job="apid",exported_job="gatewayd-internal"}'
+        values: '0+15x28'
+    promql_expr_test:
+      - expr: 'faas_compute_metrics_scrape_coverage:by_job{job="gatewayd-internal"}'
+        eval_time: 2m
+        exp_samples:
+          - labels: 'faas_compute_metrics_scrape_coverage:by_job{job="gatewayd-internal"}'
+            value: 1
+      - expr: faas_cache_activity_discovery_gap
+        eval_time: 2m
+        exp_samples:
+          - labels: faas_cache_activity_discovery_gap
+            value: 1
+      - expr: faas_cache_activity_discovery_gap
+        eval_time: 3m
+        exp_samples:
+          - labels: faas_cache_activity_discovery_gap
+            value: 1
+      - expr: faas_cache_activity_discovery_gap
+        eval_time: 5m
         exp_samples:
           - labels: faas_cache_activity_discovery_gap
             value: 0

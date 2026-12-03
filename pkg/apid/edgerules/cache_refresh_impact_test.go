@@ -235,7 +235,7 @@ func TestEdgeRuleStatsScopesCacheRefreshImpact(t *testing.T) {
 }
 
 func TestCacheRefreshImpactCountsStartupWake(t *testing.T) {
-	query := cacheRefreshImpactQuery("app", "rule")
+	query := cacheRefreshImpactQuery("app", "rule", time.Unix(25*3600, 0))
 	fixture := fmt.Sprintf(`evaluation_interval: 1m
 tests:
 - interval: 1m
@@ -271,7 +271,7 @@ tests:
 }
 
 func TestCacheRefreshImpactCountsWakesBeforeFirstHourlyScrape(t *testing.T) {
-	query := cacheRefreshImpactQuery("app", "rule")
+	query := cacheRefreshImpactQuery("app", "rule", time.Unix(24*3600, 0))
 	// Scrapes occur every 15 seconds, offset 5 seconds from the hour.
 	// Each wake is reflected in the first scrape after its hour boundary.
 	values := func(counter func(step int) int) string {
@@ -312,8 +312,8 @@ tests:
 }
 
 func TestCacheRefreshImpactChecksDroppedActivityInEachWindow(t *testing.T) {
-	query := func(app string) string {
-		return "round(sum((" + cacheRefreshImpactQuery(app, "rule") + `) and on (outcome) gateway_response_cache_rule_activity_total{outcome="eligible_get"}))`
+	query := func(app string, hour int64) string {
+		return "round(sum((" + cacheRefreshImpactQuery(app, "rule", time.Unix(hour*3600, 0)) + `) and on (outcome) gateway_response_cache_rule_activity_total{outcome="eligible_get"}))`
 	}
 	// Both gateways report scrape health. Only one exports rule counters.
 	// The other drops this app's updates before it ever creates a series.
@@ -350,23 +350,23 @@ tests:
   - series: 'gateway_response_cache_rule_activity_total{app="after",rule="rule",instance="complete",outcome="automatic_refresh_wake"}'
     values: '0x2940'
   promql_expr_test:
-  - expr: '%[1]s'
+  - expr: '%s'
     eval_time: 24h
     exp_samples: []
-  - expr: '%[1]s'
+  - expr: '%s'
     eval_time: 49h
     exp_samples:
     - labels: '{}'
       value: 1440
-  - expr: '%[2]s'
+  - expr: '%s'
     eval_time: 24h
     exp_samples:
     - labels: '{}'
       value: 1440
-  - expr: '%[2]s'
+  - expr: '%s'
     eval_time: 49h
     exp_samples: []
-`, query("before"), query("after"))
+`, query("before", 24), query("before", 49), query("after", 24), query("after", 49))
 	testCacheRefreshImpactPromQL(t, fixture)
 }
 
@@ -395,7 +395,7 @@ tests:
   - expr: '%s'
     eval_time: 24h
     exp_samples: []
-`, cacheRefreshImpactQuery("app", "rule"))
+`, cacheRefreshImpactQuery("app", "rule", time.Unix(24*3600, 0)))
 	testCacheRefreshImpactPromQL(t, fixture)
 }
 

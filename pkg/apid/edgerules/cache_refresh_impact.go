@@ -51,12 +51,11 @@ func compareCacheRefreshImpact(ctx context.Context, client *promql.Client, histo
 	if client == nil {
 		return out
 	}
-	query := cacheRefreshImpactQuery(rule.AppID, rule.ID)
-	before, err := client.QueryVectorStrictAt(ctx, query, beforeEnd)
+	before, err := client.QueryVectorStrictAt(ctx, cacheRefreshImpactQuery(rule.AppID, rule.ID, beforeEnd), beforeEnd)
 	if err != nil {
 		return out
 	}
-	after, err := client.QueryVectorStrictAt(ctx, query, afterEnd)
+	after, err := client.QueryVectorStrictAt(ctx, cacheRefreshImpactQuery(rule.AppID, rule.ID, afterEnd), afterEnd)
 	if err != nil {
 		return out
 	}
@@ -160,7 +159,7 @@ func sameCacheRuleExpiry(a, b *time.Time) bool {
 	return a.Equal(*b)
 }
 
-func cacheRefreshImpactQuery(appID, ruleID string) string {
+func cacheRefreshImpactQuery(appID, ruleID string, end time.Time) string {
 	// The range starts between hour boundaries so both Prometheus 2 and 3
 	// select exactly 24 hourly points for the coverage check.
 	const outcomes = "eligible_get|automatic_refresh_wake|route_wake"
@@ -172,9 +171,8 @@ func cacheRefreshImpactQuery(appID, ruleID string) string {
 	present := fmt.Sprintf(`group without(cache_activity_generation) (present_over_time(%s[24h]))`, series)
 	incomplete := fmt.Sprintf(`(%[1]s unless (count_over_time(%[2]s) == 24)) or (count without (outcome) (%[1]s) != 3)`, present, coverage)
 
-	totals := promql.CacheRuleActivityIncrease(appID, ruleID, outcomes, cacheRefreshImpactWindow)
-	telemetry := promql.CacheActivityWindowCoverage(appID, cacheRefreshImpactWindow)
-	return fmt.Sprintf(`(sum without(cache_activity_generation) (%s) unless on() (%s)) and on() %s`, totals, incomplete, telemetry)
+	totals := promql.CacheRuleActivityQuery(appID, ruleID, outcomes, cacheRefreshImpactWindow, end.Add(-cacheRefreshImpactWindow))
+	return fmt.Sprintf(`(sum without(cache_activity_generation) (%s) unless on() (%s))`, totals, incomplete)
 }
 
 func cacheRefreshImpactWindowFromSamples(samples []promql.VectorSample, end time.Time) (*api.CacheRefreshImpactWindow, map[string]struct{}) {
