@@ -202,7 +202,7 @@ func collectLogWindow(stream logWindowStream, window appLogWindow, out *logWindo
 		}
 		if f.GetIsGap() || !f.GetWrittenAt().IsValid() {
 			switch f.GetGapReason() {
-			case "ring_coverage_unknown", "window_not_closed":
+			case "ring_coverage_unknown", "window_not_closed", "allowance_dropped", "allowance_coverage_unknown", "worker_scan_limit":
 				out.Reason = f.GetGapReason()
 			default:
 				out.Reason = "target_log_gap"
@@ -214,7 +214,9 @@ func collectLogWindow(stream logWindowStream, window appLogWindow, out *logWindo
 			continue
 		}
 		if len(out.Lines) == window.limit {
-			out.Reason = "line_limit"
+			if out.Reason == "" {
+				out.Reason = "line_limit"
+			}
 			return
 		}
 		level := strings.ToLower(f.GetLevel())

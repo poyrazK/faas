@@ -110,7 +110,7 @@ func (s *Server) Logs(req *vmmdpb.LogsRequest, stream vmmdpb.Vmmd_LogsServer) er
 			sendErr = status.Error(codes.InvalidArgument, "invalid log window end")
 			return sendErr
 		}
-		sendErr = streamLogWindow(stream, ring.SnapshotWindow(sinceTime, end, wire.LogWindowMaxFrames), sinceTime, end)
+		sendErr = streamLogWindow(stream, ring.SnapshotWindow(sinceTime, end, wire.LogWindowMaxFrames, wire.LogWindowMaxScan), sinceTime, end)
 		return sendErr
 	}
 
@@ -239,8 +239,14 @@ func streamLogWindow(stream vmmdpb.Vmmd_LogsServer, snapshot logbuf.WindowSnapsh
 		reason, boundary = "ring_coverage_unknown", snapshot.OpenedAt
 	case end.After(snapshot.ReadAt):
 		reason, boundary = "window_not_closed", snapshot.ReadAt
+	case snapshot.AllowanceLoss:
+		reason = "allowance_dropped"
+	case snapshot.AllowanceUnknown:
+		reason = "allowance_coverage_unknown"
 	case !snapshot.EvictedThrough.IsZero() && !snapshot.EvictedThrough.Before(start):
 		reason, boundary = "since_below_retained", snapshot.EvictedThrough
+	case snapshot.ScanLimited:
+		reason = "worker_scan_limit"
 	}
 	if reason != "" {
 		if err := stream.Send(gapResponse(boundary, reason)); err != nil {

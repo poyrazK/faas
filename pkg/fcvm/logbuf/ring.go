@@ -15,6 +15,7 @@ package logbuf
 import (
 	"bytes"
 	"encoding/json"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -83,16 +84,17 @@ type Ring struct {
 	// total (SetBudget).
 	budget *Budget
 
-	mu             sync.Mutex
-	lines          []Line    // ring slot array, oldest at head
-	head           int       // index of the oldest retained line
-	size           int       // number of retained lines (0..len(lines))
-	totalBytes     int       // sum of Line.Line payload lengths
-	openedAt       time.Time // host time when this ring generation began
-	evictedThrough time.Time // greatest host timestamp evicted from this ring
-	nextSeq        int64     // monotonic per-ring; the Seq assigned to the next Write that completes a line
-	tail           []byte    // partial-line buffer for Write's bytes without a '\n'
-	subs           []chan Line
+	mu                        sync.Mutex
+	lines                     []Line    // ring slot array, oldest at head
+	head                      int       // index of the oldest retained line
+	size                      int       // number of retained lines (0..len(lines))
+	totalBytes                int       // sum of Line.Line payload lengths
+	openedAt                  time.Time // host time when this ring generation began
+	evictedThrough            time.Time // greatest host timestamp evicted from this ring
+	windowTimestampsUnordered bool      // reordering or a backward wall clock requires a bounded linear scan
+	nextSeq                   int64     // monotonic per-ring; the Seq assigned to the next Write that completes a line
+	tail                      []byte    // partial-line buffer for Write's bytes without a '\n'
+	subs                      []chan Line
 
 	// hourlyAllowance bounds the line bytes the ring accepts per UTC hour
 	// (ADR-20261104085150); 0 is unbounded. Past it, lines are dropped
@@ -103,6 +105,11 @@ type Ring struct {
 	allowanceUsed   int64
 	allowanceNoted  bool
 	allowanceDrops  int64
+	// A bounded journal of known ingestion losses, allocated only if an
+	// allowance is hit. Each entry covers the first through last drop in
+	// one UTC minute. Older discarded evidence leaves a conservative watermark.
+	allowanceDropSpans          []allowanceDropSpan
+	allowanceDropUnknownThrough time.Time
 
 	// onSlowSubscriber (issue #309 / tier-2 DX) is invoked once
 	// per dropped LINE (i.e. once per commitLocked call where
@@ -314,6 +321,41 @@ func (r *Ring) Write(stream string, p []byte) (int, error) {
 // original commit could not compensate for a single line > maxBytes).
 // AllowanceNotice is the line a ring commits, once per hour, when its hourly
 // byte allowance drops output.
+const maxAllowanceDropSpans = 120
+
+type allowanceDropSpan struct {
+	minute, first, last time.Time
+}
+
+// recordAllowanceDropLocked keeps the point stamps for the common one-drop
+// case; coalescing many drops in a minute can only over-report coverage loss.
+func (r *Ring) recordAllowanceDropLocked(at time.Time) {
+	at = at.UTC()
+	minute := at.Truncate(time.Minute)
+	n := len(r.allowanceDropSpans)
+	if n > 0 && r.allowanceDropSpans[n-1].minute.Equal(minute) {
+		span := &r.allowanceDropSpans[n-1]
+		if at.Before(span.first) {
+			span.first = at
+		}
+		if at.After(span.last) {
+			span.last = at
+		}
+		return
+	}
+	span := allowanceDropSpan{minute: minute, first: at, last: at}
+	if n == maxAllowanceDropSpans {
+		oldest := r.allowanceDropSpans[0].last
+		if oldest.After(r.allowanceDropUnknownThrough) {
+			r.allowanceDropUnknownThrough = oldest
+		}
+		copy(r.allowanceDropSpans, r.allowanceDropSpans[1:])
+		r.allowanceDropSpans[n-1] = span
+		return
+	}
+	r.allowanceDropSpans = append(r.allowanceDropSpans, span)
+}
+
 const AllowanceNotice = "[gregale] this instance reached its plan's hourly log allowance; further output is dropped until the next UTC hour"
 
 // SetHourlyByteAllowance bounds the line bytes the ring accepts per UTC hour
@@ -345,6 +387,7 @@ func (r *Ring) overAllowanceLocked(stream, line string, now time.Time) bool {
 		return false
 	}
 	r.allowanceDrops++
+	r.recordAllowanceDropLocked(now)
 	if !r.allowanceNoted {
 		r.allowanceNoted = true
 		r.acceptLocked(stream, AllowanceNotice, now)
@@ -371,6 +414,11 @@ func (r *Ring) acceptLocked(stream, line string, now time.Time) {
 		// apid_logs_dropped_total — this is a ring-integrity
 		// event, not a customer log filtering event.
 		return
+	}
+	// Log windows compare wall timestamps from the API. Only seek by
+	// timestamp if retained entries are known to be ordered.
+	if r.size != 0 && now.Round(0).Before(r.lines[(r.head+r.size-1)%cap(r.lines)].WrittenAt.Round(0)) {
+		r.windowTimestampsUnordered = true
 	}
 	r.nextSeq++
 	ln := Line{
@@ -614,21 +662,43 @@ func (r *Ring) SnapshotForTimeReplay() ([]Line, time.Time) {
 // WindowSnapshot carries the retained lines and coverage evidence from the
 // same ring lock. A replacement ring can't attest to the preceding generation.
 type WindowSnapshot struct {
-	Lines                            []Line
-	OpenedAt, EvictedThrough, ReadAt time.Time
-	Closed                           bool
+	Lines                                        []Line
+	OpenedAt, EvictedThrough, ReadAt             time.Time
+	Closed                                       bool
+	AllowanceLoss, AllowanceUnknown, ScanLimited bool
 }
 
-func (r *Ring) SnapshotWindow(start, end time.Time, maxLines int) WindowSnapshot {
+func (r *Ring) SnapshotWindow(start, end time.Time, maxLines, maxScan int) WindowSnapshot {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	out := WindowSnapshot{OpenedAt: r.openedAt, EvictedThrough: r.evictedThrough, ReadAt: time.Now(), Closed: r.closed}
-	for i := 0; i < r.size && len(out.Lines) < maxLines; i++ {
-		line := r.lines[(r.head+i)%cap(r.lines)]
-		if !line.WrittenAt.Before(start) && line.WrittenAt.Before(end) {
+	out.AllowanceUnknown = !r.allowanceDropUnknownThrough.IsZero() && !r.allowanceDropUnknownThrough.Before(start)
+	for _, span := range r.allowanceDropSpans {
+		if span.first.Before(end) && !span.last.Before(start) {
+			out.AllowanceLoss = true
+			break
+		}
+	}
+	// All comparisons use the same wall clock as the HTTP timestamps.
+	start, end = start.Round(0), end.Round(0)
+	first, last := 0, r.size
+	if !r.windowTimestampsUnordered {
+		first = sort.Search(r.size, func(i int) bool {
+			return !r.lines[(r.head+i)%cap(r.lines)].WrittenAt.Round(0).Before(start)
+		})
+		last = first + sort.Search(r.size-first, func(i int) bool {
+			return !r.lines[(r.head+first+i)%cap(r.lines)].WrittenAt.Round(0).Before(end)
+		})
+	}
+	inspected := 0
+	for ; first+inspected < last && inspected < maxScan && len(out.Lines) < maxLines; inspected++ {
+		line := r.lines[(r.head+first+inspected)%cap(r.lines)]
+		at := line.WrittenAt.Round(0)
+		if !at.Before(start) && at.Before(end) {
 			out.Lines = append(out.Lines, line)
 		}
 	}
+	out.ScanLimited = first+inspected < last && inspected == maxScan && len(out.Lines) < maxLines
 	return out
 }
 

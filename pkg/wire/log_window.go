@@ -7,6 +7,10 @@ package wire
 const (
 	LogWindowEndMetadata     = "faas-log-window-end"
 	LogWindowProfileMetadata = "faas-log-window-profile"
-	LogWindowProfile         = "bounded-v1"
+	LogWindowProfile         = "bounded-v2"
 	LogWindowMaxFrames       = 4096
 )
+
+// LogWindowMaxScan bounds retained rows inspected while the worker holds
+// the log writer lock, independently of the number of matching frames.
+const LogWindowMaxScan = 16384

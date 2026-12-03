@@ -10,7 +10,8 @@ snapshot restore.
 `end` (RFC3339 timestamps; start inclusive, end exclusive), and optional
 `limit` (1 to 500, default 500). The window must have ended already and be no
 longer than one hour. Do not send tail, archive, or other filter parameters.
-It reads at most 4,096 frames in 20 seconds. Lines are capped at 4 KiB each.
+It reads at most 4,096 frames in 20 seconds and caps each line at 4 KiB.
+The worker also caps the number of retained rows it can inspect per read.
 Output is JSON, not SSE. Counted severities refer to the returned lines only;
 unclassified lines are counted as `unknown`.
 
@@ -38,6 +39,10 @@ A gap, cap, unavailable upstream, or missing ring produces
 A window that starts before the current ring opened (for example, across
 a live migration) is incomplete even if some lines remain. A worker
 without bounded-window support returns incomplete until it is upgraded.
+Known hourly log-allowance loss returns `allowance_dropped`, even if the
+one-time warning line is outside the window. If the worker hits its
+read budget before inspecting the whole retained window, it returns
+`worker_scan_limit`. Neither response proves that the missing logs were clean.
 A covered ring with no matching lines is complete, but the marker
 assertion above still fails. A parked instance's window does not silently
 fall back to the archive and is never a clean empty result. For a parked
