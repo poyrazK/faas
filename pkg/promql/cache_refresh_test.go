@@ -116,9 +116,9 @@ tests:
   - series: 'up{job="gatewayd-internal",instance="healthy"}'
     values: '1x180'
   - series: 'gateway_response_cache_automatic_wake_telemetry_supported{job="gatewayd-internal",instance="offline"}'
-    values: '1x60 stale _x117 1'
+    values: '1x60 stale _x117 1x1'
   - series: 'up{job="gatewayd-internal",instance="offline"}'
-    values: '1x60 0x59 stale _x57 1'
+    values: '1x60 0x59 stale _x57 1x1'
   - series: 'up{job="gatewayd",instance="local"}'
     values: '1x180'
   - series: 'faas_compute_metrics_discovery_targets:by_job{job="gatewayd-internal"}'
@@ -251,6 +251,37 @@ tests:
     eval_time: 60m
     exp_samples: []
 `, query, quiet, query, quiet)
+	testCacheActivityPromQL(t, fixture)
+}
+
+func TestCacheActivityRequiresRecentScrapes(t *testing.T) {
+	recent := CacheRefreshWakeAlertQuery("app", "rule", "1h", time.Unix(30, 0))
+	staleFrom := time.Unix(60, 0)
+	staleAlert := CacheRefreshWakeAlertQuery("app", "rule", "1h", staleFrom)
+	staleActivity := CacheActivityQuery("app", "1h", staleFrom)
+	fixture := fmt.Sprintf(`evaluation_interval: 15s
+tests:
+- interval: 15s
+  input_series:
+  - series: 'up{job="gatewayd-internal",instance="local",gateway_topology="single-box"}'
+    values: '1x240'
+  - series: 'gateway_response_cache_automatic_wake_telemetry_supported{job="gatewayd-internal",instance="local",gateway_topology="single-box"}'
+    values: '1x240'
+  - series: 'gateway_response_cache_rule_activity_total{app="app",rule="rule",outcome="automatic_refresh_wake"}'
+    values: '0x159 4x80'
+  promql_expr_test:
+  - expr: 'round(%s)'
+    eval_time: 1h30s
+    exp_samples:
+    - labels: '{}'
+      value: 4
+  - expr: '%s'
+    eval_time: 61m
+    exp_samples: []
+  - expr: '%s'
+    eval_time: 61m
+    exp_samples: []
+`, recent, staleAlert, staleActivity)
 	testCacheActivityPromQL(t, fixture)
 }
 

@@ -106,16 +106,48 @@ groups:
             faas_cache_activity_silent_gap_start_timestamp_seconds
             and (timestamp(faas_cache_activity_silent_gap_start_timestamp_seconds) == time())
           )
-      # A new counter lifetime can be established by a changed process
-      # start or by a start after the last good scrape.
+      # Bound the outage by the first successful scrape, including when
+      # the same evaluation sees several successful scrapes after recovery.
+      - record: faas_cache_activity_recovered_gap_end_timestamp_seconds
+        expr: |
+          min_over_time((
+            (timestamp(up{job="gatewayd-internal"}) and (up{job="gatewayd-internal"} == 1))
+            > faas_cache_activity_recovered_gap_start_timestamp_seconds @ end()
+          )[2m:5s])
+          and (timestamp(faas_cache_activity_recovered_gap_start_timestamp_seconds) == time())
+      - record: faas_cache_activity_silent_recovery_process_start_timestamp_seconds
+        expr: |
+          last_over_time((
+            gateway_response_cache_activity_start_timestamp_seconds{job="gatewayd-internal"}
+            and (timestamp(up{job="gatewayd-internal"})
+              == faas_cache_activity_recovered_gap_end_timestamp_seconds @ end())
+          )[2m:5s])
+          and (timestamp(faas_cache_activity_silent_gap_start_timestamp_seconds) == time())
+          and (timestamp(faas_cache_activity_recovered_gap_end_timestamp_seconds) == time())
+      # Compare process lifetimes at the failed-to-healthy scrape transition.
+      # A healthy restart after a recovery must not be attributed to that gap.
       - record: faas_cache_activity_restart_gap
         expr: |
           count(
             (
-              (gateway_response_cache_activity_start_timestamp_seconds{job="gatewayd-internal"}
-                != faas_cache_activity_last_gateway_start)
-              or (gateway_response_cache_activity_start_timestamp_seconds{job="gatewayd-internal"}
-                > faas_cache_activity_recovered_gap_start_timestamp_seconds)
+              present_over_time((
+                (gateway_response_cache_activity_start_timestamp_seconds{job="gatewayd-internal"}
+                  != (last_over_time(gateway_response_cache_activity_start_timestamp_seconds{job="gatewayd-internal"}[2m] offset 5s)
+                    or faas_cache_activity_last_gateway_start @ end()))
+                and (up{job="gatewayd-internal"} == 1)
+                and (up{job="gatewayd-internal"} offset 5s == 0)
+                and (timestamp(up{job="gatewayd-internal"})
+                  > faas_cache_activity_recovered_gap_start_timestamp_seconds @ end())
+              )[2m:5s])
+              or (
+                (
+                  (faas_cache_activity_silent_recovery_process_start_timestamp_seconds
+                    != faas_cache_activity_last_gateway_start)
+                  or (faas_cache_activity_silent_recovery_process_start_timestamp_seconds
+                    > faas_cache_activity_silent_gap_start_timestamp_seconds)
+                )
+                and (timestamp(faas_cache_activity_silent_recovery_process_start_timestamp_seconds) == time())
+              )
             )
             and (timestamp(faas_cache_activity_recovered_gap_start_timestamp_seconds) == time())
           ) or vector(0)
@@ -124,9 +156,9 @@ groups:
       - record: faas_cache_activity_eviction_gap
         expr: |
           count(
-            (timestamp(up{job="gatewayd-internal"})
+            (faas_cache_activity_recovered_gap_end_timestamp_seconds
               - faas_cache_activity_recovered_gap_start_timestamp_seconds > 3600)
-            and (timestamp(faas_cache_activity_recovered_gap_start_timestamp_seconds) == time())
+            and (timestamp(faas_cache_activity_recovered_gap_end_timestamp_seconds) == time())
           ) or vector(0)
       # Preserve the raw timestamp while the instant selector reuses a
       # sample. Keep checkpoints for recently unobserved gateways as well.

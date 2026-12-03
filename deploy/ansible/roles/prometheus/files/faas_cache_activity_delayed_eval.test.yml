@@ -24,3 +24,58 @@ tests:
       - expr: faas_cache_activity_recovered_gap_start_timestamp_seconds
         eval_time: 2m
         exp_samples: []
+  - interval: 15s
+    input_series:
+      - series: 'up{job="gatewayd-internal",instance="a",gateway_topology="single-box"}'
+        values: '1 0 1x8'
+      - series: 'gateway_response_cache_activity_start_timestamp_seconds{job="gatewayd-internal",instance="a",gateway_topology="single-box"}'
+        values: '0 stale 0x1 55x6'
+    promql_expr_test:
+      # Recovery at 30s used the original process. The next healthy
+      # restart is visible at 60s, at the same recording evaluation.
+      - expr: faas_cache_activity_recovered_gap_end_timestamp_seconds
+        eval_time: 1m
+        exp_samples:
+          - labels: 'faas_cache_activity_recovered_gap_end_timestamp_seconds{job="gatewayd-internal",instance="a",gateway_topology="single-box"}'
+            value: 30
+      - expr: faas_cache_activity_restart_gap
+        eval_time: 1m
+        exp_samples:
+          - labels: faas_cache_activity_restart_gap
+            value: 0
+  - interval: 15s
+    input_series:
+      - series: 'up{job="gatewayd-internal",instance="a",gateway_topology="single-box"}'
+        values: '1 _x2 1x5'
+      - series: 'gateway_response_cache_activity_start_timestamp_seconds{job="gatewayd-internal",instance="a",gateway_topology="single-box"}'
+        values: '0 _x2 0 55x4'
+    promql_expr_test:
+      # A silent gap ends at 45s on the old process. A later healthy
+      # restart does not change the process that actually recovered.
+      - expr: faas_cache_activity_silent_recovery_process_start_timestamp_seconds
+        eval_time: 1m
+        exp_samples:
+          - labels: 'faas_cache_activity_silent_recovery_process_start_timestamp_seconds{job="gatewayd-internal",instance="a",gateway_topology="single-box"}'
+            value: 0
+      - expr: faas_cache_activity_restart_gap
+        eval_time: 1m
+        exp_samples:
+          - labels: faas_cache_activity_restart_gap
+            value: 0
+  - interval: 5s
+    input_series:
+      - series: 'up{job="gatewayd-internal",instance="a",gateway_topology="single-box"}'
+        values: '1 _x2 1 _x2 1 _x2 1 _x3 0x714 1 _x2 1 _x2 1'
+    promql_expr_test:
+      # Last good scrape at 45s and recovery at 3640s are 3595s apart.
+      # The delayed evaluation at 3660s can also see a scrape at 3655s.
+      - expr: faas_cache_activity_recovered_gap_end_timestamp_seconds
+        eval_time: 61m
+        exp_samples:
+          - labels: 'faas_cache_activity_recovered_gap_end_timestamp_seconds{job="gatewayd-internal",instance="a",gateway_topology="single-box"}'
+            value: 3640
+      - expr: faas_cache_activity_eviction_gap
+        eval_time: 61m
+        exp_samples:
+          - labels: faas_cache_activity_eviction_gap
+            value: 0

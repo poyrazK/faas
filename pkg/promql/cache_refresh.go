@@ -44,6 +44,9 @@ func cacheGatewayTelemetryCoverage(appID, window, start string) string {
 	const singleBox = `(min(up{job="gatewayd-internal",gateway_topology="single-box"}) == 1 unless on() ` + splitTargets + `)`
 	const supported = `gateway_response_cache_automatic_wake_telemetry_supported{job="gatewayd-internal"}`
 	const unsupported = `(` + targets + ` unless (` + supported + ` == 1))`
+	// Instant selectors can reuse an old success while a silent outage is
+	// still in progress. Allow two of the gateway's 15-second scrape intervals.
+	const stale = `(time() - timestamp(` + targets + `) > 30)`
 	// A compatible gateway emits one marker with value 1 per successful
 	// scrape. A surplus of successful scrapes means the window still spans
 	// an incompatible gateway, even if it has since upgraded or left.
@@ -62,7 +65,7 @@ func cacheGatewayTelemetryCoverage(appID, window, start string) string {
 	dropGap := fmt.Sprintf(`((max_over_time(%s[%s]) > %s) or (max_over_time(%s[%s]) > %s))`,
 		dropped, window, start, appDropped, window, start)
 	return "((" + split + " or on() " + singleBox + ") unless on() (" +
-		strings.Join([]string{unsupported, historyGap, restartGap, departedGap, baselineGap, evictionGap, discoveryGap, dropGap}, " or on() ") + "))"
+		strings.Join([]string{stale, unsupported, historyGap, restartGap, departedGap, baselineGap, evictionGap, discoveryGap, dropGap}, " or on() ") + "))"
 }
 
 // CacheActivityIncrease returns counts for every outcome in the cache activity view.
