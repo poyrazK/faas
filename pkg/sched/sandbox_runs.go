@@ -69,6 +69,10 @@ type SandboxAdmission struct {
 	BrowserProfile *SandboxBrowserProfile
 	// BrowserRecording records the browser (ADR-20261201081510 §1).
 	BrowserRecording *SandboxBrowserRecording
+	// EgressProxyID and EgressProxySealed are a web session's customer
+	// egress proxy, sealed by apid; vmmd opens it (ADR-20261202083459 §1).
+	EgressProxyID     string
+	EgressProxySealed []byte
 	// ImageKey is the seller image's full-rootfs artifact the session
 	// boots in place of the platform sandbox layer; vmmd checks its shape.
 	ImageKey string
@@ -204,6 +208,9 @@ type SandboxBooted struct {
 	BootMs       int64
 	Actions      bool
 	EgressPolicy bool
+	// EgressProxy: the VM leaves through its customer egress proxy
+	// (ADR-20261202083459 §1).
+	EgressProxy bool
 	// Reattached: the running VM took the new stream (ADR-20261122132055
 	// §7); nothing booted.
 	Reattached bool
@@ -236,6 +243,10 @@ type SandboxAction struct {
 	Tab     int
 	// Desktop is a desktop_ kind's fields (ADR-20261124075005 amendment 4).
 	Desktop *SandboxDesktopAction
+	// MCPTool and MCPArguments are an mcp action's Playwright MCP call
+	// (ADR-20261202083459 §4).
+	MCPTool      string
+	MCPArguments string
 }
 
 // SandboxDesktopAction is a desktop action's fields, relayed as agentd
@@ -306,6 +317,10 @@ type SandboxSpec struct {
 	BrowserProfile *SandboxBrowserProfile
 	// BrowserRecording records the browser (ADR-20261201081510 §1).
 	BrowserRecording *SandboxBrowserRecording
+	// EgressProxyID and EgressProxySealed are the session's customer
+	// egress proxy (ADR-20261202083459 §1).
+	EgressProxyID     string
+	EgressProxySealed []byte
 	// Task is the session's sandbox task, if it is one.
 	Task *SandboxTask
 	// EgressAllow and EgressDeny are the session's domain policy.
@@ -625,6 +640,7 @@ func (r *AgentRunner) RunSandbox(ctx context.Context, a SandboxAdmission, placed
 		WorkspaceKey: a.WorkspaceKey, ImageKey: a.ImageKey, StartCmd: a.StartCmd, ReadyCmd: a.ReadyCmd, ReadyTimeout: a.ReadyTimeout,
 		Browser: a.Browser, BrowserProfile: a.BrowserProfile, BrowserRecording: a.BrowserRecording, Task: a.Task,
 		EgressAllow: a.EgressAllow, EgressDeny: a.EgressDeny, WebDomainLog: a.WebDomainLog, Volume: a.Volume,
+		EgressProxyID: a.EgressProxyID, EgressProxySealed: a.EgressProxySealed,
 		Persistent: a.Persistent && a.Task == nil}
 	if a.Resume != nil {
 		snap := a.Resume.Snapshot
@@ -821,8 +837,9 @@ func (c *VMMClient) RunSandbox(ctx context.Context, spec SandboxSpec, hooks Sand
 		ReadyTimeoutMs: spec.ReadyTimeout.Milliseconds(), Snapshot: snapshotToProto(spec.Snapshot), Browser: spec.Browser,
 		BrowserProfile: browserProfileToVMMProto(spec.BrowserProfile),
 		Recording:      browserRecordingToVMMProto(spec.BrowserRecording),
-		Task:           sandboxTaskToProto(spec.Task),
-		EgressAllow:    spec.EgressAllow, EgressDeny: spec.EgressDeny, WebDomainLog: spec.WebDomainLog,
+		EgressProxyId:  spec.EgressProxyID, EgressProxySealed: spec.EgressProxySealed,
+		Task:        sandboxTaskToProto(spec.Task),
+		EgressAllow: spec.EgressAllow, EgressDeny: spec.EgressDeny, WebDomainLog: spec.WebDomainLog,
 		SessionCapture: spec.SessionCapture, ForkedFrom: spec.ForkedFrom,
 		VolumeGb:       int32(spec.Volume.GB), //nolint:gosec // G115: bounded by the plan's volume cap.
 		VolumeBackupId: spec.Volume.BackupID, VolumeBackupIntervalMs: spec.Volume.BackupEvery.Milliseconds(),
@@ -903,7 +920,7 @@ func receiveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandboxClient, ho
 			if hooks.Booted != nil {
 				b := event.GetBooted()
 				err = hooks.Booted(ctx, SandboxBooted{Method: b.GetMethod().String(), BootMs: b.GetBootMs(), Actions: b.GetActions(), EgressPolicy: b.GetEgressPolicy(),
-					Reattached: b.GetReattached()})
+					EgressProxy: b.GetEgressProxy(), Reattached: b.GetReattached()})
 			}
 		case event.GetActivity() != nil:
 			if hooks.Activity != nil {
@@ -1030,7 +1047,7 @@ func sandboxControlFrame(req SandboxControl) *vmmdpb.RunSandboxRequest {
 				ActionId: a.ID, Kind: a.Kind, Url: a.URL, Ref: int32(a.Ref), Text: a.Text, Submit: a.Submit, Key: a.Key,
 				Direction: a.Direction, MaxChars: int32(a.MaxChars), TimeoutMs: a.Timeout.Milliseconds(), MaxOutputBytes: a.MaxOutputBytes,
 				Screenshot: a.Screenshot, Values: a.Values, WaitFor: a.WaitFor, WaitMs: a.WaitMS, Paths: a.Paths, Tab: int32(a.Tab),
-				Desktop: desktopActionToVMMD(a.Desktop)}}}
+				Desktop: desktopActionToVMMD(a.Desktop), McpTool: a.MCPTool, McpArguments: a.MCPArguments}}}
 		}
 	}
 	return nil
