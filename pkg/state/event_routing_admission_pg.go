@@ -221,7 +221,7 @@ func admitEventRecipientTx(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, clai
 		progress = eventSubscriptionControlProgress(previous, attempts, controlReason, controlNext)
 	}
 	if created {
-		if claim.BackfillJobID == "" {
+		if claim.BackfillJobID == "" && p.recipient.DeploymentScope == "" {
 			if err := q.TrackReleaseEventExecutionRoot(ctx, tx, sqlc.TrackReleaseEventExecutionRootParams{
 				InvocationID: mustPgUUID(p.invocation.ID), OutboxID: claim.OutboxID,
 				AccountID: mustPgUUID(p.recipient.AccountID), AppID: mustPgUUID(p.recipient.AppID),

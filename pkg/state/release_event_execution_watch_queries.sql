@@ -15,8 +15,9 @@ WHERE r.root_invocation_id = sqlc.arg(invocation_id)::uuid
   AND r.release_event_watch_id IS NULL
   AND r.accepted_at >= w.opened_at AND r.accepted_at < w.deadline_at
   AND EXISTS (
-      SELECT 1 FROM invocations i WHERE i.id = r.root_invocation_id
-        AND i.created_at = r.root_created_at AND i.environment_id IS NULL
+      SELECT 1 FROM event_fanout_outbox o
+      WHERE o.id = r.outbox_id AND o.account_id = r.account_id AND o.created_at = r.accepted_at
+        AND coalesce(o.payload->>'environmentid', '') = ''
   )
   AND NOT EXISTS (
       SELECT 1 FROM event_fanout_attempt_history h WHERE h.outbox_id = r.outbox_id
