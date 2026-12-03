@@ -3716,6 +3716,13 @@ message RunSandboxStart {
   // recording records the session's browser (ADR-20261201081510 §1); vmmd
   // uploads each closed segment through a browser_recording persist.
   RunSandboxRecording recording = 32;
+  // egress_proxy_id and egress_proxy_sealed are a web session's customer
+  // egress proxy (ADR-20261202083459 §1): its URL sealed by apid to the
+  // fleet recipient, bound to the id. vmmd opens it and registers it with
+  // the agent egress gateway's proxy; a node that cannot refuses the
+  // session (egress_proxy_unavailable), never sending it out unproxied.
+  string egress_proxy_id = 33;
+  bytes egress_proxy_sealed = 34;
 }
 
 // RunSandboxAction is one browser action on a live session
@@ -3761,6 +3768,12 @@ message RunSandboxAction {
   // vmmd runs gregale-desktop act with the command they make, then a
   // screenshot. Its text is type's, its direction scroll's.
   RunSandboxDesktopAction desktop = 18;
+  // mcp_tool and mcp_arguments are an mcp action's Playwright MCP call
+  // (ADR-20261202083459 §4): one of api.SandboxBrowserMCPTools and its
+  // arguments as JSON object text. vmmd checks them with
+  // api.ValidateSandboxBrowserMCPCall and passes the arguments after "--".
+  string mcp_tool = 19;
+  string mcp_arguments = 20;
 }
 
 // RunSandboxDesktopAction is a desktop action's fields.
@@ -3993,6 +4006,10 @@ message RunSandboxBooted {
   bool egress_policy = 4;
   // reattached: a start with reattach took over the running VM.
   bool reattached = 5;
+  // egress_proxy is set when the session's VM is registered with the agent
+  // egress gateway through its customer egress proxy (ADR-20261202083459
+  // §1); agentd closes a session with a proxy that boots without it.
+  bool egress_proxy = 6;
 }
 
 // RunSandboxActivity reports the session's calls, at most once a second

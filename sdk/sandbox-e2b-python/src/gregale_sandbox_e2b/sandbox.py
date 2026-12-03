@@ -354,9 +354,12 @@ class Sandbox:
         """Closes the session; its VM and workspace go with it. False when it was gone."""
         try:
             self._conn.control("DELETE", "")
-            return True
+            gone = True
         except NotFoundException:
-            return False
+            gone = False
+        # A closed session's public TCP ports may go to another session.
+        self._ports.clear()
+        return gone
 
     @staticmethod
     def _kill_by_id(cls: Any, sandbox_id: str, **opts: Any) -> bool:
@@ -490,14 +493,40 @@ class Sandbox:
             f._conn.wait_ready()
         return forks
 
-    def expose_port(self, port: int, visibility: Optional[str] = None) -> str:
+    def expose_port(self, port: int, visibility: Optional[str] = None, tcp: Optional[bool] = None) -> str:
         """Exposes a port at its preview URL and answers its host.
 
         A private port's preview token is what preview_token(port) returns.
+
+        tcp=True also gives the port a public TCP port on the edge, for
+        Postgres, Redis or SSH (get_tcp_address(port) answers it); tcp=False
+        gives it up. Left out, a TCP port the port holds is kept. A public
+        TCP port is open to anyone who knows its address, whatever the
+        visibility; a paused session refuses its connections until it
+        resumes.
         """
-        view = self._conn.control("POST", "/ports", json_body={"port": port, "visibility": visibility or self._port_visibility})
+        body: Dict[str, Any] = {"port": port, "visibility": visibility or self._port_visibility}
+        if tcp is not None:
+            body["tcp"] = tcp
+        view = self._conn.control("POST", "/ports", json_body=body)
         self._ports[port] = view
+        if tcp is True and not view.get("tcp_address"):
+            raise SandboxException(f"this Gregale gives sandbox port {port} no public TCP port; the port stays exposed at its preview URL")
+        if tcp is False and view.get("tcp_address"):
+            # An apid that ignores tcp keeps the port open to anyone.
+            raise SandboxException(f"this Gregale did not give up sandbox port {port}'s public TCP port {view['tcp_address']}")
         return urlsplit(view["url"]).netloc
+
+    def get_tcp_address(self, port: int) -> str:
+        """The public TCP address (host:port) of a port exposed with tcp=True.
+
+        An IPv6 host comes in brackets. It is valid while the session runs:
+        once it ends, the public port may go to another session.
+        """
+        address = (self._ports.get(port) or {}).get("tcp_address")
+        if not address:
+            raise SandboxException(f"sandbox port {port} has no public TCP port: call sandbox.expose_port({port}, tcp=True) first")
+        return str(address)
 
     def get_host(self, port: int) -> str:
         """The preview host of an exposed port.

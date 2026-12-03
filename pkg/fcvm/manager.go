@@ -4165,6 +4165,10 @@ type WakeRequest struct {
 	// boots so no name escapes it.
 	sandboxEgressAllow []string
 	sandboxEgressDeny  []string
+	// sandboxEgressProxy is a web session's opened customer proxy URL,
+	// registered with the agent egress gateway's proxy
+	// (ADR-20261202083459 §1).
+	sandboxEgressProxy string
 	// sandboxManifest marks a session booted from an image: LayerKey is
 	// a full-rootfs job image, and vmmd stages sandbox.json on its private
 	// drive1 before boot (Lease.SandboxManifest). It holds that file.

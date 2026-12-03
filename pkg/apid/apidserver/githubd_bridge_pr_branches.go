@@ -9,6 +9,7 @@ import (
 
 	githubdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/githubd/v1"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/previewconfig"
 	"github.com/onebox-faas/faas/pkg/managedpostgres"
 	"github.com/onebox-faas/faas/pkg/platformflags"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -285,6 +286,18 @@ func (s *server) pullRequestBranchBuild(ctx context.Context, app state.App, scop
 		return status.Errorf(codes.Unavailable, "EnqueueBuild: branch lookup: %v", err)
 	case branch.PullRequestNumber != pullRequest:
 		return status.Errorf(codes.FailedPrecondition, "EnqueueBuild: environment %s was not made for pull request #%d", scope, pullRequest)
+	}
+	// The branch never gets production's secrets; a pr-preview change made
+	// after it was made reaches this build (ADR-20261113121342 amendment
+	// 2026-12-03b). The production store always implements previewconfig.Store.
+	if configStore, ok := s.store.(previewconfig.Store); ok {
+		synced, err := previewconfig.SyncBranch(ctx, configStore, app, scope)
+		if err != nil {
+			return status.Errorf(codes.Unavailable, "EnqueueBuild: pr-preview values for the branch: %v", err)
+		}
+		if synced.Skipped && s.log != nil {
+			s.log.Warn("environment branch: pr-preview values skipped; the project has an environment named pr-preview", notifyAppField, app.ID)
+		}
 	}
 	if err := s.reopenPullRequestBranchData(ctx, app, branch); err != nil && s.log != nil {
 		// Best effort: the build goes ahead with the branch's bindings as

@@ -1488,6 +1488,10 @@ message SandboxRunStart {
   SandboxBrowserProfile browser_profile = 28;
   // browser_recording records the session's browser (ADR-20261201081510 §1).
   SandboxBrowserRecording browser_recording = 29;
+  // egress_proxy_id and egress_proxy_sealed are a web session's customer
+  // egress proxy, passed through to vmmd (ADR-20261202083459 §1).
+  string egress_proxy_id = 30;
+  bytes egress_proxy_sealed = 31;
 }
 
 // SandboxRunTask is a sandbox task, as vmmd's RunSandboxTask.
@@ -1539,6 +1543,11 @@ message SandboxRunAction {
   // desktop is a desktop_ kind's fields (ADR-20261124075005 amendment 4);
   // its text is type's, its direction scroll's.
   SandboxRunDesktopAction desktop = 18;
+  // mcp_tool and mcp_arguments are an mcp action's Playwright MCP call
+  // (ADR-20261202083459 §4): the tool and its arguments as JSON object
+  // text. vmmd validates them.
+  string mcp_tool = 19;
+  string mcp_arguments = 20;
 }
 
 // SandboxRunDesktopAction is a desktop action's fields, as vmmd's
@@ -1885,6 +1894,10 @@ message AgentRunBooted {
   // base echoes SandboxRunStart.base for the session schedd booted
   // (ADR-20261128180407 amendment 2).
   string base = 6;
+  // egress_proxy relays vmmd's RunSandboxBooted.egress_proxy
+  // (ADR-20261202083459 §1); agentd closes a session with a proxy that
+  // boots without it.
+  bool egress_proxy = 7;
 }
 
 message AgentRunOutput {

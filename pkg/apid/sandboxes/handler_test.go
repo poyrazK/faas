@@ -79,6 +79,10 @@ type fakeStore struct {
 	// their stored segments by recording.
 	recordings    map[string]agentstore.BrowserRecording
 	recordingSegs map[string][]agentstore.BrowserRecordingSegmentInfo
+	// proxies are the account's egress proxies, and proxyInUse the names a
+	// live session uses.
+	proxies    []agentstore.NewEgressProxy
+	proxyInUse map[string]bool
 }
 
 func (f *fakeStore) CreateSandbox(_ context.Context, a agentstore.SandboxAdmission) (agentstore.Sandbox, error) {

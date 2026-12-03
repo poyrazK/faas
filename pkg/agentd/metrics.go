@@ -47,6 +47,9 @@ type Metrics struct {
 	// boot method (ADR-20261128180407 amendment 1).
 	sandboxStart *prometheus.HistogramVec
 	forks        *prometheus.CounterVec
+	// browserChallenges counts CAPTCHAs a person was asked to solve, by
+	// provider (ADR-20261202083459 §3).
+	browserChallenges *prometheus.CounterVec
 }
 
 // Outcomes of sandbox_forks_total: a fork restored on its capture's node, or
@@ -203,6 +206,10 @@ func NewMetrics(reg prometheus.Registerer) (*Metrics, error) {
 		Help:    "Time a fresh sandbox session spent in one start stage (queue: create to claim; place: claim to placement; relay: placement to booted less vmm; vmm: vmmd's prepare and boot; total: create to ready), by source (preset, base, image, template, browser, fork) and method (restore, cold).",
 		Buckets: []float64{.05, .1, .25, .35, .5, .75, 1, 1.5, 2, 3, 5, 10, 30, 60, 120},
 	}, []string{"stage", "source", "method"})
+	m.browserChallenges = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "sandbox_browser_challenges_total",
+		Help: "CAPTCHAs sandbox browser sessions reached that a person was asked to solve, by provider (at most one per session per notify interval). ADR-20261202083459.",
+	}, []string{"provider"})
 	for _, b := range []string{"1", "2-4", "5+"} {
 		m.forkSeconds.WithLabelValues(b)
 	}
@@ -218,7 +225,7 @@ func NewMetrics(reg prometheus.Registerer) (*Metrics, error) {
 	for _, c := range []prometheus.Collector{m.runs, m.requeues, m.startSeconds, m.runSeconds, m.queueDepth, m.queueOldest,
 		m.deliveries, m.deliveryAttempts, m.attemptSeconds, m.memory, m.sampleGap, m.sandboxBilled, m.sandboxPaused, m.deadlineCredit,
 		m.sandboxPause, m.sandboxResume, m.sandboxResumedCold, m.volumeBackupSeconds, m.volumeBackupBytes,
-		m.forkSeconds, m.forks, m.sandboxStart} {
+		m.forkSeconds, m.forks, m.sandboxStart, m.browserChallenges} {
 		if err := reg.Register(c); err != nil {
 			return nil, err
 		}

@@ -66,6 +66,11 @@ type SandboxActionArgs struct {
 	AppArgs  []string `json:"app_args,omitempty"`
 	Target   string   `json:"target,omitempty"`
 	SettleMS *int     `json:"settle_ms,omitempty"`
+	// ADR-20261202083459 §4: an mcp action's Playwright MCP Tool and its
+	// Arguments as canonical JSON object text
+	// (api.CanonicalSandboxBrowserMCPArguments), so a retry's compare equal.
+	Tool      string `json:"tool,omitempty"`
+	Arguments string `json:"arguments,omitempty"`
 	// ADR-20261124075005 amendment 9: a desktop tree's Scope (its program
 	// filter in App) and an element action's ElementAction on the element
 	// Ref names (set_text's text in Text).
@@ -160,6 +165,8 @@ func ValidateSandboxAction(kind string, a SandboxActionArgs, network string, tim
 		if a.Tab < 1 || a.Tab > api.SandboxBrowserTabsMax {
 			return fmt.Sprintf("%s needs a tab from the last snapshot, 1-%d", kind, api.SandboxBrowserTabsMax)
 		}
+	case api.SandboxBrowserActionMCP:
+		return api.ValidateSandboxBrowserMCPCall(a.Tool, a.Arguments, network)
 	default:
 		return "kind must be one of " + strings.Join(api.SandboxBrowserActionKinds, ", ")
 	}
