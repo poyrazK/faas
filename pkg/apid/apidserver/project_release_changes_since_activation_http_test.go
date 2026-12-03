@@ -26,6 +26,66 @@ type projectSinceActivationLedgerFixture struct {
 	snapshotUnavailable bool
 }
 
+func TestProjectReleaseChangesSinceActivationAfterDeactivation(t *testing.T) {
+	ctx := t.Context()
+	e := apidserver.Setup(t, api.PlanPro)
+	store, account := *e.Store(), *e.Acct()
+	project, err := store.CreateProject(ctx, state.Project{AccountID: account.ID, Slug: "review-deactivation"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	app, err := store.CreateApp(ctx, state.App{AccountID: account.ID, ProjectID: project.ID, Slug: "checkout",
+		Status: state.AppActive, Manifest: state.AppManifest{RevisionPinTTLSeconds: 3600}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	create := func(digest string, dark bool) state.Deployment {
+		t.Helper()
+		dep, err := store.CreateDeployment(ctx, state.Deployment{
+			AppID: app.ID, Scope: "production", ImageDigest: "sha256:" + digest, TrafficPercentExplicit: dark,
+		})
+		if err == nil {
+			if dark {
+				err = store.MarkDeploymentLiveDark(ctx, dep.ID)
+			} else {
+				err = store.MarkDeploymentLive(ctx, dep.ID)
+			}
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		return dep
+	}
+	fallback := []state.ProjectReleaseMember{{AppID: app.ID, DeploymentID: create("fallback", false).ID}}
+	members := []state.ProjectReleaseMember{{AppID: app.ID, DeploymentID: create("graph", true).ID}}
+	graph, err := store.PublishProjectReleaseSetIfActive(ctx, account.ID, project.ID, "production", "", fallback, 1800, members)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := "/v1/projects/" + project.Slug + "/environments/production/release-sets/activations"
+	var history api.ProjectReleaseActivationPage
+	if rec := guardDo(t, e, http.MethodGet, base, nil, &history); rec.Code != http.StatusOK || len(history.Items) != 1 {
+		t.Fatalf("activation history = %d %s", rec.Code, rec.Body)
+	}
+	path := base + "/" + history.Items[0].ID + "?change_timeline=true&since_activation=true&change_kind=config"
+	var first api.ProjectReleaseActivationDiff
+	if rec := guardDo(t, e, http.MethodGet, path, nil, &first); rec.Code != http.StatusOK ||
+		first.ChangeTimeline == nil || first.ChangeTimeline.Through == nil {
+		t.Fatalf("initial review = %d %s", rec.Code, rec.Body)
+	}
+	if err := store.DeactivateProjectReleaseSetIfActive(ctx, account.ID, project.ID, "production", graph.ID, fallback); err != nil {
+		t.Fatal(err)
+	}
+	pinned := path + "&change_through=" + url.QueryEscape(first.ChangeTimeline.Through.Format(time.RFC3339Nano))
+	if rec := guardDo(t, e, http.MethodGet, pinned, nil, &first); rec.Code != http.StatusOK {
+		t.Fatalf("review pinned before deactivation = %d %s", rec.Code, rec.Body)
+	}
+	after := path + "&change_through=" + url.QueryEscape(time.Now().UTC().Format(time.RFC3339Nano))
+	if rec := e.Do(t, http.MethodGet, after, nil, nil); rec.Code != http.StatusConflict {
+		t.Fatalf("cutoff after deactivation = %d %s, want conflict", rec.Code, rec.Body)
+	}
+}
+
 func (f *projectSinceActivationLedgerFixture) ProjectEnvironmentConfigAt(ctx context.Context, env state.ProjectEnvironment,
 	at time.Time) (state.ProjectEnvironmentConfig, error) {
 	if f.snapshotUnavailable {

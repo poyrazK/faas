@@ -64,9 +64,17 @@ WITH scope AS (
         ORDER BY r.activation_id, r.deployment_id
     ) legacy
 )
-SELECT activation_id::text, release_id::text, coalesce(previous_release_id::text, ''),
-       coalesce(rollback_source_release_id::text, ''), recorded_at, before_members, after_members
-FROM candidates ORDER BY recorded_at DESC, activation_id DESC LIMIT $7`
+SELECT c.activation_id::text, c.release_id::text, coalesce(c.previous_release_id::text, ''),
+       coalesce(c.rollback_source_release_id::text, ''), c.recorded_at, c.before_members, c.after_members,
+       end_event.ended_at
+FROM candidates c
+LEFT JOIN LATERAL (
+    SELECT e.ended_at FROM project_release_end_events e
+    JOIN scope s ON s.id = e.environment_id
+    WHERE $4::uuid IS NOT NULL AND e.release_id = c.release_id AND e.ended_at >= c.recorded_at
+    ORDER BY e.ended_at LIMIT 1
+) end_event ON true
+ORDER BY c.recorded_at DESC, c.activation_id DESC LIMIT $7`
 
 func (s *PgStore) projectReleaseActivationEvents(ctx context.Context, accountID, projectID, environment, activationID string, before cursor.Key, limit int) ([]projectReleaseActivationEvent, error) {
 	rows, err := s.pool.Query(ctx, projectReleaseActivationEventsSQL,
@@ -80,7 +88,8 @@ func (s *PgStore) projectReleaseActivationEvents(ctx context.Context, accountID,
 	for rows.Next() {
 		var event projectReleaseActivationEvent
 		var previous, next []byte
-		if err := rows.Scan(&event.ID, &event.ReleaseID, &event.PreviousReleaseID, &event.RollbackSourceReleaseID, &event.RecordedAt, &previous, &next); err != nil {
+		if err := rows.Scan(&event.ID, &event.ReleaseID, &event.PreviousReleaseID, &event.RollbackSourceReleaseID, &event.RecordedAt,
+			&previous, &next, &event.EndedAt); err != nil {
 			return nil, err
 		}
 		if len(next) != 0 {
@@ -192,6 +201,13 @@ func (m *MemStore) recordProjectReleaseActivationEventLocked(environmentID, id s
 	}
 }
 
+func (m *MemStore) recordProjectReleaseEndLocked(releaseID string, at time.Time) {
+	if m.projectReleaseEndEvents == nil {
+		m.projectReleaseEndEvents = make(map[string][]time.Time)
+	}
+	m.projectReleaseEndEvents[releaseID] = append(m.projectReleaseEndEvents[releaseID], at.UTC())
+}
+
 func (m *MemStore) projectReleaseActivationEnvironmentLocked(accountID, projectID, environment string) (ProjectEnvironment, bool) {
 	for _, e := range m.projectEnvironments {
 		if e.AccountID == accountID && e.ProjectID == projectID && e.Slug == environment {
@@ -300,6 +316,11 @@ func (m *MemStore) projectActivationEventLocked(env ProjectEnvironment, activati
 	})
 	if event.ID == "" {
 		return projectReleaseActivationEvent{}, nil, ErrNotFound
+	}
+	for _, endedAt := range m.projectReleaseEndEvents[event.ReleaseID] {
+		if !endedAt.Before(event.RecordedAt) && (event.EndedAt == nil || endedAt.Before(*event.EndedAt)) {
+			event.EndedAt = &endedAt
+		}
 	}
 	return event, receipts, nil
 }

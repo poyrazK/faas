@@ -31033,7 +31033,7 @@ FROM environment_workload_qualification_requests q WHERE q.id=sqlc.arg(request_i
 -- last served (serving_ended_at), or after it was created if it never
 -- served. Any started task counts: a failed migration may still have
 -- committed changes.
-SELECT t.deployment_id::text AS deployment_id, d.revision, t.status, t.started_at::timestamptz AS started_at
+SELECT t.id::text AS task_id, t.deployment_id::text AS deployment_id, d.revision, t.status, t.started_at::timestamptz AS started_at
 FROM deployments target
 JOIN app_tasks t ON t.app_id = target.app_id
   AND t.kind IN ('release', 'schema')
@@ -31054,7 +31054,7 @@ ORDER BY t.started_at, t.id;
 -- still served at that moment: it is live, or it stopped serving no earlier
 -- than the target did. A release that served and was rolled back to the
 -- target before then stopped serving earlier, so it is not it.
-SELECT t.deployment_id::text AS deployment_id, d.revision, t.status, t.started_at::timestamptz AS started_at
+SELECT t.id::text AS task_id, t.deployment_id::text AS deployment_id, d.revision, t.status, t.started_at::timestamptz AS started_at
 FROM deployments target
 JOIN app_tasks t ON t.app_id = target.app_id
   AND t.kind = 'release'

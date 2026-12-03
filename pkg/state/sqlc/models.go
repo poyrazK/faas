@@ -11454,6 +11454,11 @@ type MigrationSource struct {
 	ActiveLeaseToken pgtype.Text
 }
 
+type MigrationTaskPostgresEvidence struct {
+	TaskID   pgtype.UUID
+	Bindings []byte
+}
+
 type MigrationVerification struct {
 	ID            pgtype.UUID
 	AccountID     pgtype.UUID
@@ -15993,6 +15998,12 @@ type ProjectReleaseConfigIntent struct {
 	AccountID pgtype.UUID
 	AttemptID string
 	Payload   []byte
+}
+
+type ProjectReleaseEndEvent struct {
+	ReleaseID     pgtype.UUID
+	EndedAt       pgtype.Timestamptz
+	EnvironmentID pgtype.UUID
 }
 
 type ProjectReleaseMember struct {

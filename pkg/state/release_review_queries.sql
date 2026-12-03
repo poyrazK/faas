@@ -225,6 +225,15 @@ INSERT INTO deployment_release_postgres_evidence (deployment_id, bindings)
 VALUES (sqlc.arg(deployment_id)::uuid, sqlc.arg(bindings)::jsonb)
 ON CONFLICT (deployment_id) DO NOTHING;
 
+-- name: RecordMigrationTaskPostgresBindings :exec
+UPDATE migration_task_postgres_evidence
+SET bindings = sqlc.arg(bindings)::jsonb
+WHERE task_id = sqlc.arg(task_id)::uuid AND bindings = 'null'::jsonb;
+
+-- name: ReadMigrationTaskPostgresBindings :one
+SELECT bindings FROM migration_task_postgres_evidence
+WHERE task_id = sqlc.arg(task_id)::uuid;
+
 -- name: ReadDeploymentRolloutStages :many
 SELECT id::text, step, target_percent, started_at, ended_at
 FROM deployment_rollout_stages

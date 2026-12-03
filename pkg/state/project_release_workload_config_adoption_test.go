@@ -64,6 +64,11 @@ func TestProjectReleaseWorkloadConfigAdoption(t *testing.T) {
 	if counts.Running != 4 || counts.Matching != 1 || counts.Different != 1 || counts.Unknown != 2 || counts.CheckedKeyCount != 1 {
 		t.Fatalf("workload counts = %+v", counts)
 	}
+	check(store.DeleteAppEnvInScope(ctx, account.ID, app.ID, scope, key))
+	counts = read().Workloads[0]
+	if counts.Running != 4 || counts.Matching != 1 || counts.Different != 2 || counts.Unknown != 1 {
+		t.Fatalf("adoption after deleting the override = %+v", counts)
+	}
 	_, err = store.PublishProjectReleaseSet(ctx, account.ID, project.ID, scope, 1800, members)
 	check(err)
 	inactive := read()

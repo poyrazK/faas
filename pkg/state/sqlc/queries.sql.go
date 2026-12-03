@@ -106268,7 +106268,7 @@ func (q *Queries) ReleaseProjectEnvironmentCloneWorkerLease(ctx context.Context,
 }
 
 const releaseRunReplacing = `-- name: ReleaseRunReplacing :many
-SELECT t.deployment_id::text AS deployment_id, d.revision, t.status, t.started_at::timestamptz AS started_at
+SELECT t.id::text AS task_id, t.deployment_id::text AS deployment_id, d.revision, t.status, t.started_at::timestamptz AS started_at
 FROM deployments target
 JOIN app_tasks t ON t.app_id = target.app_id
   AND t.kind = 'release'
@@ -106291,6 +106291,7 @@ type ReleaseRunReplacingParams struct {
 }
 
 type ReleaseRunReplacingRow struct {
+	TaskID       string
 	DeploymentID string
 	Revision     int32
 	Status       string
@@ -106315,6 +106316,7 @@ func (q *Queries) ReleaseRunReplacing(ctx context.Context, db DBTX, arg ReleaseR
 	for rows.Next() {
 		var i ReleaseRunReplacingRow
 		if err := rows.Scan(
+			&i.TaskID,
 			&i.DeploymentID,
 			&i.Revision,
 			&i.Status,
@@ -106331,7 +106333,7 @@ func (q *Queries) ReleaseRunReplacing(ctx context.Context, db DBTX, arg ReleaseR
 }
 
 const releaseRunsCrossedBy = `-- name: ReleaseRunsCrossedBy :many
-SELECT t.deployment_id::text AS deployment_id, d.revision, t.status, t.started_at::timestamptz AS started_at
+SELECT t.id::text AS task_id, t.deployment_id::text AS deployment_id, d.revision, t.status, t.started_at::timestamptz AS started_at
 FROM deployments target
 JOIN app_tasks t ON t.app_id = target.app_id
   AND t.kind IN ('release', 'schema')
@@ -106350,6 +106352,7 @@ type ReleaseRunsCrossedByParams struct {
 }
 
 type ReleaseRunsCrossedByRow struct {
+	TaskID       string
 	DeploymentID string
 	Revision     int32
 	Status       string
@@ -106371,6 +106374,7 @@ func (q *Queries) ReleaseRunsCrossedBy(ctx context.Context, db DBTX, arg Release
 	for rows.Next() {
 		var i ReleaseRunsCrossedByRow
 		if err := rows.Scan(
+			&i.TaskID,
 			&i.DeploymentID,
 			&i.Revision,
 			&i.Status,

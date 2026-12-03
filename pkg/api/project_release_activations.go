@@ -10,11 +10,12 @@ import (
 
 // ProjectReleaseActivation identifies a committed project release switch.
 type ProjectReleaseActivation struct {
-	ID                      string    `json:"id"`
-	ReleaseID               string    `json:"release_id"`
-	PreviousReleaseID       string    `json:"previous_release_id,omitempty"`
-	RollbackSourceReleaseID string    `json:"rollback_source_release_id,omitempty"`
-	RecordedAt              time.Time `json:"recorded_at"`
+	ID                      string     `json:"id"`
+	ReleaseID               string     `json:"release_id"`
+	PreviousReleaseID       string     `json:"previous_release_id,omitempty"`
+	RollbackSourceReleaseID string     `json:"rollback_source_release_id,omitempty"`
+	RecordedAt              time.Time  `json:"recorded_at"`
+	EndedAt                 *time.Time `json:"-"`
 }
 
 type ProjectReleaseActivationPage struct {

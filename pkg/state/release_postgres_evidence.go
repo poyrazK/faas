@@ -66,6 +66,35 @@ type ReleaseTaskPostgresStore interface {
 	ReleaseTaskPostgresBindings(ctx context.Context, deploymentID string) (ReleasePostgresBindings, error)
 }
 
+// MigrationTaskPostgresStore reads rollback evidence for one task. A missing
+// row denotes a task that started before capture. A nil result without an
+// error denotes a captured start whose bindings could not be verified.
+type MigrationTaskPostgresStore interface {
+	MigrationTaskPostgresBindings(ctx context.Context, taskID string) (ReleasePostgresBindings, error)
+}
+
+func (s *PgStore) MigrationTaskPostgresBindings(ctx context.Context, taskID string) (ReleasePostgresBindings, error) {
+	raw, err := sqlc.New().ReadMigrationTaskPostgresBindings(ctx, s.pool, mustPgUUID(taskID))
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	var bindings ReleasePostgresBindings
+	if err := json.Unmarshal(raw, &bindings); err != nil {
+		return nil, err
+	}
+	return validReleasePostgresBindings(bindings, true), nil
+}
+
+func (m *MemStore) MigrationTaskPostgresBindings(_ context.Context, taskID string) (ReleasePostgresBindings, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	task := m.appTasks[taskID]
+	if task.migrationPostgres == nil {
+		return nil, ErrNotFound
+	}
+	return maps.Clone(*task.migrationPostgres), nil
+}
+
 func (s *PgStore) ReleaseTaskPostgresBindings(ctx context.Context, deploymentID string) (ReleasePostgresBindings, error) {
 	if _, err := uuid.Parse(deploymentID); err != nil {
 		return nil, ErrNotFound

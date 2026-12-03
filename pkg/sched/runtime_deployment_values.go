@@ -84,7 +84,12 @@ func (values runtimeDeploymentValues) releasePostgresBindings(migration bool) st
 		rows[row.Key] = row
 	}
 	bindings := make(state.ReleasePostgresBindings)
-	for key, ref := range values.MainSecrets.References {
+	for _, entry := range values.MainSecrets.Entries {
+		key := entry.Key
+		ref, ok := values.MainSecrets.References[key]
+		if !ok {
+			continue
+		}
 		row, found := rows[strings.TrimPrefix(ref, api.SecretRefPrefix)]
 		if !found {
 			return nil

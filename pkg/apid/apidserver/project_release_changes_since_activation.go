@@ -33,6 +33,10 @@ func (s *server) getProjectChangesSinceActivation(w http.ResponseWriter, r *http
 		api.WriteProblem(w, api.ErrValidation("change window is outside the selected activation interval"))
 		return
 	}
+	if diff.Activation.EndedAt != nil && !through.Before(*diff.Activation.EndedAt) {
+		writeProjectReleaseSinceConflict(w)
+		return
+	}
 	// The list cursor is exclusive. The maximal UUID includes activations
 	// recorded at the cutoff when looking up the graph in effect then.
 	newest, err := history.ListProjectReleaseActivationEvents(ctx, acct.ID, project.ID, environment,

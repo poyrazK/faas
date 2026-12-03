@@ -441,6 +441,18 @@ func (q *Queries) ReadLiveTrafficSumInScope(ctx context.Context, db DBTX, arg Re
 	return column_1, err
 }
 
+const readMigrationTaskPostgresBindings = `-- name: ReadMigrationTaskPostgresBindings :one
+SELECT bindings FROM migration_task_postgres_evidence
+WHERE task_id = $1::uuid
+`
+
+func (q *Queries) ReadMigrationTaskPostgresBindings(ctx context.Context, db DBTX, taskID pgtype.UUID) ([]byte, error) {
+	row := db.QueryRow(ctx, readMigrationTaskPostgresBindings, taskID)
+	var bindings []byte
+	err := row.Scan(&bindings)
+	return bindings, err
+}
+
 const readProjectActivationBaselineSnapshot = `-- name: ReadProjectActivationBaselineSnapshot :one
 SELECT r.baseline_snapshot
 FROM project_release_activation_receipts r
@@ -544,6 +556,22 @@ func (q *Queries) ReadReleaseTaskPostgresBindings(ctx context.Context, db DBTX, 
 	var bindings []byte
 	err := row.Scan(&bindings)
 	return bindings, err
+}
+
+const recordMigrationTaskPostgresBindings = `-- name: RecordMigrationTaskPostgresBindings :exec
+UPDATE migration_task_postgres_evidence
+SET bindings = $1::jsonb
+WHERE task_id = $2::uuid AND bindings = 'null'::jsonb
+`
+
+type RecordMigrationTaskPostgresBindingsParams struct {
+	Bindings []byte
+	TaskID   pgtype.UUID
+}
+
+func (q *Queries) RecordMigrationTaskPostgresBindings(ctx context.Context, db DBTX, arg RecordMigrationTaskPostgresBindingsParams) error {
+	_, err := db.Exec(ctx, recordMigrationTaskPostgresBindings, arg.Bindings, arg.TaskID)
+	return err
 }
 
 const recordProjectReleaseActivation = `-- name: RecordProjectReleaseActivation :exec

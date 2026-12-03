@@ -94,7 +94,12 @@ func SwitchRuns(ctx context.Context, store any, appID string, target state.Deplo
 	if err != nil {
 		return nil, fmt.Errorf("find the release that replaced the rollback target: %w", err)
 	}
-	if !found || slices.ContainsFunc(crossed, func(r state.ReleaseRun) bool { return r.DeploymentID == replacing.DeploymentID }) {
+	if !found || slices.ContainsFunc(crossed, func(r state.ReleaseRun) bool {
+		if r.TaskID != "" && replacing.TaskID != "" {
+			return r.TaskID == replacing.TaskID
+		}
+		return r.DeploymentID == replacing.DeploymentID
+	}) {
 		return crossed, nil
 	}
 	if switches, ok := store.(state.DatabaseSwitchStore); ok {

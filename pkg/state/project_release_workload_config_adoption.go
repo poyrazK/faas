@@ -39,35 +39,53 @@ func workloadConfigAdoptionCounts(t ProjectReleaseWorkloadConfigTarget) api.Proj
 
 // The receipt tracks the app's plain inputs, while inherited configuration
 // and opaque secret fallbacks need their own evidence. A pinned deployment
-// uses its pinned inputs, as a new boot would.
-func comparableWorkloadConfigValues(snapshot RuntimeAppValuesSnapshot, keys []string) map[string]string {
-	values := map[string]string{}
+// uses its pinned inputs, as a new boot would. A nil value records confirmed
+// absence. Opaque inputs have no entry.
+func comparableWorkloadConfigValues(snapshot RuntimeAppValuesSnapshot, keys []string) map[string]*string {
+	values := make(map[string]*string, len(keys))
 	refs := map[string]json.RawMessage{}
 	if raw := snapshot.SecretGrants.OverrideEnvSecrets; len(raw) > 0 && json.Unmarshal(raw, &refs) != nil {
 		return values
 	}
+	for _, key := range keys {
+		values[key] = nil
+	}
+	for _, row := range snapshot.Inherited {
+		delete(values, row.Key)
+	}
 	for _, row := range snapshot.Values {
-		if _, sealed := refs[row.Key]; !sealed && slices.Contains(keys, row.Key) {
-			values[row.Key] = row.Value
+		if slices.Contains(keys, row.Key) {
+			value := row.Value
+			values[row.Key] = &value
 		}
 	}
+	for key := range refs {
+		delete(values, key)
+	}
 	for _, secret := range snapshot.Secrets {
+		delete(values, secret.Key)
+	}
+	for _, secret := range snapshot.InheritedSecrets {
 		delete(values, secret.Key)
 	}
 	return values
 }
 
-func observeWorkloadConfigReceipt(counts *api.ProjectReleaseWorkloadConfigAdoptionCounts, current map[string]string, receipt RuntimeConfigInputs) {
+func observeWorkloadConfigReceipt(counts *api.ProjectReleaseWorkloadConfigAdoptionCounts, current map[string]*string, receipt RuntimeConfigInputs) {
 	counts.Running++
+	if receipt.Scope == "" {
+		counts.Unknown++
+		return
+	}
 	matched := 0
 	for key, value := range current {
 		observed, ok := receipt.Variables[key]
 		_, sealed := receipt.SecretVersions[receipt.Scope+"/"+key]
 		_, ref := receipt.SecretRefs[key]
-		if !ok || sealed || ref {
+		if sealed || ref || (value != nil && !ok) {
 			continue
 		}
-		if observed != value {
+		if value == nil && ok || value != nil && observed != *value {
 			counts.Different++
 			return
 		}
@@ -96,7 +114,7 @@ func (m *MemStore) ProjectReleaseWorkloadConfigAdoption(_ context.Context, accou
 	}
 	result.Status = api.ProjectReleaseConfigAdoptionObserved
 	positions := make(map[string]int, len(targets))
-	current := make(map[string]map[string]string, len(targets))
+	current := make(map[string]map[string]*string, len(targets))
 	for _, target := range targets {
 		if !workloadAdoptionMember(release, target) {
 			continue
@@ -157,14 +175,17 @@ SELECT count(*), count(*) FILTER (WHERE compared.different),
 FROM instances i
 LEFT JOIN instance_runtime_config_receipts r ON r.instance_id = i.id AND r.wake_id = i.wake_id AND r.scope = $3
 CROSS JOIN LATERAL (
-    SELECT bool_or(observed.value <> desired.value) AS different,
-        bool_and(coalesce(observed.value = desired.value, false)) AS matching
+    SELECT bool_or(NOT observed.matches) AS different,
+        bool_and(coalesce(observed.matches, false)) AS matching
     FROM desired
     CROSS JOIN LATERAL (
-        SELECT CASE WHEN jsonb_typeof(r.variables -> desired.key) = 'string'
-                    AND NOT (r.secret_versions ? (r.scope || '/' || desired.key))
-                    AND NOT (coalesce(r.secret_refs, '{}'::jsonb) ? desired.key)
-                    THEN r.variables ->> desired.key END AS value
+        SELECT CASE
+            WHEN r.instance_id IS NULL OR r.secret_versions ? (r.scope || '/' || desired.key)
+                 OR coalesce(r.secret_refs, '{}'::jsonb) ? desired.key THEN NULL
+            WHEN jsonb_typeof(r.variables -> desired.key) = 'string'
+                 THEN (r.variables ->> desired.key) IS NOT DISTINCT FROM desired.value
+            WHEN desired.value IS NULL AND NOT (r.variables ? desired.key) THEN true
+        END AS matches
     ) observed
 ) compared
 WHERE i.app_id = $1 AND i.deployment_id = $2 AND i.state = 'running'
@@ -196,7 +217,10 @@ func (s *PgStore) ProjectReleaseWorkloadConfigAdoption(ctx context.Context, acco
 		if err != nil && !errors.Is(err, ErrNotFound) && !errors.Is(err, ErrConflict) {
 			return result, err
 		}
-		current := comparableWorkloadConfigValues(snapshot, target.Keys)
+		current := map[string]*string{}
+		if err == nil {
+			current = comparableWorkloadConfigValues(snapshot, target.Keys)
+		}
 		expected, _ := json.Marshal(current)
 		counts := workloadConfigAdoptionCounts(target)
 		if err := tx.QueryRow(ctx, workloadConfigAdoptionCountsSQL, mustPgUUID(target.AppID), mustPgUUID(target.DeploymentID),

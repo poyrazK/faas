@@ -70,7 +70,11 @@ func newSwitchFixture(t *testing.T) switchFixture {
 			t.Fatal(err)
 		}
 		if len(command) > 0 {
-			runRelease(ctx, t, store, *env.AcctID(), app.ID, d.ID)
+			bindings := state.ReleasePostgresBindings{"DATABASE_MIGRATION_URL": {
+				DatabaseID: prepare.SourceDatabaseID, DatabaseName: "orders", BindingID: uuid.NewString(),
+				Access: "migration", CredentialGeneration: 1,
+			}}
+			runRelease(state.WithReleaseTaskPostgresBindings(ctx, bindings), t, store, *env.AcctID(), app.ID, d.ID)
 		}
 		if err := store.MarkDeploymentLive(ctx, d.ID); err != nil {
 			t.Fatal(err)
@@ -387,6 +391,56 @@ func TestDatabaseSwitchRollbackRejectsAReboundMigrationDatabase(t *testing.T) {
 			!strings.Contains(problem.Detail, "restore source is orders-v2") {
 			t.Fatalf("restore against the rebound database = %d %s", w.Code, w.Body)
 		}
+	}
+}
+
+func TestDatabaseSwitchRollbackChecksSchemaTaskBindings(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		bindings state.ReleasePostgresBindings
+		code     string
+	}{
+		{"different database", state.ReleasePostgresBindings{"OTHER_MIGRATION_URL": {
+			DatabaseID: uuid.NewString(), DatabaseName: "other", BindingID: uuid.NewString(),
+			Access: "migration", CredentialGeneration: 1,
+		}}, "migration_database_changed"},
+		{"missing evidence", nil, api.CodeDatabaseSwitchUnavailable},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newSwitchFixture(t)
+			ctx := t.Context()
+			store := *f.env.Store()
+			now := time.Now().UTC()
+			task, err := store.CreateAppTask(ctx, state.CreateAppTaskParams{
+				AccountID: *f.env.AcctID(), AppID: *f.env.AppID(), DeploymentID: f.v3.ID,
+				Kind: state.AppTaskKindSchema, Command: api.AppTaskSQLCommandFor("OTHER_MIGRATION_URL", []byte("SELECT 1")),
+				CreatedAt: now,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			claimed, err := store.ClaimNextAppTask(ctx, "schedd", now, time.Minute)
+			if err != nil || claimed.ID != task.ID {
+				t.Fatalf("claim schema task = %+v, %v", claimed, err)
+			}
+			running := state.WithReleaseTaskPostgresBindings(ctx, tc.bindings)
+			if _, err := store.MarkAppTaskRunning(running, task.ID, *claimed.LeaseToken, time.Now().UTC()); err != nil {
+				t.Fatal(err)
+			}
+			exit := 0
+			if _, err := store.CompleteAppTask(ctx, state.CompleteAppTaskParams{
+				ID: task.ID, LeaseToken: *claimed.LeaseToken, Status: state.AppTaskSucceeded,
+				ExitCode: &exit, FinishedAt: time.Now().UTC(),
+			}); err != nil {
+				t.Fatal(err)
+			}
+			path := "/v1/apps/" + f.slug + "/database-switches/rollback-preview?expected_current_deployment_id=" + f.v3.ID + "&target_deployment_id=" + f.v2.ID
+			w := f.do(t, http.MethodGet, path, nil)
+			var problem api.Problem
+			if w.Code != http.StatusConflict || json.Unmarshal(w.Body.Bytes(), &problem) != nil || problem.Code != tc.code {
+				t.Fatalf("rollback preview = %d %s, want 409 %s", w.Code, w.Body, tc.code)
+			}
+		})
 	}
 }
 

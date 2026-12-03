@@ -90,6 +90,9 @@ func (m *MemStore) recordProjectReleaseActivationLocked(release ProjectReleaseSe
 	}
 	activationID := uuid.NewString()
 	previous := m.projectReleaseSets[previousID]
+	if previousID != "" && previousID != release.ID {
+		m.recordProjectReleaseEndLocked(previousID, at)
+	}
 	m.recordProjectReleaseActivationEventLocked(scope.EnvironmentID, activationID, previous, release, at)
 	if m.projectReleaseActivations == nil {
 		m.projectReleaseActivations = make(map[string][]deploymentReleaseReceipt)

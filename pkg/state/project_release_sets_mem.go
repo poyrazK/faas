@@ -285,6 +285,7 @@ func (m *MemStore) deactivateProjectReleaseSet(ctx context.Context, accountID, p
 	}
 	m.projectReleaseSets[activeID] = release
 	delete(m.activeProjectReleaseSets, key)
+	m.recordProjectReleaseEndLocked(activeID, now)
 	return cloneProjectReleaseSet(release), nil
 }
 

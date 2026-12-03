@@ -309,16 +309,16 @@ func (s *server) planRollbackDatabaseRestore(ctx context.Context, acct state.Acc
 	return rollbackDatabaseRestore{intent: intent, sourceName: source.Name, runs: runs}, nil
 }
 
-// Only historical task inputs can prove which database a migration received.
-// The current binding still supplies the source when older evidence is absent.
+// Only inputs recorded for the individual task can prove which database it
+// received. The current binding still supplies the source for pre-capture tasks.
 func (s *server) checkRecordedMigrationDatabases(ctx context.Context, source state.ReleaseDatabase, runs []state.ReleaseRun) *api.Problem {
-	store, ok := s.store.(state.ReleaseTaskPostgresStore)
+	store, ok := s.store.(state.MigrationTaskPostgresStore)
 	if !ok {
 		return nil
 	}
 	sourceID, _ := uuid.Parse(source.ID)
 	for _, run := range runs {
-		bindings, err := store.ReleaseTaskPostgresBindings(ctx, run.DeploymentID)
+		bindings, err := store.MigrationTaskPostgresBindings(ctx, run.TaskID)
 		if errors.Is(err, state.ErrNotFound) {
 			continue
 		}
@@ -326,12 +326,14 @@ func (s *server) checkRecordedMigrationDatabases(ctx context.Context, source sta
 			return customerCapacityProblem(s.log, "read historical migration binding", "Rollback temporarily unavailable",
 				"Gregale could not read the database supplied to a historical release task.", "Retry the request in a moment.", err)
 		}
-		if bindings == nil {
-			continue
-		}
 		releaseRef := run.DeploymentID
 		if revision := renderRevision(run.Revision); revision != "" {
 			releaseRef = revision
+		}
+		if bindings == nil {
+			return api.ErrDatabaseSwitchUnavailable(
+				fmt.Sprintf("Gregale could not verify the migration database for a task on %s.", releaseRef),
+				"Check the task and restore the affected database before rolling back with acknowledge_releases.")
 		}
 		if len(bindings) == 0 {
 			return api.NewProblem(http.StatusConflict, "migration_database_changed", "Migration database differs from restore source",

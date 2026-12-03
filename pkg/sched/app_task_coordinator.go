@@ -363,7 +363,7 @@ func (c *AppTaskCoordinator) processClaim(parent context.Context, task state.App
 
 	startedAt := c.now().UTC()
 	runningCtx := parent
-	if task.Kind == state.AppTaskKindRelease {
+	if task.Kind.ChangesSchema() {
 		if restored, ok := session.(interface {
 			releasePostgresBindings() state.ReleasePostgresBindings
 		}); ok {

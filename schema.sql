@@ -23473,6 +23473,24 @@ END $$;
 
 
 --
+-- Name: mark_started_migration_task_postgres_evidence(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.mark_started_migration_task_postgres_evidence() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    -- A row with JSON null requires evidence. Only tasks started before
+    -- this migration may lack a row, even during a rolling upgrade.
+    INSERT INTO migration_task_postgres_evidence (task_id, bindings)
+    VALUES (NEW.id, 'null'::jsonb)
+    ON CONFLICT (task_id) DO NOTHING;
+    RETURN NEW;
+END;
+$$;
+
+
+--
 -- Name: mcp_admission_audit_kind_base(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -28843,6 +28861,26 @@ BEGIN
                          ORDER BY id DESC LIMIT 10);
     RETURN NULL;
 END
+$$;
+
+
+--
+-- Name: record_project_release_end_event(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.record_project_release_end_event() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM project_release_sets r WHERE r.id = OLD.id AND r.active) THEN
+        INSERT INTO project_release_end_events (release_id, ended_at, environment_id)
+        SELECT OLD.id, clock_timestamp(), e.id
+        FROM project_environments e
+        WHERE e.account_id = OLD.account_id AND e.project_id = OLD.project_id AND e.slug = OLD.environment_slug
+        ON CONFLICT DO NOTHING;
+    END IF;
+    RETURN NULL;
+END;
 $$;
 
 
@@ -54723,6 +54761,17 @@ END) STORED,
 
 
 --
+-- Name: migration_task_postgres_evidence; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.migration_task_postgres_evidence (
+    task_id uuid NOT NULL,
+    bindings jsonb NOT NULL,
+    CONSTRAINT migration_task_postgres_evidence_bindings_check CHECK ((jsonb_typeof(bindings) = ANY (ARRAY['null'::text, 'object'::text])))
+);
+
+
+--
 -- Name: migration_verifications; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -62785,6 +62834,17 @@ CREATE TABLE public.project_release_config_intents (
     attempt_id text NOT NULL,
     payload jsonb NOT NULL,
     CONSTRAINT project_release_config_intents_payload_check CHECK ((jsonb_typeof(payload) = 'object'::text))
+);
+
+
+--
+-- Name: project_release_end_events; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.project_release_end_events (
+    release_id uuid NOT NULL,
+    ended_at timestamp with time zone NOT NULL,
+    environment_id uuid NOT NULL
 );
 
 
@@ -79419,6 +79479,14 @@ ALTER TABLE ONLY public.migration_sources
 
 
 --
+-- Name: migration_task_postgres_evidence migration_task_postgres_evidence_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.migration_task_postgres_evidence
+    ADD CONSTRAINT migration_task_postgres_evidence_pkey PRIMARY KEY (task_id);
+
+
+--
 -- Name: migration_verifications migration_verifications_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -83088,6 +83156,14 @@ ALTER TABLE ONLY public.project_release_canaries
 
 ALTER TABLE ONLY public.project_release_config_intents
     ADD CONSTRAINT project_release_config_intents_pkey PRIMARY KEY (account_id, attempt_id);
+
+
+--
+-- Name: project_release_end_events project_release_end_events_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.project_release_end_events
+    ADD CONSTRAINT project_release_end_events_pkey PRIMARY KEY (release_id, ended_at);
 
 
 --
@@ -96338,6 +96414,13 @@ CREATE UNIQUE INDEX project_release_canaries_running ON public.project_release_c
 
 
 --
+-- Name: project_release_end_events_environment_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX project_release_end_events_environment_idx ON public.project_release_end_events USING btree (environment_id);
+
+
+--
 -- Name: project_release_members_deployment_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -104682,6 +104765,13 @@ CREATE TRIGGER managed_realtime_trigger_ready AFTER INSERT ON public.managed_rea
 
 
 --
+-- Name: app_tasks mark_started_migration_task_postgres_evidence; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER mark_started_migration_task_postgres_evidence AFTER UPDATE OF started_at ON public.app_tasks FOR EACH ROW WHEN (((old.started_at IS NULL) AND (new.started_at IS NOT NULL) AND (new.kind = ANY (ARRAY['release'::text, 'schema'::text])))) EXECUTE FUNCTION public.mark_started_migration_task_postgres_evidence();
+
+
+--
 -- Name: mcp_catalog_monitors mcp_catalog_environment_scope_guard; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -106289,6 +106379,13 @@ CREATE TRIGGER realtime_replay_job_notification AFTER UPDATE ON public.managed_r
 --
 
 CREATE TRIGGER realtime_worker_health_transition AFTER UPDATE ON public.managed_realtime_worker_heartbeats FOR EACH ROW EXECUTE FUNCTION public.enqueue_realtime_worker_health();
+
+
+--
+-- Name: project_release_sets record_project_release_end_event; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE CONSTRAINT TRIGGER record_project_release_end_event AFTER UPDATE OF active ON public.project_release_sets DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN ((old.active AND (NOT new.active))) EXECUTE FUNCTION public.record_project_release_end_event();
 
 
 --
@@ -118763,6 +118860,14 @@ ALTER TABLE ONLY public.migration_sources
 
 
 --
+-- Name: migration_task_postgres_evidence migration_task_postgres_evidence_task_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.migration_task_postgres_evidence
+    ADD CONSTRAINT migration_task_postgres_evidence_task_id_fkey FOREIGN KEY (task_id) REFERENCES public.app_tasks(id) ON DELETE CASCADE;
+
+
+--
 -- Name: migration_verifications migration_verifications_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -123168,6 +123273,14 @@ ALTER TABLE ONLY public.project_release_canaries
 
 ALTER TABLE ONLY public.project_release_config_intents
     ADD CONSTRAINT project_release_config_intents_account_id_attempt_id_fkey FOREIGN KEY (account_id, attempt_id) REFERENCES public.project_submissions(account_id, attempt_id) ON DELETE CASCADE;
+
+
+--
+-- Name: project_release_end_events project_release_end_events_environment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.project_release_end_events
+    ADD CONSTRAINT project_release_end_events_environment_id_fkey FOREIGN KEY (environment_id) REFERENCES public.project_environments(id) ON DELETE CASCADE;
 
 
 --

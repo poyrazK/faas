@@ -756,6 +756,7 @@ type MemStore struct {
 	deploymentFirstTraffic         map[string]deploymentReleaseReceipt
 	projectReleaseActivations      map[string][]deploymentReleaseReceipt
 	projectReleaseActivationEvents map[string]projectReleaseActivationEvent
+	projectReleaseEndEvents        map[string][]time.Time
 	deploymentRuntimeConfig        map[string]DeploymentRuntimeConfig
 	releaseTaskPostgres            map[string]ReleasePostgresBindings
 	lastServingEndedAt             time.Time

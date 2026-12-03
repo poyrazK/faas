@@ -276,7 +276,7 @@ func (e *Engine) ResolveAppTaskRuntime(ctx context.Context, request AppTaskResto
 		}
 	}
 	var releaseBindings state.ReleasePostgresBindings
-	if task.Kind == state.AppTaskKindRelease {
+	if task.Kind.ChangesSchema() {
 		releaseBindings = runtimeValues.releasePostgresBindings(true)
 	}
 	return ResolvedAppTaskRuntime{
