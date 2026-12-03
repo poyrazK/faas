@@ -42,6 +42,7 @@ from .account_usage_response import AccountUsageResponse
 from .activity_actor_response import ActivityActorResponse
 from .activity_actor_response_type import ActivityActorResponseType
 from .activity_resource_response import ActivityResourceResponse
+from .add_org_owner_request import AddOrgOwnerRequest
 from .advance_canary_request import AdvanceCanaryRequest
 from .advance_deployment_canary_response_202 import AdvanceDeploymentCanaryResponse202
 from .advance_stored_workflow_live_suite_request import AdvanceStoredWorkflowLiveSuiteRequest
@@ -645,6 +646,8 @@ from .create_outbound_integration_request import CreateOutboundIntegrationReques
 from .create_outbound_integration_request_ai_provider import CreateOutboundIntegrationRequestAiProvider
 from .create_outbound_integration_request_allowed_methods_item import CreateOutboundIntegrationRequestAllowedMethodsItem
 from .create_preview_request import CreatePreviewRequest
+from .create_secret_group_link_request import CreateSecretGroupLinkRequest
+from .create_secret_group_request import CreateSecretGroupRequest
 from .create_workflow_callback_webhook_binding_request import CreateWorkflowCallbackWebhookBindingRequest
 from .cron_response import CronResponse
 from .cron_response_kind import CronResponseKind
@@ -925,6 +928,8 @@ from .edge_rule_validate_parameters_query import EdgeRuleValidateParametersQuery
 from .edge_rule_waf_action import EdgeRuleWAFAction
 from .edge_rule_waf_action_mode import EdgeRuleWAFActionMode
 from .edge_waf_exclusions_request import EdgeWAFExclusionsRequest
+from .edge_waf_promotion import EdgeWAFPromotion
+from .edge_waf_promotion_mode import EdgeWAFPromotionMode
 from .edge_waf_review_group import EdgeWAFReviewGroup
 from .edge_waf_review_group_assessment import EdgeWAFReviewGroupAssessment
 from .edge_waf_review_group_rule_mode import EdgeWAFReviewGroupRuleMode
@@ -2249,6 +2254,10 @@ from .org_member_response import OrgMemberResponse
 from .org_member_response_role import OrgMemberResponseRole
 from .org_membership_export_response import OrgMembershipExportResponse
 from .org_membership_export_response_role import OrgMembershipExportResponseRole
+from .org_move_request import OrgMoveRequest
+from .org_move_request_kind import OrgMoveRequestKind
+from .org_move_response import OrgMoveResponse
+from .org_move_response_kind import OrgMoveResponseKind
 from .org_plan_response import OrgPlanResponse
 from .org_plan_response_plan import OrgPlanResponsePlan
 from .org_project_delete_deployment_scope_exclusion_response_200 import (
@@ -2366,6 +2375,8 @@ from .platform_tenant_surface_deployment_changed_webhook_payload_deployment_stat
     PlatformTenantSurfaceDeploymentChangedWebhookPayloadDeploymentStatus,
 )
 from .post_account_sessions_revoke_all_body import PostAccountSessionsRevokeAllBody
+from .postgres_change_feed import PostgresChangeFeed
+from .postgres_change_feed_operations_item import PostgresChangeFeedOperationsItem
 from .pre_auth_enforcement_suggestion import PreAuthEnforcementSuggestion
 from .pre_auth_enforcement_suggestion_status import PreAuthEnforcementSuggestionStatus
 from .pre_auth_failed_response_limit import PreAuthFailedResponseLimit
@@ -2481,6 +2492,7 @@ from .project_migration_contract_status import ProjectMigrationContractStatus
 from .project_migration_recovery import ProjectMigrationRecovery
 from .project_migration_recovery_request import ProjectMigrationRecoveryRequest
 from .project_migration_recovery_status import ProjectMigrationRecoveryStatus
+from .project_postgres_changes_install import ProjectPostgresChangesInstall
 from .project_release_addition import ProjectReleaseAddition
 from .project_release_command import ProjectReleaseCommand
 from .project_release_command_compatibility import ProjectReleaseCommandCompatibility
@@ -2591,6 +2603,7 @@ from .put_outbound_credential_request import PutOutboundCredentialRequest
 from .put_outbound_daily_request_budget_request import PutOutboundDailyRequestBudgetRequest
 from .put_outbound_request_policy_request import PutOutboundRequestPolicyRequest
 from .put_outbound_runs_binding_request import PutOutboundRunsBindingRequest
+from .put_postgres_changes_request import PutPostgresChangesRequest
 from .put_webhook_workflow_binding_request import PutWebhookWorkflowBindingRequest
 from .put_webhook_workflow_binding_request_filter import PutWebhookWorkflowBindingRequestFilter
 from .queue_binding_canary import QueueBindingCanary
@@ -2846,6 +2859,20 @@ from .secret_entry_status_status import SecretEntryStatusStatus
 from .secret_file import SecretFile
 from .secret_finding import SecretFinding
 from .secret_finding_severity import SecretFindingSeverity
+from .secret_group import SecretGroup
+from .secret_group_link import SecretGroupLink
+from .secret_group_link_target import SecretGroupLinkTarget
+from .secret_group_links_response import SecretGroupLinksResponse
+from .secret_group_reach_app import SecretGroupReachApp
+from .secret_group_reach_response import SecretGroupReachResponse
+from .secret_group_response import SecretGroupResponse
+from .secret_group_value import SecretGroupValue
+from .secret_group_value_response import SecretGroupValueResponse
+from .secret_group_value_undo_response import SecretGroupValueUndoResponse
+from .secret_group_value_version import SecretGroupValueVersion
+from .secret_group_value_version_replaced_by import SecretGroupValueVersionReplacedBy
+from .secret_group_value_versions_response import SecretGroupValueVersionsResponse
+from .secret_groups_response import SecretGroupsResponse
 from .secret_revocation_target import SecretRevocationTarget
 from .secret_revocation_target_error_code import SecretRevocationTargetErrorCode
 from .secret_revocation_target_reload_support import SecretRevocationTargetReloadSupport
@@ -2924,6 +2951,7 @@ from .set_object_s3_copy_source_request import SetObjectS3CopySourceRequest
 from .set_object_storage_binding_release_policy_request import SetObjectStorageBindingReleasePolicyRequest
 from .set_password_request import SetPasswordRequest
 from .set_project_environment_shared_secret_request import SetProjectEnvironmentSharedSecretRequest
+from .set_secret_group_value_request import SetSecretGroupValueRequest
 from .set_service_wake_ahead_request import SetServiceWakeAheadRequest
 from .set_stored_workflow_enabled_request import SetStoredWorkflowEnabledRequest
 from .set_stored_workflow_failure_policy_request import SetStoredWorkflowFailurePolicyRequest
@@ -3478,6 +3506,7 @@ __all__ = (
     "ActivityActorResponse",
     "ActivityActorResponseType",
     "ActivityResourceResponse",
+    "AddOrgOwnerRequest",
     "AdvanceCanaryRequest",
     "AdvanceDeploymentCanaryResponse202",
     "AdvanceStoredWorkflowLiveSuiteRequest",
@@ -4071,6 +4100,8 @@ __all__ = (
     "CreateOutboundIntegrationRequestAiProvider",
     "CreateOutboundIntegrationRequestAllowedMethodsItem",
     "CreatePreviewRequest",
+    "CreateSecretGroupLinkRequest",
+    "CreateSecretGroupRequest",
     "CreateWorkflowCallbackWebhookBindingRequest",
     "CronResponse",
     "CronResponseKind",
@@ -4351,6 +4382,8 @@ __all__ = (
     "EdgeRuleWAFAction",
     "EdgeRuleWAFActionMode",
     "EdgeWAFExclusionsRequest",
+    "EdgeWAFPromotion",
+    "EdgeWAFPromotionMode",
     "EdgeWAFReviewGroup",
     "EdgeWAFReviewGroupAssessment",
     "EdgeWAFReviewGroupRuleMode",
@@ -5537,6 +5570,10 @@ __all__ = (
     "OrgMembershipExportResponse",
     "OrgMembershipExportResponseRole",
     "OrgMeResponse",
+    "OrgMoveRequest",
+    "OrgMoveRequestKind",
+    "OrgMoveResponse",
+    "OrgMoveResponseKind",
     "OrgPlanResponse",
     "OrgPlanResponsePlan",
     "OrgProjectDeleteDeploymentScopeExclusionResponse200",
@@ -5640,6 +5677,8 @@ __all__ = (
     "PlatformTenantSurfaceDeploymentChangedWebhookPayload",
     "PlatformTenantSurfaceDeploymentChangedWebhookPayloadDeploymentStatus",
     "PostAccountSessionsRevokeAllBody",
+    "PostgresChangeFeed",
+    "PostgresChangeFeedOperationsItem",
     "PreAuthEnforcementSuggestion",
     "PreAuthEnforcementSuggestionStatus",
     "PreAuthFailedResponseLimit",
@@ -5753,6 +5792,7 @@ __all__ = (
     "ProjectMigrationRecovery",
     "ProjectMigrationRecoveryRequest",
     "ProjectMigrationRecoveryStatus",
+    "ProjectPostgresChangesInstall",
     "ProjectReleaseAddition",
     "ProjectReleaseCommand",
     "ProjectReleaseCommandCompatibility",
@@ -5861,6 +5901,7 @@ __all__ = (
     "PutOutboundDailyRequestBudgetRequest",
     "PutOutboundRequestPolicyRequest",
     "PutOutboundRunsBindingRequest",
+    "PutPostgresChangesRequest",
     "PutWebhookWorkflowBindingRequest",
     "PutWebhookWorkflowBindingRequestFilter",
     "QueueBindingCanary",
@@ -6112,6 +6153,20 @@ __all__ = (
     "SecretFile",
     "SecretFinding",
     "SecretFindingSeverity",
+    "SecretGroup",
+    "SecretGroupLink",
+    "SecretGroupLinksResponse",
+    "SecretGroupLinkTarget",
+    "SecretGroupReachApp",
+    "SecretGroupReachResponse",
+    "SecretGroupResponse",
+    "SecretGroupsResponse",
+    "SecretGroupValue",
+    "SecretGroupValueResponse",
+    "SecretGroupValueUndoResponse",
+    "SecretGroupValueVersion",
+    "SecretGroupValueVersionReplacedBy",
+    "SecretGroupValueVersionsResponse",
     "SecretRevocationTarget",
     "SecretRevocationTargetErrorCode",
     "SecretRevocationTargetReloadSupport",
@@ -6186,6 +6241,7 @@ __all__ = (
     "SetObjectStorageBindingReleasePolicyRequest",
     "SetPasswordRequest",
     "SetProjectEnvironmentSharedSecretRequest",
+    "SetSecretGroupValueRequest",
     "SetServiceWakeAheadRequest",
     "SetStoredWorkflowEnabledRequest",
     "SetStoredWorkflowFailurePolicyRequest",

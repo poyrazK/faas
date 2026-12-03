@@ -48,8 +48,24 @@ func TestCronStagingHTTP(t *testing.T) {
 	}
 	free := acct
 	free.Plan = api.PlanFree
-	if w := post(free, req); w.Code != 402 {
-		t.Fatalf("free=%d", w.Code)
+	freeSnapshot, err := store.DeploymentCronStagingSnapshot(t.Context(), free.ID, app.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	freeRequest := req
+	freeRequest.SessionID = strings.Repeat("b", 32)
+	freeRequest.ExpectedRevision = freeSnapshot.Revision
+	freeRequest.Before = freeSnapshot.Crons
+	freeRequest.Desired = append([]api.DeploymentCronConfig{
+		{ID: uuid.NewString(), Schedule: "0 * * * *", Path: "/another-tick", Enabled: true, Timezone: "UTC"},
+	}, req.Desired...)
+	if w := post(free, freeRequest); w.Code != http.StatusForbidden {
+		t.Fatalf("free quota: %d %s", w.Code, w.Body)
+	}
+	freeRequest.SessionID = strings.Repeat("c", 32)
+	freeRequest.Desired = req.Desired
+	if w := post(free, freeRequest); w.Code != http.StatusOK {
+		t.Fatalf("free single cron: %d %s", w.Code, w.Body)
 	}
 	other := acct
 	other.ID = uuid.NewString()

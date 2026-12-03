@@ -31,6 +31,8 @@ var memDispatched = map[string]bool{
 	"CountDeploymentOutcomesSince":           true,
 	"UpdateAlertDeliveryStatus":              true,
 	"ClaimAlertFire":                         true,
+	"ListEnabledAlertRules":                  true,
+	"RecordAlertAnomalyEvaluation":           true,
 	"ListDeploymentPromotions":               true,
 	"AdmitExecution":                         true,
 	"CompleteSnapshotPrimeHandoff":           true,
@@ -362,6 +364,24 @@ func (s *Mem) ClaimAlertFire(ctx context.Context, ruleID, idempotencyKey string,
 		return override.ClaimAlertFire(ctx, ruleID, idempotencyKey, payload, observed, at)
 	}
 	return s.MemStore.ClaimAlertFire(ctx, ruleID, idempotencyKey, payload, observed, at)
+}
+
+func (s *Mem) ListEnabledAlertRules(ctx context.Context) ([]state.AlertRule, error) {
+	if override, ok := s.over.(interface {
+		ListEnabledAlertRules(context.Context) ([]state.AlertRule, error)
+	}); ok {
+		return override.ListEnabledAlertRules(ctx)
+	}
+	return s.MemStore.ListEnabledAlertRules(ctx)
+}
+
+func (s *Mem) RecordAlertAnomalyEvaluation(ctx context.Context, rule state.AlertRule, at time.Time, evidence api.AlertAnomalyEvaluation) (bool, error) {
+	if override, ok := s.over.(interface {
+		RecordAlertAnomalyEvaluation(context.Context, state.AlertRule, time.Time, api.AlertAnomalyEvaluation) (bool, error)
+	}); ok {
+		return override.RecordAlertAnomalyEvaluation(ctx, rule, at, evidence)
+	}
+	return s.MemStore.RecordAlertAnomalyEvaluation(ctx, rule, at, evidence)
 }
 
 func (s *Mem) ListDeploymentPromotions(ctx context.Context, accountID, appID, scope string, before time.Time, limit int) ([]state.DeploymentPromotion, error) {

@@ -2853,7 +2853,7 @@
       "plans": [],
       "docs_url": "/docs/gregale-commit",
       "operator_flag": "FAAS_COMMIT_RELAY_ENABLED",
-      "acceptance_test": "cmd/e2e/commit_e2e_test.go::TestE2E_CommitProducerDeathReachesCompletedInvocation",
+      "acceptance_test": "cmd/e2e/commit_e2e_test.go::TestE2E_CommitProducerDeathReachesCompletedOperation",
       "routes": [
         "/dashboard/apps/{}/commit-sources",
         "/v1/apps/{}/commit-sources",
@@ -5842,9 +5842,11 @@
         "/v1/apps/{}/secret-requests",
         "/v1/apps/{}/secret-revocations",
         "/v1/apps/{}/secrets",
+        "/v1/secret-groups",
         "/v1/secrets"
       ],
       "cli": [
+        "secret-group",
         "secrets"
       ]
     },

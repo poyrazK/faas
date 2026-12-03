@@ -41,6 +41,10 @@ faas_managed_postgres_config:
         max_storage_bytes: "107374182400"
         max_restore_window_seconds: "604800"
       secret_env: {api-key: FAAS_NEON_API_KEY}
+      # Data API credential mode (docs/data-api.md, Operator enablement).
+      # Not part of the placement fingerprint (registry.go fingerprint), so
+      # existing databases and the production approval are unaffected.
+      data_api_enabled: true
 
 # The Neon key lives here on prod (in the cp-state bundle), not in sealed.env.
 faas_managed_postgres_env_files:

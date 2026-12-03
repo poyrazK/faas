@@ -136,6 +136,54 @@ type TransferOwnershipRequest struct {
 	NewOwnerAccountID string `json:"new_owner_account_id"`
 }
 
+// OrgMoveKind names what an organization move takes: a project with every
+// app in it, or one app that is not in a project.
+const (
+	OrgMoveKindProject = "project"
+	OrgMoveKindApp     = "app"
+)
+
+// OrgMoveRequest is the POST /v1/orgs/{slug}/moves body. {slug} is the
+// organization the project or app moves into; FromOrg is the slug of the one
+// it is in now (a personal account's organization included). Name is the
+// project's slug in FromOrg, or the app's slug. FromOrg may be empty: an app
+// is looked up by its slug, and a project in the caller's personal
+// organization. DryRun runs every check and commits nothing.
+type OrgMoveRequest struct {
+	Kind    string `json:"kind"`
+	Name    string `json:"name"`
+	FromOrg string `json:"from_org,omitempty"`
+	DryRun  bool   `json:"dry_run,omitempty"`
+}
+
+// OrgMoveResponse records a committed move. Moving back is the undo: send
+// the same request with the organizations swapped.
+type OrgMoveResponse struct {
+	// ID and CreatedAt are absent on a dry run, which records nothing.
+	ID      string   `json:"id,omitempty"`
+	Kind    string   `json:"kind"`
+	Name    string   `json:"name"`
+	FromOrg string   `json:"from_org"`
+	ToOrg   string   `json:"to_org"`
+	AppIDs  []string `json:"app_ids"`
+	// DatabaseIDs are the managed PostgreSQL databases that moved with the
+	// apps.
+	DatabaseIDs []string  `json:"database_ids"`
+	CreatedAt   time.Time `json:"created_at,omitzero"`
+	// Apps and Databases name what moved (or would move), in AppIDs and
+	// DatabaseIDs order.
+	Apps      []string `json:"apps,omitempty"`
+	Databases []string `json:"databases,omitempty"`
+	// DryRun is set when the request was a dry run and nothing moved.
+	DryRun bool `json:"dry_run,omitempty"`
+}
+
+// AddOrgOwnerRequest is the POST /v1/orgs/{slug}/owners body: the active
+// member to make one more owner. Nobody is demoted.
+type AddOrgOwnerRequest struct {
+	AccountID string `json:"account_id"`
+}
+
 // SeatUsageResponse is the wire shape for GET
 // /v1/orgs/{slug}/seat_usage. Visibility-only (no billing / meterd
 // change); the dashboard renders "X of Y seats used" from these

@@ -3,6 +3,7 @@
 - **Status:** proposed (owner decisions, 2026-12-01: format "Frames + action log", "Opt-in per session", retention "Plan-based days, GB-month", privacy "Pause recording" while a person holds control)
 - **Date:** 2026-12-01
 - **Amends (when accepted):** ADR-20261116182615 §1 (a `record` create option), ADR-20261128180713 §1 (the live view's screencast feeds the recorder; human control pauses it).
+- **Amended by:** ADR-20261124075005 amendment 7 (desktop sessions record too, through `gregale-desktop`).
 - **Builds on:** ADR-20261128180713 (live view, control lease, actions API, profiles' reservation and storage meter), ADR-20261117065818 §5 (screenshots in the artifact store, served by apid), ADR-20261122132055 (stored bytes metered per GB-hour, billed per GB-month).
 
 ## Context

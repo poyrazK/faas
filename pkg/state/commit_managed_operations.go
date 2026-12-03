@@ -47,6 +47,9 @@ func (s *PgStore) setCommitSourceEnabled(ctx context.Context, account, id string
 	if err != nil {
 		return CommitSource{}, exclusiveSQLError(err)
 	}
+	if enabled && row.NeedsChangesInstall {
+		return CommitSource{}, ErrCommitChangesInstallRequired
+	}
 	if enabled && row.Destination == "event" && row.PlatformTenantRequired {
 		return CommitSource{}, ErrInvalidArgument
 	}
@@ -62,14 +65,19 @@ func (s *PgStore) setCommitSourceEnabled(ctx context.Context, account, id string
 	if err := owner.q.SetCommitSourceEnabled(ctx, tx, sqlc.SetCommitSourceEnabledParams{AccountID: account, SourceID: id, Enabled: enabled}); err != nil {
 		return CommitSource{}, fmt.Errorf("state: update Commit source: %w", err)
 	}
+	if _, err := tx.Exec(ctx, `UPDATE commit_sources SET changes_operator_paused=NOT $3::boolean
+ WHERE account_id=$1::uuid AND id=$2::uuid AND queue_name IS NOT NULL`, account, id, enabled); err != nil {
+		return CommitSource{}, fmt.Errorf("state: record Postgres Changes pause: %w", err)
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return CommitSource{}, fmt.Errorf("state: commit source update: %w", err)
 	}
 	return s.CommitSourceByID(ctx, account, id)
 }
 
-// CreateManagedCommitSource binds one immutable application/policy destination.
-// The account lock serializes this validation with policy changes and retirement.
+// CreateManagedCommitSource binds an application and policy or restores the
+// same policy and contract for a source detached by app purge. The account
+// lock serializes validation with policy changes and retirement.
 func (s *PgStore) CreateManagedCommitSource(ctx context.Context, src CommitSource) (CommitSource, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -128,11 +136,10 @@ func (s *PgStore) AcceptCommitOperation(ctx context.Context, account, source, ev
 	defer func() { _ = tx.Rollback(ctx) }()
 	owner := &exclusivePostgresTx{ctx: ctx, db: tx, q: sqlc.New()}
 	if err := owner.lockAccount(account); err != nil {
-		return CommitReceipt{}, exclusiveSQLError(err)
+		return CommitReceipt{}, commitAdmissionAccountError(ctx, account, source, exclusiveSQLError(err))
 	}
-	src, err := owner.q.CommitSourceForManagedAdmission(ctx, tx, sqlc.CommitSourceForManagedAdmissionParams{AccountID: account, SourceID: source})
-	if err != nil {
-		return CommitReceipt{}, exclusiveSQLError(err)
+	if err := checkCommitRelayAdmission(ctx, tx, account, source); err != nil {
+		return CommitReceipt{}, err
 	}
 	prior, err := owner.q.CommitManagedReceiptReplay(ctx, tx, sqlc.CommitManagedReceiptReplayParams{
 		AccountID: account, SourceID: source, EventID: event, EventType: kind, Payload: data, Routing: routingJSON,
@@ -149,7 +156,14 @@ func (s *PgStore) AcceptCommitOperation(ctx context.Context, account, source, ev
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return CommitReceipt{}, fmt.Errorf("state: recover Commit operation receipt: %w", err)
 	}
-	if !src.Enabled || src.OperationPolicy == "" || (src.PlatformTenantRequired && !src.AllowTenantSelection) ||
+	src, err := owner.q.CommitSourceForManagedAdmission(ctx, tx, sqlc.CommitSourceForManagedAdmissionParams{AccountID: account, SourceID: source})
+	if err != nil {
+		return CommitReceipt{}, exclusiveSQLError(err)
+	}
+	if !src.Enabled {
+		return CommitReceipt{}, ErrCommitSourcePaused
+	}
+	if src.OperationPolicy == "" || (src.PlatformTenantRequired && !src.AllowTenantSelection) ||
 		inv.AccountID != account || inv.AppID != src.CAppID {
 		return CommitReceipt{}, ErrInvalidArgument
 	}
@@ -188,6 +202,9 @@ func (s *PgStore) AcceptCommitOperation(ctx context.Context, account, source, ev
 		if _, err := owner.q.CommitTenantAppScope(ctx, tx, sqlc.CommitTenantAppScopeParams{AccountID: account, AppID: src.CAppID, TenantID: tenantID}); err != nil {
 			return CommitReceipt{}, exclusiveSQLError(err)
 		}
+	}
+	if err := checkCommitReceiptCapacity(ctx, tx, account, data); err != nil {
+		return CommitReceipt{}, err
 	}
 	request, err := json.Marshal(api.InvokeRequest{Method: inv.Method, Path: inv.Path, Payload: inv.Payload, Headers: inv.Headers})
 	if err != nil {

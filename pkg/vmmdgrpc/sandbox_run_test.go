@@ -21,6 +21,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/fcvm"
 	"github.com/onebox-faas/faas/pkg/sandboxproto"
+	"github.com/onebox-faas/faas/pkg/storagekey"
 	"github.com/onebox-faas/faas/pkg/vmmdgrpc"
 	"github.com/onebox-faas/faas/pkg/wire"
 )
@@ -289,20 +290,24 @@ func TestRunSandboxTakesOnlyJobImages(t *testing.T) {
 	}
 }
 
-// A template's commands reach the wake with its image; commands without an
-// image, or a ready command without a timeout, are refused.
+// A template's commands reach the wake with its image, and the desktop
+// base's without one (ADR-20261124075005 amendment 2); commands without an
+// image on another base, or a ready command without a timeout, are refused.
 func TestRunSandboxRelaysTemplateCommands(t *testing.T) {
 	const image = "apps/sbt-0123456789ab/0b6f5c6e-3b0a-4f43-9a55-2f6c1b9d7e10.ext4"
+	desktop := storagekey.BaseForArch(storagekey.SandboxDesktopBaseRuntime, "amd64")
 	for _, tc := range []struct {
-		name                string
-		image, start, ready string
-		timeoutMs           int64
-		ok                  bool
+		name                      string
+		base, image, start, ready string
+		timeoutMs                 int64
+		ok                        bool
 	}{
-		{"commands", image, "serve", "probe", 60_000, true},
-		{"no image", "", "serve", "", 0, false},
-		{"ready without a timeout", image, "", "probe", 0, false},
-		{"timeout past the limit", image, "", "probe", 601_000, false},
+		{"commands", "", image, "serve", "probe", 60_000, true},
+		{"desktop base", desktop, "", "serve", "probe", 60_000, true},
+		{"no image", "", "", "serve", "", 0, false},
+		{"another base", storagekey.BaseForArch(storagekey.SandboxUbuntuBaseRuntime, "amd64"), "", "serve", "probe", 60_000, false},
+		{"ready without a timeout", "", image, "", "probe", 0, false},
+		{"timeout past the limit", "", image, "", "probe", 601_000, false},
 	} {
 		vmm := newSandboxRunVMM()
 		cli := newSandboxRunClient(t, vmm, true)
@@ -314,6 +319,9 @@ func TestRunSandboxRelaysTemplateCommands(t *testing.T) {
 		start := sandboxRunStart()
 		s := start.GetStart()
 		s.ImageKey, s.StartCmd, s.ReadyCmd, s.ReadyTimeoutMs = tc.image, tc.start, tc.ready, tc.timeoutMs
+		if tc.base != "" {
+			s.BaseKey = tc.base
+		}
 		if err := stream.Send(start); err != nil {
 			t.Fatal(err)
 		}

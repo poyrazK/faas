@@ -65,6 +65,7 @@ from .activate_managed_postgres_migration_request import ActivateManagedPostgres
 from .activity_actor_response import ActivityActorResponse
 from .activity_actor_response_type import ActivityActorResponseType
 from .activity_resource_response import ActivityResourceResponse
+from .add_org_owner_request import AddOrgOwnerRequest
 from .add_tenant_hostname_request import AddTenantHostnameRequest
 from .add_trusted_signer_request import AddTrustedSignerRequest
 from .admin_refund_response import AdminRefundResponse
@@ -1267,6 +1268,8 @@ from .create_route_split_request import CreateRouteSplitRequest
 from .create_route_split_request_kind import CreateRouteSplitRequestKind
 from .create_scenario_objects_request import CreateScenarioObjectsRequest
 from .create_scenario_postgres_request import CreateScenarioPostgresRequest
+from .create_secret_group_link_request import CreateSecretGroupLinkRequest
+from .create_secret_group_request import CreateSecretGroupRequest
 from .create_slo_request import CreateSLORequest
 from .create_slo_request_latency_threshold_ms import CreateSLORequestLatencyThresholdMs
 from .create_slo_request_sli import CreateSLORequestSli
@@ -1898,6 +1901,8 @@ from .edge_rule_validate_parameters_query import EdgeRuleValidateParametersQuery
 from .edge_rule_waf_action import EdgeRuleWAFAction
 from .edge_rule_waf_action_mode import EdgeRuleWAFActionMode
 from .edge_waf_exclusions_request import EdgeWAFExclusionsRequest
+from .edge_waf_promotion import EdgeWAFPromotion
+from .edge_waf_promotion_mode import EdgeWAFPromotionMode
 from .edge_waf_review_group import EdgeWAFReviewGroup
 from .edge_waf_review_group_assessment import EdgeWAFReviewGroupAssessment
 from .edge_waf_review_group_rule_mode import EdgeWAFReviewGroupRuleMode
@@ -5115,6 +5120,10 @@ from .org_member_response import OrgMemberResponse
 from .org_member_response_role import OrgMemberResponseRole
 from .org_membership_export_response import OrgMembershipExportResponse
 from .org_membership_export_response_role import OrgMembershipExportResponseRole
+from .org_move_request import OrgMoveRequest
+from .org_move_request_kind import OrgMoveRequestKind
+from .org_move_response import OrgMoveResponse
+from .org_move_response_kind import OrgMoveResponseKind
 from .org_plan_response import OrgPlanResponse
 from .org_plan_response_plan import OrgPlanResponsePlan
 from .org_project_delete_deployment_scope_exclusion_response_200 import (
@@ -5448,6 +5457,7 @@ from .post_otlp_metrics_response_200 import PostOTLPMetricsResponse200
 from .post_sweep_stuck_builds_confirm import PostSweepStuckBuildsConfirm
 from .postgres_change_feed import PostgresChangeFeed
 from .postgres_change_feed_operations_item import PostgresChangeFeedOperationsItem
+from .postgres_changes_pending_install import PostgresChangesPendingInstall
 from .postgres_changes_response import PostgresChangesResponse
 from .postgres_migration_pull_request import PostgresMigrationPullRequest
 from .postgres_migration_pull_request_status import PostgresMigrationPullRequestStatus
@@ -5818,6 +5828,7 @@ from .project_migration_service_public_build_urls import ProjectMigrationService
 from .project_migration_service_public_service_connections import ProjectMigrationServicePublicServiceConnections
 from .project_migration_service_service_connections import ProjectMigrationServiceServiceConnections
 from .project_migration_status import ProjectMigrationStatus
+from .project_postgres_changes_install import ProjectPostgresChangesInstall
 from .project_promotion_admission import ProjectPromotionAdmission
 from .project_promotion_control import ProjectPromotionControl
 from .project_promotion_control_action import ProjectPromotionControlAction
@@ -6878,6 +6889,20 @@ from .secret_entry_status_status import SecretEntryStatusStatus
 from .secret_file import SecretFile
 from .secret_finding import SecretFinding
 from .secret_finding_severity import SecretFindingSeverity
+from .secret_group import SecretGroup
+from .secret_group_link import SecretGroupLink
+from .secret_group_link_target import SecretGroupLinkTarget
+from .secret_group_links_response import SecretGroupLinksResponse
+from .secret_group_reach_app import SecretGroupReachApp
+from .secret_group_reach_response import SecretGroupReachResponse
+from .secret_group_response import SecretGroupResponse
+from .secret_group_value import SecretGroupValue
+from .secret_group_value_response import SecretGroupValueResponse
+from .secret_group_value_undo_response import SecretGroupValueUndoResponse
+from .secret_group_value_version import SecretGroupValueVersion
+from .secret_group_value_version_replaced_by import SecretGroupValueVersionReplacedBy
+from .secret_group_value_versions_response import SecretGroupValueVersionsResponse
+from .secret_groups_response import SecretGroupsResponse
 from .secret_revocation_target import SecretRevocationTarget
 from .secret_revocation_target_error_code import SecretRevocationTargetErrorCode
 from .secret_revocation_target_reload_support import SecretRevocationTargetReloadSupport
@@ -7022,6 +7047,7 @@ from .set_route_removal_policy_request import SetRouteRemovalPolicyRequest
 from .set_route_removal_policy_request_mode import SetRouteRemovalPolicyRequestMode
 from .set_run_attribution_binding_request import SetRunAttributionBindingRequest
 from .set_run_budget_request import SetRunBudgetRequest
+from .set_secret_group_value_request import SetSecretGroupValueRequest
 from .set_service_wake_ahead_request import SetServiceWakeAheadRequest
 from .set_stored_workflow_enabled_request import SetStoredWorkflowEnabledRequest
 from .set_stored_workflow_failure_policy_request import SetStoredWorkflowFailurePolicyRequest
@@ -7908,6 +7934,7 @@ __all__ = (
     "ActivityActorResponse",
     "ActivityActorResponseType",
     "ActivityResourceResponse",
+    "AddOrgOwnerRequest",
     "AddTenantHostnameRequest",
     "AddTrustedSignerRequest",
     "AdminRefundResponse",
@@ -9077,6 +9104,8 @@ __all__ = (
     "CreateRouteSplitRequestKind",
     "CreateScenarioObjectsRequest",
     "CreateScenarioPostgresRequest",
+    "CreateSecretGroupLinkRequest",
+    "CreateSecretGroupRequest",
     "CreateSLORequest",
     "CreateSLORequestLatencyThresholdMs",
     "CreateSLORequestSli",
@@ -9701,6 +9730,8 @@ __all__ = (
     "EdgeRuleWAFAction",
     "EdgeRuleWAFActionMode",
     "EdgeWAFExclusionsRequest",
+    "EdgeWAFPromotion",
+    "EdgeWAFPromotionMode",
     "EdgeWAFReviewGroup",
     "EdgeWAFReviewGroupAssessment",
     "EdgeWAFReviewGroupRuleMode",
@@ -12705,6 +12736,10 @@ __all__ = (
     "OrgMembershipExportResponse",
     "OrgMembershipExportResponseRole",
     "OrgMeResponse",
+    "OrgMoveRequest",
+    "OrgMoveRequestKind",
+    "OrgMoveResponse",
+    "OrgMoveResponseKind",
     "OrgPlanResponse",
     "OrgPlanResponsePlan",
     "OrgProjectDeleteDeploymentScopeExclusionResponse200",
@@ -13012,6 +13047,7 @@ __all__ = (
     "PostForceRestartInstanceConfirm",
     "PostgresChangeFeed",
     "PostgresChangeFeedOperationsItem",
+    "PostgresChangesPendingInstall",
     "PostgresChangesResponse",
     "PostgresMigrationPullRequest",
     "PostgresMigrationPullRequestStatus",
@@ -13353,6 +13389,7 @@ __all__ = (
     "ProjectMigrationServicePublicServiceConnections",
     "ProjectMigrationServiceServiceConnections",
     "ProjectMigrationStatus",
+    "ProjectPostgresChangesInstall",
     "ProjectPromotionAdmission",
     "ProjectPromotionControl",
     "ProjectPromotionControlAction",
@@ -14397,6 +14434,20 @@ __all__ = (
     "SecretFile",
     "SecretFinding",
     "SecretFindingSeverity",
+    "SecretGroup",
+    "SecretGroupLink",
+    "SecretGroupLinksResponse",
+    "SecretGroupLinkTarget",
+    "SecretGroupReachApp",
+    "SecretGroupReachResponse",
+    "SecretGroupResponse",
+    "SecretGroupsResponse",
+    "SecretGroupValue",
+    "SecretGroupValueResponse",
+    "SecretGroupValueUndoResponse",
+    "SecretGroupValueVersion",
+    "SecretGroupValueVersionReplacedBy",
+    "SecretGroupValueVersionsResponse",
     "SecretRevocationTarget",
     "SecretRevocationTargetErrorCode",
     "SecretRevocationTargetReloadSupport",
@@ -14535,6 +14586,7 @@ __all__ = (
     "SetRouteRemovalPolicyRequestMode",
     "SetRunAttributionBindingRequest",
     "SetRunBudgetRequest",
+    "SetSecretGroupValueRequest",
     "SetServiceWakeAheadRequest",
     "SetStoredWorkflowEnabledRequest",
     "SetStoredWorkflowFailurePolicyRequest",

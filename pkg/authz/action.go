@@ -117,6 +117,7 @@ const (
 	OrgActionDeployProject                     OrgAction = "org.deploy_project"
 	OrgActionManageProjectSecurity             OrgAction = "org.manage_project_security"
 	OrgActionManageProjectSecrets              OrgAction = "org.manage_project_secrets" // ADR-1139
+	OrgActionManageSecretGroups                OrgAction = "org.manage_secret_groups"   // ADR-20261130214124
 	OrgActionApproveProjectEnvironment         OrgAction = "org.approve_project_environment"
 	OrgActionDeleteProject                     OrgAction = "org.delete_project"
 	OrgActionViewApplicationStandards          OrgAction = "org.view_application_standards"
@@ -179,6 +180,7 @@ var AllOrgActions = []OrgAction{
 	OrgActionDeployProject,
 	OrgActionManageProjectSecurity,
 	OrgActionManageProjectSecrets,
+	OrgActionManageSecretGroups,
 	OrgActionApproveProjectEnvironment,
 	OrgActionDeleteProject,
 	OrgActionViewApplicationStandards,

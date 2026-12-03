@@ -51,6 +51,9 @@ const AlertRuleWebhookSecretMasked = "***"
 // a flapping metric doesn't spam the customer's endpoint.
 const AlertRuleDefaultCooldownMinutes = 15
 
+// AlertEvaluationDefaultInterval is the default meterd rule-check cadence.
+const AlertEvaluationDefaultInterval = time.Minute
+
 // AlertRuleCooldownMinMinutes / AlertRuleCooldownMaxMinutes bound the
 // closed band for cooldown_minutes on both create and update.
 // Mirrors the DB CHECK constraint on alert_rules.cooldown_minutes.

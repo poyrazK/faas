@@ -304,7 +304,7 @@ func runCommitProducerHandoff(t *testing.T, h *e2etest.Harness, store *state.PgS
 		customer.Reset()
 		// The old sealed password remains configured. A fresh source pass must
 		// still fail after the database recovers, rather than skipping TLS/auth.
-		waitCommitSourceHealth(t, ctx, h, key, src.ID, "database_unavailable", *second.LastCheckedAt)
+		waitCommitSourceHealth(t, ctx, h, key, src.ID, "credential_unavailable", *second.LastCheckedAt)
 		if _, err := store.CommitReceiptByEvent(ctx, src.AccountID, src.ID, eventID); !errors.Is(err, state.ErrNotFound) {
 			t.Fatalf("retired source credential accepted work: %v", err)
 		}
@@ -487,6 +487,9 @@ func waitCommitOperationCompleted(t *testing.T, h *e2etest.Harness, store *state
 			return owned
 		}
 		if operation.State == "failed" || operation.State == "cancelled" || operation.State == "expired" || time.Now().After(deadline) {
+			if owned, err := store.ExclusiveOperationByID(t.Context(), account, id); err == nil {
+				t.Logf("Commit operation diagnostic: state=%s attempts=%d error=%q", owned.State, owned.Attempts, owned.LastError)
+			}
 			h.DumpLogs(t)
 			t.Fatalf("managed Commit operation did not complete: %s", body)
 		}

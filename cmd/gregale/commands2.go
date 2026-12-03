@@ -2047,7 +2047,7 @@ func projectManifestDatabaseWarnings(m *gregalemanifest.Manifest) []string {
 // deployManifestQueueBindings reconciles the optional queue_bindings block as
 // desired state. Binding identity is the stable name; queue_name changes are
 // PATCHed in place so the consumer/autoscaling controller keeps its binding id.
-func deployManifestQueueBindings(ctx context.Context, client manifestQueueBindingClient, slug, cwd string) error {
+func deployManifestQueueBindings(ctx context.Context, client manifestQueueBindingClient, slug, cwd string, sourceDeploy ...bool) error {
 	if cwd == "" {
 		return nil
 	}
@@ -2057,6 +2057,31 @@ func deployManifestQueueBindings(ctx context.Context, client manifestQueueBindin
 	}
 	if err := m.Validate(); err != nil {
 		return err
+	}
+	if len(sourceDeploy) != 0 && sourceDeploy[0] {
+		if status, ok := client.(interface {
+			GetPostgresChanges(context.Context, string) (api.PostgresChangesResponse, error)
+		}); ok {
+			_, err := status.GetPostgresChanges(ctx, slug)
+			var remote *api.APIError
+			switch {
+			case err == nil:
+				return nil // The release owns queue changes for configured capture.
+			case errors.As(err, &remote) && remote.Problem.Code == "postgres_changes_not_found":
+				if m.PostgresChanges != nil {
+					return nil // The first release will provision its capture queue.
+				}
+			case errors.As(err, &remote) && remote.Problem.Code == api.CodeForbidden:
+				// Deploy-only tokens can submit the manifest. Source intake
+				// decides whether its queues can change before rollout.
+				return nil
+			case errors.As(err, &remote) && (remote.Problem.Status == http.StatusNotFound ||
+				remote.Problem.Code == "postgres_changes_unavailable" || remote.Problem.Code == api.CodePlanFeatureGated):
+				// The destination has no Postgres Changes support.
+			default:
+				return fmt.Errorf("read Postgres Changes before applying queue bindings: %w", err)
+			}
+		}
 	}
 	mode, class := manifestQueueBindingDefaults(m)
 	return reconcileQueueBindings(ctx, client, slug, m.QueueBindings, mode, class)
@@ -4560,7 +4585,7 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 			apply, projectWaitTimeouts = waitForProjectApplyTimeouts(withProjectWaitProgress(ctx, osStderr, jsonOutput), client, apply,
 				time.Duration(*waitTimeoutSeconds)*time.Second)
 		}
-		code := renderProjectDeployReceiptAfterWait(plan, apply, projectSession, projectWaitTimeouts, time.Duration(*waitTimeoutSeconds)*time.Second)
+		code := finishProjectDeploy(ctx, client, plan, apply, projectSession, projectWaitTimeouts, time.Duration(*waitTimeoutSeconds)*time.Second)
 		if !jsonOutput {
 			renderProjectEndpointsFor(ctx, osStdout, client, apply, *projectSlug, *environment)
 		}
@@ -4773,6 +4798,7 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 	// --no-triggers
 	// opts out of the entire fan-out.
 	var sessionLock *flock.Flock
+	productionScope := verifyProductionScope(strings.TrimSpace(*environment)) && verifyProductionScope(manifestScope)
 	savedSession, sessionLock, err := newSavedDeploySession(ctx, client, slug, resolvedApp.ID, sourceDir, deployKey, prov, *safeDeploy, parkedDeploy)
 	if err != nil {
 		return printErr("Could not save deploy session", appExistsNothingDeployed(slug, err))
@@ -4783,6 +4809,16 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 	savedSession.record.SimpleAppPlan = newDeployReceipt(api.DeploymentResponse{}, nil, "", "", resolvedSimplePlan).SimpleAppPlan
 	if err := savedSession.save(); err != nil {
 		return printErr("Could not save deploy metadata", err)
+	}
+	if productionScope && !*noTriggers && *trafficPercent != 0 {
+		step, err := readDeployPostgresChanges(sourceDir)
+		if err != nil {
+			return savedSession.failure("Could not save manifest Postgres Changes", "configuration", err)
+		}
+		savedSession.record.PostgresChanges = step
+		if err := savedSession.save(); err != nil {
+			return savedSession.failure("Could not save manifest Postgres Changes", "configuration", err)
+		}
 	}
 	ctx = context.WithValue(ctx, deploySessionContextKey{}, savedSession)
 	ctx = api.ContextWithDeploymentAttempt(ctx, savedSession.record.AttemptID)
@@ -4858,6 +4894,19 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 	applyManifestScaling := func() error {
 		return savedSession.applySettings(ctx, client)
 	}
+	applyActivatedManifest := func() error {
+		if err := applyManifestScaling(); err != nil {
+			return err
+		}
+		if !savedSession.record.PostgresChanges.pending() {
+			return nil
+		}
+		deployment, err := client.GetDeployment(ctx, savedSession.record.DeploymentID)
+		if err != nil {
+			return err
+		}
+		return savedSession.applyActivatedPostgresChanges(ctx, client, deployment)
+	}
 	if err := savedSession.stageCrons(ctx, client); err != nil {
 		return savedSession.failure("Could not stage deployment crons", "configuration", err)
 	}
@@ -4871,11 +4920,10 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 		}
 	}
 
-	if err := deployManifestQueueBindings(ctx, client, slug, sourceDir); err != nil {
-		return printErr("Manifest queue bindings failed", err)
-	}
-	if err := deployManifestPostgresChanges(ctx, client, slug, sourceDir); err != nil {
-		return printErr("Manifest postgres_changes failed", err)
+	if productionScope {
+		if err := deployManifestQueueBindings(ctx, client, slug, sourceDir, *tarball != ""); err != nil {
+			return printErr("Manifest queue bindings failed", err)
+		}
 	}
 	if err := deployManifestLabels(ctx, client, slug, sourceDir); err != nil {
 		return printErr("Manifest labels failed", err)
@@ -5075,7 +5123,7 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 		// retry_policy); only JSON waits and image deploys applied them
 		// (Hunt 12 H12-30).
 		if code == 0 {
-			if err := applyManifestScaling(); err != nil {
+			if err := applyActivatedManifest(); err != nil {
 				return savedSession.failure("Saved deploy settings remain pending", "configuration", err)
 			}
 		}
@@ -5179,7 +5227,7 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 		darkDeploy:      parkedDeploy,
 	})
 	if code == 0 {
-		if err := applyManifestScaling(); err != nil {
+		if err := applyActivatedManifest(); err != nil {
 			return savedSession.failure("Saved deploy settings remain pending", "configuration", err)
 		}
 	}
