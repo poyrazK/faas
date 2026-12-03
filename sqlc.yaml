@@ -474,6 +474,7 @@ sql:
       - "pkg/state/project_environment_secret_queries.sql"
       - "pkg/state/secret_group_queries.sql"
       - "pkg/state/waf_emergency_exclusion_queries.sql"
+      - "pkg/state/edge_rule_event_queries.sql"
       - "pkg/state/profile_investigation_queries.sql"
       - "pkg/state/profile_periodic_queries.sql"
       - "pkg/state/project_binding_verification_run_queries.sql"

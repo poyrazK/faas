@@ -35,7 +35,7 @@ func (s *Service) ExcludeEdgeWAFEmergencyRule(w http.ResponseWriter, r *http.Req
 			ruleID+" is not a current Gregale WAF emergency rule; gregale edge rule emergency list shows them"))
 		return
 	}
-	added, err := store.AddAppWAFEmergencyExclusion(r.Context(), app.ID, ruleID, acct.ID, api.EdgeWAFEmergencyRulesMax)
+	added, err := s.addWAFEmergencyExclusion(r.Context(), store, app.ID, ruleID, acct.ID)
 	switch {
 	case errors.Is(err, state.ErrWAFEmergencyExclusionLimit):
 		observed := api.EdgeWAFEmergencyRulesMax
@@ -112,6 +112,36 @@ func (s *Service) wafEmergencyRules(ctx context.Context) api.EdgeWAFEmergencyRul
 		return api.EdgeWAFEmergencyRuleSet{}
 	}
 	return s.EmergencyRules(ctx)
+}
+
+// addWAFEmergencyExclusion adds the exclusion. Exclusions of retired rules
+// stay (they mean nothing once the rule is gone), so at the limit it drops
+// those of rules in neither the set the gateways run nor the stored set and
+// tries once more: an app must be able to exclude a new rule that refuses
+// its traffic without first cleaning up old ids.
+func (s *Service) addWAFEmergencyExclusion(ctx context.Context, store state.WAFEmergencyExclusionStore, appID, ruleID, actorID string) (bool, error) {
+	added, err := store.AddAppWAFEmergencyExclusion(ctx, appID, ruleID, actorID, api.EdgeWAFEmergencyRulesMax)
+	if !errors.Is(err, state.ErrWAFEmergencyExclusionLimit) {
+		return added, err
+	}
+	rows, listErr := store.ListAppWAFEmergencyExclusions(ctx, appID)
+	if listErr != nil {
+		return false, err
+	}
+	pruned := false
+	for _, row := range rows {
+		if s.knownWAFEmergencyRule(ctx, row.RuleID) {
+			continue
+		}
+		if _, rmErr := store.RemoveAppWAFEmergencyExclusion(ctx, appID, row.RuleID); rmErr != nil {
+			return false, err
+		}
+		pruned = true
+	}
+	if !pruned {
+		return false, err
+	}
+	return store.AddAppWAFEmergencyExclusion(ctx, appID, ruleID, actorID, api.EdgeWAFEmergencyRulesMax)
 }
 
 // knownWAFEmergencyRule reports whether ruleID is in the set the gateways

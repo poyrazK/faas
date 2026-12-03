@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
@@ -104,6 +105,36 @@ func TestWAFEmergencyApplierRetriesAndNull(t *testing.T) {
 	}
 	if err := a.apply(ctx, good, 6); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// flakyRevisions fails its first listing, as a database blip at startup.
+type flakyRevisions struct {
+	wafEmergencyRevisions
+	calls int
+}
+
+func (f *flakyRevisions) ListRuntimeConfigRevisions(ctx context.Context, key string, scope state.RuntimeConfigScope, scopeID string, limit int) ([]state.RuntimeConfigRevision, error) {
+	f.calls++
+	if f.calls == 1 {
+		return nil, errors.New("connection reset")
+	}
+	return f.wafEmergencyRevisions.ListRuntimeConfigRevisions(ctx, key, scope, scopeID, limit)
+}
+
+// adr: 20261202210153 — a restarted gateway whose fallback could not list
+// revisions does not cache the failure: the next retry falls back.
+func TestWAFEmergencyApplierRetriesFallbackUntilLoaded(t *testing.T) {
+	ctx := context.Background()
+	good := wafEmergencyValue(t, `SecRule REQUEST_HEADERS "@contains ${jndi:" "id:10001,phase:1"`)
+	bad := wafEmergencyValue(t, `SecRule ARGS "@rx (" "id:10001,phase:1"`)
+	revs := &flakyRevisions{wafEmergencyRevisions: wafEmergencyRevisions{{Version: 9, NewValue: bad}, {Version: 8, NewValue: good}}}
+	a := &wafEmergencyApplier{rules: edgewaf.NewEmergencyRules(nil), revisions: revs, log: discardLogger()}
+	if running, _ := receiptRunning(a.apply(ctx, bad, 9)); running != 0 {
+		t.Fatalf("first apply names v%d, want v0 (listing failed)", running)
+	}
+	if running, _ := receiptRunning(a.apply(ctx, bad, 9)); running != 8 {
+		t.Fatalf("retry names v%d, want v8", running)
 	}
 }
 

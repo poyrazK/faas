@@ -3,12 +3,15 @@ package state
 import (
 	"context"
 	"fmt"
+	"math"
 	"net"
 	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/onebox-faas/faas/pkg/state/sqlc"
 )
 
 // ADR-964 sampled edge-rule security events.
@@ -142,62 +145,46 @@ func (s *PgStore) RecordEdgeRuleEvents(ctx context.Context, events []EdgeRuleEve
 }
 
 func (s *PgStore) ListEdgeRuleEvents(ctx context.Context, q EdgeRuleEventQuery) ([]EdgeRuleEvent, error) {
-	var ruleArg, outcomeArg, beforeArg, requestArg, ruleIDsArg, excludeArg any
-	if q.RuleID != "" {
-		ruleArg = q.RuleID
+	params := sqlc.ListEdgeRuleEventsParams{
+		AppID:     q.AppID,
+		Since:     pgTimestamptzUTC(q.Since),
+		Outcome:   pgText(q.Outcome),
+		BeforeID:  q.BeforeID,
+		RequestID: pgText(q.RequestID),
+		RuleIds:   q.RuleIDs, // nil: no filter; empty: no rule
+		RowLimit:  int32(min(max(q.Limit, 0), math.MaxInt32)),
 	}
-	if q.RuleIDs != nil {
-		ruleIDsArg = q.RuleIDs
+	if q.RuleID != "" {
+		rule, err := parsePgUUID(q.RuleID)
+		if err != nil {
+			return nil, nil // no event has a rule id that is not a UUID
+		}
+		params.RuleID = rule
 	}
 	if len(q.ExcludeRuleIDs) > 0 {
-		excludeArg = q.ExcludeRuleIDs
-	}
-	if q.RequestID != "" {
-		requestArg = q.RequestID
-	}
-	if q.Outcome != "" {
-		outcomeArg = q.Outcome
+		params.ExcludeRuleIds = q.ExcludeRuleIDs
 	}
 	if !q.BeforeAt.IsZero() {
-		beforeArg = q.BeforeAt.UTC()
+		params.BeforeAt = pgTimestamptzUTC(q.BeforeAt)
 	}
-	rows, err := s.pool.Query(ctx, `
-		select id, rule_id::text, app_id::text, occurred_at, outcome, request_id, method, host, path,
-		       coalesce(host(client_ip), ''), country, user_agent, waf_rule_ids, waf_categories, waf_score
-		from edge_rule_events
-		where app_id = $1
-		  and occurred_at >= $2
-		  and ($3::uuid is null or rule_id = $3)
-		  and ($4::text is null or outcome = $4)
-		  and ($5::timestamptz is null or (occurred_at, id) < ($5, $6))
-		  and ($8::text is null or request_id = $8)
-		  and ($9::text[] is null or rule_id::text = any($9))
-		  and ($10::text[] is null or rule_id::text <> all($10))
-		order by occurred_at desc, id desc
-		limit $7`, q.AppID, q.Since.UTC(), ruleArg, outcomeArg, beforeArg, q.BeforeID, q.Limit, requestArg, ruleIDsArg, excludeArg)
+	rows, err := sqlc.New().ListEdgeRuleEvents(ctx, s.pool, params)
 	if err != nil {
 		return nil, fmt.Errorf("state: list edge-rule events: %w", err)
 	}
-	defer rows.Close()
 	var out []EdgeRuleEvent
-	for rows.Next() {
-		var e EdgeRuleEvent
-		var wafRules []int32
-		var wafScore int32
-		if err := rows.Scan(&e.ID, &e.RuleID, &e.AppID, &e.OccurredAt, &e.Outcome, &e.RequestID, &e.Method,
-			&e.Host, &e.Path, &e.ClientIP, &e.Country, &e.UserAgent, &wafRules, &e.WAFCategories, &wafScore); err != nil {
-			return nil, fmt.Errorf("state: scan edge-rule event: %w", err)
-		}
-		for _, id := range wafRules {
+	for _, r := range rows {
+		e := EdgeRuleEvent{ID: r.ID, RuleID: r.RuleID, AppID: r.AppID, OccurredAt: r.OccurredAt.Time, Outcome: r.Outcome,
+			RequestID: r.RequestID, Method: r.Method, Host: r.Host, Path: r.Path, ClientIP: r.ClientIp, Country: r.Country,
+			UserAgent: r.UserAgent, WAFCategories: r.WafCategories, WAFScore: int(r.WafScore)}
+		for _, id := range r.WafRuleIds {
 			e.WAFRuleIDs = append(e.WAFRuleIDs, int(id))
 		}
 		if len(e.WAFCategories) == 0 {
 			e.WAFCategories = nil
 		}
-		e.WAFScore = int(wafScore)
 		out = append(out, e)
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 func (s *PgStore) PruneEdgeRuleEvents(ctx context.Context, before time.Time) (int64, error) {

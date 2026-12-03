@@ -263,3 +263,64 @@ func TestRunningGatewayVersion(t *testing.T) {
 		}
 	}
 }
+
+// limitedExclusions is an exclusion store with a per-app limit.
+type limitedExclusions struct {
+	rules []string
+}
+
+func (l *limitedExclusions) ListAppWAFEmergencyExclusions(_ context.Context, appID string) ([]state.AppWAFEmergencyExclusion, error) {
+	var out []state.AppWAFEmergencyExclusion
+	for _, id := range l.rules {
+		out = append(out, state.AppWAFEmergencyExclusion{AppID: appID, RuleID: id})
+	}
+	return out, nil
+}
+
+func (l *limitedExclusions) AddAppWAFEmergencyExclusion(_ context.Context, _, ruleID, _ string, limit int) (bool, error) {
+	if slices.Contains(l.rules, ruleID) {
+		return false, nil
+	}
+	if len(l.rules) >= limit {
+		return false, state.ErrWAFEmergencyExclusionLimit
+	}
+	l.rules = append(l.rules, ruleID)
+	return true, nil
+}
+
+func (l *limitedExclusions) RemoveAppWAFEmergencyExclusion(_ context.Context, _, ruleID string) (bool, error) {
+	n := len(l.rules)
+	l.rules = slices.DeleteFunc(l.rules, func(id string) bool { return id == ruleID })
+	return len(l.rules) < n, nil
+}
+
+// adr: 20261202210153 — exclusions of retired rules do not hold an app at
+// the limit: they are dropped when a new rule must be excluded.
+func TestAddWAFEmergencyExclusionPrunesRetiredRules(t *testing.T) {
+	current := api.EdgeWAFEmergencyRuleSet{Rules: []api.EdgeWAFEmergencyRule{{ID: "GM-0123", Mode: api.EdgeWAFEmergencyModeBlock}, {ID: "GM-0001", Mode: api.EdgeWAFEmergencyModeObserve}}}
+	s := &Service{EmergencyRules: func(context.Context) api.EdgeWAFEmergencyRuleSet { return current }}
+	store := &limitedExclusions{rules: []string{"GM-0001"}}
+	for i := 2; len(store.rules) < api.EdgeWAFEmergencyRulesMax; i++ {
+		store.rules = append(store.rules, fmt.Sprintf("GM-%04d", 1000+i)) // retired
+	}
+	added, err := s.addWAFEmergencyExclusion(context.Background(), store, "a1", "GM-0123", "acct")
+	if err != nil || !added {
+		t.Fatalf("added=%v err=%v, want the new rule excluded", added, err)
+	}
+	if !slices.Equal(store.rules, []string{"GM-0001", "GM-0123"}) {
+		t.Errorf("exclusions = %v, want the current rules' only", store.rules)
+	}
+
+	full := &limitedExclusions{}
+	for i := range api.EdgeWAFEmergencyRulesMax {
+		full.rules = append(full.rules, fmt.Sprintf("GM-%04d", i+1))
+	}
+	all := api.EdgeWAFEmergencyRuleSet{}
+	for _, id := range full.rules {
+		all.Rules = append(all.Rules, api.EdgeWAFEmergencyRule{ID: id, Mode: api.EdgeWAFEmergencyModeBlock})
+	}
+	s.EmergencyRules = func(context.Context) api.EdgeWAFEmergencyRuleSet { return all }
+	if _, err := s.addWAFEmergencyExclusion(context.Background(), full, "a1", "GM-0123", "acct"); !errors.Is(err, state.ErrWAFEmergencyExclusionLimit) {
+		t.Errorf("every exclusion current: err = %v, want the limit", err)
+	}
+}

@@ -29,7 +29,8 @@ type wafEmergencyRevisionReader interface {
 // wafEmergencyApplier applies edge_waf_emergency_rules versions to rules.
 // The runtime config watcher retries a failed version every interval until
 // it is replaced, so the applier remembers the last failed version and
-// answers again without recompiling it or retrying the fallback.
+// answers again without recompiling it or retrying the fallback, once a
+// set runs.
 type wafEmergencyApplier struct {
 	rules     *edgewaf.EmergencyRules
 	revisions wafEmergencyRevisionReader // nil: no fallback
@@ -65,10 +66,14 @@ func (a *wafEmergencyApplier) apply(ctx context.Context, value json.RawMessage, 
 	if _, loaded := a.rules.Running(); !loaded {
 		a.fallback(ctx, version)
 	}
-	running, _ := a.rules.Running()
-	a.failedVersion = version
-	a.failedErr = errors.New(api.EdgeWAFEmergencyReceiptError(running, err))
-	return a.failedErr
+	running, loaded := a.rules.Running()
+	failedErr := errors.New(api.EdgeWAFEmergencyReceiptError(running, err))
+	// Remember the failure only once a set runs: a gateway with none (its
+	// fallback found nothing, or could not list revisions) tries again.
+	if loaded {
+		a.failedVersion, a.failedErr = version, failedErr
+	}
+	return failedErr
 }
 
 // fallback loads the newest version below failed that compiles. A null

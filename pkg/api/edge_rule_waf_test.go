@@ -79,8 +79,8 @@ func TestEdgeWAFInlineSlots(t *testing.T) {
 	}
 }
 
-// adr: 20261202210153 decision 5 — a quarter of the in-path slots, at
-// least one.
+// adr: 20261202210153 decision 5 — a pool of their own, a quarter of the
+// kind=waf in-path slots, at least one.
 func TestEdgeWAFEmergencySlots(t *testing.T) {
 	for procs, want := range map[int]int{1: 1, 4: 1, 8: 1, 16: 3, 64: 4} {
 		if got := EdgeWAFEmergencySlots(procs); got != want {

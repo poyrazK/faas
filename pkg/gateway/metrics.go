@@ -1557,7 +1557,7 @@ func NewMetrics() *Metrics {
 		}, []string{"app", "rule", "action"}),
 		wafEmergencySeconds: prometheus.NewHistogram(prometheus.HistogramOpts{
 			Name:    "gateway_waf_emergency_check_seconds",
-			Help:    "Time to check one request in-path against the active WAF emergency rules, including any wait for a check slot; added to that request's latency.",
+			Help:    "Time to check one request in-path against the active WAF emergency rules, including any wait for a check slot; added to that request's latency. Only checks that ran are observed: a skipped check's wait is not.",
 			Buckets: []float64{0.0001, 0.00025, 0.0005, 0.001, 0.0015, 0.002, 0.003, 0.005, 0.01, 0.025},
 		}),
 		wafInline: prometheus.NewCounterVec(prometheus.CounterOpts{

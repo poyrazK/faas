@@ -83,15 +83,15 @@ as quickly.
    request against it after the app's access and rate edge rules (JWT, IP,
    limit, body cap, throttle), which refuse a request before any WAF check,
    and before the app's own `kind=waf` rule. Emergency checks
-   have check slots (`EdgeWAFEmergencySlots`: a quarter of the in-path
-   slots of ADR-831 amendment 12, at least one; `kind=waf` keeps all of
-   those, and an emergency check takes a slot only while the two kinds
-   together hold fewer than them, so in-path checks still leave a
-   processor to proxying) and a per-app time budget of their own
+   have check slots of their own (`EdgeWAFEmergencySlots`: a quarter of
+   the `kind=waf` slots of ADR-831 amendment 12, at least one, in a
+   separate pool, so `kind=waf` load can never switch emergency rules off;
+   the two pools together exceed one slot per processor but one, so a flood
+   of both can hold every processor) and a per-app time budget of their own
    (`EdgeWAFEmergencyMsPerAppPerSecond`), apart from the `kind=waf` ones
    (ADR-831 amendment 21), so a flood of emergency checks never takes a
-   `kind=waf` check's slot or budget. A node whose in-path slots are all
-   busy skips emergency checks; a check skipped over budget lets
+   `kind=waf` check's slot or budget, nor the reverse; a check skipped
+   over budget lets
    the request through and is counted by reason, as for `kind=waf` block.
    A check is charged its body-free estimate up front and its measured
    time when it ends, so request bodies cannot drain the budget faster
