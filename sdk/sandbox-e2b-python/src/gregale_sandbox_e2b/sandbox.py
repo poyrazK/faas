@@ -490,14 +490,39 @@ class Sandbox:
             f._conn.wait_ready()
         return forks
 
-    def expose_port(self, port: int, visibility: Optional[str] = None) -> str:
+    def expose_port(self, port: int, visibility: Optional[str] = None, tcp: Optional[bool] = None) -> str:
         """Exposes a port at its preview URL and answers its host.
 
         A private port's preview token is what preview_token(port) returns.
+
+        tcp=True also gives the port a public TCP port on the edge, for
+        Postgres, Redis or SSH (get_tcp_address(port) answers it); tcp=False
+        gives it up. Left out, a TCP port the port holds is kept. A public
+        TCP port is open to anyone who knows its address, whatever the
+        visibility; a paused session refuses its connections until it
+        resumes.
         """
-        view = self._conn.control("POST", "/ports", json_body={"port": port, "visibility": visibility or self._port_visibility})
+        body: Dict[str, Any] = {"port": port, "visibility": visibility or self._port_visibility}
+        if tcp is not None:
+            body["tcp"] = tcp
+        view = self._conn.control("POST", "/ports", json_body=body)
         self._ports[port] = view
+        if tcp and not view.get("tcp_address"):
+            raise SandboxException(f"this Gregale gives sandbox port {port} no public TCP port")
         return urlsplit(view["url"]).netloc
+
+    def get_tcp_address(self, port: int) -> str:
+        """The public TCP address (host:port) of a port exposed with tcp=True.
+
+        An IPv6 host comes in brackets.
+        """
+        address = (self._ports.get(port) or {}).get("tcp_address")
+        if not address:
+            raise UnsupportedException(
+                f"get_tcp_address({port}) before the port has a public TCP port",
+                f"call sandbox.expose_port({port}, tcp=True)",
+            )
+        return str(address)
 
     def get_host(self, port: int) -> str:
         """The preview host of an exposed port.

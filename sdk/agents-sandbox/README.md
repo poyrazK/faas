@@ -29,6 +29,7 @@ const result = await run(agent, 'Triage owner/name#42.', { sandbox: { client, ma
 | `persistWorkspace`, `hydrateWorkspace` | a tar built in the guest and downloaded; `…/workspace:hydrate` |
 | `session.persistSnapshot()` (Gregale only) | `…/workspace:persist`; create with `options.snapshotId` to start from it |
 | `resolveExposedPort` | `POST …/ports`. A private port's endpoint carries its preview token in `query`; it is never written to the session state |
+| `session.exposeTcpPort(port)`, `session.releaseTcpPort(port)` (Gregale only) | `POST …/ports` with `tcp: true` / `false`: a public TCP port on the edge, open to anyone with its `address`, for Postgres, Redis or SSH. A paused session refuses its connections |
 | `session.startBrowser()` (Gregale only) | starts the session's headless Chromium (`gregale-browser`) and exposes its DevTools protocol on port 9222, privately. Connect with `chromium.connectOverCDP(browser.cdpUrl, { headers: browser.headers })`; the headers carry the preview token and are never written to the session state. Pages reach the web only in `web` network mode |
 | `session.browserAction(action)` (Gregale only) | `POST /v1/sandboxes/{id}/actions`, then `GET …/actions/{seq}?wait=` until it ends; answers the page snapshot or why it failed |
 | `session.openLiveView({ control })` (Gregale only) | `POST …/live`: a short-lived link for a person to watch, or take over (agent actions are refused while they hold control) |

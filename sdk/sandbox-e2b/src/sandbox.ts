@@ -6,7 +6,7 @@ import { Api, toSandboxError, type ApiOptions } from './api.js';
 import { CodeInterpreter, type Context, type Execution, type RunCodeOpts } from './code.js';
 import { Commands, Pty } from './commands.js';
 import { Connection, PAUSED, sleep, type SandboxView } from './connection.js';
-import { InvalidArgumentError, NotFoundError, SandboxNotFoundError, TimeoutError, UnsupportedError } from './errors.js';
+import { InvalidArgumentError, NotFoundError, SandboxError, SandboxNotFoundError, TimeoutError, UnsupportedError } from './errors.js';
 import { Filesystem, WORKSPACE, workspaceRelative } from './filesystem.js';
 
 /** The harness presets a template name may be. */
@@ -93,7 +93,7 @@ export type SandboxInfo = {
 
 export type SandboxListOpts = ApiOptions & { query?: { metadata?: Record<string, string>; state?: SandboxState[] }; limit?: number };
 
-type PortView = { port: number; url: string; preview_token?: string };
+type PortView = { port: number; url: string; preview_token?: string; tcp_address?: string };
 
 function info(view: SandboxView): SandboxInfo {
   return {
@@ -410,11 +410,34 @@ export class Sandbox {
   /**
    * Exposes a port at its preview URL and answers its host. A private
    * port's preview token is what previewToken(port) returns.
+   *
+   * `tcp: true` also gives the port a public TCP port on the edge, for
+   * Postgres, Redis or SSH (getTcpAddress(port) answers it); `tcp: false`
+   * gives it up. Left out, a TCP port the port holds is kept. A public TCP
+   * port is open to anyone who knows its address, whatever the visibility;
+   * a paused session refuses its connections until it resumes.
    */
-  async exposePort(port: number, opts: { visibility?: 'private' | 'public' } = {}): Promise<string> {
-    const view = await this.#conn.control<PortView>('POST', '/ports', { json: { port, visibility: opts.visibility ?? this.#portVisibility } });
+  async exposePort(port: number, opts: { visibility?: 'private' | 'public'; tcp?: boolean } = {}): Promise<string> {
+    const json: Record<string, unknown> = { port, visibility: opts.visibility ?? this.#portVisibility };
+    if (opts.tcp !== undefined) json.tcp = opts.tcp;
+    const view = await this.#conn.control<PortView>('POST', '/ports', { json });
     this.#ports.set(port, view);
+    if (opts.tcp && !view.tcp_address) {
+      throw new SandboxError(`this Gregale gives sandbox port ${port} no public TCP port`);
+    }
     return new URL(view.url).host;
+  }
+
+  /**
+   * The public TCP address (host:port) of a port exposed with `tcp: true`.
+   * An IPv6 host comes in brackets.
+   */
+  getTcpAddress(port: number): string {
+    const address = this.#ports.get(port)?.tcp_address;
+    if (!address) {
+      throw new UnsupportedError(`getTcpAddress(${port}) before the port has a public TCP port`, `await sandbox.exposePort(${port}, { tcp: true })`);
+    }
+    return address;
   }
 
   /**

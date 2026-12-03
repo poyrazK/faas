@@ -9,6 +9,7 @@ export {
   type GregaleBrowserActionResult,
   type GregaleLiveView,
   type GregaleFileLink,
+  type GregaleTcpPort,
   type GregaleSandboxSessionState,
   type GregaleSessionOptions,
   type GregaleWorkspaceSnapshot,

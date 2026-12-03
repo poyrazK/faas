@@ -11,7 +11,7 @@ import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { test } from 'node:test';
 import { run } from '@openai/agents-core';
-import { Manifest, SandboxAgent, SandboxUnsupportedFeatureError, shell } from '@openai/agents-core/sandbox';
+import { Manifest, SandboxAgent, SandboxError, SandboxUnsupportedFeatureError, shell } from '@openai/agents-core/sandbox';
 import { ScriptedModel, assistantMessage, functionCall } from '@openai/agents-core/testing';
 import { GregaleSandboxClient } from '../src/index.js';
 import { triagePullRequest } from '../examples/pr-triage.js';
@@ -36,6 +36,8 @@ class FakeGregale {
   batch?: Record<string, unknown>;
   refuseBatch = false;
   ports: Record<string, unknown>[] = [];
+  tcp = new Map<number, string>();
+  tcpAnswer: string | undefined;
   fileLinks: Record<string, unknown>[] = [];
   deleted = 0;
   background = new Map<string, { out: string; polls: number; finishAfter: number }>();
@@ -98,12 +100,16 @@ class FakeGregale {
     if (control && method === 'POST' && path === `${base}/ports`) {
       const req = JSON.parse(text);
       this.ports.push(req);
+      if (req.tcp === true) this.tcp.set(req.port, this.tcpAnswer ?? `tcp.test:${50000 + req.port}`);
+      if (req.tcp === false) this.tcp.delete(req.port);
+      const address = this.tcp.get(req.port);
       return json(201, {
         port: req.port,
         visibility: req.visibility,
         url: `https://${req.port}-${ID}.preview.test`,
         created_at: '2026-11-05T00:00:00Z',
         ...(req.visibility === 'private' ? { preview_token: 'sbxp1.secret', preview_token_expires_at: '2026-11-05T01:00:00Z' } : {}),
+        ...(address ? { tcp_public_port: Number(address.slice(address.lastIndexOf(':') + 1)), tcp_address: address } : {}),
       });
     }
     if (control && method === 'POST' && path === `${base}/actions`) {
@@ -423,6 +429,32 @@ test('ports carry their token outside the session state', async () => {
   assert.equal(session.state.exposedPorts, undefined);
   const serialized = JSON.stringify(await client.serializeSessionState(session.state));
   assert.ok(!serialized.includes('secret') && !serialized.includes('sbx-'));
+});
+
+// adr: 20261027090013 item 17 — a public TCP port is asked for on the
+// ports route and answered as host and port; giving it up sends tcp: false.
+test('public TCP ports', async () => {
+  const { fake, client } = setup();
+  const session = await client.create();
+  const tcp = await session.exposeTcpPort(5432);
+  assert.deepEqual(tcp, { port: 5432, host: 'tcp.test', publicPort: 55432, address: 'tcp.test:55432' });
+  // Exposing the preview again leaves the TCP port alone: no tcp field.
+  await session.resolveExposedPort(5432);
+  await session.releaseTcpPort(5432);
+  assert.deepEqual(fake.ports, [
+    { port: 5432, visibility: 'private', tcp: true },
+    { port: 5432, visibility: 'private' },
+    { port: 5432, visibility: 'private', tcp: false },
+  ]);
+  fake.tcpAnswer = '[2001:db8::1]:50001';
+  assert.deepEqual(await session.exposeTcpPort(6379), { port: 6379, host: '2001:db8::1', publicPort: 50001, address: '[2001:db8::1]:50001' });
+});
+
+test('a Gregale without public TCP ports is an error, not a missing address', async () => {
+  const { fake, client } = setup();
+  const session = await client.create();
+  fake.tcpAnswer = '';
+  await assert.rejects(session.exposeTcpPort(5432), (err: unknown) => err instanceof SandboxError && err.code === 'exposed_port_unavailable');
 });
 
 // adr: 20261027090013 item 15 — a file link is minted on the control plane

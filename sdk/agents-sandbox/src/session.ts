@@ -202,6 +202,31 @@ export interface GregaleFileLink {
   expiresAt: string;
 }
 
+/**
+ * A guest port's public TCP port (GregaleSandboxSession.exposeTcpPort). It is
+ * open to anyone who knows the address, whatever the preview's visibility,
+ * and needs no token. A paused session refuses its connections until it
+ * resumes; a connection never resumes it.
+ */
+export interface GregaleTcpPort {
+  /** The guest port. */
+  port: number;
+  /** Where a client connects: host and publicPort, and both as host:port. */
+  host: string;
+  publicPort: number;
+  address: string;
+}
+
+/** Splits a host:port address; an IPv6 host comes in brackets. */
+export function splitTcpAddress(address: string): { host: string; port: number } {
+  const at = address.lastIndexOf(':');
+  const port = Number(address.slice(at + 1));
+  if (at <= 0 || !Number.isInteger(port) || port <= 0) {
+    throw new SandboxError(`the API answered a TCP address that is not host:port: ${address}`, 'provider_error', { address });
+  }
+  return { host: address.slice(0, at).replace(/^\[(.*)\]$/, '$1'), port };
+}
+
 /** The workspace-relative path of p, or undefined when p is outside it. */
 export function workspaceRelative(p: string): string | undefined {
   let rel: string;
@@ -903,6 +928,36 @@ export class GregaleSandboxSession implements SandboxSession<GregaleSandboxSessi
       ...(view.preview_token ? { query: `gregale_preview_token=${encodeURIComponent(view.preview_token)}`, token: view.preview_token } : {}),
       ...(view.preview_token_expires_at ? { tokenExpiresAt: view.preview_token_expires_at } : {}),
     };
+  }
+
+  /**
+   * Gives a guest port a public TCP port on the edge, for Postgres, Redis, a
+   * language server or SSH, within the plan's SandboxTCPPublicPortsMax. The
+   * port is also exposed at its preview URL, with the session's
+   * portVisibility. Calling it again answers the port the guest port holds.
+   * The public port is given up by releaseTcpPort, or when the session ends.
+   */
+  async exposeTcpPort(port: number): Promise<GregaleTcpPort> {
+    const view = await this.#exposeTcp(port, true);
+    if (!view.tcp_address) {
+      throw new SandboxError(`this Gregale gives sandbox port ${port} no public TCP port`, 'exposed_port_unavailable', { port });
+    }
+    const { host, port: publicPort } = splitTcpAddress(view.tcp_address);
+    return { port, host, publicPort, address: view.tcp_address };
+  }
+
+  /**
+   * Gives up a guest port's public TCP port; its preview URL stays. The
+   * public port may go to another session at once.
+   */
+  async releaseTcpPort(port: number): Promise<void> {
+    await this.#exposeTcp(port, false);
+  }
+
+  #exposeTcp(port: number, tcp: boolean): Promise<SandboxPortView> {
+    return this.#api.control<SandboxPortView>('POST', `/v1/sandboxes/${this.sandboxId}/ports`, {
+      json: { port, visibility: this.#options.portVisibility ?? 'private', tcp },
+    });
   }
 }
 
