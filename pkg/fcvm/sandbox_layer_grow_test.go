@@ -1,0 +1,127 @@
+package fcvm
+
+import (
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/onebox-faas/faas/pkg/api"
+)
+
+func TestSandboxLayerBytesFollowsPlanWorkspace(t *testing.T) {
+	for _, plan := range []api.Plan{api.PlanHobby, api.PlanPro, api.PlanScale} {
+		want := int64(api.SandboxWorkspaceMaxMB[plan.PlanIndex()]) << 20
+		if got := sandboxLayerBytes(plan, ""); got != want || got <= 512<<20 {
+			t.Fatalf("%s: layer bytes = %d, want %d (above the 512 MB layer)", plan, got, want)
+		}
+		if got := sandboxLayerBytes(plan, "/srv/volumes/v.ext4"); got != 0 {
+			t.Fatalf("%s with a volume: layer bytes = %d, want 0", plan, got)
+		}
+	}
+	if got := sandboxLayerBytes(api.Plan("nope"), ""); got != 0 {
+		t.Fatalf("invalid plan: layer bytes = %d, want 0", got)
+	}
+}
+
+func TestGrowStagedDriveExtendsSparseAndNeverShrinks(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, layerImageName)
+	if err := os.WriteFile(path, []byte("ext4"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	grown, err := growStagedDrive(root, layerImageName, 64<<20, 0)
+	if err != nil || !grown {
+		t.Fatalf("grow = %v, %v; want grown", grown, err)
+	}
+	info, err := os.Stat(path)
+	if err != nil || info.Size() != 64<<20 {
+		t.Fatalf("size after grow = %v, %v; want %d", info.Size(), err, 64<<20)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil || string(data[:4]) != "ext4" {
+		t.Fatalf("grow changed the drive's bytes: %q, %v", data[:4], err)
+	}
+	if grown, err := growStagedDrive(root, layerImageName, 1<<20, 0); err != nil || grown {
+		t.Fatalf("shrink request = %v, %v; want left alone", grown, err)
+	}
+	if grown, err := growStagedDrive(root, layerImageName, 0, 0); err != nil || grown {
+		t.Fatalf("no size = %v, %v; want left alone", grown, err)
+	}
+	if _, err := growStagedDrive(root, "missing.ext4", 1<<20, 0); err == nil {
+		t.Fatal("growing a drive that was never staged succeeded")
+	}
+}
+
+func TestGrowStagedDriveRefusesBelowFreeDiskFloor(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, layerImageName)
+	if err := os.WriteFile(path, []byte("ext4"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// No real disk has an exabyte free.
+	grown, err := growStagedDrive(root, layerImageName, 64<<20, 1<<60)
+	if !errors.Is(err, ErrSandboxDiskLow) || grown {
+		t.Fatalf("grow below the floor = %v, %v; want ErrSandboxDiskLow", grown, err)
+	}
+	if info, _ := os.Stat(path); info.Size() != 4 {
+		t.Fatalf("a refused grow changed the drive's size to %d", info.Size())
+	}
+	if grown, err := growStagedDrive(root, layerImageName, 64<<20, 1); err != nil || !grown {
+		t.Fatalf("grow above the floor = %v, %v; want grown", grown, err)
+	}
+}
+
+func TestSandboxDiskFloorDefaultsUntilSet(t *testing.T) {
+	v := &JailerVMM{}
+	if got, want := v.sandboxMinFreeDisk.bytes(), int64(api.SandboxNodeMinFreeDiskGBDefault)<<30; got != want {
+		t.Fatalf("unset floor = %d, want the default %d", got, want)
+	}
+	if err := v.SetSandboxMinFreeDiskGB(0); err != nil || v.sandboxMinFreeDisk.bytes() != 0 {
+		t.Fatalf("floor 0 = %d, %v; want off", v.sandboxMinFreeDisk.bytes(), err)
+	}
+	if err := v.SetSandboxMinFreeDiskGB(api.SandboxNodeMinFreeDiskGBMax + 1); err == nil {
+		t.Fatal("a floor above the bound was accepted")
+	}
+	if err := v.SetSandboxMinFreeDiskGB(20); err != nil || v.sandboxMinFreeDisk.bytes() != 20<<30 {
+		t.Fatalf("floor 20 = %d, %v", v.sandboxMinFreeDisk.bytes(), err)
+	}
+}
+
+func TestGrowStagedDriveRefusesSymlink(t *testing.T) {
+	root := t.TempDir()
+	target := filepath.Join(t.TempDir(), "host-file")
+	if err := os.WriteFile(target, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, filepath.Join(root, layerImageName)); err != nil {
+		t.Fatal(err)
+	}
+	grown, _ := growStagedDrive(root, layerImageName, 1<<20, 0)
+	info, err := os.Stat(target)
+	if err != nil || grown || info.Size() != 0 {
+		t.Fatalf("grow followed a symlink: grown=%v size=%d err=%v", grown, info.Size(), err)
+	}
+}
+
+func TestColdBootLayerDriveCarriesGrowHintButFirecrackerNeverSeesIt(t *testing.T) {
+	cfg := BuildColdBootConfig(ColdBootSpec{BaseKey: "base.ext4", LayerKey: "layer.ext4", SandboxLayerBytes: 2 << 30}, 1)
+	var layer *Drive
+	for i := range cfg.Drives {
+		if cfg.Drives[i].DriveID == DriveLayer {
+			layer = &cfg.Drives[i]
+		}
+	}
+	if layer == nil || layer.GrowToBytes != 2<<30 {
+		t.Fatalf("layer drive = %+v, want GrowToBytes %d", layer, int64(2<<30))
+	}
+	body, err := json.Marshal(layer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(strings.ToLower(string(body)), "grow") {
+		t.Fatalf("drive JSON for Firecracker carries the grow hint: %s", body)
+	}
+}

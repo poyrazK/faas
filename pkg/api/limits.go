@@ -12584,8 +12584,11 @@ var (
 	// command.
 	SandboxExecTimeoutMaxSec  = [4]int{0, 300, 1800, 3600}
 	SandboxExecOutputMaxBytes = [4]int{0, 1 << 20, 4 << 20, 16 << 20}
-	// SandboxWorkspaceMaxMB sizes a session's /workspace scratch drive.
-	SandboxWorkspaceMaxMB = [4]int{0, 2048, 8192, 20_480}
+	// SandboxWorkspaceMaxMB is an ephemeral session's writable disk, which
+	// holds /workspace and every other write: vmmd sparse-extends its drive1
+	// to it (ADR-20261027090013 amendment "workspace disk"). Uploads, persist archives and
+	// workspace snapshots are capped at it too.
+	SandboxWorkspaceMaxMB = [4]int{0, 2048, 4096, 10_240}
 	// SandboxSnapshotBytesPerAccount and SandboxSnapshotRetentionDays bound
 	// persisted workspaces.
 	SandboxSnapshotBytesPerAccount = [4]int64{0, 1 << 30, 10 << 30, 50 << 30}

@@ -92,7 +92,7 @@ Gregale already has every piece except a long-lived, multi-command session:
   - A session starts from the platform agent-base drive0 (ADR-20261027090010 §2), which has common tools and the preset harnesses, or from a seller image built and cached per account.
   - Presets are restored from sanitized snapshots taken before any tenant data enters.
 - **Workspace:**
-  - The workspace is `/workspace`, on a scratch drive sized by plan (`SandboxWorkspaceMaxMB`).
+  - The workspace is `/workspace`. An ephemeral session's is on drive1, sparse-extended to its plan's `SandboxWorkspaceMaxMB` (amendment "workspace disk", rollout item 18); a persistent session's is its volume.
   - guest-init resolves every file path inside the guest. It confines paths to the workspace and rejects symlink escapes.
 - **Manifest entries:**
   - `file`, `dir`, `localFile` and `localDir` arrive as one archive and are unpacked by guest-init.
@@ -168,7 +168,7 @@ Model credentials never enter a session. The harness that calls the model runs o
 | `SandboxIdleExpirySec` | 600 (equal to `FrozenTTLSeconds`) |
 | `SandboxExecTimeoutMaxSec` | 300 / 1,800 / 3,600 |
 | `SandboxExecOutputMaxBytes` | 1 MiB / 4 MiB / 16 MiB |
-| `SandboxWorkspaceMaxMB` | 2,048 / 8,192 / 20,480 |
+| `SandboxWorkspaceMaxMB` | 2,048 / 4,096 / 10,240 (was 2,048 / 8,192 / 20,480; amendment "workspace disk") |
 | `SandboxSnapshotBytesPerAccount` | 1 GB / 10 GB / 50 GB |
 | `SandboxSnapshotRetentionDays` | 7 / 30 / 90 |
 | `SandboxExposedPortsMax` | 2 / 5 / 10 per session |
@@ -460,7 +460,7 @@ Each step is one PR on a local branch until the owner asks for PRs, all behind t
      - Rotation follows apid's session key: a token signed under a retired key fails at the next refetch.
    - **Not yet:**
      - ~~preset snapshots for sessions (every session cold-boots)~~: built with template warm snapshots (step 10, part five);
-     - the workspace scratch drive (the workspace lives on drive1's 512 MB);
+     - ~~the workspace scratch drive (the workspace lives on drive1's 512 MB)~~: drive1 itself grows to the plan's workspace (rollout item 18);
      - memory reclaim on freeze;
      - backoff for a session that fails to boot again and again;
      - metrics.
@@ -651,6 +651,14 @@ Each step is one PR on a local branch until the owner asks for PRs, all behind t
      - *Tested.* The store (allocation, reuse, the account limit, giving up, reclaiming), apid (the plan limits, the TCP host, create refusing `tcp`) and the gateway (echo and half-close through a real tcpd supervisor, a paused session refused without a dial, a port given up unbound, the per-session cap). **Not tested** on metal or a deployed Gregale.
    - **SDKs (2026-12-03).** The public port: the E2B shims' `exposePort(port, { tcp })` / `expose_port(port, tcp=)` send `tcp` only when it is set, and `getTcpAddress` / `get_tcp_address` read `tcp_address` (also from `GET …/ports`, so it survives `connect`); the Agents SDK client's `exposeTcpPort` and `releaseTcpPort` (which reads the port first, so it exposes nothing and keeps the visibility). A `tcp: true` answer without `tcp_address`, or a `tcp: false` answer that still has one (an apid of the previous release), is an error; `kill` forgets the addresses.
    - **Not built:** SDK clients for the tunnel (the E2B API has neither), and a CLI command for the public port.
+18. Workspace disk (2026-12-03; amendment "workspace disk"). An ephemeral session had 512 MB of writable disk in all: imaged builds the sandbox layer (drive1) at 512 MB, and every write lands in its overlay upper, `/workspace` and installs alike. `SandboxWorkspaceMaxMB` capped only uploads, persist archives and workspace snapshots; the scratch drive step 5 deferred was never built. A `pip install torch` or a large `npm install` filled the disk. Owner's choices: grow drive1 rather than add a drive, caps of 2 / 4 / 10 GB, and a node free-disk floor in hot config instead of a reservation.
+   - **Why drive1.** A separate scratch drive is not in a warm snapshot, so every ephemeral session would cold-boot (a session with a volume already does, ADR-20261122132055 §4), and pause and fork would have to capture a second drive. drive1 is already restored, captured and forked with extent-aware copies.
+   - **Host.** `WakeSandbox` sets the session's drive1 size to its plan's `SandboxWorkspaceMaxMB` (none with a volume). Staging, cold boot or restore, sparse-extends the private drive1 clone to it before the jailer starts, while no guest code runs: opened without following symlinks, never shrunk, and left at its size when the clone was copied into the jail's tmpfs (its bytes would be host RAM; production clones beside the artifact on disk). Warm captures (`CaptureSandboxSnapshot`) keep the layer's 512 MB, so one warm snapshot serves every plan.
+   - **Guest.** After the sandbox listener answers, vmmd sends the host-only `grow_workspace`: guest-init mounts drive1 a second time on a private directory (the kernel hands back the overlay's superblock; the overlay's own mount went with `pivot_root`), grows ext4 online with `EXT4_IOC_RESIZE_FS` to the device's size and unmounts. After a restore vmmd first patches drive1 with its own path so Firecracker re-reads its length and raises the guest's virtio config interrupt. The layer's `mkfs.ext4` defaults (4 KiB blocks, `resize_inode`) allow growth far beyond 10 GB. A failure only logs; the session runs on with 512 MB, as with a guest-init of the previous release, which refuses the op.
+   - **Caps.** `SandboxWorkspaceMaxMB` 2,048 / 4,096 / 10,240 (was 8,192 and 20,480 on Pro and Scale), and it now is the disk: the upload, archive and snapshot caps follow it. Persistent sessions keep their volumes (10 / 50 / 200 GB). A paused or forked session keeps the size it had; a plan change does not shrink a grown filesystem.
+   - **Node disk.** Nothing reserves the space: a session costs only what it writes, plus what online resize and lazy inode-table initialisation write (tens of MB per GB of growth). vmmd refuses a new session with 503 `capacity` (`fcvm.ErrSandboxDiskLow`) while the filesystem holding its drive1 has less free than `sandbox_node_min_free_disk_gb` (hot runtime config, default 50, 0 off, read by vmmd's runtime-config watcher), and schedd tries again elsewhere or later. Running sessions are not touched.
+   - **Skew.** A vmmd of the previous release keeps 512 MB. A new vmmd with an old guest-init extends drive1 and logs the refused op. apid's lower caps apply to new uploads and archives at once.
+   - **Tested.** fcvm (plan sizes, sparse extend without shrink or symlink, the floor, the drive hint never reaching Firecracker), sandboxproto (host-only op) and vmmd (the floor key). **Not tested** on metal: the online resize, the post-restore rescan, and the floor's refusal through a restore's cold-boot fallback.
 
 Long-lived paused sessions (E2B-style memory pause) need their own ADR.
 

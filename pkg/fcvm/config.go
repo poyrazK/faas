@@ -91,6 +91,11 @@ type Drive struct {
 	// CacheType is empty (Firecracker's "Unsafe") for app layers, which are
 	// disposable. Database volumes set DriveCacheWriteback (ADR-1027).
 	CacheType string `json:"cache_type,omitempty"`
+	// GrowToBytes, when larger than the staged copy, sparse-extends the
+	// staged writable drive to this size before the VM starts; the guest
+	// grows its filesystem online (a sandbox session's drive1,
+	// ADR-20261027090013 amendment). Never sent to Firecracker.
+	GrowToBytes int64 `json:"-"`
 }
 
 // DriveCacheWriteback makes Firecracker advertise flush support and fsync
@@ -401,6 +406,10 @@ type ColdBootSpec struct {
 	// sandbox layer; guest-init mounts it at /workspace. The file is bound
 	// into the jail, never copied.
 	SandboxVolume string
+	// SandboxLayerBytes sparse-extends an ephemeral sandbox session's drive1
+	// to its plan's workspace size (SandboxWorkspaceMaxMB); 0 keeps the
+	// layer's own size.
+	SandboxLayerBytes int64
 	// Backing is the ADR-510 backing check that ran before this boot, when a
 	// restore was attempted first; it rides wake.cold_boot_breakdown.
 	Backing BackingCheckTimings
@@ -517,7 +526,7 @@ func BuildColdBootConfig(s ColdBootSpec, slot int) VMConfig {
 	if len(s.Workloads) == 0 {
 		// Legacy single-workload path. DriveLayer is the
 		// alias for DriveLayerMain (see const block).
-		drives = append(drives, Drive{DriveID: DriveLayer, PathOnHost: s.LayerKey, IsRootDevice: false, IsReadOnly: false})
+		drives = append(drives, Drive{DriveID: DriveLayer, PathOnHost: s.LayerKey, IsRootDevice: false, IsReadOnly: false, GrowToBytes: s.SandboxLayerBytes})
 	} else {
 		// PR-B: one drive per workload, in spec order.
 		// Workloads[0] is always the main workload

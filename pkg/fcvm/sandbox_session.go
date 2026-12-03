@@ -127,6 +127,10 @@ type SandboxWakeRequest struct {
 	// capture (ADR-20261122132055 §3). Once the guest answers, it is told,
 	// so commands see GREGALE_FORKED_FROM and those that asked reseed.
 	ForkedFrom string
+	// warmCapture marks CaptureSandboxSnapshot's boot: a warm snapshot keeps
+	// the layer's own size, so every plan restoring it grows drive1 to its
+	// own workspace.
+	warmCapture bool
 	// Volume is a persistent session's workspace volume, a host path from
 	// SandboxVolumes.Ensure (ADR-20261122132055 §4). guest-init mounts it at
 	// /workspace. A warm snapshot has no such drive, so a session with a
@@ -204,13 +208,18 @@ func (m *Manager) WakeSandbox(ctx context.Context, req SandboxWakeRequest) (*Ins
 	// restores a warm snapshot, so tracking only persistent sessions would
 	// track no warm-started one. Tracking's cost was within run-to-run noise
 	// (ADR-20261122132055).
+	var layerBytes int64
+	if !req.warmCapture {
+		layerBytes = sandboxLayerBytes(req.Plan, req.Volume)
+	}
 	inst, err := m.Wake(ctx, WakeRequest{
 		Instance: req.Instance, ExecutionOnly: true, sandboxID: req.SandboxID, sandboxNetwork: network,
 		sandboxEgressAllow: req.EgressAllow, sandboxEgressDeny: req.EgressDeny,
 		sandboxManifest: manifest, AccountID: req.AccountID, Plan: req.Plan,
 		BaseKey: req.BaseKey, LayerKey: layer, VcpuCount: req.VcpuCount, MemSizeMiB: req.MemSizeMiB,
 		CPUMillicores: req.CPUMillicores, QuietPauseAfter: req.QuietPauseAfter, Snapshot: req.Snapshot,
-		sandboxVolume: req.Volume, sandboxTrackDirty: req.Snapshot != nil, sandboxEgressProxy: upstream,
+		sandboxVolume: req.Volume, sandboxLayerBytes: layerBytes,
+		sandboxTrackDirty: req.Snapshot != nil, sandboxEgressProxy: upstream,
 	})
 	if err != nil {
 		return nil, err
@@ -227,6 +236,9 @@ func (m *Manager) WakeSandbox(ctx context.Context, req SandboxWakeRequest) (*Ins
 	}
 	if err := awaitSandboxListener(ctx, dialer, req.Instance, agentRunDialWindow+req.ReadyTimeout); err != nil {
 		return destroy(err)
+	}
+	if layerBytes > 0 {
+		m.growSandboxWorkspace(ctx, dialer, req.Instance, inst.Method == WakeRestore)
 	}
 	// A cold boot ran the commands from its manifest; a warm snapshot was
 	// captured before them. The browser's and the desktop base's commands

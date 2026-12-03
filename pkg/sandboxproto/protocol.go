@@ -111,13 +111,20 @@ const (
 	// reseed_on_fork get SIGUSR2 to reseed their own PRNG state. Only vmmd
 	// sends it, once, right after the restore.
 	OpForked = "forked"
+	// OpGrowWorkspace grows an ephemeral session's drive1 filesystem online
+	// to its drive's size, which vmmd extended to the plan's workspace
+	// (SandboxWorkspaceMaxMB): the session's /workspace and every other
+	// write live on it. Only vmmd sends it, right after the boot or restore.
+	OpGrowWorkspace = "grow_workspace"
 )
 
 // ForkedFromEnv names the fork's source session in a fork's commands.
 const ForkedFromEnv = "GREGALE_FORKED_FROM"
 
 // IsHostOnly reports whether only vmmd may send op, never a caller.
-func IsHostOnly(op string) bool { return op == OpTemplateStart || op == OpForked }
+func IsHostOnly(op string) bool {
+	return op == OpTemplateStart || op == OpForked || op == OpGrowWorkspace
+}
 
 // Command users (ADR-20261027090013 §10).
 const (
@@ -258,6 +265,13 @@ type ForkedResult struct {
 	Signaled int `json:"signaled"`
 }
 
+// GrowWorkspaceResult answers grow_workspace: the filesystem's size before
+// and after, in bytes.
+type GrowWorkspaceResult struct {
+	FromBytes int64 `json:"from_bytes"`
+	ToBytes   int64 `json:"to_bytes"`
+}
+
 // handleRE is a background command's handle.
 var handleRE = regexp.MustCompile(`^c[0-9a-f]{16}$`)
 
@@ -312,6 +326,7 @@ func (r Request) Validate() error {
 		if !forkSourceRE.MatchString(r.ForkedFrom) {
 			err = errors.New("forked_from must be a session id")
 		}
+	case OpGrowWorkspace:
 	default:
 		err = fmt.Errorf("unknown op %q", r.Op)
 	}

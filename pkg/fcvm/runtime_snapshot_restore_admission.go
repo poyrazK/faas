@@ -140,6 +140,7 @@ func (m *Manager) coldBootSpecForWake(nc netns.Config, req WakeRequest, serviceD
 		InputKey:           req.agentRunInputKey,
 		BuildKitSeedDrive:  builderSeedDrive(req),
 		SandboxVolume:      req.sandboxVolume,
+		SandboxLayerBytes:  req.sandboxLayerBytes,
 	}
 }
 

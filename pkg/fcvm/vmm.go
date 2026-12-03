@@ -77,6 +77,9 @@ type JailerVMM struct {
 	tcpReadinessDial func(string, string, time.Duration) (net.Conn, error)
 	destroyWait      time.Duration // cap for DestroyWithExport's wait-for-exit; 0 => 10m
 	exportMaxBytes   int64         // cap for build-artifact copy-out; 0 => api.MaxExportedLayerBytes
+	// sandboxMinFreeDisk is sandbox_node_min_free_disk_gb in bytes: staging
+	// refuses to extend a sandbox drive1 on a filesystem with less free.
+	sandboxMinFreeDisk sandboxDiskFloor
 	// restoreSlots bounds the expensive Firecracker snapshot-load window. A
 	// small gate prevents admitted wake bursts from making every restore miss
 	// its latency SLO through CPU and mount contention. nil preserves the
@@ -2339,6 +2342,11 @@ func (v *JailerVMM) Restore(ctx context.Context, l Lease, spec RestoreSpec) (err
 			}
 		} else if _, err := v.stageWritableAsForOwner(ctx, stagingOwner, root, layerSrc, layerImageName, l.UID, l.GID, l.Instance); err != nil {
 			return fmt.Errorf("vmm: stage layer: %w", err)
+		}
+		// An ephemeral sandbox session's drive1 is its workspace: the restored
+		// guest grows its filesystem once WakeSandbox has it rescan the drive.
+		if _, err := growStagedDrive(root, layerImageName, spec.SandboxLayerBytes, v.sandboxMinFreeDisk.bytes()); err != nil {
+			return err
 		}
 	}
 	tStageWritable := time.Now()
@@ -6120,6 +6128,11 @@ func (v *JailerVMM) provisionForOwner(ctx context.Context, owner nativeLaunchRec
 		}
 		if err != nil {
 			return out, err
+		}
+		if !d.IsReadOnly && d.DriveID != DriveSandboxVolume {
+			if _, err := growStagedDrive(root, name, d.GrowToBytes, v.sandboxMinFreeDisk.bytes()); err != nil {
+				return out, err
+			}
 		}
 		d.PathOnHost = name
 		out.Drives[j] = d
