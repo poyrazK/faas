@@ -185,6 +185,13 @@ func TestE2E_Routes_ReleaseReviewAndSavedVerdict(t *testing.T) {
 	if err != nil || len(page.Items) != 1 || page.NextBefore != "" || !reflect.DeepEqual(page.Items[0], saved) {
 		t.Fatalf("candidate's saved verdicts = %+v, err = %v, want one copy of %+v", page, err, saved)
 	}
+	if _, err := f.h.Pool.Exec(t.Context(), `UPDATE deployments SET deleted_at=now() WHERE id=$1`, canary.candidate.ID); err != nil {
+		t.Fatalf("soft-clear candidate: %v", err)
+	}
+	archived, err := client.ListAppRouteReleaseVerdicts(t.Context(), canary.slug, canary.candidate.ID, "")
+	if err != nil || !reflect.DeepEqual(archived, page) {
+		t.Fatalf("soft-clearing the candidate changed saved verdict access: %+v (%v)", archived, err)
+	}
 }
 
 type routeReviewActionCase struct {

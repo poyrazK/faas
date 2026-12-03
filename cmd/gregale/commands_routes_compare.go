@@ -14,7 +14,7 @@ import (
 )
 
 func cmdRoutesCompare(args []string) int {
-	flags, positional := splitArgsForFlags(args, "fail-on-regression", "fail-on-incomplete", "save-verdict", "save-review", "budgeted")
+	flags, positional := splitArgsForFlags(args, "fail-on-regression", "fail-on-incomplete", "save-verdict", "save-review", "require-current", "budgeted")
 	fs := newFlagSet("routes compare", flag.ContinueOnError)
 	route := fs.String("route", "", "exact METHOD /path route label")
 	opts := api.RouteTrafficOptions{ComparePrevious: true}

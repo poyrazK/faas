@@ -230,9 +230,9 @@ func TestRouteReleaseReviewCLISavesOnlyPinnedEvidence(t *testing.T) {
 			*main.OsStdout = &output
 			t.Cleanup(func() { *main.OsStdout = old })
 			main.ResetJSONOut(t)
-			code := main.Run([]string{"api", "route", "compare", "demo", "--budgeted", "--candidate", candidate, "--baseline", baseline,
+			code := main.Run([]string{"api", "route", "compare", tc.flag, "demo", "--budgeted", "--candidate", candidate, "--baseline", baseline,
 				"--environment", "staging", "--since", from.Format(time.RFC3339Nano), "--until", until.Format(time.RFC3339Nano),
-				"--save-review", "--evidence-sha256", digest, tc.flag, "--json"})
+				"--save-review", "--evidence-sha256", digest, "--json"})
 			if code != tc.want || reads.Load() != 1 {
 				t.Fatalf("pinned review exit = %d, requests = %d, output = %s", code, reads.Load(), &output)
 			}

@@ -175,7 +175,7 @@ func (s *server) listAppRouteReleaseVerdicts(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	deployment, err := s.store.DeploymentByID(r.Context(), id)
-	if errors.Is(err, state.ErrNotFound) || (err == nil && (deployment.AppID != app.ID || deployment.DeletedAt != nil)) {
+	if errors.Is(err, state.ErrNotFound) || (err == nil && deployment.AppID != app.ID) {
 		s.notFound(w, "release not found")
 		return
 	}

@@ -619,9 +619,13 @@ func fwdStreamOnceWithEvents(w http.ResponseWriter, r *http.Request, cli vmmdpb.
 			if wroteHeader && trafficRevocationCause(r.Context()) != nil {
 				panic(http.ErrAbortHandler)
 			}
-			if wroteHeader && !budgetDetached && (streamErr != nil || requestBudgetExpired(r.Context())) {
+			budgetExpired := requestBudgetExpired(r.Context())
+			if wroteHeader && !budgetDetached && (streamErr != nil || budgetExpired) {
 				// A partial ordinary response must be visibly truncated,
 				// never terminated as a complete short body.
+				if budgetExpired && !errors.Is(r.Context().Err(), context.Canceled) {
+					recordServiceResponseAbort(w, http.StatusGatewayTimeout)
+				}
 				panic(http.ErrAbortHandler)
 			}
 			if streamErr != nil && wroteHeader {
@@ -643,6 +647,7 @@ func fwdStreamOnceWithEvents(w http.ResponseWriter, r *http.Request, cli vmmdpb.
 				}
 				log.Warn("gateway: forwarder stream failed after response commit; aborting",
 					"node", t.NodeID, "err", err.Error())
+				recordServiceResponseAbort(w, http.StatusBadGateway)
 				panic(http.ErrAbortHandler)
 			}
 			if writeNodeAdmissionRefusal(w, r, err) {
@@ -813,6 +818,7 @@ func fwdStreamOnceWithEvents(w http.ResponseWriter, r *http.Request, cli vmmdpb.
 					<-bodyErrCh
 					log.Warn("gateway: streamed response exceeded its body cap after commit; aborting",
 						"node", t.NodeID, "instance", t.InstanceID)
+					recordServiceResponseAbort(w, http.StatusBadGateway)
 					panic(http.ErrAbortHandler)
 				}
 				// Client disconnect mid-stream. The
@@ -827,7 +833,13 @@ func fwdStreamOnceWithEvents(w http.ResponseWriter, r *http.Request, cli vmmdpb.
 					"node", t.NodeID, "err", werr.Error())
 				cancel()
 				<-bodyErrCh
-				if trafficRevocationCause(r.Context()) != nil || (!budgetDetached && requestBudgetExpired(r.Context())) {
+				if trafficRevocationCause(r.Context()) != nil {
+					panic(http.ErrAbortHandler)
+				}
+				if !budgetDetached && requestBudgetExpired(r.Context()) {
+					if !errors.Is(r.Context().Err(), context.Canceled) {
+						recordServiceResponseAbort(w, http.StatusGatewayTimeout)
+					}
 					panic(http.ErrAbortHandler)
 				}
 				return

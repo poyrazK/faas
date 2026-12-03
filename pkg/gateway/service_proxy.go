@@ -2040,33 +2040,10 @@ func (p *ServiceProxy) forwardOnce(w http.ResponseWriter, r *http.Request, targe
 		forwardReq = forwardReq.WithContext(withStaleTargetSignal(forwardReq.Context(), signal)) //nolint:contextcheck // request context is deliberately wrapped with request-local stale-target state.
 		var observe func(int)
 		forwardReq, observe = p.withServiceRequestObservation(forwardReq, target, caller, endpoint, woken)
-		observedSession := false
-		if observe != nil {
-			buffer.onResponse = func(status int) {
-				// An established event stream is a session outcome. Report
-				// it while open and keep its lifetime out of route latency.
-				if status >= http.StatusOK && status < http.StatusBadRequest && isEventStream(buffer.header) {
-					recordTrafficLongLivedSession(forwardReq.Context())
-					observe(status)
-					observedSession = true
-				}
-			}
-		}
 		recordTrafficAttempt(ctx)
 		forwardTarget := serviceEndpointTarget(appID, endpoint)
 		oteltrace.SpanFromContext(ctx).SetAttributes(completionTargetAttributes(forwardTarget)...)
-		p.forward(forwardTarget).ServeHTTP(buffer, forwardReq)
-		if observe != nil && !observedSession {
-			status := buffer.status
-			// A failed RPC answered with HTTP 200 is recorded as the failure
-			// its grpc-status trailer says.
-			if status == http.StatusOK && isGRPCContentType(buffer.header.Get("Content-Type")) {
-				if mapped, ok := grpcObservedStatus(buffer.header); ok {
-					status = mapped
-				}
-			}
-			observe(status)
-		}
+		buffer.serveObserved(p.forward(forwardTarget), forwardReq, observe)
 		if attempt > 0 && forwardReq.Body != nil {
 			_ = forwardReq.Body.Close()
 		}
@@ -2520,6 +2497,7 @@ type serviceProxyResponseWriter struct {
 	dst         http.ResponseWriter
 	header      http.Header
 	status      int
+	abortStatus int
 	committed   bool
 	interimSent bool
 	buffer      bytes.Buffer
@@ -2527,6 +2505,49 @@ type serviceProxyResponseWriter struct {
 
 func newServiceProxyResponseWriter(dst http.ResponseWriter) *serviceProxyResponseWriter {
 	return &serviceProxyResponseWriter{dst: dst, header: make(http.Header)}
+}
+
+// recordServiceResponseAbort keeps the classified outcome for telemetry when
+// the forwarder must tear down the wire response after sending its headers.
+func recordServiceResponseAbort(w http.ResponseWriter, status int) {
+	if buffer, ok := w.(*serviceProxyResponseWriter); ok {
+		buffer.abortStatus = status
+	}
+}
+
+func (w *serviceProxyResponseWriter) serveObserved(forward http.Handler, r *http.Request, observe func(int)) {
+	if observe == nil {
+		forward.ServeHTTP(w, r)
+		return
+	}
+	observedSession := false
+	w.onResponse = func(status int) {
+		// Record an established event stream while it is open, without
+		// including its lifetime in route latency.
+		if status >= http.StatusOK && status < http.StatusBadRequest && isEventStream(w.header) {
+			recordTrafficLongLivedSession(r.Context())
+			observe(status)
+			observedSession = true
+		}
+	}
+	defer func() {
+		if !observedSession && w.abortStatus != 0 {
+			observe(w.abortStatus)
+		}
+	}()
+	forward.ServeHTTP(w, r)
+	if observedSession || w.abortStatus != 0 {
+		return
+	}
+	status := w.status
+	// A failed RPC answered with HTTP 200 is recorded as the failure its
+	// grpc-status trailer says.
+	if status == http.StatusOK && isGRPCContentType(w.header.Get("Content-Type")) {
+		if mapped, ok := grpcObservedStatus(w.header); ok {
+			status = mapped
+		}
+	}
+	observe(status)
 }
 
 func (w *serviceProxyResponseWriter) Header() http.Header { return w.header }

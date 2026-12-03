@@ -2,6 +2,7 @@ package apidserver
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -31,6 +32,57 @@ func (s *routeReviewTestStore) GetEnvironmentRouteBudgets(context.Context, strin
 func (s *routeReviewTestStore) ReadRouteReleaseOverlap(_ context.Context, arg sqlc.ReadRouteReleaseOverlapParams) ([]sqlc.ReadRouteReleaseOverlapRow, error) {
 	s.args = append(s.args, arg)
 	return s.rows, s.overlapErr
+}
+
+type unavailableRouteProjectCanaryStore struct{ *routeReviewTestStore }
+
+func (unavailableRouteProjectCanaryStore) ReadProjectCanaryTrafficWindow(context.Context, state.App, string) (state.ProjectCanaryTrafficWindow, error) {
+	return state.ProjectCanaryTrafficWindow{}, state.ErrRouteAnalyticsTimeout
+}
+
+func TestExplicitProductionRouteReviewDoesNotReadProjectCanary(t *testing.T) {
+	e := setup(t, api.PlanPro)
+	ctx := t.Context()
+	project, err := e.store.CreateProject(ctx, state.Project{AccountID: e.acct.ID, Slug: "review-production"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	app, err := e.store.CreateApp(ctx, state.App{AccountID: e.acct.ID, ProjectID: project.ID, Slug: "review-api",
+		Type: state.AppTypeApp, RAMMB: 256, MaxConcurrency: 5, Status: state.AppActive})
+	if err != nil {
+		t.Fatal(err)
+	}
+	env, err := e.store.ProjectEnvironmentBySlug(ctx, e.acct.ID, project.ID, "production")
+	if err != nil {
+		t.Fatal(err)
+	}
+	createRelease := func() state.Deployment {
+		dep, err := e.store.CreateDeployment(ctx, state.Deployment{AppID: app.ID, Scope: api.DefaultEnvScope, ImageDigest: "sha256:review"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return dep
+	}
+	baseline, candidate := createRelease(), createRelease()
+	e.s.store = unavailableRouteProjectCanaryStore{&routeReviewTestStore{
+		routeReleaseTestStore: routeReleaseTestStore{Store: e.store, markers: []sqlc.ListRouteTrafficReleasesRow{
+			{ID: baseline.ID, Scope: api.DefaultEnvScope},
+			{ID: candidate.ID, Scope: api.DefaultEnvScope},
+		}},
+		policy: api.EnvironmentRouteBudgets{AppID: app.ID, Scope: "production", EnvironmentID: env.ID,
+			Config: api.RouteMonitorConfig{AppID: app.ID}},
+	}}
+	until := time.Now().UTC().Add(-time.Hour).Truncate(time.Minute)
+	endpoint := "/v1/apps/" + app.Slug + "/deployments/" + candidate.ID + "/route-review?environment=production&until=" + until.Format(time.RFC3339)
+	reply := e.do(t, http.MethodGet, endpoint+"&baseline="+baseline.ID+"&since=1h", nil, nil)
+	var review api.RouteReleaseReview
+	if reply.Code != http.StatusOK || json.Unmarshal(reply.Body.Bytes(), &review) != nil ||
+		review.BaselineDeployment != baseline.ID || !review.From.Equal(until.Add(-time.Hour)) || !review.Until.Equal(until) {
+		t.Fatalf("explicit production review could not bypass the unavailable graph: %d %s", reply.Code, reply.Body)
+	}
+	if reply := e.do(t, http.MethodGet, endpoint, nil, nil); reply.Code != http.StatusServiceUnavailable {
+		t.Fatalf("automatic baseline did not attempt to read the production graph: %d %s", reply.Code, reply.Body)
+	}
 }
 
 func TestRouteReleaseReviewSharesPolicyAndKeepsRouteSamplesSeparate(t *testing.T) {

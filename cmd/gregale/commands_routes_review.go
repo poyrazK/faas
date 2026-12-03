@@ -31,6 +31,18 @@ func (checks routeReleaseChecks) validateWindow(since, until string, actualFrom,
 	}
 	from, fromErr := time.Parse(time.RFC3339Nano, since)
 	end, endErr := time.Parse(time.RFC3339Nano, until)
+	if fromErr != nil && endErr == nil {
+		lookback, err := parsePositiveLogsDuration(since)
+		if err != nil {
+			return errors.New("choose a positive lookback or exact RFC3339 start to apply the gate")
+		}
+		requestedStart := end.Add(-lookback)
+		from = requestedStart.Truncate(time.Minute)
+		if from.Before(requestedStart) {
+			from = from.Add(time.Minute)
+		}
+		fromErr = nil
+	}
 	if (fromErr == nil && !from.Equal(actualFrom)) || (endErr == nil && !end.Equal(actualUntil)) {
 		return fmt.Errorf("the comparison covers %s through %s. Choose exact whole UTC minute bounds to apply the gate",
 			actualFrom.Format(time.RFC3339Nano), actualUntil.Format(time.RFC3339Nano))

@@ -54,6 +54,7 @@ func TestRouteReleaseCLIIncompleteEvidenceGate(t *testing.T) {
 		budgeted     bool
 		skipGate     bool
 		clipped      bool
+		lookback     string
 		flags        []string
 		want         int
 	}{
@@ -66,6 +67,8 @@ func TestRouteReleaseCLIIncompleteEvidenceGate(t *testing.T) {
 		{name: "exact route with an opt-in check disabled", verdict: &unbudgeted, skipGate: true, flags: []string{"--fail-on-regression"}},
 		{name: "exact route with too few shared minutes", verdict: &shortWindow, want: 1},
 		{name: "exact route rejects a clipped end", verdict: &measured, clipped: true, want: 1},
+		{name: "exact route rejects a clipped duration", verdict: &measured, clipped: true, lookback: "48h", want: 1},
+		{name: "exact route accepts a whole-minute duration window", verdict: &measured, lookback: "1h59s"},
 		{name: "budgeted review with missing baseline", budgeted: true, reviewReason: "baseline_unavailable", want: 1},
 		{name: "budgeted review with missing budgets", budgeted: true, reviewReason: "budgets_unconfigured", want: 1},
 		{name: "budgeted review with pending coverage", budgeted: true, verdict: &gap, want: 1},
@@ -74,6 +77,8 @@ func TestRouteReleaseCLIIncompleteEvidenceGate(t *testing.T) {
 		{name: "budgeted review with both checks enabled", budgeted: true, verdict: &regressed, flags: []string{"--fail-on-regression"}, want: 1},
 		{name: "budgeted review with a regression and missing latency samples", budgeted: true, verdict: &mixed, want: 1},
 		{name: "budgeted review rejects a clipped end", budgeted: true, verdict: &measured, clipped: true, want: 1},
+		{name: "budgeted review rejects a clipped day lookback", budgeted: true, verdict: &measured, clipped: true, lookback: "2d", want: 1},
+		{name: "report-only comparison can show a clipped duration", verdict: &measured, skipGate: true, lookback: "48h"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			path := "/v1/apps/demo/routes/releases"
@@ -82,7 +87,9 @@ func TestRouteReleaseCLIIncompleteEvidenceGate(t *testing.T) {
 				args = append(args, "--fail-on-incomplete")
 			}
 			args = append(args, "demo", "--environment", "staging", "--candidate", candidate, "--json")
-			if tt.clipped {
+			if tt.lookback != "" {
+				args = append(args, "--since", tt.lookback, "--until", window.Until.Format(time.RFC3339))
+			} else if tt.clipped {
 				args = append(args, "--until", window.Until.Add(time.Second).Format(time.RFC3339))
 			}
 			var expected any = api.RouteReleaseTraffic{

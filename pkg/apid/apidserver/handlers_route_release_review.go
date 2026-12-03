@@ -61,7 +61,7 @@ func (s *server) getAppRouteReleaseReview(w http.ResponseWriter, r *http.Request
 		return
 	}
 	retention := time.Duration(limits.DebugTelemetryRetentionDays) * 24 * time.Hour
-	if baseline == "" || !selector.Has("until") {
+	if baseline == "" || !r.URL.Query().Has("until") {
 		target.projectCanary, problem = s.readRouteReviewProjectCanary(r.Context(), target)
 		if problem != nil {
 			api.WriteProblem(w, problem)
