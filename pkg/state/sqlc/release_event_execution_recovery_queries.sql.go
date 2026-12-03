@@ -252,13 +252,14 @@ const releaseEventExecutionRecoveryServing = `-- name: ReleaseEventExecutionReco
 SELECT d.id, d.scope
 FROM release_event_windows w JOIN deployments d ON d.id = w.deployment_id AND d.app_id = w.app_id
 WHERE w.id = $1::uuid AND w.app_id = $2::uuid AND w.closed_at IS NULL
-  AND d.deleted_at IS NULL AND d.status = 'live' AND d.traffic_percent = 100
-  AND d.scope IN ('', 'default', 'production') AND d.rollout_state NOT IN ('pending','rolling_out')
+  AND d.id = full_production_event_release(w.app_id)
+  AND d.rollout_state NOT IN ('pending','rolling_out')
   AND NOT EXISTS (
-      SELECT 1 FROM deployments other
-      WHERE other.app_id = d.app_id AND other.id <> d.id AND other.status = 'live'
-        AND other.deleted_at IS NULL AND other.traffic_percent > 0
-        AND (other.scope = d.scope OR (d.scope IN ('', 'default') AND other.scope = 'production'))
+      SELECT 1 FROM production_event_releases(w.app_id) p WHERE p.deployment_id <> d.id
+  )
+  AND NOT EXISTS (
+      SELECT 1 FROM apps a JOIN project_release_canaries c ON c.project_id = a.project_id AND c.account_id = a.account_id
+      WHERE a.id = w.app_id AND c.status IN ('running', 'needs_operator')
   )
 `
 

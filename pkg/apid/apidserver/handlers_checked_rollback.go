@@ -124,7 +124,7 @@ func (s *server) persistCheckedRollback(ctx context.Context, acct state.Account,
 			return operation, target, api.NewProblem(http.StatusConflict, refused.Code, "Event watch rollback blocked", "The watch's rollback safety checks did not pass.")
 		}
 		if errors.Is(err, state.ErrReleaseEventLossAwaitingSample) {
-			return operation, target, api.ErrCapacity(err.Error())
+			return operation, target, api.ErrCapacity("Event loss rollback is waiting for a fresh, fully checked sample.")
 		}
 		if problem := rollbackAttemptProblem(err); problem != nil {
 			return operation, target, problem

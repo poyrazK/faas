@@ -320,6 +320,11 @@ func (s *PgStore) ApplyReleaseEventRecovery(ctx context.Context, account, app, d
 		return out, err
 	}
 	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	// Both receipt and handler recovery take the account-range lock before
+	// the app row so concurrent approvals cannot deadlock.
+	if err := sqlc.New().EventReplayBackfillLockAccountRange(ctx, tx, scope.account); err != nil {
+		return out, err
+	}
 	window, targets, err := scope.load(ctx, tx)
 	if err != nil {
 		return out, err
@@ -338,9 +343,6 @@ func (s *PgStore) ApplyReleaseEventRecovery(ctx context.Context, account, app, d
 func createReleaseRecoveryJob(ctx context.Context, tx pgx.Tx, scope releaseEventRecoveryScope, window sqlc.ReleaseEventRecoveryWindowRow, sub EventSubscription, token releaseEventRecoveryToken, now time.Time) (api.EventReplayBackfillJobResponse, error) {
 	var out api.EventReplayBackfillJobResponse
 	q := sqlc.New()
-	if err := q.EventReplayBackfillLockAccountRange(ctx, tx, scope.account); err != nil {
-		return out, err
-	}
 	if err := q.LockReleaseEventRecoveryReceipts(ctx, tx, sqlc.LockReleaseEventRecoveryReceiptsParams{AccountID: scope.account, Ids: token.Selected}); err != nil {
 		return out, err
 	}

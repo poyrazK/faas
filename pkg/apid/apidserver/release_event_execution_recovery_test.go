@@ -16,24 +16,40 @@ import (
 )
 
 func TestReleaseEventExecutionRecoveryPostgres(t *testing.T) {
+	t.Run("deployment traffic", func(t *testing.T) { testReleaseEventExecutionRecoveryPostgres(t, false) })
+	t.Run("production graph", func(t *testing.T) { testReleaseEventExecutionRecoveryPostgres(t, true) })
+}
+
+func testReleaseEventExecutionRecoveryPostgres(t *testing.T, graphCutover bool) {
 	e := apidserver.SetupPGHandler(t, api.PlanPro)
 	server := *e.S()
 	server.WithRollbackArtifactVerifier(apidserver.StubRollbackArtifactVerifier{})
 	store := (*e.Store()).(*state.PgStore)
 	ctx, account := t.Context(), *e.Acct()
-	app, err := store.CreateApp(ctx, state.App{AccountID: account.ID, ID: uuid.NewString(), Slug: "invoice-handler-recovery", Type: state.AppTypeApp, RAMMB: 512, MaxConcurrency: 5})
+	appConfig := state.App{AccountID: account.ID, ID: uuid.NewString(), Slug: "invoice-handler-recovery", Type: state.AppTypeApp, RAMMB: 512, MaxConcurrency: 5}
+	var scope string
+	if graphCutover {
+		project, err := store.CreateProject(ctx, state.Project{AccountID: account.ID, Slug: "invoice-handler-recovery"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		appConfig.ProjectID = project.ID
+		appConfig.Manifest.RevisionPinTTLSeconds = 1800
+		scope = "production"
+	}
+	app, err := store.CreateApp(ctx, appConfig)
 	if err != nil {
 		t.Fatal(err)
 	}
-	create := func(traffic int, watched bool) string {
+	create := func(traffic int, watched bool, eventType string) string {
 		t.Helper()
-		intent := &state.DeploymentEventSubscriptionConfig{Subscriptions: []api.EventSubscriptionSpec{{Source: "billing.*", Type: "invoice.paid", Filter: json.RawMessage(`{"data":{"amount":{"$gt":100}}}`)}}}
+		intent := &state.DeploymentEventSubscriptionConfig{Subscriptions: []api.EventSubscriptionSpec{{Source: "billing.*", Type: eventType, Filter: json.RawMessage(`{"data":{"amount":{"$gt":100}}}`)}}}
 		if watched {
 			zero := 0
 			intent.EventExecutionWatch = &api.ReleaseEventExecutionWatchPolicy{MinEvents: 2, MaxFailedEvents: 10, OnBreach: "rollback", MaxTerminalFailedEvents: &zero}
 		}
 		d, err := store.CreateDeployment(state.ContextWithDeploymentEventSubscriptionConfig(ctx, intent), state.Deployment{
-			AppID: app.ID, Kind: state.DeploymentKindImage, Status: state.DeployPending, ImageDigest: "sha256:" + uuid.NewString(),
+			AppID: app.ID, Scope: scope, Kind: state.DeploymentKindImage, Status: state.DeployPending, ImageDigest: "sha256:" + uuid.NewString(),
 			TrafficPercent: traffic, TrafficPercentExplicit: true,
 		})
 		if err != nil {
@@ -47,7 +63,7 @@ func TestReleaseEventExecutionRecoveryPostgres(t *testing.T) {
 		}
 		return d.ID
 	}
-	stable, failed := create(100, false), create(0, true)
+	stable, failed := create(100, false, "invoice.paid"), create(0, true, "invoice.paid")
 	if _, err := store.UpdateDeploymentTraffic(ctx, failed, 100, stable); err != nil {
 		t.Fatal(err)
 	}
@@ -178,9 +194,34 @@ func TestReleaseEventExecutionRecoveryPostgres(t *testing.T) {
 		t.Fatalf("admitted replay = %+v", queued)
 	}
 	waiting := approve("awaiting-admission")
-	newer := create(0, false)
-	if _, err := store.UpdateDeploymentTraffic(ctx, newer, 100, stable); err != nil {
-		t.Fatal(err)
+	if graphCutover {
+		newer := create(0, true, "invoice.created")
+		if _, err := store.PublishProjectReleaseSet(ctx, account.ID, app.ProjectID, scope, 1800,
+			[]state.ProjectReleaseMember{{AppID: app.ID, DeploymentID: newer}}); err != nil {
+			t.Fatal(err)
+		}
+		current, err := store.ListEventSubscriptionsForApp(ctx, app.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var enabledTypes []string
+		for _, sub := range current {
+			if sub.Enabled {
+				enabledTypes = append(enabledTypes, sub.Type)
+			}
+		}
+		if len(enabledTypes) != 1 || enabledTypes[0] != "invoice.created" {
+			t.Fatalf("subscriptions after publishing production graph = %v", enabledTypes)
+		}
+		watch, err := store.ReadReleaseEventExecutionWatch(ctx, newer)
+		if err != nil || watch == nil || watch.PredecessorID != stable {
+			t.Fatalf("execution watch after publishing production graph = %+v, %v", watch, err)
+		}
+	} else {
+		newer := create(0, false, "invoice.paid")
+		if _, err := store.UpdateDeploymentTraffic(ctx, newer, 100, stable); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if _, _, _, err := state.ResolveInvocationDispatch(ctx, store, claim(queued.ReplayInvocationID), nil); !errors.Is(err, state.ErrConflict) {
 		t.Fatalf("stale dispatch = %v", err)

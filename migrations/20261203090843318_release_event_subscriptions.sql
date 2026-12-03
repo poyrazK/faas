@@ -10,12 +10,42 @@ ALTER TABLE deployment_event_subscription_intents
     ADD CONSTRAINT deployment_event_subscription_intents_release_status_check
         CHECK (status IN ('prepared', 'staged', 'activated', 'discarded')) NOT VALID;
 
--- Run after the whole traffic transaction has established its final roster.
--- This also covers checked rollback, canaries, and project release cutovers.
-CREATE FUNCTION apply_serving_event_subscription_release() RETURNS trigger
+-- A published production graph owns the route even when its member is dark
+-- in the weighted roster. Only use the weighted lane when no graph owns it.
+CREATE FUNCTION production_event_releases(application uuid)
+RETURNS TABLE(deployment_id uuid, full_traffic boolean)
+LANGUAGE sql STABLE AS $$
+    WITH graph AS (
+        SELECT m.deployment_id
+        FROM apps a JOIN project_release_sets r ON r.project_id = a.project_id AND r.account_id = a.account_id
+        LEFT JOIN project_release_members m ON m.release_id = r.id AND m.app_id = a.id
+        WHERE a.id = application AND a.status <> 'deleted' AND coalesce(a.preview_of_slug, '') = ''
+          AND r.environment_slug = 'production' AND r.active
+    ), weighted AS (
+        SELECT d.id, d.scope, d.traffic_percent, d.canary_total_steps, d.rollout_state
+        FROM deployments d
+        WHERE d.app_id = application AND d.status = 'live' AND d.deleted_at IS NULL
+          AND d.scope IN ('', 'default', 'production') AND d.traffic_percent > 0
+          AND NOT EXISTS (SELECT 1 FROM graph)
+    )
+    SELECT d.id, true
+    FROM graph g JOIN deployments d ON d.id = g.deployment_id AND d.app_id = application
+    WHERE d.status = 'live' AND d.deleted_at IS NULL AND d.scope IN ('', 'default', 'production')
+    UNION ALL
+    SELECT d.id, d.traffic_percent = 100 AND (d.canary_total_steps = 0 OR d.rollout_state = 'complete')
+    FROM weighted d
+    WHERE d.scope = 'production' OR NOT EXISTS (SELECT 1 FROM weighted p WHERE p.scope = 'production');
+$$;
+
+CREATE FUNCTION full_production_event_release(application uuid) RETURNS uuid
+LANGUAGE sql STABLE AS $$
+    SELECT deployment_id FROM production_event_releases(application) WHERE full_traffic
+    ORDER BY deployment_id LIMIT 1;
+$$;
+
+CREATE FUNCTION apply_event_subscription_release(serving deployments) RETURNS void
 LANGUAGE plpgsql AS $$
 DECLARE
-    serving deployments%ROWTYPE;
     intent deployment_event_subscription_intents%ROWTYPE;
     spec record;
     changed record;
@@ -33,53 +63,16 @@ DECLARE
     added_count integer;
     desired_count integer;
 BEGIN
-    IF NEW.scope NOT IN ('', 'default', 'production') THEN
-        RETURN NULL;
-    END IF;
-    IF TG_OP = 'UPDATE' THEN
-        IF (OLD.status, OLD.traffic_percent, OLD.rollout_state, OLD.deleted_at)
-           IS NOT DISTINCT FROM (NEW.status, NEW.traffic_percent, NEW.rollout_state, NEW.deleted_at) THEN
-            RETURN NULL;
-        END IF;
-    END IF;
-    IF NOT EXISTS (SELECT 1 FROM deployment_event_subscription_intents i WHERE i.app_id = NEW.app_id) THEN
-        RETURN NULL;
-    END IF;
-
-    SELECT d.* INTO serving FROM deployments d
-    WHERE d.app_id = NEW.app_id AND d.status = 'live' AND d.deleted_at IS NULL
-      AND d.traffic_percent > 0 AND d.scope IN ('', 'default', 'production')
-    ORDER BY (d.scope = 'production') DESC, d.traffic_percent DESC, d.id LIMIT 1;
-    IF NOT FOUND OR serving.traffic_percent <> 100
-       OR (serving.canary_total_steps > 0 AND serving.rollout_state <> 'complete') THEN
-        RETURN NULL;
-    END IF;
-    IF serving.id <> NEW.id THEN
-        IF TG_OP <> 'UPDATE' THEN
-            RETURN NULL;
-        END IF;
-        -- Named production may relinquish the route to an already-live default release.
-        IF OLD.scope <> 'production' OR OLD.status <> 'live' OR OLD.traffic_percent = 0
-           OR serving.scope = 'production' THEN
-            RETURN NULL;
-        END IF;
-    ELSIF TG_OP = 'UPDATE' THEN
-        IF OLD.status = 'live' AND OLD.traffic_percent = 100 AND OLD.deleted_at IS NULL
-           AND (OLD.canary_total_steps = 0 OR OLD.rollout_state = 'complete') THEN
-            RETURN NULL;
-        END IF;
-    END IF;
-
     SELECT * INTO intent FROM deployment_event_subscription_intents
     WHERE deployment_id = serving.id AND app_id = serving.app_id FOR UPDATE;
     IF NOT FOUND OR (intent.release_config IS NULL AND intent.status = 'prepared') THEN
-        RETURN NULL; -- The existing apid worker finishes pre-upgrade prepared intents.
+        RETURN; -- The existing apid worker finishes pre-upgrade prepared intents.
     END IF;
 
     SELECT a.account_id, a.org_id INTO owner, organization FROM apps a
     WHERE a.id = serving.app_id AND a.status <> 'deleted';
     IF NOT FOUND THEN
-        RETURN NULL;
+        RETURN;
     END IF;
 
     IF intent.release_config IS NULL THEN
@@ -188,6 +181,49 @@ BEGIN
     END LOOP;
     UPDATE deployment_event_subscription_intents SET declared_subscription_ids = ids, status = 'activated',
         reason = '', updated_at = now() WHERE deployment_id = serving.id;
+    RETURN;
+END;
+$$;
+
+-- The deployment trigger runs after the whole traffic transaction settles.
+CREATE FUNCTION apply_serving_event_subscription_release() RETURNS trigger
+LANGUAGE plpgsql AS $$
+DECLARE serving deployments%ROWTYPE;
+BEGIN
+    IF NEW.scope NOT IN ('', 'default', 'production') THEN
+        RETURN NULL;
+    END IF;
+    IF TG_OP = 'UPDATE' THEN
+        IF (OLD.status, OLD.traffic_percent, OLD.rollout_state, OLD.deleted_at)
+           IS NOT DISTINCT FROM (NEW.status, NEW.traffic_percent, NEW.rollout_state, NEW.deleted_at) THEN
+            RETURN NULL;
+        END IF;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM deployment_event_subscription_intents i WHERE i.app_id = NEW.app_id) THEN
+        RETURN NULL;
+    END IF;
+
+    SELECT d.* INTO serving FROM deployments d WHERE d.id = full_production_event_release(NEW.app_id);
+    IF NOT FOUND THEN
+        RETURN NULL;
+    END IF;
+    IF serving.id <> NEW.id THEN
+        IF TG_OP <> 'UPDATE' THEN
+            RETURN NULL;
+        END IF;
+        -- Named production may relinquish the route to an already-live default release.
+        IF OLD.scope <> 'production' OR OLD.status <> 'live' OR OLD.traffic_percent = 0
+           OR serving.scope = 'production' THEN
+            RETURN NULL;
+        END IF;
+    ELSIF TG_OP = 'UPDATE' THEN
+        IF OLD.status = 'live' AND OLD.traffic_percent = 100 AND OLD.deleted_at IS NULL
+           AND (OLD.canary_total_steps = 0 OR OLD.rollout_state = 'complete') THEN
+            RETURN NULL;
+        END IF;
+    END IF;
+
+    PERFORM apply_event_subscription_release(serving);
     RETURN NULL;
 END;
 $$;
@@ -203,6 +239,9 @@ DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION apply_serving_event_
 SET LOCAL lock_timeout = '5s';
 DROP TRIGGER deployment_event_subscriptions_cutover ON deployments;
 DROP FUNCTION apply_serving_event_subscription_release();
+DROP FUNCTION apply_event_subscription_release(deployments);
+DROP FUNCTION full_production_event_release(uuid);
+DROP FUNCTION production_event_releases(uuid);
 DELETE FROM deployment_event_subscription_intents WHERE status = 'staged';
 ALTER TABLE deployment_event_subscription_intents
     DROP COLUMN release_config,

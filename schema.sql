@@ -5801,14 +5801,13 @@ $$;
 
 
 --
--- Name: apply_serving_event_subscription_release(); Type: FUNCTION; Schema: public; Owner: -
+-- Name: apply_event_subscription_release(public.deployments); Type: FUNCTION; Schema: public; Owner: -
 --
 
-CREATE FUNCTION public.apply_serving_event_subscription_release() RETURNS trigger
+CREATE FUNCTION public.apply_event_subscription_release(serving public.deployments) RETURNS void
     LANGUAGE plpgsql
     AS $$
 DECLARE
-    serving deployments%ROWTYPE;
     intent deployment_event_subscription_intents%ROWTYPE;
     spec record;
     changed record;
@@ -5826,53 +5825,16 @@ DECLARE
     added_count integer;
     desired_count integer;
 BEGIN
-    IF NEW.scope NOT IN ('', 'default', 'production') THEN
-        RETURN NULL;
-    END IF;
-    IF TG_OP = 'UPDATE' THEN
-        IF (OLD.status, OLD.traffic_percent, OLD.rollout_state, OLD.deleted_at)
-           IS NOT DISTINCT FROM (NEW.status, NEW.traffic_percent, NEW.rollout_state, NEW.deleted_at) THEN
-            RETURN NULL;
-        END IF;
-    END IF;
-    IF NOT EXISTS (SELECT 1 FROM deployment_event_subscription_intents i WHERE i.app_id = NEW.app_id) THEN
-        RETURN NULL;
-    END IF;
-
-    SELECT d.* INTO serving FROM deployments d
-    WHERE d.app_id = NEW.app_id AND d.status = 'live' AND d.deleted_at IS NULL
-      AND d.traffic_percent > 0 AND d.scope IN ('', 'default', 'production')
-    ORDER BY (d.scope = 'production') DESC, d.traffic_percent DESC, d.id LIMIT 1;
-    IF NOT FOUND OR serving.traffic_percent <> 100
-       OR (serving.canary_total_steps > 0 AND serving.rollout_state <> 'complete') THEN
-        RETURN NULL;
-    END IF;
-    IF serving.id <> NEW.id THEN
-        IF TG_OP <> 'UPDATE' THEN
-            RETURN NULL;
-        END IF;
-        -- Named production may relinquish the route to an already-live default release.
-        IF OLD.scope <> 'production' OR OLD.status <> 'live' OR OLD.traffic_percent = 0
-           OR serving.scope = 'production' THEN
-            RETURN NULL;
-        END IF;
-    ELSIF TG_OP = 'UPDATE' THEN
-        IF OLD.status = 'live' AND OLD.traffic_percent = 100 AND OLD.deleted_at IS NULL
-           AND (OLD.canary_total_steps = 0 OR OLD.rollout_state = 'complete') THEN
-            RETURN NULL;
-        END IF;
-    END IF;
-
     SELECT * INTO intent FROM deployment_event_subscription_intents
     WHERE deployment_id = serving.id AND app_id = serving.app_id FOR UPDATE;
     IF NOT FOUND OR (intent.release_config IS NULL AND intent.status = 'prepared') THEN
-        RETURN NULL; -- The existing apid worker finishes pre-upgrade prepared intents.
+        RETURN; -- The existing apid worker finishes pre-upgrade prepared intents.
     END IF;
 
     SELECT a.account_id, a.org_id INTO owner, organization FROM apps a
     WHERE a.id = serving.app_id AND a.status <> 'deleted';
     IF NOT FOUND THEN
-        RETURN NULL;
+        RETURN;
     END IF;
 
     IF intent.release_config IS NULL THEN
@@ -5981,6 +5943,54 @@ BEGIN
     END LOOP;
     UPDATE deployment_event_subscription_intents SET declared_subscription_ids = ids, status = 'activated',
         reason = '', updated_at = now() WHERE deployment_id = serving.id;
+    RETURN;
+END;
+$$;
+
+
+--
+-- Name: apply_serving_event_subscription_release(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.apply_serving_event_subscription_release() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE serving deployments%ROWTYPE;
+BEGIN
+    IF NEW.scope NOT IN ('', 'default', 'production') THEN
+        RETURN NULL;
+    END IF;
+    IF TG_OP = 'UPDATE' THEN
+        IF (OLD.status, OLD.traffic_percent, OLD.rollout_state, OLD.deleted_at)
+           IS NOT DISTINCT FROM (NEW.status, NEW.traffic_percent, NEW.rollout_state, NEW.deleted_at) THEN
+            RETURN NULL;
+        END IF;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM deployment_event_subscription_intents i WHERE i.app_id = NEW.app_id) THEN
+        RETURN NULL;
+    END IF;
+
+    SELECT d.* INTO serving FROM deployments d WHERE d.id = full_production_event_release(NEW.app_id);
+    IF NOT FOUND THEN
+        RETURN NULL;
+    END IF;
+    IF serving.id <> NEW.id THEN
+        IF TG_OP <> 'UPDATE' THEN
+            RETURN NULL;
+        END IF;
+        -- Named production may relinquish the route to an already-live default release.
+        IF OLD.scope <> 'production' OR OLD.status <> 'live' OR OLD.traffic_percent = 0
+           OR serving.scope = 'production' THEN
+            RETURN NULL;
+        END IF;
+    ELSIF TG_OP = 'UPDATE' THEN
+        IF OLD.status = 'live' AND OLD.traffic_percent = 100 AND OLD.deleted_at IS NULL
+           AND (OLD.canary_total_steps = 0 OR OLD.rollout_state = 'complete') THEN
+            RETURN NULL;
+        END IF;
+    END IF;
+
+    PERFORM apply_event_subscription_release(serving);
     RETURN NULL;
 END;
 $$;
@@ -16223,16 +16233,8 @@ END $$;
 CREATE FUNCTION public.full_production_event_release(application uuid) RETURNS uuid
     LANGUAGE sql STABLE
     AS $$
-    SELECT serving.id
-    FROM (
-        SELECT d.id, d.traffic_percent, d.canary_total_steps, d.rollout_state
-        FROM deployments d
-        WHERE d.app_id = application AND d.status = 'live' AND d.deleted_at IS NULL
-          AND d.traffic_percent > 0 AND d.scope IN ('', 'default', 'production')
-        ORDER BY (d.scope = 'production') DESC, d.traffic_percent DESC, d.id LIMIT 1
-    ) serving
-    WHERE serving.traffic_percent = 100
-      AND (serving.canary_total_steps = 0 OR serving.rollout_state = 'complete');
+    SELECT deployment_id FROM production_event_releases(application) WHERE full_traffic
+    ORDER BY deployment_id LIMIT 1;
 $$;
 
 
@@ -23774,8 +23776,6 @@ $$;
 CREATE FUNCTION public.lock_release_event_change() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
-DECLARE owner uuid;
-DECLARE serving uuid;
 BEGIN
     IF NEW.scope NOT IN ('', 'default', 'production') THEN
         RETURN NEW;
@@ -23789,29 +23789,44 @@ BEGIN
             IS NOT DISTINCT FROM (NEW.status, NEW.traffic_percent, NEW.rollout_state, NEW.deleted_at) THEN
         RETURN NEW;
     END IF;
+    PERFORM lock_release_event_cutover(NEW.app_id);
+    RETURN NEW;
+END;
+$$;
+
+
+--
+-- Name: lock_release_event_cutover(uuid); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.lock_release_event_cutover(application uuid) RETURNS void
+    LANGUAGE plpgsql
+    AS $$
+DECLARE owner uuid;
+DECLARE serving uuid;
+BEGIN
     SELECT a.account_id INTO owner FROM apps a
-    WHERE a.id = NEW.app_id AND (
+    WHERE a.id = application AND (
         EXISTS (SELECT 1 FROM deployment_event_subscription_intents i
             WHERE i.app_id = a.id AND i.release_config IS NOT NULL)
         OR EXISTS (SELECT 1 FROM release_event_windows w WHERE w.app_id = a.id AND w.closed_at IS NULL)
     );
     IF FOUND THEN
         PERFORM pg_advisory_xact_lock(hashtextextended('canary-event-loss:' || owner::text, 0));
-        IF NOT EXISTS (SELECT 1 FROM release_event_windows w WHERE w.app_id = NEW.app_id AND w.closed_at IS NULL) THEN
+        IF NOT EXISTS (SELECT 1 FROM release_event_windows w WHERE w.app_id = application AND w.closed_at IS NULL) THEN
             -- When the first declaration is deployed, capture a predecessor
             -- that was already serving before the traffic changes. Only an
             -- undeclared release can be seeded here without starting a watch.
-            serving := full_production_event_release(NEW.app_id);
+            serving := full_production_event_release(application);
             IF serving IS NOT NULL AND NOT EXISTS (
                 SELECT 1 FROM deployment_event_subscription_intents i
                 WHERE i.deployment_id = serving AND i.release_config IS NOT NULL
             ) THEN
                 INSERT INTO release_event_windows (app_id, deployment_id, opened_at)
-                VALUES (NEW.app_id, serving, clock_timestamp());
+                VALUES (application, serving, clock_timestamp());
             END IF;
         END IF;
     END IF;
-    RETURN NEW;
 END;
 $$;
 
@@ -27148,6 +27163,36 @@ $$;
 
 
 --
+-- Name: production_event_releases(uuid); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.production_event_releases(application uuid) RETURNS TABLE(deployment_id uuid, full_traffic boolean)
+    LANGUAGE sql STABLE
+    AS $$
+    WITH graph AS (
+        SELECT m.deployment_id
+        FROM apps a JOIN project_release_sets r ON r.project_id = a.project_id AND r.account_id = a.account_id
+        LEFT JOIN project_release_members m ON m.release_id = r.id AND m.app_id = a.id
+        WHERE a.id = application AND a.status <> 'deleted' AND coalesce(a.preview_of_slug, '') = ''
+          AND r.environment_slug = 'production' AND r.active
+    ), weighted AS (
+        SELECT d.id, d.scope, d.traffic_percent, d.canary_total_steps, d.rollout_state
+        FROM deployments d
+        WHERE d.app_id = application AND d.status = 'live' AND d.deleted_at IS NULL
+          AND d.scope IN ('', 'default', 'production') AND d.traffic_percent > 0
+          AND NOT EXISTS (SELECT 1 FROM graph)
+    )
+    SELECT d.id, true
+    FROM graph g JOIN deployments d ON d.id = g.deployment_id AND d.app_id = application
+    WHERE d.status = 'live' AND d.deleted_at IS NULL AND d.scope IN ('', 'default', 'production')
+    UNION ALL
+    SELECT d.id, d.traffic_percent = 100 AND (d.canary_total_steps = 0 OR d.rollout_state = 'complete')
+    FROM weighted d
+    WHERE d.scope = 'production' OR NOT EXISTS (SELECT 1 FROM weighted p WHERE p.scope = 'production');
+$$;
+
+
+--
 -- Name: project_database_handoff_admission(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -28917,6 +28962,60 @@ $$;
 
 
 --
+-- Name: reconcile_release_event_window(uuid, boolean); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.reconcile_release_event_window(application uuid, graph_changed boolean) RETURNS void
+    LANGUAGE plpgsql
+    AS $$
+DECLARE serving deployments%ROWTYPE;
+DECLARE prior release_event_windows%ROWTYPE;
+DECLARE boundary timestamptz;
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM release_event_windows w WHERE w.app_id = application AND w.closed_at IS NULL)
+       AND NOT EXISTS (SELECT 1 FROM deployment_event_subscription_intents i
+           WHERE i.app_id = application AND i.release_config IS NOT NULL) THEN
+        RETURN;
+    END IF;
+    SELECT d.* INTO serving FROM deployments d WHERE d.id = full_production_event_release(application);
+    SELECT * INTO prior FROM release_event_windows
+    WHERE app_id = application AND closed_at IS NULL FOR UPDATE;
+    IF prior.deployment_id = serving.id THEN
+        RETURN;
+    END IF;
+    IF serving.id IS NULL THEN
+        IF prior.id IS NOT NULL AND NOT EXISTS (
+            SELECT 1 FROM production_event_releases(application) r WHERE r.deployment_id = prior.deployment_id
+        ) THEN
+            UPDATE release_event_windows SET closed_at = greatest(clock_timestamp(), prior.opened_at)
+            WHERE id = prior.id;
+        END IF;
+        RETURN;
+    END IF;
+    IF graph_changed THEN
+        PERFORM apply_event_subscription_release(serving);
+    END IF;
+    IF EXISTS (
+        SELECT 1 FROM deployment_event_subscription_intents i
+        WHERE i.deployment_id = serving.id AND i.release_config IS NOT NULL AND i.status <> 'activated'
+    ) THEN
+        RETURN;
+    END IF;
+    boundary := greatest(clock_timestamp(), prior.opened_at);
+    IF prior.id IS NOT NULL THEN
+        UPDATE release_event_windows SET closed_at = boundary, replacement_deployment_id = serving.id
+        WHERE id = prior.id;
+    ELSE
+        SELECT * INTO prior FROM release_event_windows WHERE app_id = application
+        ORDER BY opened_at DESC, id DESC LIMIT 1;
+    END IF;
+    INSERT INTO release_event_windows (app_id, deployment_id, previous_deployment_id, opened_at)
+    VALUES (application, serving.id, CASE WHEN prior.deployment_id <> serving.id THEN prior.deployment_id END, boundary);
+END;
+$$;
+
+
+--
 -- Name: record_app_secret_version(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -29524,9 +29623,6 @@ $$;
 CREATE FUNCTION public.record_release_event_window() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
-DECLARE serving uuid;
-DECLARE prior release_event_windows%ROWTYPE;
-DECLARE boundary timestamptz;
 BEGIN
     IF NEW.scope NOT IN ('', 'default', 'production') THEN
         RETURN NULL;
@@ -29540,27 +29636,7 @@ BEGIN
             IS NOT DISTINCT FROM (NEW.status, NEW.traffic_percent, NEW.rollout_state, NEW.deleted_at) THEN
         RETURN NULL;
     END IF;
-    IF NOT EXISTS (SELECT 1 FROM release_event_windows w WHERE w.app_id = NEW.app_id AND w.closed_at IS NULL)
-       AND NOT EXISTS (SELECT 1 FROM deployment_event_subscription_intents i
-           WHERE i.app_id = NEW.app_id AND i.release_config IS NOT NULL) THEN
-        RETURN NULL;
-    END IF;
-    serving := full_production_event_release(NEW.app_id);
-    IF serving IS NULL OR EXISTS (
-        SELECT 1 FROM deployment_event_subscription_intents i
-        WHERE i.deployment_id = serving AND i.release_config IS NOT NULL AND i.status <> 'activated'
-    ) THEN
-        RETURN NULL;
-    END IF;
-    SELECT * INTO prior FROM release_event_windows WHERE app_id = NEW.app_id AND closed_at IS NULL FOR UPDATE;
-    IF prior.deployment_id = serving THEN
-        RETURN NULL;
-    END IF;
-    boundary := greatest(clock_timestamp(), prior.opened_at);
-    UPDATE release_event_windows SET closed_at = boundary, replacement_deployment_id = serving
-    WHERE id = prior.id;
-    INSERT INTO release_event_windows (app_id, deployment_id, previous_deployment_id, opened_at)
-    VALUES (NEW.app_id, serving, prior.deployment_id, boundary);
+    PERFORM reconcile_release_event_window(NEW.app_id, false);
     RETURN NULL;
 END;
 $$;
@@ -33492,6 +33568,42 @@ BEGIN
         PERFORM pg_notify('app_changed', preview_id::text);
     END LOOP;
     RETURN NULL;
+END;
+$$;
+
+
+--
+-- Name: sync_production_graph_event_cutover(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.sync_production_graph_event_cutover() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE application uuid;
+BEGIN
+    IF NEW.environment_slug <> 'production' THEN
+        RETURN NEW;
+    END IF;
+    IF TG_OP = 'INSERT' THEN
+        IF NOT NEW.active THEN
+            RETURN NEW;
+        END IF;
+    ELSIF NEW.active = OLD.active THEN
+        RETURN NEW;
+    END IF;
+    FOR application IN
+        SELECT a.id FROM apps a
+        WHERE a.project_id = NEW.project_id AND a.account_id = NEW.account_id
+          AND a.status <> 'deleted' AND coalesce(a.preview_of_slug, '') = ''
+        ORDER BY a.id
+    LOOP
+        IF TG_WHEN = 'BEFORE' THEN
+            PERFORM lock_release_event_cutover(application);
+        ELSE
+            PERFORM reconcile_release_event_window(application, true);
+        END IF;
+    END LOOP;
+    RETURN NEW;
 END;
 $$;
 
@@ -64520,7 +64632,7 @@ CREATE TABLE public.release_event_windows (
     opened_at timestamp with time zone NOT NULL,
     closed_at timestamp with time zone,
     replacement_deployment_id uuid,
-    CONSTRAINT release_event_windows_check CHECK (((closed_at IS NULL) = (replacement_deployment_id IS NULL))),
+    CONSTRAINT release_event_windows_check CHECK (((closed_at IS NOT NULL) OR (replacement_deployment_id IS NULL))),
     CONSTRAINT release_event_windows_check1 CHECK (((closed_at IS NULL) OR (closed_at >= opened_at)))
 );
 
@@ -107913,6 +108025,20 @@ CREATE TRIGGER release_env_runtime_configuration BEFORE INSERT OR DELETE OR UPDA
 --
 
 CREATE TRIGGER release_event_change_fence BEFORE INSERT OR UPDATE OF status, traffic_percent, rollout_state, deleted_at ON public.deployments FOR EACH ROW EXECUTE FUNCTION public.lock_release_event_change();
+
+
+--
+-- Name: project_release_sets release_event_graph_change_fence; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER release_event_graph_change_fence BEFORE INSERT OR UPDATE OF active ON public.project_release_sets FOR EACH ROW EXECUTE FUNCTION public.sync_production_graph_event_cutover();
+
+
+--
+-- Name: project_release_sets release_event_graph_cutover; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE CONSTRAINT TRIGGER release_event_graph_cutover AFTER INSERT OR UPDATE OF active ON public.project_release_sets DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION public.sync_production_graph_event_cutover();
 
 
 --

@@ -28,7 +28,9 @@ FOR UPDATE OF w SKIP LOCKED;
 
 -- name: ReleaseEventLossWatchBoundary :one
 SELECT clock_timestamp()::timestamptz AS checked_at, r.closed_at, d.serving_ended_at,
-       (a.status <> 'deleted' AND d.deleted_at IS NULL AND d.status = 'live' AND d.traffic_percent > 0) AS serving
+       (a.status <> 'deleted' AND EXISTS (
+           SELECT 1 FROM production_event_releases(r.app_id) p WHERE p.deployment_id = r.deployment_id
+       )) AS serving
 FROM release_event_windows r JOIN deployments d ON d.id = r.deployment_id JOIN apps a ON a.id = r.app_id
 WHERE r.id = sqlc.arg(window_id)::uuid;
 
@@ -95,7 +97,7 @@ FOR UPDATE OF w;
 -- still belong to the open subscription window and its exact full release.
 SELECT d.scope, (
     r.id IS NOT NULL AND r.previous_deployment_id = sqlc.arg(target_id)::uuid AND r.closed_at IS NULL
-    AND d.status = 'live' AND d.deleted_at IS NULL AND d.traffic_percent = 100
+    AND d.id = full_production_event_release(d.app_id) AND d.traffic_percent = 100
     AND d.scope IN ('', 'default', 'production') AND d.rollout_state NOT IN ('pending','rolling_out')
     AND NOT EXISTS (
         SELECT 1 FROM deployments other

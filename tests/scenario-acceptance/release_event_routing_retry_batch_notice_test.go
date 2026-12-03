@@ -21,6 +21,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/state/statetest"
 	"github.com/onebox-faas/faas/pkg/webhook"
 	"github.com/onebox-faas/faas/pkg/webhookout"
 )
@@ -28,7 +29,7 @@ import (
 // Only the fixture delivery reaches the receiver. The production store still
 // owns its claim, retry lease, and terminal delivery state.
 type routingNoticeReceiverStore struct {
-	state.Store
+	Store      state.Store
 	deliveryID string
 }
 
@@ -206,7 +207,7 @@ func assertReleaseRoutingWebhook[T any](t *testing.T, pool *pgxpool.Pool, accoun
 		t.Helper()
 		workerCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		defer cancel()
-		d := webhook.NewDispatcher(routingNoticeReceiverStore{Store: state.NewPgStore(pool), deliveryID: deliveryID}, nil,
+		d := webhook.NewDispatcher(statetest.NewStore(routingNoticeReceiverStore{Store: state.NewPgStore(pool), deliveryID: deliveryID}), nil,
 			slog.New(slog.NewTextHandler(io.Discard, nil))).WithTick(20 * time.Millisecond)
 		d.Now = func() time.Time { return clock }
 		d.HTTPClient = receiver.Client()

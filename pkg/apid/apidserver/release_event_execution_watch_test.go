@@ -17,6 +17,11 @@ import (
 )
 
 func TestReleaseEventExecutionWatchPostgresHTTP(t *testing.T) {
+	t.Run("with replacement", func(t *testing.T) { testReleaseEventExecutionWatchPostgresHTTP(t, false) })
+	t.Run("without replacement", func(t *testing.T) { testReleaseEventExecutionWatchPostgresHTTP(t, true) })
+}
+
+func testReleaseEventExecutionWatchPostgresHTTP(t *testing.T, retire bool) {
 	e := apidserver.SetupPGHandler(t, api.PlanPro)
 	store := (*e.Store()).(*state.PgStore)
 	pool, ctx, account := *e.Pool(), t.Context(), *e.Acct()
@@ -205,16 +210,22 @@ FROM event_execution_roots WHERE root_invocation_id = $1::uuid`,
 	settleReleaseRecoveryReceipts(t, store)
 	late := claim("invoice-late-failure")
 	answer(late, candidate.ID)
-	if err := store.RestoreDeploymentTrafficIfCurrent(ctx, app.ID, stable.ID, candidate.ID); err != nil {
+	if retire {
+		if err := store.MarkDeploymentSuperseded(ctx, candidate.ID); err != nil {
+			t.Fatal(err)
+		}
+	} else if err := store.RestoreDeploymentTrafficIfCurrent(ctx, app.ID, stable.ID, candidate.ID); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.FailInvocation(ctx, late.ID, "finished after the cutover", 0, 1, state.WithInvocationClaim(late)); err != nil {
 		t.Fatal(err)
 	}
-	retry := claim("invoice-retry")
-	answer(retry, stable.ID)
-	if err := store.CompleteInvocationClaim(ctx, retry.ID, state.InvocationClaim{Attempt: retry.Attempts}, nil); err != nil {
-		t.Fatal(err)
+	if !retire {
+		retry := claim("invoice-retry")
+		answer(retry, stable.ID)
+		if err := store.CompleteInvocationClaim(ctx, retry.ID, state.InvocationClaim{Attempt: retry.Attempts}, nil); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if r := sample(); r.FinishedAt == nil || r.Retried != 1 || r.Succeeded != 1 || r.FailedEvents != 1 || r.Pending != 1 {
 		t.Fatalf("final sample after late failure and retry = %+v", r)
