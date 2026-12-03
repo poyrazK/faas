@@ -183,6 +183,10 @@ func TestE2E_RouteReleaseGateModes_Staging(t *testing.T) {
 	exec(`UPDATE request_analytics_coverage_intervals SET covered_until=$3
 		WHERE source_kind='raw' AND covered_since=$1 AND covered_until=$2`, rolloutFrom, secondUntil, rolloutUntil)
 
+	// Rollback can move the baseline's rollout timestamps past the closed
+	// canary. Rows recorded when it served must still support the review.
+	exec(`UPDATE deployments SET rollout_started_at=$2,promoted_at=$2 WHERE id=$1`, stable.ID, rolloutUntil.Add(time.Minute))
+
 	prepared := checkWindow(api.RouteReleaseWindowReady)
 	if prepared.BaselineDeployment != stable.ID || prepared.From == nil || prepared.Until == nil ||
 		!prepared.From.Equal(firstFrom) || !prepared.Until.Equal(secondUntil) {

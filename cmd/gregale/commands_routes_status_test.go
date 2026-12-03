@@ -14,24 +14,32 @@ import (
 	"github.com/onebox-faas/faas/pkg/routestatus"
 )
 
-func routeStatusTestServer(t *testing.T, telemetryErr bool) *httptest.Server {
+func routeStatusTestServer(t *testing.T, telemetryErr bool, graphDeploymentID string) *httptest.Server {
 	t.Helper()
 	budget := int64(100)
+	serving := "11111111-1111-4111-8111-111111111111"
+	if graphDeploymentID != "" {
+		serving = graphDeploymentID
+	}
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
 			t.Errorf("routes status sent a write: %s %s", r.Method, r.URL.Path)
 		}
 		switch r.URL.Path {
 		case "/v1/apps/demo/deployments":
-			main.WriteJSONTest(w, api.DeploymentListResponse{Items: []api.DeploymentResponse{
+			if r.URL.Query().Get("include_production_graph") != "true" {
+				t.Errorf("deployment list did not request the Production graph: %s", r.URL.RawQuery)
+			}
+			main.WriteJSONTest(w, api.DeploymentListResponse{ProductionGraphDeploymentID: graphDeploymentID, Items: []api.DeploymentResponse{
 				{ID: "11111111-1111-4111-8111-111111111111", Status: "live", Scope: "production", TrafficPercent: 90},
 				{ID: "22222222-2222-4222-8222-222222222222", Status: "live", Scope: "production", TrafficPercent: 10, CanaryStep: 1, CanaryTotalSteps: 4},
 				{ID: "33333333-3333-4333-8333-333333333333", Status: "superseded"},
 				{ID: "44444444-4444-4444-8444-444444444444", Status: "live", Scope: "default", TrafficPercent: 100},
 				{ID: "55555555-5555-4555-8555-555555555555", Status: "live", Scope: "staging", TrafficPercent: 100},
+				{ID: "66666666-6666-4666-8666-666666666666", Status: "live", Scope: "production", TrafficPercent: 0},
 			}})
 		case "/v1/apps/demo/analytics/route-customers":
-			if r.URL.Query().Get("deployment_id") != "11111111-1111-4111-8111-111111111111" {
+			if r.URL.Query().Get("deployment_id") != serving {
 				t.Errorf("usage read the wrong deployment: %s", r.URL.RawQuery)
 			}
 			if telemetryErr {
@@ -44,7 +52,7 @@ func routeStatusTestServer(t *testing.T, telemetryErr bool) *httptest.Server {
 				{Route: "POST /checkout", Method: "POST", Requests: 900, PlatformTenantCount: 40},
 				{Route: "GET /debug", Method: "GET", Requests: 50, PlatformTenantCount: 1},
 			}})
-		case "/v1/apps/demo/deployments/11111111-1111-4111-8111-111111111111/openapi":
+		case "/v1/apps/demo/deployments/" + serving + "/openapi":
 			main.WriteJSONTest(w, api.OpenAPIDocResponse{Doc: map[string]any{"paths": map[string]any{"/checkout": map[string]any{"post": map[string]any{"operationId": "checkout"}}}}})
 		case "/v1/apps/demo/route-health/gate":
 			main.WriteJSONTest(w, api.RouteHealthGate{Mode: "report", Revision: 1, Routes: []api.RouteHealthRoute{}})
@@ -83,7 +91,7 @@ func runRouteStatusCLI(t *testing.T, server *httptest.Server, args ...string) (i
 }
 
 func TestRoutesStatusCLIJoinsReadOnlySources(t *testing.T) {
-	server := routeStatusTestServer(t, false)
+	server := routeStatusTestServer(t, false, "")
 	defer server.Close()
 	code, out := runRouteStatusCLI(t, server, "--json")
 	if code != 0 {
@@ -108,7 +116,7 @@ func TestRoutesStatusCLIJoinsReadOnlySources(t *testing.T) {
 }
 
 func TestRoutesStatusCLIReportsUnavailableSections(t *testing.T) {
-	server := routeStatusTestServer(t, true)
+	server := routeStatusTestServer(t, true, "")
 	defer server.Close()
 	code, out := runRouteStatusCLI(t, server)
 	if code != 0 {
@@ -119,5 +127,19 @@ func TestRoutesStatusCLIReportsUnavailableSections(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Errorf("output lacks %q:\n%s", want, out)
 		}
+	}
+}
+
+func TestRoutesStatusCLIUsesActiveProductionGraph(t *testing.T) {
+	const graphDeploymentID = "66666666-6666-4666-8666-666666666666"
+	server := routeStatusTestServer(t, false, graphDeploymentID)
+	defer server.Close()
+	code, out := runRouteStatusCLI(t, server, "--json")
+	var status routestatus.Status
+	if err := json.Unmarshal([]byte(out), &status); code != 0 || err != nil {
+		t.Fatalf("exit %d, decode error %v: %s", code, err, out)
+	}
+	if status.ServingDeploymentID != graphDeploymentID || status.CandidateDeployment != "" || len(status.Routes) == 0 {
+		t.Fatalf("status did not use the active graph member: %+v", status)
 	}
 }

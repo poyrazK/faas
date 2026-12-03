@@ -742,6 +742,36 @@ func TestListAppDeployments_UsesAppScopedRoute(t *testing.T) {
 	}
 }
 
+func TestListAppDeploymentsWithProductionGraphReadsGraphOnce(t *testing.T) {
+	const deployment = "11111111-1111-4111-8111-111111111111"
+	const cursor = "2026-12-03T11:00:00Z"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		page := DeploymentListResponse{Items: []DeploymentResponse{{ID: deployment}}}
+		switch q.Get("before") {
+		case "":
+			if q.Get("include_production_graph") != "true" {
+				t.Error("first page did not request the Production graph")
+			}
+			page.ProductionGraphDeploymentID, page.NextBefore = deployment, cursor
+		case cursor:
+			if q.Has("include_production_graph") {
+				t.Error("later page requested the Production graph")
+			}
+		default:
+			t.Errorf("unexpected cursor %q", q.Get("before"))
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(page)
+	}))
+	defer srv.Close()
+
+	deployments, graphID, err := NewClient(srv.URL, "fp_test").ListAppDeploymentsWithProductionGraph(t.Context(), "history-app")
+	if err != nil || graphID != deployment || len(deployments) != 2 {
+		t.Fatalf("deployments = %+v, graph = %q, err = %v", deployments, graphID, err)
+	}
+}
+
 func TestListOrgInvitations_EncodesCursor(t *testing.T) {
 	var gotQuery string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

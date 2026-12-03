@@ -1,11 +1,13 @@
 package apidserver
 
 import (
+	"context"
 	"testing"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/state/sqlc"
 )
 
 func TestRouteReviewCanaryBounds(t *testing.T) {
@@ -40,5 +42,34 @@ func TestRouteReviewCanaryBounds(t *testing.T) {
 				t.Fatalf("bounds = %s through %s (%s), want %s through %s (%s)", from, until, status, tt.from, tt.to, tt.want)
 			}
 		})
+	}
+}
+
+func (s *routeReleaseTestStore) ReadRouteReleaseWindow(context.Context, sqlc.ReadRouteReleaseWindowParams) ([]sqlc.ReadRouteReleaseWindowRow, error) {
+	return nil, nil
+}
+
+func TestRouteReviewWindowWaitsForPendingDelivery(t *testing.T) {
+	now := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
+	started, completed := now.Add(-10*time.Minute), now.Add(-5*time.Minute)
+	target := routeReleaseReviewTarget{
+		app: state.App{ID: testRouteBaseline}, scope: api.DefaultEnvScope,
+		candidate: state.Deployment{ID: testRouteCandidate, Scope: api.DefaultEnvScope, RolloutStartedAt: &started, RolloutCompletedAt: &completed},
+	}
+	store := &routeReleaseTestStore{}
+	s := &server{store: store}
+	for _, tc := range []struct {
+		gaps []string
+		want string
+	}{
+		{gaps: []string{"telemetry_ingestion_pending", "telemetry_coverage_unknown"}, want: api.RouteReleaseWindowOpen},
+		{gaps: []string{"telemetry_ingestion_pending", "telemetry_window_incomplete"}, want: api.RouteReleaseWindowUnavailable},
+		{want: api.RouteReleaseWindowMissingBaseline},
+	} {
+		store.gaps = tc.gaps
+		out, problem := s.readRouteReleaseReviewWindow(t.Context(), state.Account{}, target, now, 24*time.Hour)
+		if problem != nil || out.Status != tc.want {
+			t.Fatalf("gaps %v produced %q (%v), want %q", tc.gaps, out.Status, problem, tc.want)
+		}
 	}
 }

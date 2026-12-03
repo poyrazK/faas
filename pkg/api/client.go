@@ -6350,6 +6350,10 @@ func (c *Client) ListLatestDeploymentsByApp(ctx context.Context) (LatestDeployme
 // ListAppDeployments returns one cursor page of deployments for slug. The
 // app-scoped route avoids making app-centric callers scan account-wide pages.
 func (c *Client) ListAppDeployments(ctx context.Context, slug, before string, limit int) (DeploymentListResponse, error) {
+	return c.listAppDeployments(ctx, slug, before, limit, false)
+}
+
+func (c *Client) listAppDeployments(ctx context.Context, slug, before string, limit int, includeProductionGraph bool) (DeploymentListResponse, error) {
 	var out DeploymentListResponse
 	q := url.Values{}
 	if before != "" {
@@ -6357,6 +6361,9 @@ func (c *Client) ListAppDeployments(ctx context.Context, slug, before string, li
 	}
 	if limit > 0 {
 		q.Set("limit", strconv.Itoa(limit))
+	}
+	if includeProductionGraph {
+		q.Set("include_production_graph", "true")
 	}
 	path := "/v1/apps/" + slug + "/deployments"
 	if encoded := q.Encode(); encoded != "" {

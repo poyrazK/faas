@@ -39,20 +39,34 @@ func (c *Client) ListDeploymentsAll(ctx context.Context) ([]DeploymentResponse, 
 // ListAppDeploymentsAll walks the cursor on GET /v1/apps/{slug}/deployments
 // until the server returns an empty cursor.
 func (c *Client) ListAppDeploymentsAll(ctx context.Context, slug string) ([]DeploymentResponse, error) {
+	deployments, _, err := c.listAppDeploymentsAll(ctx, slug, false)
+	return deployments, err
+}
+
+// ListAppDeploymentsWithProductionGraph returns deployment history and the
+// app's member of the active Production release graph, when one exists.
+func (c *Client) ListAppDeploymentsWithProductionGraph(ctx context.Context, slug string) ([]DeploymentResponse, string, error) {
+	return c.listAppDeploymentsAll(ctx, slug, true)
+}
+
+func (c *Client) listAppDeploymentsAll(ctx context.Context, slug string, includeProductionGraph bool) ([]DeploymentResponse, string, error) {
 	var out []DeploymentResponse
-	cursor := ""
+	var cursor, graphDeploymentID string
 	for {
-		page, err := c.ListAppDeployments(ctx, slug, cursor, 200)
+		page, err := c.listAppDeployments(ctx, slug, cursor, 200, includeProductionGraph && cursor == "")
 		if err != nil {
-			return out, err
+			return out, graphDeploymentID, err
+		}
+		if cursor == "" {
+			graphDeploymentID = page.ProductionGraphDeploymentID
 		}
 		out = append(out, page.Items...)
 		if page.NextBefore == "" {
-			return out, nil
+			return out, graphDeploymentID, nil
 		}
 		cursor = page.NextBefore
 		if err := ctx.Err(); err != nil {
-			return out, err
+			return out, graphDeploymentID, err
 		}
 	}
 }

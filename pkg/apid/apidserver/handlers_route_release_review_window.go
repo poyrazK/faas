@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
@@ -89,6 +90,9 @@ func (s *server) readRouteReleaseReviewWindow(ctx context.Context, acct state.Ac
 	}
 	if len(gaps) > 0 {
 		out.Status = api.RouteReleaseWindowUnavailable
+		if slices.Contains(gaps, "telemetry_ingestion_pending") && !slices.Contains(gaps, "telemetry_window_incomplete") {
+			out.Status = api.RouteReleaseWindowOpen
+		}
 		return out, nil
 	}
 	from, until := wholeRouteMinutes(start, end)

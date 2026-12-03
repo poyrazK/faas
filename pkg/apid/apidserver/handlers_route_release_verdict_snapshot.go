@@ -125,6 +125,10 @@ func (s *server) saveRouteVerdictSnapshot(ctx context.Context, acct state.Accoun
 	if !errors.Is(err, state.ErrNotFound) {
 		return empty, api.ErrCapacity("could not read saved route verdict")
 	}
+	from, until := wholeRouteMinutes(window.From, window.Until)
+	if !window.From.Equal(from) || !window.Until.Equal(until) {
+		return empty, staleRouteVerdict()
+	}
 	if retention > 0 && !window.Until.After(window.AsOf.Add(-retention)) {
 		return empty, staleRouteVerdict()
 	}

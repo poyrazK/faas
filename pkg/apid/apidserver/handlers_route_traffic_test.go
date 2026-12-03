@@ -134,3 +134,21 @@ func TestRouteTrafficComparison(t *testing.T) {
 		}
 	}
 }
+
+func TestSettledWholeRouteTrafficWindow(t *testing.T) {
+	now := time.Date(2026, 12, 1, 12, 4, 45, 0, time.UTC)
+	input := requestAnalyticsWindow{From: now.Add(-4 * time.Minute), Until: now, AsOf: now}
+	window, problem := settledWholeRouteTrafficWindow(input)
+	wantFrom, wantUntil := now.Truncate(time.Minute).Add(-3*time.Minute), now.Truncate(time.Minute).Add(-2*time.Minute)
+	if problem != nil || !window.From.Equal(wantFrom) || !window.Until.Equal(wantUntil) || window.Since != time.Minute {
+		t.Fatalf("effective window = %+v, problem = %v", window, problem)
+	}
+	previous := previousRouteTrafficWindow(window, 24*time.Hour)
+	if !previous.Until.Equal(wantFrom) || !previous.From.Equal(wantFrom.Add(-time.Minute)) {
+		t.Fatalf("previous window = %+v", previous)
+	}
+	input.From = wantFrom.Add(time.Second)
+	if _, problem := settledWholeRouteTrafficWindow(input); problem == nil {
+		t.Fatal("accepted a window without a full settled minute")
+	}
+}

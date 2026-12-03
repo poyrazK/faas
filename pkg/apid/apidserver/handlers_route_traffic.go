@@ -50,7 +50,11 @@ func (s *server) getAppRouteTraffic(w http.ResponseWriter, r *http.Request, acct
 		api.WriteProblem(w, api.ErrValidation(err.Error()))
 		return
 	}
-	window = settleRouteTrafficWindow(window)
+	window, problem = settledWholeRouteTrafficWindow(window)
+	if problem != nil {
+		api.WriteProblem(w, problem)
+		return
+	}
 	out := api.RouteTraffic{AppID: app.ID, Scope: scope, EnvironmentID: env.ID, Method: selection.method, Path: selection.path, From: window.From, Until: window.Until}
 	if selection.compare {
 		out.Previous = previousRouteTrafficWindow(window, retention)
@@ -107,6 +111,22 @@ func settleRouteTrafficWindow(window requestAnalyticsWindow) requestAnalyticsWin
 		window.Until = settled
 	}
 	return window
+}
+
+// Raw telemetry includes rows collapsed by UTC minute. Reading a partial
+// minute would silently drop or include requests outside the reported bounds.
+func settledWholeRouteTrafficWindow(window requestAnalyticsWindow) (requestAnalyticsWindow, *api.Problem) {
+	settledUntil := window.AsOf.Add(-api.RequestAnalyticsSettleLag)
+	until := window.Until
+	if until.After(settledUntil) {
+		until = settledUntil
+	}
+	window.From, window.Until = wholeRouteMinutes(window.From.UTC(), until.UTC())
+	if !window.Until.After(window.From) {
+		return window, api.ErrValidation("select a window with at least one settled whole minute of retained route traffic")
+	}
+	window.Since = window.Until.Sub(window.From)
+	return window, nil
 }
 
 func previousRouteTrafficWindow(current requestAnalyticsWindow, retention time.Duration) *api.RouteTrafficWindow {

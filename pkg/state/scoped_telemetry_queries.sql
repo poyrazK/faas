@@ -23,7 +23,7 @@ WITH route_rows AS (
               -- 100% can happen after a release has already served traffic.
               WHEN sqlc.arg(scope)::text='production' AND d.scope='default'
                    AND sqlc.narg(deployment_id)::uuid IS NULL THEN
-                t.received_at>=d.created_at
+                t.received_at>=date_bin('1 minute',d.created_at,'epoch'::timestamptz)
                 AND (d.serving_ended_at IS NULL OR t.received_at<d.serving_ended_at)
               WHEN d.scope<>sqlc.arg(scope)::text THEN false
               WHEN d.scope='default' THEN true
@@ -104,8 +104,10 @@ WITH routes AS (
     AND NOT t.deployment_pinned AND NOT t.platform_refusal AND NOT t.long_lived
 ), attributed AS (
   SELECT e.* FROM exact e JOIN deployments d ON d.id=e.deployment_id AND d.app_id=sqlc.arg(app_id)::uuid
-  WHERE e.bucket>=coalesce(d.rollout_started_at, d.promoted_at, d.created_at)
-    AND (d.serving_ended_at IS NULL OR e.bucket + interval '1 minute'<=d.serving_ended_at)
+  -- Overlap is historical. Rolling back to a deployment rewrites its
+  -- rollout and serving timestamps. Use attributed ordinary traffic from
+  -- the requested window, bounded only by the deployment's creation.
+  WHERE e.bucket>=date_bin('1 minute',d.created_at,'epoch'::timestamptz)
 ), shared AS (
   SELECT route_ordinal, bucket FROM attributed GROUP BY route_ordinal, bucket HAVING count(DISTINCT deployment_id)=2
 ), latencies AS (
@@ -151,9 +153,9 @@ WHERE t.app_id=sqlc.arg(app_id)::uuid AND t.account_id=sqlc.arg(account_id)::uui
   AND t.received_at>=sqlc.arg(window_from)::timestamptz AND t.received_at<sqlc.arg(window_until)::timestamptz
   AND t.count>0 AND NOT t.deployment_pinned AND NOT t.platform_refusal AND NOT t.long_lived
   AND d.id<>sqlc.arg(candidate_id)::uuid AND d.scope=sqlc.arg(scope)::text AND d.deleted_at IS NULL
-  AND m.bucket>=coalesce(d.rollout_started_at,d.promoted_at,d.created_at)
-  AND (m.bucket + interval '1 minute'<=d.serving_ended_at OR
-       (d.serving_ended_at IS NULL AND d.status='live' AND d.traffic_percent>0))
+  -- The baseline's traffic in the closed canary window is the serving
+  -- evidence, even when its current weights or rollout timestamps changed.
+  AND m.bucket>=date_bin('1 minute',d.created_at,'epoch'::timestamptz)
   AND (d.scope='default' OR EXISTS (
     SELECT 1 FROM project_environment_workload_deployment_specs ds
     JOIN project_environment_workload_specs spec ON spec.id=ds.spec_id

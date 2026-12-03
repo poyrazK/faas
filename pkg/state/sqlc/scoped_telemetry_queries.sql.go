@@ -559,8 +559,10 @@ WITH routes AS (
     AND NOT t.deployment_pinned AND NOT t.platform_refusal AND NOT t.long_lived
 ), attributed AS (
   SELECT e.route_ordinal, e.deployment_id, e.latency_ms, e.status, e.count, e.bucket FROM exact e JOIN deployments d ON d.id=e.deployment_id AND d.app_id=$4::uuid
-  WHERE e.bucket>=coalesce(d.rollout_started_at, d.promoted_at, d.created_at)
-    AND (d.serving_ended_at IS NULL OR e.bucket + interval '1 minute'<=d.serving_ended_at)
+  -- Overlap is historical. Rolling back to a deployment rewrites its
+  -- rollout and serving timestamps. Use attributed ordinary traffic from
+  -- the requested window, bounded only by the deployment's creation.
+  WHERE e.bucket>=date_bin('1 minute',d.created_at,'epoch'::timestamptz)
 ), shared AS (
   SELECT route_ordinal, bucket FROM attributed GROUP BY route_ordinal, bucket HAVING count(DISTINCT deployment_id)=2
 ), latencies AS (
@@ -718,9 +720,9 @@ WHERE t.app_id=$1::uuid AND t.account_id=$2::uuid
   AND t.received_at>=$3::timestamptz AND t.received_at<$4::timestamptz
   AND t.count>0 AND NOT t.deployment_pinned AND NOT t.platform_refusal AND NOT t.long_lived
   AND d.id<>$5::uuid AND d.scope=$6::text AND d.deleted_at IS NULL
-  AND m.bucket>=coalesce(d.rollout_started_at,d.promoted_at,d.created_at)
-  AND (m.bucket + interval '1 minute'<=d.serving_ended_at OR
-       (d.serving_ended_at IS NULL AND d.status='live' AND d.traffic_percent>0))
+  -- The baseline's traffic in the closed canary window is the serving
+  -- evidence, even when its current weights or rollout timestamps changed.
+  AND m.bucket>=date_bin('1 minute',d.created_at,'epoch'::timestamptz)
   AND (d.scope='default' OR EXISTS (
     SELECT 1 FROM project_environment_workload_deployment_specs ds
     JOIN project_environment_workload_specs spec ON spec.id=ds.spec_id
@@ -787,7 +789,7 @@ WITH route_rows AS (
               -- 100% can happen after a release has already served traffic.
               WHEN $1::text='production' AND d.scope='default'
                    AND $2::uuid IS NULL THEN
-                t.received_at>=d.created_at
+                t.received_at>=date_bin('1 minute',d.created_at,'epoch'::timestamptz)
                 AND (d.serving_ended_at IS NULL OR t.received_at<d.serving_ended_at)
               WHEN d.scope<>$1::text THEN false
               WHEN d.scope='default' THEN true

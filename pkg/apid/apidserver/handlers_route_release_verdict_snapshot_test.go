@@ -60,6 +60,19 @@ func TestRouteVerdictSnapshotSavesReviewedEvidenceOnce(t *testing.T) {
 	save := func(digest string) (api.RouteReleaseVerdictSnapshot, *api.Problem) {
 		return s.saveRouteVerdictSnapshot(t.Context(), acct, app, env, scope, selection, window, retention, testRouteBaseline, testRouteCandidate, digest)
 	}
+	window.From = window.From.Add(time.Second)
+	partial, problem := s.readAppRouteReleases(t.Context(), acct.ID, app.ID, "", scope, selection, window, testRouteBaseline, testRouteCandidate)
+	if problem != nil {
+		t.Fatal(problem)
+	}
+	_, partialDigest, err := routeVerdictEvidence(partial)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, problem := save(partialDigest); problem == nil || problem.Status != http.StatusConflict || store.writes != 0 {
+		t.Fatalf("partial-minute evidence was accepted: %v, writes %d", problem, store.writes)
+	}
+	window.From = window.From.Add(-time.Second)
 	if _, problem := save(strings.Repeat("a", 64)); problem == nil || problem.Status != http.StatusConflict || store.writes != 0 {
 		t.Fatalf("unreviewed evidence was accepted: %v, writes %d", problem, store.writes)
 	}

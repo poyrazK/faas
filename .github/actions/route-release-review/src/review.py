@@ -295,6 +295,14 @@ def prepare():
     return 0
 
 
+def ingestion_pending(review):
+    return any(
+        "telemetry_ingestion_pending" in (verdict.get("telemetry_gaps") or [])
+        for row in (review.get("routes") or [])
+        if isinstance(row, dict) and isinstance(verdict := row.get("verdict"), dict)
+    )
+
+
 def run():
     mode = os.environ.get("REVIEW_MODE", "strict")
     if mode not in GATE_FLAGS:
@@ -309,9 +317,7 @@ def run():
     now = datetime.now(timezone.utc)
     if not start < end <= (now.replace(microsecond=0), now.microsecond * 1000):
         raise ReviewError("Select a closed window with a start earlier than its end.")
-    release_url = f"https://gregale.dev/dashboard/apps/{app}/releases/{candidate}"
-    if environment != "default":
-        release_url += f"?env={environment}"
+    release_url = f"https://gregale.dev/dashboard/releases/{candidate}"
     write_outputs(release_url=release_url)
     command = [
         required("REVIEW_CLI"),
@@ -341,22 +347,27 @@ def run():
         )
         if report.get("reason") == "budgets_unconfigured":
             raise ReviewError("The selected environment has no enabled route budgets.")
-        if observed_end == end and valid_digest(report.get("evidence_sha256")):
-            break
+        if (
+            observed_end == end
+            and valid_digest(report.get("evidence_sha256"))
+            and not ingestion_pending(report)
+        ):
+            snapshot, exit_code = cli_json(
+                [*command, "--save-review", *gate_flags],
+                CLI_TIMEOUT,
+                "save the review",
+                token,
+                allow_gate_failure=bool(gate_flags),
+            )
+            evidence = snapshot.get("evidence")
+            if not isinstance(evidence, dict) or not ingestion_pending(evidence):
+                break
         time.sleep(max(0, min(POLL_INTERVAL, deadline - time.monotonic())))
     else:
         raise ReviewError(
             "The requested review window did not settle within five minutes."
         )
 
-    snapshot, exit_code = cli_json(
-        [*command, "--save-review", *gate_flags],
-        CLI_TIMEOUT,
-        "save the review",
-        token,
-        allow_gate_failure=bool(gate_flags),
-    )
-    evidence = snapshot.get("evidence")
     digest = snapshot.get("evidence_sha256")
     if (
         not valid_digest(digest)

@@ -4736,7 +4736,7 @@ export class AppsService {
   }
   /**
    * Read settled traffic for one HTTP method and route.
-   * Environment selectors use deployment-attributed telemetry. Omitting both selectors reads all environments. Metrics are omitted when delivery coverage is unconfirmed or incomplete.
+   * Environment selectors use deployment-attributed telemetry. Omitting both selectors reads all environments. The effective window contains only complete, settled UTC minutes inside the requested bounds. Metrics are omitted when delivery coverage is unconfirmed or incomplete.
    * @returns RouteTraffic Traffic and coverage for the effective window.
    * @throws ApiError
    */
@@ -4821,7 +4821,7 @@ export class AppsService {
   }
   /**
    * List scoped release markers and compare exact route traffic by deployment.
-   * Requires environment or scope=default. With two deployment IDs, reads the same settled window for both releases in that environment. Error rate and p95 are omitted when their sample is too small.
+   * Requires environment or scope=default. With two deployment IDs, reads the same settled window for both releases in that environment. The effective window contains only complete, settled UTC minutes inside the requested bounds. Error rate and p95 are omitted when their sample is too small.
    * @returns RouteReleaseTraffic Release markers and any requested deployment comparison.
    * @throws ApiError
    */

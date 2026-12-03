@@ -144,7 +144,8 @@ def sync_detailed(
     """Read settled traffic for one HTTP method and route.
 
      Environment selectors use deployment-attributed telemetry. Omitting both selectors reads all
-    environments. Metrics are omitted when delivery coverage is unconfirmed or incomplete.
+    environments. The effective window contains only complete, settled UTC minutes inside the requested
+    bounds. Metrics are omitted when delivery coverage is unconfirmed or incomplete.
 
     Args:
         slug (str):
@@ -197,7 +198,8 @@ def sync(
     """Read settled traffic for one HTTP method and route.
 
      Environment selectors use deployment-attributed telemetry. Omitting both selectors reads all
-    environments. Metrics are omitted when delivery coverage is unconfirmed or incomplete.
+    environments. The effective window contains only complete, settled UTC minutes inside the requested
+    bounds. Metrics are omitted when delivery coverage is unconfirmed or incomplete.
 
     Args:
         slug (str):
@@ -245,7 +247,8 @@ async def asyncio_detailed(
     """Read settled traffic for one HTTP method and route.
 
      Environment selectors use deployment-attributed telemetry. Omitting both selectors reads all
-    environments. Metrics are omitted when delivery coverage is unconfirmed or incomplete.
+    environments. The effective window contains only complete, settled UTC minutes inside the requested
+    bounds. Metrics are omitted when delivery coverage is unconfirmed or incomplete.
 
     Args:
         slug (str):
@@ -296,7 +299,8 @@ async def asyncio(
     """Read settled traffic for one HTTP method and route.
 
      Environment selectors use deployment-attributed telemetry. Omitting both selectors reads all
-    environments. Metrics are omitted when delivery coverage is unconfirmed or incomplete.
+    environments. The effective window contains only complete, settled UTC minutes inside the requested
+    bounds. Metrics are omitted when delivery coverage is unconfirmed or incomplete.
 
     Args:
         slug (str):

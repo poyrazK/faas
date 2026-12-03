@@ -152,7 +152,8 @@ def sync_detailed(
     """List scoped release markers and compare exact route traffic by deployment.
 
      Requires environment or scope=default. With two deployment IDs, reads the same settled window for
-    both releases in that environment. Error rate and p95 are omitted when their sample is too small.
+    both releases in that environment. The effective window contains only complete, settled UTC minutes
+    inside the requested bounds. Error rate and p95 are omitted when their sample is too small.
 
     Args:
         slug (str):
@@ -208,7 +209,8 @@ def sync(
     """List scoped release markers and compare exact route traffic by deployment.
 
      Requires environment or scope=default. With two deployment IDs, reads the same settled window for
-    both releases in that environment. Error rate and p95 are omitted when their sample is too small.
+    both releases in that environment. The effective window contains only complete, settled UTC minutes
+    inside the requested bounds. Error rate and p95 are omitted when their sample is too small.
 
     Args:
         slug (str):
@@ -259,7 +261,8 @@ async def asyncio_detailed(
     """List scoped release markers and compare exact route traffic by deployment.
 
      Requires environment or scope=default. With two deployment IDs, reads the same settled window for
-    both releases in that environment. Error rate and p95 are omitted when their sample is too small.
+    both releases in that environment. The effective window contains only complete, settled UTC minutes
+    inside the requested bounds. Error rate and p95 are omitted when their sample is too small.
 
     Args:
         slug (str):
@@ -313,7 +316,8 @@ async def asyncio(
     """List scoped release markers and compare exact route traffic by deployment.
 
      Requires environment or scope=default. With two deployment IDs, reads the same settled window for
-    both releases in that environment. Error rate and p95 are omitted when their sample is too small.
+    both releases in that environment. The effective window contains only complete, settled UTC minutes
+    inside the requested bounds. Error rate and p95 are omitted when their sample is too small.
 
     Args:
         slug (str):

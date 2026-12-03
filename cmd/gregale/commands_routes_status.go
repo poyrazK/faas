@@ -51,7 +51,7 @@ func cmdRoutesStatus(args []string) int {
 }
 
 // routeStatusDeployments picks the stable deployment and canary from the
-// same production lane that the gateway uses.
+// gateway's weighted Production lane when no release graph is active.
 func routeStatusDeployments(deployments []api.DeploymentResponse) (serving, candidate string) {
 	var live []state.Deployment
 	for _, d := range deployments {
@@ -80,11 +80,21 @@ func routeStatusDeployments(deployments []api.DeploymentResponse) (serving, cand
 
 func fetchRouteStatusInputs(ctx context.Context, client *api.Client, slug, deploymentRef, since string) (routestatus.Inputs, error) {
 	in := routestatus.Inputs{App: slug, Since: since, Unavailable: map[string]string{}}
-	deployments, err := client.ListAppDeploymentsAll(ctx, slug)
+	var deployments []api.DeploymentResponse
+	var graphDeploymentID string
+	var err error
+	if deploymentRef == "" {
+		deployments, graphDeploymentID, err = client.ListAppDeploymentsWithProductionGraph(ctx, slug)
+	} else {
+		deployments, err = client.ListAppDeploymentsAll(ctx, slug)
+	}
 	if err != nil {
 		return in, err
 	}
 	in.ServingDeploymentID, in.CandidateDeployment = routeStatusDeployments(deployments)
+	if graphDeploymentID != "" {
+		in.ServingDeploymentID, in.CandidateDeployment = graphDeploymentID, ""
+	}
 	if deploymentRef != "" {
 		id, err := resolveDeploymentRef(ctx, client, slug, deploymentRef)
 		if err != nil {

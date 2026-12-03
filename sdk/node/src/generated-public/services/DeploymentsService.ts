@@ -360,6 +360,7 @@ export class DeploymentsService {
     slug,
     limit = 50,
     before,
+    includeProductionGraph,
   }: {
     /**
      * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
@@ -373,6 +374,10 @@ export class DeploymentsService {
      * RFC3339Nano cursor from a previous response's next_before.
      */
     before?: string,
+    /**
+     * Include the app's deployment from the active Production release graph on the first page, when one exists.
+     */
+    includeProductionGraph?: boolean,
   }): CancelablePromise<DeploymentListResponse> {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
@@ -383,6 +388,7 @@ export class DeploymentsService {
       query: {
         'limit': limit,
         'before': before,
+        'include_production_graph': includeProductionGraph,
       },
       errors: {
         401: `code: unauthorized`,
@@ -393,6 +399,10 @@ export class DeploymentsService {
         \`profile_investigation_limit\`. A full queue or backlog answers
         \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
         \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `code: capacity_unavailable — no host headroom.
+        Resource increases can return service_recovery_capacity_unavailable
+        when enabled bare-metal service protection needs more recovery headroom.
         `,
       },
     });

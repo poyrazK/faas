@@ -124,7 +124,7 @@ class RouteReleaseReviewActionTest(unittest.TestCase):
         self.assertEqual(json.loads(artifact.read_text()), self.snapshot)
         summary = self.summary.read_text()
         self.assertIn(
-            f"https://gregale.dev/dashboard/apps/checkout/releases/{CANDIDATE}?env=staging",
+            f"https://gregale.dev/dashboard/releases/{CANDIDATE}",
             summary,
         )
         self.assertIn("/checkout&#124;&lt;script&gt;", summary)
@@ -254,6 +254,33 @@ class RouteReleaseReviewActionTest(unittest.TestCase):
             self.assertEqual(review.main(), 1)
         self.cli.assert_not_called()
         self.assertIn("HTTPS API origin", self.summary.read_text())
+
+    def test_delays_gate_while_telemetry_is_pending(self):
+        pending = dict(self.ready, routes=[{
+            "method": "GET",
+            "path": "/checkout",
+            "verdict": {
+                "status": "unknown",
+                "reason": "telemetry_unavailable",
+                "telemetry_gaps": ["telemetry_ingestion_pending"],
+            },
+        }])
+        self.cli.side_effect = [
+            self.reply(pending),
+            self.reply(self.ready),
+            self.reply(dict(self.snapshot, evidence=pending)),
+            self.reply(self.ready),
+            self.reply(self.snapshot, 1),
+        ]
+        with patch.dict(review.os.environ, {"REVIEW_MODE": "regression-only"}):
+            self.assertEqual(review.main(), 1)
+        self.assertEqual(self.sleep.call_count, 2)
+        calls = [call.args[0] for call in self.cli.call_args_list]
+        self.assertEqual(calls[0], calls[1])
+        self.assertEqual(calls[1], calls[3])
+        self.assertEqual(calls[2], calls[4])
+        self.assertIn("--save-review", calls[4])
+        self.assertIn("status=blocked", self.outputs.read_text())
 
     def test_prepares_window_from_compact_deploy_id_after_settlement(self):
         self.cli.side_effect = [

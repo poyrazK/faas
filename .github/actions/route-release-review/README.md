@@ -44,9 +44,9 @@ To make an explicit comparison, supply the deployment IDs and RFC3339
 bounds directly to the review step.
 
 The check polls for up to five minutes for the exact requested window to
-settle. It saves the review on the candidate release before applying the
-selected gate. The job summary shows the mode, release link, and each route's
-verdict and reasons.
+settle and any pending telemetry to arrive. It saves the review on the
+candidate release before applying the selected gate. The job summary shows
+the mode, release link, and each route's verdict and reasons.
 
 | Mode | Release behavior |
 | --- | --- |

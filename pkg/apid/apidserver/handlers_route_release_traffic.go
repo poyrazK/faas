@@ -75,7 +75,12 @@ func (s *server) getAppRouteReleases(w http.ResponseWriter, r *http.Request, acc
 		api.WriteProblem(w, api.ErrValidation(err.Error()))
 		return
 	}
-	out, problem := s.readAppRouteReleases(r.Context(), acct.ID, app.ID, env.ID, scope, selection, settleRouteTrafficWindow(window), baseline, candidate)
+	window, problem = settledWholeRouteTrafficWindow(window)
+	if problem != nil {
+		api.WriteProblem(w, problem)
+		return
+	}
+	out, problem := s.readAppRouteReleases(r.Context(), acct.ID, app.ID, env.ID, scope, selection, window, baseline, candidate)
 	if problem != nil {
 		api.WriteProblem(w, problem)
 		return
