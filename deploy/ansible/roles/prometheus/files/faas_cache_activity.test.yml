@@ -1,0 +1,56 @@
+rule_files: [faas.rules.yml]
+evaluation_interval: 15s
+
+tests:
+  - interval: 15s
+    input_series:
+      - series: 'up{job="gatewayd-internal",instance="a"}'
+        values: '1x2 0x23 1x9'
+      - series: 'gateway_response_cache_activity_start_timestamp_seconds{job="gatewayd-internal",instance="a"}'
+        values: '0x2 stale _x22 0x9'
+      - series: 'up{job="gatewayd-internal",instance="b"}'
+        values: '1x4 0x1 1x28'
+      - series: 'gateway_response_cache_activity_start_timestamp_seconds{job="gatewayd-internal",instance="b"}'
+        values: '0x1 30x2 stale _ 90x28'
+    promql_expr_test:
+      # B restarted with healthy scrapes, then A lost scrapes.
+      - expr: faas_cache_activity_restart_gap
+        eval_time: 45s
+        exp_samples:
+          - labels: faas_cache_activity_restart_gap
+            value: 0
+      # B restarted again during its own scrape outage.
+      - expr: faas_cache_activity_restart_gap
+        eval_time: 1m45s
+        exp_samples:
+          - labels: faas_cache_activity_restart_gap
+            value: 1
+      - expr: faas_cache_activity_restart_gap
+        eval_time: 2m
+        exp_samples:
+          - labels: faas_cache_activity_restart_gap
+            value: 0
+      # A recovered from a long outage with its original counters.
+      - expr: faas_cache_activity_restart_gap
+        eval_time: 6m45s
+        exp_samples:
+          - labels: faas_cache_activity_restart_gap
+            value: 0
+  - interval: 5s
+    input_series:
+      - series: 'up{job="gatewayd-internal",instance="a"}'
+        values: '1 0 1 _ 1 _ _ 1'
+      - series: 'gateway_response_cache_activity_start_timestamp_seconds{job="gatewayd-internal",instance="a"}'
+        values: '0 stale 6 _ 6 _ _ 6'
+    promql_expr_test:
+      # The failed scrape and the recovery both precede the next evaluation.
+      - expr: faas_cache_activity_restart_gap
+        eval_time: 15s
+        exp_samples:
+          - labels: faas_cache_activity_restart_gap
+            value: 1
+      - expr: faas_cache_activity_restart_gap
+        eval_time: 30s
+        exp_samples:
+          - labels: faas_cache_activity_restart_gap
+            value: 0

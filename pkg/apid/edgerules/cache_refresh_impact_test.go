@@ -103,6 +103,7 @@ func TestCacheRefreshImpactMeasuresSettledRuleWindows(t *testing.T) {
 				query := r.URL.Query()
 				if q := query.Get("query"); !strings.Contains(q, `app="shop",rule="pricing"`) ||
 					!strings.Contains(q, "count_over_time") || !strings.Contains(q, "== 24") ||
+					!strings.Contains(q, `gateway_response_cache_activity_app_last_drop_timestamp_seconds{job="gatewayd-internal",app="shop"}`) ||
 					!strings.Contains(q, "unless on()") || strings.Contains(q, "sum by") {
 					t.Errorf("unexpected comparison query %s", q)
 				}
@@ -239,6 +240,10 @@ func TestCacheRefreshImpactCountsStartupWake(t *testing.T) {
 tests:
 - interval: 1m
   input_series:
+  - series: 'up{job="gatewayd-internal",instance="node",gateway_topology="single-box"}'
+    values: '1x1500'
+  - series: 'gateway_response_cache_automatic_wake_telemetry_supported{job="gatewayd-internal",instance="node",gateway_topology="single-box"}'
+    values: '1x1500'
   - series: 'gateway_response_cache_rule_activity_total{app="app",rule="rule",instance="node",outcome="eligible_get",cache_activity_generation="before"}'
     values: '0+1x749 stale'
   - series: 'gateway_response_cache_rule_activity_total{app="app",rule="rule",instance="node",outcome="eligible_get",cache_activity_generation="after"}'
@@ -284,6 +289,10 @@ func TestCacheRefreshImpactCountsWakesBeforeFirstHourlyScrape(t *testing.T) {
 tests:
 - interval: 5s
   input_series:
+  - series: 'up{job="gatewayd-internal",instance="node",gateway_topology="single-box"}'
+    values: '%s'
+  - series: 'gateway_response_cache_automatic_wake_telemetry_supported{job="gatewayd-internal",instance="node",gateway_topology="single-box"}'
+    values: '%s'
   - series: 'gateway_response_cache_rule_activity_total{app="app",rule="rule",instance="node",outcome="eligible_get"}'
     values: '%s'
   - series: 'gateway_response_cache_rule_activity_total{app="app",rule="rule",instance="node",outcome="route_wake"}'
@@ -296,8 +305,66 @@ tests:
     exp_samples:
     - labels: '{}'
       value: 23
-`, values(func(step int) int { return step }), values(func(int) int { return 0 }),
+`, values(func(int) int { return 1 }), values(func(int) int { return 1 }),
+		values(func(step int) int { return step }), values(func(int) int { return 0 }),
 		values(func(step int) int { return step / (60 * 60 / 5) }), query)
+	testCacheRefreshImpactPromQL(t, fixture)
+}
+
+func TestCacheRefreshImpactChecksDroppedActivityInEachWindow(t *testing.T) {
+	query := func(app string) string {
+		return "round(sum((" + cacheRefreshImpactQuery(app, "rule") + `) and on (outcome) gateway_response_cache_rule_activity_total{outcome="eligible_get"}))`
+	}
+	// Both gateways report scrape health. Only one exports rule counters.
+	// The other drops this app's updates before it ever creates a series.
+	fixture := fmt.Sprintf(`evaluation_interval: 1m
+tests:
+- interval: 1m
+  input_series:
+  - series: 'up{job="gatewayd-internal",instance="complete"}'
+    values: '1x2940'
+  - series: 'up{job="gatewayd-internal",instance="limited"}'
+    values: '1x2940'
+  - series: 'faas_compute_metrics_scrape_coverage:by_job{job="gatewayd-internal"}'
+    values: '1x2940'
+  - series: 'gateway_response_cache_automatic_wake_telemetry_supported{job="gatewayd-internal",instance="complete"}'
+    values: '1x2940'
+  - series: 'gateway_response_cache_automatic_wake_telemetry_supported{job="gatewayd-internal",instance="limited"}'
+    values: '1x2940'
+  - series: 'gateway_response_cache_activity_app_last_drop_timestamp_seconds{job="gatewayd-internal",instance="limited",app="before"}'
+    values: '_x719 43200x2220'
+  - series: 'gateway_response_cache_activity_app_last_drop_timestamp_seconds{job="gatewayd-internal",instance="limited",app="after"}'
+    values: '_x2219 133200x720'
+  - series: 'gateway_response_cache_rule_activity_total{app="before",rule="rule",instance="complete",outcome="eligible_get"}'
+    values: '0+1x2940'
+  - series: 'gateway_response_cache_rule_activity_total{app="before",rule="rule",instance="complete",outcome="route_wake"}'
+    values: '0x2940'
+  - series: 'gateway_response_cache_rule_activity_total{app="before",rule="rule",instance="complete",outcome="automatic_refresh_wake"}'
+    values: '0x2940'
+  - series: 'gateway_response_cache_rule_activity_total{app="after",rule="rule",instance="complete",outcome="eligible_get"}'
+    values: '0+1x2940'
+  - series: 'gateway_response_cache_rule_activity_total{app="after",rule="rule",instance="complete",outcome="route_wake"}'
+    values: '0x2940'
+  - series: 'gateway_response_cache_rule_activity_total{app="after",rule="rule",instance="complete",outcome="automatic_refresh_wake"}'
+    values: '0x2940'
+  promql_expr_test:
+  - expr: '%[1]s'
+    eval_time: 24h
+    exp_samples: []
+  - expr: '%[1]s'
+    eval_time: 49h
+    exp_samples:
+    - labels: '{}'
+      value: 1440
+  - expr: '%[2]s'
+    eval_time: 24h
+    exp_samples:
+    - labels: '{}'
+      value: 1440
+  - expr: '%[2]s'
+    eval_time: 49h
+    exp_samples: []
+`, query("before"), query("after"))
 	testCacheRefreshImpactPromQL(t, fixture)
 }
 

@@ -280,13 +280,15 @@ tests:
 }
 
 func TestCacheWakeTelemetryCoverageAfterScrapeOutage(t *testing.T) {
+	const wakes = "\n    - labels: '{}'\n      value: 4"
+	const activityRow = "\n    - labels: '{outcome=\"automatic_refresh_wake\",rule=\"rule\"}'\n      value: 4"
 	for _, test := range []struct {
-		name             string
-		recoveryAt       int
-		duringGapSamples string
+		name, starts, gap, alertSamples, activitySamples string
 	}{
-		{name: "gateway counters restarted", recoveryAt: 3060, duringGapSamples: "[]"},
-		{name: "gateway counters continued", duringGapSamples: "\n    - labels: '{}'\n      value: 0"},
+		{"restart across failed scrapes", "0x40 stale _x9 2700x69", "0x50 1 0x89", "[]", "[]"},
+		{"same process through failed scrapes", "0x40 stale _x9 0x69", "0x140", wakes, activityRow},
+		{"healthy restart before failed scrapes", "0x19 1200x20 stale _x9 1200x69", "0x140", wakes, activityRow},
+		{"healthy restart after recovered scrapes", "0x40 stale _x9 0x8 3600x60", "0x140", wakes, activityRow},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			alert := func(minute int64) string {
@@ -298,11 +300,17 @@ tests:
 - interval: 1m
   input_series:
   - series: 'up{job="gatewayd-internal",instance="local",gateway_topology="single-box"}'
-    values: '1x40 0x9 1x69'
+    values: '1x40 0x9 1x90'
   - series: 'gateway_response_cache_automatic_wake_telemetry_supported{job="gatewayd-internal",instance="local",gateway_topology="single-box"}'
-    values: '1x40 stale _x9 1x69'
+    values: '1x40 stale _x9 1x90'
   - series: 'gateway_response_cache_activity_start_timestamp_seconds{job="gatewayd-internal",instance="local",gateway_topology="single-box"}'
-    values: '0x40 stale _x9 %dx69'
+    values: '%s'
+  - series: 'faas_cache_activity_restart_gap'
+    values: '%s'
+  - series: 'gateway_response_cache_rule_activity_total{app="app",rule="rule",outcome="automatic_refresh_wake",cache_activity_generation="new"}'
+    values: '_x69 4x5 stale'
+  - series: 'gateway_response_cache_rule_activity_created_timestamp_seconds{app="app",rule="rule",cache_activity_generation="new"}'
+    values: '_x69 4200x5 stale'
   promql_expr_test:
   - expr: '%s'
     eval_time: 45m
@@ -314,30 +322,32 @@ tests:
     eval_time: 75m
     exp_samples: %s
   - expr: '%s'
-    eval_time: 120m
+    eval_time: 132m
     exp_samples:
     - labels: '{}'
       value: 0
-`, test.recoveryAt, alert(45), alert(75), test.duringGapSamples, activity, test.duringGapSamples, alert(120))
+`, test.starts, test.gap, alert(45), alert(75), test.alertSamples, activity, test.activitySamples, alert(132))
 			testCacheActivityPromQL(t, fixture)
 		})
 	}
 }
 
 func TestCacheWakeTelemetryCoverageAfterDroppedActivity(t *testing.T) {
-	alert := func(minute int64) string {
-		return CacheRefreshWakeAlertQuery("app", "rule", "1h", time.Unix((minute-60)*60, 0))
+	alert := func(app string, minute int64) string {
+		return CacheRefreshWakeAlertQuery(app, "rule", "1h", time.Unix((minute-60)*60, 0))
 	}
 	fixture := fmt.Sprintf(`evaluation_interval: 1m
 tests:
 - interval: 1m
   input_series:
   - series: 'up{job="gatewayd-internal",instance="local",gateway_topology="single-box"}'
-    values: '1x100'
+    values: '1x135'
   - series: 'gateway_response_cache_automatic_wake_telemetry_supported{job="gatewayd-internal",instance="local",gateway_topology="single-box"}'
-    values: '1x100'
+    values: '1x135'
+  - series: 'gateway_response_cache_activity_app_last_drop_timestamp_seconds{job="gatewayd-internal",instance="local",gateway_topology="single-box",app="app"}'
+    values: '_x29 1800x105'
   - series: 'gateway_response_cache_activity_last_drop_timestamp_seconds{job="gatewayd-internal",instance="local",gateway_topology="single-box"}'
-    values: '0x29 1800x14 0x55'
+    values: '0x69 4200x65'
   promql_expr_test:
   - expr: '%s'
     eval_time: 60m
@@ -346,10 +356,25 @@ tests:
     eval_time: 60m
     exp_samples: []
   - expr: '%s'
-    eval_time: 100m
+    eval_time: 60m
     exp_samples:
     - labels: '{}'
       value: 0
-`, alert(60), CacheActivityQuery("app", "1h", time.Unix(0, 0)), alert(100))
+  - expr: '%s'
+    eval_time: 60m
+    exp_samples:
+    - labels: '{}'
+      value: 0
+  - expr: '%s'
+    eval_time: 80m
+    exp_samples: []
+  - expr: '%s'
+    eval_time: 135m
+    exp_samples:
+    - labels: '{}'
+      value: 0
+`, alert("app", 60), CacheActivityQuery("app", "1h", time.Unix(0, 0)),
+		alert("other", 60), CacheActivityQuery("other", "1h", time.Unix(0, 0)),
+		alert("other", 80), alert("app", 135))
 	testCacheActivityPromQL(t, fixture)
 }

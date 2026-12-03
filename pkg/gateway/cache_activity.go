@@ -4,9 +4,12 @@ import (
 	"context"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/prometheus/client_golang/prometheus"
 )
 
 const (
@@ -77,7 +80,54 @@ func (m *Metrics) recordCacheActivity(appID, ruleID, outcome string, count int64
 		}
 	})
 	if !admitted {
-		m.responseCacheActivityLastDrop.SetToCurrentTime()
+		m.cacheActivityDrops.record(appID)
+	}
+}
+
+type cacheActivityDrops struct {
+	mu       sync.Mutex
+	latest   map[string]time.Time
+	limit    int
+	byApp    *prometheus.GaugeVec
+	overflow prometheus.Gauge
+}
+
+func newCacheActivityDrops(limit int) *cacheActivityDrops {
+	return &cacheActivityDrops{
+		latest: make(map[string]time.Time),
+		limit:  limit,
+		byApp: prometheus.NewGaugeVec(prometheus.GaugeOpts{
+			Name: "gateway_response_cache_activity_app_last_drop_timestamp_seconds",
+			Help: "Unix time of the latest cache activity update rejected by this gateway's series limit, by app.",
+		}, []string{"app"}),
+		overflow: prometheus.NewGauge(prometheus.GaugeOpts{
+			Name: "gateway_response_cache_activity_last_drop_timestamp_seconds",
+			Help: "Unix time of the latest cache activity update rejected when app-specific drop tracking was full.",
+		}),
+	}
+}
+
+func (d *cacheActivityDrops) record(appID string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if _, tracked := d.latest[appID]; !tracked && len(d.latest) >= d.limit {
+		d.overflow.SetToCurrentTime()
+		return
+	}
+	now := time.Now()
+	d.latest[appID] = now
+	d.byApp.WithLabelValues(appID).Set(float64(now.UnixNano()) / float64(time.Second))
+}
+
+func (d *cacheActivityDrops) sweep(now time.Time) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	cutoff := now.Add(-api.RouteMetricsObservedWindow)
+	for appID, last := range d.latest {
+		if !last.After(cutoff) {
+			d.byApp.DeleteLabelValues(appID)
+			delete(d.latest, appID)
+		}
 	}
 }
 

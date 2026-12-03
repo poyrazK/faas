@@ -173,7 +173,8 @@ func cacheRefreshImpactQuery(appID, ruleID string) string {
 	incomplete := fmt.Sprintf(`(%[1]s unless (count_over_time(%[2]s) == 24)) or (count without (outcome) (%[1]s) != 3)`, present, coverage)
 
 	totals := promql.CacheRuleActivityIncrease(appID, ruleID, outcomes, cacheRefreshImpactWindow)
-	return fmt.Sprintf(`sum without(cache_activity_generation) (%s) unless on() (%s)`, totals, incomplete)
+	telemetry := promql.CacheActivityWindowCoverage(appID, cacheRefreshImpactWindow)
+	return fmt.Sprintf(`(sum without(cache_activity_generation) (%s) unless on() (%s)) and on() %s`, totals, incomplete, telemetry)
 }
 
 func cacheRefreshImpactWindowFromSamples(samples []promql.VectorSample, end time.Time) (*api.CacheRefreshImpactWindow, map[string]struct{}) {

@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/routeprobe"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 )
@@ -166,14 +167,39 @@ func TestCacheActivityRecordsRejectedUpdateAtSeriesLimit(t *testing.T) {
 	m := NewMetrics()
 	m.cacheActivitySeries.configure(1, time.Hour)
 	m.recordCacheActivity("shop", "existing", cacheActivityEligibleGET, 1)
-	if dropped := testutil.ToFloat64(m.responseCacheActivityLastDrop); dropped != 0 {
-		t.Fatalf("admitted cache activity updated the drop timestamp to %g", dropped)
+	if len(m.cacheActivityDrops.latest) != 0 {
+		t.Fatal("admitted cache activity allocated a drop marker")
 	}
 	before := float64(time.Now().UnixNano()) / float64(time.Second)
 	m.recordCacheActivity("shop", "over-budget", cacheActivityRefreshWake, 1)
 	after := float64(time.Now().UnixNano()) / float64(time.Second)
-	dropped := testutil.ToFloat64(m.responseCacheActivityLastDrop)
+	dropped := testutil.ToFloat64(m.cacheActivityDrops.byApp.WithLabelValues("shop"))
 	if dropped < before || dropped > after || m.cacheActivitySeries.live() != 1 {
 		t.Fatalf("unexpected cache activity drop timestamp %g or series count %d", dropped, m.cacheActivitySeries.live())
+	}
+	if dropped := testutil.ToFloat64(m.cacheActivityDrops.overflow); dropped != 0 {
+		t.Fatalf("app-specific drop also marked all apps at %g", dropped)
+	}
+}
+
+func TestCacheActivityDropTrackingIsBoundedAndExpires(t *testing.T) {
+	drops := newCacheActivityDrops(1)
+	drops.record("shop")
+	drops.record("catalog")
+	if testutil.CollectAndCount(drops.byApp) != 1 || testutil.ToFloat64(drops.overflow) <= 0 {
+		t.Fatal("overflow must record an unscoped drop without allocating a second app series")
+	}
+
+	drops.sweep(drops.latest["shop"].Add(api.RouteMetricsObservedWindow - time.Second))
+	if testutil.CollectAndCount(drops.byApp) != 1 {
+		t.Fatal("app drop expired while still inside the longest activity window")
+	}
+	drops.sweep(drops.latest["shop"].Add(api.RouteMetricsObservedWindow))
+	if testutil.CollectAndCount(drops.byApp) != 0 {
+		t.Fatal("expired app drop still uses a series")
+	}
+	drops.record("catalog")
+	if testutil.CollectAndCount(drops.byApp) != 1 || testutil.ToFloat64(drops.byApp.WithLabelValues("catalog")) <= 0 {
+		t.Fatal("a new app could not use the reclaimed tracking slot")
 	}
 }

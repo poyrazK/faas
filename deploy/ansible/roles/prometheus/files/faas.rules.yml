@@ -20,6 +20,31 @@
 # implicitly anchored, so the regex MUST match the case exactly.
 
 groups:
+  - name: faas_cache_activity
+    interval: 15s
+    rules:
+      # Compare each recovered scrape with this target's last successful
+      # process start. Evaluate before updating the two per-target records.
+      # Also check the last two raw samples in case a quick failure and
+      # recovery both landed between rule evaluations.
+      - record: faas_cache_activity_restart_gap
+        expr: |
+          count(
+            (gateway_response_cache_activity_start_timestamp_seconds{job="gatewayd-internal"}
+              and (up{job="gatewayd-internal"} == 1))
+            and ((faas_cache_activity_previous_gateway_up == 0)
+              or (idelta(up{job="gatewayd-internal"}[1m]) > 0))
+            unless (gateway_response_cache_activity_start_timestamp_seconds{job="gatewayd-internal"}
+              == faas_cache_activity_last_gateway_start)
+          ) or vector(0)
+      - record: faas_cache_activity_previous_gateway_up
+        expr: up{job="gatewayd-internal"}
+      - record: faas_cache_activity_last_gateway_start
+        expr: |
+          (gateway_response_cache_activity_start_timestamp_seconds{job="gatewayd-internal"}
+            and (up{job="gatewayd-internal"} == 1))
+          or (faas_cache_activity_last_gateway_start and up{job="gatewayd-internal"})
+
   # ADR 20261021080640: preview platform flags carry a retire-by date. Past it,
   # a ticket reminds operators to fold the preview into general availability
   # or remove the flag, so flags do not accumulate as permanent gates.
