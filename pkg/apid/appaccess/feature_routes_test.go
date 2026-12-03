@@ -23,6 +23,14 @@ func TestFeatureRoutesFollowOrganizationRoles(t *testing.T) {
 		{"POST /v1/apps/{slug}/deployments/source-ref", ok, ok, ok, no}, // deploy
 		{"POST /v1/apps/{slug}/deployments/dev-source", ok, ok, ok, no}, // deploy
 		{"GET /v1/apps/{slug}/instances", ok, ok, ok, ok},               // read
+		{"GET /v1/apps/{slug}/routes/traffic", ok, ok, no, no},
+		{"GET /v1/apps/{slug}/routes/releases", ok, ok, no, no},
+		{"POST /v1/apps/{slug}/routes/verdicts", ok, ok, no, no},
+		{"GET /v1/apps/{slug}/deployments/{id}/route-verdicts", ok, ok, no, no},
+		{"GET /v1/apps/{slug}/deployments/{id}/route-review-window", ok, ok, no, no},
+		{"GET /v1/apps/{slug}/deployments/{id}/route-review", ok, ok, no, no},
+		{"POST /v1/apps/{slug}/deployments/{id}/route-review", ok, ok, no, no},
+		{"GET /v1/apps/{slug}/deployments/{id}/route-reviews", ok, ok, no, no},
 		{"GET /v1/apps/{slug}/data-api/status", ok, ok, ok, ok},
 		{"POST /v1/apps/{slug}/data-api/mcp/read", ok, ok, ok, no}, // rows as the owner's key
 		{"GET /v1/apps/{slug}/postgres-bindings", ok, ok, ok, ok},

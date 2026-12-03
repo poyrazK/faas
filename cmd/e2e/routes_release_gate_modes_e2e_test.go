@@ -17,8 +17,9 @@ import (
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
-// Replay a settled staging canary through the real API and CLI. The default
-// lane gateway test covers collection of live traffic separately.
+// Replay a settled staging canary through the real API and CLI with an
+// organization administrator's credential. The default-lane gateway test
+// covers collection of live traffic separately.
 func TestE2E_RouteReleaseGateModes_Staging(t *testing.T) {
 	pool := pgtest.OpenMigrated(t)
 	if pool == nil {
@@ -31,20 +32,27 @@ func TestE2E_RouteReleaseGateModes_Staging(t *testing.T) {
 	h := e2etest.Start(t, pool, e2etest.APID)
 	const slug = "routes-gate-modes"
 	ctx := t.Context()
-	key := h.SeedAccount(ctx, api.PlanPro, slug)
+	ownerKey := h.SeedAccount(ctx, api.PlanPro, slug)
 	store := state.NewPgStore(pool)
 	owner, err := store.AccountByEmail(ctx, "e2e+pro+"+slug+"@test.example")
 	if err != nil {
 		t.Fatalf("load seeded account: %v", err)
 	}
+	org := h.SeedOrg(ctx, owner.ID, slug, "Route review organization", state.OrgRoleOwner)
 	project, err := store.CreateProject(ctx, state.Project{
-		AccountID: owner.ID, Slug: slug, ProductionBranch: "main", ScanSource: state.ProjectScanSourceConvention,
+		AccountID: owner.ID, OrgID: org.ID, Slug: slug, ProductionBranch: "main", ScanSource: state.ProjectScanSourceConvention,
 	})
 	if err != nil {
 		t.Fatalf("create project: %v", err)
 	}
-	app := createPromotionApp(t, store, owner.ID, project.ID, slug)
-	client := api.NewClient(h.APIDURL, key)
+	app, err := store.CreateApp(ctx, state.App{
+		AccountID: owner.ID, OrgID: org.ID, ProjectID: project.ID, Slug: slug,
+		Type: state.AppTypeApp, RAMMB: 256, MaxConcurrency: 1, Status: state.AppActive, WorkloadName: slug,
+	})
+	if err != nil {
+		t.Fatalf("create staging app: %v", err)
+	}
+	client := api.NewClient(h.APIDURL, ownerKey)
 	staging, err := client.CreateProjectEnvironment(ctx, project.Slug, api.CreateProjectEnvironmentRequest{Slug: "staging"})
 	if err != nil {
 		t.Fatalf("create staging: %v", err)
@@ -85,6 +93,21 @@ func TestE2E_RouteReleaseGateModes_Staging(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("set staging budgets: %v", err)
 	}
+	admin, err := store.CreateAccount(ctx, "routes-gate-admin@example.test", api.PlanPro)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.AddOrgMember(ctx, org.ID, admin.ID, state.OrgRoleAdmin, nil); err != nil {
+		t.Fatal(err)
+	}
+	key, hash, err := api.GenerateAPIKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.CreateOrgAPIKey(ctx, org.ID, admin.ID, hash, "route review", []string{api.ScopeAppsRead, api.ScopeDeployWrite}, nil); err != nil {
+		t.Fatal(err)
+	}
+	client = api.NewClient(h.APIDURL, key)
 
 	duration := api.RouteHealthWindows * time.Minute
 	secondUntil := time.Now().UTC().Truncate(time.Minute).Add(-api.RequestAnalyticsSettleLag - time.Minute)
@@ -131,6 +154,13 @@ func TestE2E_RouteReleaseGateModes_Staging(t *testing.T) {
 		CROSS JOIN (VALUES ('/checkout'),('/health'),('/sparse')) r(path)
 		CROSS JOIN generate_series($5::timestamptz+interval '5 seconds',$7::timestamptz,interval '1 minute') AS buckets(at)`,
 		owner.ID, app.ID, stable.ID, candidate.ID, firstFrom, firstUntil, secondUntil, api.RouteHealthMinRequests)
+	// Smoke tests, platform refusals and long-lived requests are outside
+	// the ordinary serving cohort and must not fail the healthy route.
+	exec(`INSERT INTO request_telemetry(account_id,app_id,deployment_id,method,route,status,latency_ms,count,received_at,deployment_pinned,platform_refusal,long_lived)
+		SELECT $1,$2,$3,'GET','/health',503,500,100,at,pinned,refused,long_lived
+		FROM generate_series($4::timestamptz+interval '10 seconds',$5::timestamptz,interval '1 minute') AS buckets(at)
+		CROSS JOIN (VALUES (true,false,false),(false,true,false),(false,false,true)) flags(pinned,refused,long_lived)`,
+		owner.ID, app.ID, candidate.ID, firstFrom, secondUntil)
 	if gaps, err := store.RequestTelemetryCompleteness(ctx, app.ID, firstFrom, secondUntil); err != nil || len(gaps) != 0 {
 		t.Fatalf("settled fixture coverage = %v, err = %v", gaps, err)
 	}
