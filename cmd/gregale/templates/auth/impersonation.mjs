@@ -81,7 +81,11 @@ export async function startImpersonation({ pool, admin, goTrueError, siteURL, ke
   const session = payloadOf(verified.data.access_token).session_id
   const { rows: [row] } = await pool.query(`WITH started AS (
       INSERT INTO gregale_auth.impersonations (user_id, session_id, actor, reason, expires_at)
-      VALUES ($1, $2, $3, $4, now() + make_interval(mins => $5)) RETURNING id, expires_at)
+      VALUES ($1, $2, $3, $4, now() + make_interval(mins => $5)) RETURNING id, expires_at),
+    -- The session's auth.user.signed_in event (sql/0003) names who opened
+    -- it, so applications can tell support sessions from the user's own.
+    marked AS (UPDATE gregale_auth.event_outbox SET data = data || jsonb_build_object('impersonated_by', $3::text)
+      WHERE type = 'auth.user.signed_in' AND data->>'session_id' = $2::text)
     UPDATE auth.sessions s SET not_after = started.expires_at FROM started WHERE s.id = $2 RETURNING started.id, started.expires_at`,
   [user, session, `admin:${keyId}`, reason, minutes])
   if (!row) throw new HTTPError(503, 'auth_unavailable')

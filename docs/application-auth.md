@@ -1462,18 +1462,26 @@ gregale add bucket uploads --app shop-auth --permission read_write
 ```json
 { "policies": [
   { "action": "storage:read", "resource": "uploads", "permission": "org:read" },
-  { "action": "storage:write", "resource": "uploads", "permission": "doc:write" }
+  { "action": "storage:write", "resource": "uploads", "permission": "doc:write" },
+  { "action": "storage:delete", "resource": "uploads", "permission": "doc:write" }
 ] }
 ```
 
 `POST /authz/v1/storage/sign` with `{"bucket": "uploads", "key": "org/<org id>/reports/q3.pdf", "operation": "read"}`
-returns a URL valid for 60 seconds (`GET`, or `PUT` for `write`). Keys must start
+returns a URL valid for 60 seconds (`GET` for `read`, `PUT` for `write`,
+`DELETE` for `delete`). Each operation is its own action, so a role that may
+upload removes files only when a `storage:delete` policy grants it. Keys must start
 with `org/<org id>/`; the bucket name is the policy resource. A `write` names
 the object's `size` in bytes, and may name its `content_type`; the URL is
 signed for exactly those, the response lists them under `headers`, and the
 upload must send them. Uploads are at most 100 MiB unless the app sets
 `AUTH_STORAGE_MAX_UPLOAD_BYTES` (up to 5 GiB); a larger `size` answers
 `413 object_too_large`.
+
+Listing a bucket is not signed for clients: keep the keys you hand out in your
+own tables. Deleting an account (or an anonymous user's retention) does not
+remove its files; delete them from your backend when the
+`auth.user.deleted` [lifecycle event](#lifecycle-events) arrives.
 
 **Realtime.** Create the endpoint through the Auth app; clients connect with
 their Auth access token:
@@ -1541,7 +1549,7 @@ The Auth app then publishes these events from its source (`app.<auth app id>`):
 | --- | --- | --- |
 | `auth.user.created` | A user signs up, is invited, imported or created | `provider`, `anonymous` |
 | `auth.user.confirmed` | A user confirms their email address or phone number | `channel` (`email` or `phone`) |
-| `auth.user.signed_in` | A new session starts (password, magic link, OAuth, sign-up) | `session_id`, `aal` |
+| `auth.user.signed_in` | A new session starts (password, magic link, OAuth, sign-up), or support staff open one as the user | `session_id`, `aal`, and `impersonated_by` (`admin:<key ID>`) for a session opened with [impersonation](#open-the-app-as-a-user-impersonation) |
 | `auth.user.banned` | A ban starts | `until` |
 | `auth.user.unbanned` | A ban is lifted | |
 | `auth.user.deleted` | A user is deleted | |

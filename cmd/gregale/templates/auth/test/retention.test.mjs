@@ -85,12 +85,18 @@ test('deletes anonymous users idle longer than their retention', async () => {
   const logs = []
   const pool = fakePool(3)
   await createAnonymousPruner({ pool, days: 30, log: line => logs.push(JSON.parse(line)) }).poke()
-  assert.match(pool.calls[0].sql, /DELETE FROM auth\.users WHERE id IN/)
-  assert.match(pool.calls[0].sql, /u\.is_anonymous AND u\.created_at < now\(\) - make_interval\(days => \$1\)/)
-  assert.match(pool.calls[0].sql, /NOT EXISTS \(SELECT 1 FROM auth\.sessions/)
+  assert.match(pool.calls[0].sql, /gregale_auth\.prune_anonymous_users\(\$1, \$2\)/)
   assert.deepEqual(pool.calls[0].args, [30, limits.auditPruneBatch])
   assert.deepEqual(logs, [{ level: 'info', event: 'anonymous_users_pruned', count: 3 }])
   const kept = fakePool(3)
   await createAnonymousPruner({ pool: kept, days: null }).poke()
   assert.equal(kept.calls.length, 0, 'no retention keeps anonymous users')
+})
+
+test('anonymous pruning publishes the deleted users\' lifecycle events', async () => {
+  let pokes = 0
+  await createAnonymousPruner({ pool: fakePool(3), days: 30, log: () => {}, pruned: () => pokes++ }).poke()
+  assert.equal(pokes, 1)
+  await createAnonymousPruner({ pool: fakePool(0), days: 30, log: () => {}, pruned: () => pokes++ }).poke()
+  assert.equal(pokes, 1, 'nothing deleted, nothing to publish')
 })
