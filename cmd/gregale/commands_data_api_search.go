@@ -155,12 +155,19 @@ func cmdDataAPISearch(args []string) int {
 		return 0
 	}
 	if spec.model != "" {
-		_, _ = fmt.Fprintf(osStdout, "Enable pgvector once with `gregale postgres extensions enable DATABASE vector` and bind an AI integration to the Data API app (`gregale add ai --app NAME`), then ship the migration with `gregale data-api deploy NAME`. Existing rows are embedded in the background; call %s.%s(query => 'text') to search.\n", spec.schema, spec.function)
+		_, _ = fmt.Fprintf(osStdout, "Enable pgvector once (%s) and bind an AI integration to the Data API app (`gregale add ai --app NAME`), then ship the migration with `gregale data-api deploy NAME`. Existing rows are embedded in the background; call %s.%s(query => 'text') to search.\n", dataAPIPgvectorHint, spec.schema, spec.function)
 		return 0
 	}
-	_, _ = fmt.Fprintf(osStdout, "Enable pgvector once with `gregale postgres extensions enable DATABASE vector`, ship the migration with `gregale data-api deploy NAME`, then call %s.%s(query_embedding, match_count) with an embedding from your model.\n", spec.schema, spec.function)
+	_, _ = fmt.Fprintf(osStdout, "Enable pgvector once (%s), ship the migration with `gregale data-api deploy NAME`, then call %s.%s(query_embedding, match_count) with an embedding from your model.\n", dataAPIPgvectorHint, spec.schema, spec.function)
 	return 0
 }
+
+// dataAPIPgvectorHint says how to enable pgvector. `postgres extensions
+// enable` is a native PostgreSQL operation; a provider-backed database (and
+// an account without native operations) enables it in SQL instead. The
+// generated migration still never creates the extension itself
+// (ADR-20261129150000).
+const dataAPIPgvectorHint = "run gregale postgres extensions enable DATABASE vector on native PostgreSQL, or put CREATE EXTENSION IF NOT EXISTS vector in an earlier migration"
 
 // dataAPISearchAddDrain checks search add's --drain-every and --app and
 // returns the cron schedule.
@@ -291,7 +298,7 @@ func renderDataAPIVectorSearch(s dataAPISearchSpec) string {
 	b.WriteString("BEGIN\n")
 	b.WriteString("  SELECT n.nspname INTO ext FROM pg_extension e JOIN pg_namespace n ON n.oid = e.extnamespace WHERE e.extname = 'vector';\n")
 	b.WriteString("  IF ext IS NULL THEN\n")
-	b.WriteString("    RAISE EXCEPTION 'pgvector is not enabled on this database; run gregale postgres extensions enable DATABASE vector';\n")
+	b.WriteString("    RAISE EXCEPTION 'pgvector is not enabled on this database; " + dataAPIPgvectorHint + "';\n")
 	b.WriteString("  END IF;\n")
 	fmt.Fprintf(&b, "  EXECUTE format('ALTER TABLE %%s ADD COLUMN IF NOT EXISTS %%I %%I.vector(%d)', rel, %s, ext);\n", s.dimensions, quoteDataAPILiteral(s.column))
 	fmt.Fprintf(&b, "  EXECUTE format('CREATE INDEX IF NOT EXISTS %%I ON %%s USING hnsw (%%I %%I.%s)', %s, rel, %s, ext);\n", ops[0], quoteDataAPILiteral(s.table+"_"+s.column+"_hnsw"), quoteDataAPILiteral(s.column))
@@ -343,7 +350,7 @@ func renderDataAPIEmbeddedSearch(s dataAPISearchSpec) (string, error) {
 	b.WriteString("BEGIN\n")
 	b.WriteString("  SELECT n.nspname INTO ext FROM pg_extension e JOIN pg_namespace n ON n.oid = e.extnamespace WHERE e.extname = 'vector';\n")
 	b.WriteString("  IF ext IS NULL THEN\n")
-	b.WriteString("    RAISE EXCEPTION 'pgvector is not enabled on this database; run gregale postgres extensions enable DATABASE vector';\n")
+	b.WriteString("    RAISE EXCEPTION 'pgvector is not enabled on this database; " + dataAPIPgvectorHint + "';\n")
 	b.WriteString("  END IF;\n")
 	b.WriteString("  SELECT string_agg(format('%L, t.%I', a.attname, a.attname), ', ') INTO keys\n")
 	b.WriteString("    FROM pg_index i CROSS JOIN LATERAL unnest(i.indkey) k(attnum) JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = k.attnum\n")
