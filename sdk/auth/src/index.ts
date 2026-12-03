@@ -260,7 +260,10 @@ export function createAuthClient(options: AuthClientOptions) {
       try {
         return await save(toSession(await call<TokenResponse>('POST', '/auth/v1/token?grant_type=refresh_token', { body: { refresh_token: current.refreshToken } })), 'TOKEN_REFRESHED')
       } catch (err) {
-        if (err instanceof AuthError && err.status >= 400 && err.status < 500) await clear()
+        // A refused refresh token ends the session; a rate limit (429) or a
+        // timeout (408) says nothing about it, so the session is kept to try
+        // again, as a 5xx is.
+        if (err instanceof AuthError && err.status >= 400 && err.status < 500 && err.status !== 408 && err.status !== 429) await clear()
         throw err
       }
     })().finally(() => { refreshing = null })

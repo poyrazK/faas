@@ -355,6 +355,9 @@ type authAdminKeySetting struct {
 
 type authPublicSettings struct {
 	App string `json:"app"`
+	// Issuer is the iss the running app signs tokens with; empty from an
+	// Auth app older than this field.
+	Issuer string `json:"issuer"`
 	// LegacySignIn is the old provider imported users' passwords are
 	// checked with, and until when (`gregale auth legacy`); nil when off.
 	LegacySignIn *struct {
