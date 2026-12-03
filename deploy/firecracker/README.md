@@ -43,9 +43,13 @@ New Firecracker metrics, per net device:
   the rest without an error, and the stream carried on with a hole in it.
   `IoVecBuffer::read_volatile_at` reports the descriptors it got through as a
   short `Ok`, and `send_bytes` threw the count away.
-- guest-init caps every vsock write at 16 KiB, so a current guest never sends
-  such a packet. This patch makes the host refuse the stream loudly instead of
-  corrupting it for any guest that does.
+- The guest-init 16 KiB vsock write cap (#8403) keeps a guest from sending
+  such a packet. Ship it before this patch or in the same release. Without it,
+  an overrun that used to lose bytes silently now resets the connection. The
+  same holds for an app restored from a snapshot whose guest-init predates the
+  cap, until it is cold-booted or re-snapshotted. A 6.18.54 guest without the
+  cap overran on Firecracker v1.10.0 but not on v1.17.0 in our metal runs
+  (13/13 clean).
 - `test_tx_buf_overrun_multi_descriptor` covers it: a 4 KiB packet in two 2 KiB
   descriptors with 3 KiB free. It fails without the patch.
 

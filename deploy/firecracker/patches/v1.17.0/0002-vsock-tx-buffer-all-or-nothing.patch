@@ -1,5 +1,5 @@
 diff --git a/src/vmm/src/devices/virtio/vsock/csm/connection.rs b/src/vmm/src/devices/virtio/vsock/csm/connection.rs
-index 7cb2dac..6f7bc2e 100644
+index 7cb2dac..14516a0 100644
 --- a/src/vmm/src/devices/virtio/vsock/csm/connection.rs
 +++ b/src/vmm/src/devices/virtio/vsock/csm/connection.rs
 @@ -614,9 +614,7 @@ where
@@ -13,7 +13,7 @@ index 7cb2dac..6f7bc2e 100644
          }
  
          // The TX buffer is empty, so we can try to write straight to the host stream.
-@@ -643,12 +641,39 @@ where
+@@ -643,12 +641,44 @@ where
          // If we couldn't write the whole slice, we'll need to push the remaining data to our
          // buffer.
          if written < len {
@@ -46,7 +46,12 @@ index 7cb2dac..6f7bc2e 100644
 +        }
 +        let pushed = pkt.write_from_offset_to(&mut self.tx_buf, offset, count)?;
 +        if pushed != count {
-+            return Err(VsockError::TxBufOverrun(count - pushed, 0));
++            // Unreachable while TxBuf refuses only a full buffer; the connection is killed and
++            // `kill()` clears whatever was pushed.
++            return Err(VsockError::TxBufOverrun(
++                count - pushed,
++                free.saturating_sub(pushed as usize),
++            ));
 +        }
 +        Ok(())
 +    }
@@ -54,7 +59,7 @@ index 7cb2dac..6f7bc2e 100644
      /// Check if the credit information the peer has last received from us is outdated.
      fn peer_needs_credit_update(&self) -> bool {
          let peer_seen_free_buf =
-@@ -692,6 +717,7 @@ mod tests {
+@@ -692,6 +722,7 @@ mod tests {
      use super::super::super::defs::uapi;
      use super::super::defs as csm_defs;
      use super::*;
@@ -62,7 +67,7 @@ index 7cb2dac..6f7bc2e 100644
      use crate::devices::virtio::vsock::device::{RXQ_INDEX, TXQ_INDEX};
      use crate::devices::virtio::vsock::test_utils;
      use crate::devices::virtio::vsock::test_utils::TestContext;
-@@ -1435,4 +1461,54 @@ mod tests {
+@@ -1435,4 +1466,54 @@ mod tests {
          ctx.recv();
          assert_eq!(ctx.rx_pkt.hdr.op(), uapi::VSOCK_OP_RST);
      }
