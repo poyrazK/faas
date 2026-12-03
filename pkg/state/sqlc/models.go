@@ -17799,6 +17799,7 @@ type SandboxSession struct {
 	DesktopResolution pgtype.Text
 	// ADR-20261202083459 the customer egress proxy a web session leaves through; a missing proxy fails the session.
 	EgressProxyID pgtype.UUID
+	MaxActions    pgtype.Int4
 }
 
 type SandboxSessionCapture struct {
