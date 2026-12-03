@@ -78,7 +78,7 @@ func cloneExecutionTaskVersion(v ExecutionTaskVersion) ExecutionTaskVersion {
 	return v
 }
 func validateExecutionTaskVersion(v ExecutionTaskVersion) error {
-	if !validEnvironmentID(v.ID) || v.AccountID == "" || !runtask.ValidRef(v.Name, v.Version) || !validEnvironmentDigest(v.Digest) || !v.Runtime.Valid() || len(v.SealedDefinition) == 0 || len(v.SealedDefinition) > api.ExecutionTaskSealedMaxBytes || v.PayloadKID == "" || len(v.PayloadKID) > 200 {
+	if !validEnvironmentID(v.ID) || v.AccountID == "" || !runtask.ValidRef(v.Name, v.Version) || !validEnvironmentDigest(v.Digest) || !v.Runtime.Valid() || len(v.SealedDefinition) == 0 || len(v.SealedDefinition) > api.ExecutionTaskSealedMaxBytes || v.PayloadKID == "" || len(v.PayloadKID) > api.AgeRecipientMaxBytes {
 		return ErrExecutionInvalid
 	}
 	m := v.Metadata
