@@ -5309,7 +5309,7 @@ var cliCommands = []cliCommand{
 			{Name: "captcha-channels", Short: "Choose the notification channels that get CAPTCHA alerts, beside the email", Subcommands: []cliSub{
 				{Name: subList, Short: "List the channels that get CAPTCHA alerts"},
 				{Name: "set", Short: "Replace them with these channels, by name", Positionals: []string{"<channel>..."},
-					Examples: []string{"gregale sandbox browser captcha-channels set ops-slack"}},
+					Examples: []string{"gregale sandbox browser captcha set ops-slack"}},
 				{Name: "clear", Short: "Send CAPTCHA alerts by email only"},
 			}},
 		},
