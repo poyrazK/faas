@@ -67,6 +67,25 @@ func TestWAFEmergencyExclusionStores(t *testing.T) {
 			if got, err := s.ListAppWAFEmergencyExclusions(ctx, app.ID); err != nil || len(got) != 1 || got[0].RuleID != "GM-0002" {
 				t.Fatalf("list after remove = %+v, %v", got, err)
 			}
+
+			// A gateway on authoritative host policy reads the exclusions
+			// inside the public host policy snapshot.
+			if snap, ok := s.(state.PublicHostPolicySnapshotStore); ok {
+				err := snap.WithPublicHostPolicySnapshot(ctx, func(reader state.PublicHostPolicyReader) error {
+					er, ok := reader.(state.WAFEmergencyExclusionReader)
+					if !ok {
+						t.Fatal("the public host policy snapshot cannot read WAF emergency exclusions")
+					}
+					got, err := er.ListAppWAFEmergencyExclusions(ctx, app.ID)
+					if err != nil || len(got) != 1 || got[0].RuleID != "GM-0002" {
+						t.Fatalf("snapshot list = %+v, %v", got, err)
+					}
+					return nil
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
 		})
 	}
 }

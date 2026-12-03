@@ -46,7 +46,7 @@ func (s *Service) GetEdgeWAFReview(w http.ResponseWriter, r *http.Request, acct 
 		api.WriteProblem(w, api.ErrCapacity("could not read edge rules"))
 		return
 	}
-	review, err := ReviewWAFDetections(r.Context(), store, query, rules)
+	review, err := ReviewWAFDetections(r.Context(), store, query, rules, EmergencyRuleUUIDs(s.wafEmergencyRules(r.Context())))
 	if err != nil {
 		api.WriteProblem(w, api.ErrCapacity("could not read edge-rule events"))
 		return
@@ -55,9 +55,13 @@ func (s *Service) GetEdgeWAFReview(w http.ResponseWriter, r *http.Request, acct 
 }
 
 // ReviewWAFDetections reads the detections query selects and reviews them
-// against the app's rules.
-func ReviewWAFDetections(ctx context.Context, store state.EdgeRuleEventStore, query state.EdgeRuleEventQuery, rules []state.EdgeRule) (api.EdgeWAFReviewResponse, error) {
-	events, truncated, err := wafReviewEvents(ctx, store, query)
+// against the app's rules. It reads rule by rule, the app's own kind=waf
+// rules first and then the WAF emergency rules (emergencyRuleIDs, their
+// event rule ids), under one bound: a fleet-wide exploit scan's emergency
+// matches cannot push the app's own detections out of the review
+// (ADR-20261202210153).
+func ReviewWAFDetections(ctx context.Context, store state.EdgeRuleEventStore, query state.EdgeRuleEventQuery, rules []state.EdgeRule, emergencyRuleIDs []string) (api.EdgeWAFReviewResponse, error) {
+	events, truncated, err := wafReviewEventsForRules(ctx, store, query, reviewRuleIDs(query, rules, emergencyRuleIDs))
 	if err != nil {
 		return api.EdgeWAFReviewResponse{}, err
 	}
@@ -137,6 +141,47 @@ func wafReviewEvents(ctx context.Context, store state.EdgeRuleEventStore, q stat
 			events, truncated = events[:api.EdgeWAFReviewMaxEvents], true
 		}
 		all = append(all, events...)
+	}
+	return all, truncated, nil
+}
+
+// reviewRuleIDs is the rules a review reads: the one the query names, or
+// the app's kind=waf rules and then the emergency rules.
+func reviewRuleIDs(query state.EdgeRuleEventQuery, rules []state.EdgeRule, emergencyRuleIDs []string) []string {
+	if query.RuleID != "" {
+		return []string{query.RuleID}
+	}
+	var ids []string
+	for _, rule := range rules {
+		if rule.Kind == state.EdgeRuleKindWAF {
+			ids = append(ids, rule.ID)
+		}
+	}
+	return append(ids, emergencyRuleIDs...)
+}
+
+// wafReviewEventsForRules reads each rule's detections in order, under one
+// bound for them all: what one review reads (EdgeWAFReviewMaxEvents per
+// outcome). Rules read first keep their events when the bound is reached;
+// the read then stops and says it was truncated.
+func wafReviewEventsForRules(ctx context.Context, store state.EdgeRuleEventStore, q state.EdgeRuleEventQuery, ruleIDs []string) ([]state.EdgeRuleEvent, bool, error) {
+	bound := 3 * api.EdgeWAFReviewMaxEvents
+	var all []state.EdgeRuleEvent
+	truncated := false
+	for i, id := range ruleIDs {
+		q.RuleID = id
+		events, cut, err := wafReviewEvents(ctx, store, q)
+		if err != nil {
+			return nil, false, err
+		}
+		truncated = truncated || cut
+		if room := bound - len(all); len(events) > room {
+			events, truncated = events[:room], true
+		}
+		all = append(all, events...)
+		if len(all) >= bound {
+			return all, truncated || i < len(ruleIDs)-1, nil
+		}
 	}
 	return all, truncated, nil
 }

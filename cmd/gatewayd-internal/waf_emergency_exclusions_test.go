@@ -39,22 +39,15 @@ func TestResolveHostCarriesWAFEmergencyExclusions(t *testing.T) {
 type failingWAFEmergencyExclusions struct{}
 
 func (failingWAFEmergencyExclusions) ListAppWAFEmergencyExclusions(context.Context, string) ([]state.AppWAFEmergencyExclusion, error) {
-	return nil, errors.New("permission denied for table app_waf_emergency_exclusions")
+	return nil, errors.New("connection reset")
 }
 
-func (failingWAFEmergencyExclusions) AddAppWAFEmergencyExclusion(context.Context, string, string, string, int) (bool, error) {
-	return false, nil
-}
-
-func (failingWAFEmergencyExclusions) RemoveAppWAFEmergencyExclusion(context.Context, string, string) (bool, error) {
-	return false, nil
-}
-
-// A failed exclusions read does not fail the app's resolve: the app is
-// served and checked against every active rule.
-func TestWAFEmergencyExclusionsReadFailureFailsSafe(t *testing.T) {
-	if got := wafEmergencyExclusionsFrom(context.Background(), failingWAFEmergencyExclusions{}, "app-1"); got != nil {
-		t.Fatalf("exclusions = %v, want none", got)
+// A failed exclusions read fails the resolve, so the backend serves the
+// last-known-good app with its exclusions instead of caching it without
+// them.
+func TestWAFEmergencyExclusionsReadFailureFailsResolve(t *testing.T) {
+	if got, err := wafEmergencyExclusionsFrom(context.Background(), failingWAFEmergencyExclusions{}, "app-1"); err == nil || got != nil {
+		t.Fatalf("exclusions = %v, err = %v; want the read error", got, err)
 	}
 }
 

@@ -5,6 +5,7 @@ package edgerules
 // config (gregalectl waf-emergency); exclusions are customer intent.
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"slices"
@@ -29,7 +30,7 @@ func (s *Service) ExcludeEdgeWAFEmergencyRule(w http.ResponseWriter, r *http.Req
 	if !ok {
 		return
 	}
-	set := s.wafEmergencyRules()
+	set := s.wafEmergencyRules(r.Context())
 	if !slices.ContainsFunc(set.Rules, func(rule api.EdgeWAFEmergencyRule) bool { return rule.ID == ruleID }) {
 		api.WriteProblem(w, api.NewProblem(http.StatusNotFound, api.CodeNotFound, "Unknown WAF emergency rule",
 			ruleID+" is not a current Gregale WAF emergency rule; gregale edge rule emergency list shows them"))
@@ -102,15 +103,25 @@ func (s *Service) writeWAFEmergencyView(w http.ResponseWriter, r *http.Request, 
 			exclusions = append(exclusions, row.RuleID)
 		}
 	}
-	httpkit.WriteJSON(w, http.StatusOK, api.EdgeWAFEmergencyAppView(app.ID, s.wafEmergencyRules(), exclusions))
+	httpkit.WriteJSON(w, http.StatusOK, api.EdgeWAFEmergencyAppView(app.ID, s.wafEmergencyRules(r.Context()), exclusions))
 }
 
-// wafEmergencyRules is the current rule set, empty when none is configured.
-func (s *Service) wafEmergencyRules() api.EdgeWAFEmergencyRuleSet {
+// wafEmergencyRules is the rule set the gateways run, empty when none is
+// configured.
+func (s *Service) wafEmergencyRules(ctx context.Context) api.EdgeWAFEmergencyRuleSet {
 	if s.EmergencyRules == nil {
 		return api.EdgeWAFEmergencyRuleSet{}
 	}
-	return s.EmergencyRules()
+	return s.EmergencyRules(ctx)
+}
+
+// EmergencyRuleUUIDs are the event rule ids of set's rules, in order.
+func EmergencyRuleUUIDs(set api.EdgeWAFEmergencyRuleSet) []string {
+	out := make([]string, 0, len(set.Rules))
+	for _, r := range set.Rules {
+		out = append(out, api.EdgeWAFEmergencyRuleUUID(r.ID))
+	}
+	return out
 }
 
 // writeWAFEmergencyStoreError answers a failed exclusion write: 404 when the

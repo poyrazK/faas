@@ -741,9 +741,61 @@ func validateRuntimeConfigValue(def runtimeConfigDefinition, value json.RawMessa
 	return nil
 }
 
-// wafEmergencyRuleSet is the applied edge_waf_emergency_rules value
-// (ADR-20261202210153); a value that does not parse reads as no rules.
-func (s *server) wafEmergencyRuleSet() api.EdgeWAFEmergencyRuleSet {
+// gatewayReceiptDaemon is the daemon name gatewayd-internal reports
+// runtime config apply receipts under (ADR-1700).
+const gatewayReceiptDaemon = "gatewayd-internal"
+
+// wafEmergencyRuleSet is the WAF emergency rule set the gateways run
+// (ADR-20261202210153): the newest version of edge_waf_emergency_rules a
+// gatewayd-internal reported applied. apid checks a value's frame but cannot
+// compile its SecLang, and a gateway keeps its previous set when a value
+// does not compile, so the stored value alone could show customers a rule
+// nothing runs. Without gateway receipts (no gateway reports them, or they
+// cannot be read) it is the stored value.
+func (s *server) wafEmergencyRuleSet(ctx context.Context) api.EdgeWAFEmergencyRuleSet {
+	current := s.configuredWAFEmergencyRuleSet()
+	if s.runtimeConfig == nil || s.store == nil {
+		return current
+	}
+	receipts, err := s.store.ListRuntimeConfigApplyReceipts(ctx, []string{api.EdgeWAFEmergencyRulesKey})
+	if err != nil {
+		s.log.Warn("waf emergency rules: read gateway receipts", "err", err)
+		return current
+	}
+	reported, applied := false, int64(-1)
+	for _, rc := range receipts {
+		if rc.Daemon != gatewayReceiptDaemon || rc.Scope != state.RuntimeConfigScopeGlobal {
+			continue
+		}
+		reported = true
+		if rc.Status == state.RuntimeConfigReceiptApplied && rc.Version > applied {
+			applied = rc.Version
+		}
+	}
+	switch {
+	case !reported:
+		return current
+	case applied <= 0:
+		// No gateway applied a stored version: they run the default, no rules.
+		return api.EdgeWAFEmergencyRuleSet{}
+	case applied == s.runtimeConfig.version(api.EdgeWAFEmergencyRulesKey):
+		return current
+	}
+	rev, err := s.store.GetRuntimeConfigRevision(ctx, api.EdgeWAFEmergencyRulesKey, state.RuntimeConfigScopeGlobal, "", applied)
+	if err != nil {
+		s.log.Warn("waf emergency rules: read applied version", "version", applied, "err", err)
+		return current
+	}
+	set, err := api.ParseEdgeWAFEmergencyRuleSet(rev.NewValue)
+	if err != nil {
+		return api.EdgeWAFEmergencyRuleSet{}
+	}
+	return set
+}
+
+// configuredWAFEmergencyRuleSet is the stored edge_waf_emergency_rules
+// value; a value that does not parse reads as no rules.
+func (s *server) configuredWAFEmergencyRuleSet() api.EdgeWAFEmergencyRuleSet {
 	if s.runtimeConfig == nil {
 		return api.EdgeWAFEmergencyRuleSet{}
 	}

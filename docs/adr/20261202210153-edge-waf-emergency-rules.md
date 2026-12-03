@@ -64,7 +64,9 @@ as quickly.
    rule written another way (`gregalectl config set`) cannot store a
    disruptive action, a wrong id or a response phase; only a rule whose
    SecLang does not compile, such as a bad regular expression, gets past
-   apid and is refused by the gateways. Each gatewayd compiles the set again when
+   apid and is refused by the gateways. What customers see and may exclude
+   is the newest version a gatewayd-internal reports applied, from the
+   apply receipts, not the stored value. Each gatewayd compiles the set again when
    it applies the new version. A set that fails to compile is not applied:
    the gateway keeps the previous set and reports a failed receipt, so a
    bad edit never leaves part of a set running or a node without rules.

@@ -501,9 +501,9 @@ gregale edge rule emergency enable GM-0001 --app my-api
 An app can turn off at most 50 rules. A turned-off rule does not protect
 that app, so patch the affected software instead.
 
-The list shows the rules as Gregale has set them. A new or changed rule
-reaches every gateway within seconds; if a gateway cannot load a change, it
-keeps running the rules it had until Gregale fixes it. A rule that reads
+The list shows the rules the gateways run. A new or changed rule reaches
+every gateway within seconds; if the gateways cannot load a change, they keep
+running the rules they had, and so does the list. A rule that reads
 request bodies sees them only on accounts where in-path body inspection for
 WAF rules has been released, as for your own `waf` rules.
 

@@ -23,10 +23,17 @@ type AppWAFEmergencyExclusion struct {
 // the most rules it may.
 var ErrWAFEmergencyExclusionLimit = errors.New("state: app WAF emergency exclusion limit reached")
 
-// WAFEmergencyExclusionStore keeps apps' emergency rule exclusions.
-type WAFEmergencyExclusionStore interface {
+// WAFEmergencyExclusionReader reads apps' emergency rule exclusions. The
+// gateway's host resolution needs only this, from the store or from the
+// public host policy snapshot (ADR-570).
+type WAFEmergencyExclusionReader interface {
 	// ListAppWAFEmergencyExclusions returns the app's exclusions by rule id.
 	ListAppWAFEmergencyExclusions(ctx context.Context, appID string) ([]AppWAFEmergencyExclusion, error)
+}
+
+// WAFEmergencyExclusionStore keeps apps' emergency rule exclusions.
+type WAFEmergencyExclusionStore interface {
+	WAFEmergencyExclusionReader
 	// AddAppWAFEmergencyExclusion excludes ruleID for the app; added is
 	// false when it already was. At most max exclusions per app
 	// (ErrWAFEmergencyExclusionLimit); ErrNotFound for an unknown app.

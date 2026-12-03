@@ -2,6 +2,7 @@ package edgewaf
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -304,5 +305,22 @@ func BenchmarkCheckEmergency50(b *testing.B) {
 		if m, err := e.Check(s, nil); err != nil || len(m) != 0 {
 			b.Fatalf("%v %v", m, err)
 		}
+	}
+}
+
+// adr: 20261202210153 — a match from the phases that ran is acted on even
+// when processing the body failed; an error alone fails open.
+func TestEmergencyResultKeepsMatchesOnError(t *testing.T) {
+	r := emergencyRule("GM-0001", api.EdgeWAFEmergencyModeBlock, jndiRule)
+	m := []EmergencyMatch{{Rule: r, UUID: api.EdgeWAFEmergencyRuleUUID(r.ID)}}
+	bodyErr := errors.New("process request body: bad multipart")
+	if res := emergencyResult(m, bodyErr, 0); res.Outcome != gateway.WAFInlineDetected || len(res.Matches) != 1 || res.Matches[0].Mode != api.EdgeWAFEmergencyModeBlock {
+		t.Errorf("match with error = %+v, want the block match", res)
+	}
+	if res := emergencyResult(nil, bodyErr, 0); res.Outcome != gateway.WAFInlineError {
+		t.Errorf("error alone = %+v, want error", res)
+	}
+	if res := emergencyResult(nil, nil, 0); res.Outcome != gateway.WAFInlineClean {
+		t.Errorf("nothing = %+v, want clean", res)
 	}
 }

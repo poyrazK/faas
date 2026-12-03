@@ -109,13 +109,16 @@ const (
 	// fields took up to 50 ms, about 6 µs a byte. The worst case is used, so
 	// a burst of body checks cannot admit far more than the app's balance.
 	estimateInlineMsPerBodyByte = 0.006
+	// estimateEmergencyMs is an emergency check's estimate without a body:
+	// the full 50-rule set measured about 0.06 ms (ADR-20261202210153).
+	estimateEmergencyMs = 0.1
 )
 
 // estimateEmergency is what an emergency check is charged on admission: the
 // full 50-rule set measured about 0.06 ms without a body, and a body costs
 // at most what it costs a kind=waf check per byte. settle trues it up.
 func estimateEmergency(bodyBytes int) float64 {
-	return 0.1 + estimateInlineMsPerBodyByte*float64(bodyBytes)
+	return estimateEmergencyMs + estimateInlineMsPerBodyByte*float64(bodyBytes)
 }
 
 // estimateInline is an in-path check's admission estimate.

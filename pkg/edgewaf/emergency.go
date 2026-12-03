@@ -103,9 +103,9 @@ func (e *EmergencyEngine) Check(s gateway.WAFSample, exclude []string) ([]Emerge
 	}
 	tx := e.waf.NewTransactionWithID(rxTransactionID(s.AppID, txSeq.Add(1)))
 	defer func() { _ = tx.Close() }()
-	if err := processRequest(tx, s); err != nil {
-		return nil, err
-	}
+	// A body that fails to process must not lose what the phases that ran
+	// matched: a header match of a block rule still refuses the request.
+	procErr := processRequest(tx, s)
 	var out []EmergencyMatch
 	seen := map[int]bool{}
 	for _, m := range tx.MatchedRules() {
@@ -117,7 +117,7 @@ func (e *EmergencyEngine) Check(s gateway.WAFSample, exclude []string) ([]Emerge
 		seen[id] = true
 		out = append(out, EmergencyMatch{Rule: r, UUID: api.EdgeWAFEmergencyRuleUUID(r.ID)})
 	}
-	return out, nil
+	return out, procErr
 }
 
 // EmergencyRules holds the compiled WAF emergency rule set. The runtime
@@ -217,10 +217,14 @@ func (i *Inspector) CheckEmergency(s gateway.WAFSample, exclude []string) gatewa
 	checkStart := time.Now()
 	matches, err := e.Check(s, exclude)
 	i.settleEmergency(s.AppID, estimate, time.Since(checkStart))
-	out := gateway.WAFEmergencyResult{Seconds: time.Since(start).Seconds(), Outcome: gateway.WAFInlineClean}
+	return emergencyResult(matches, err, time.Since(start).Seconds())
+}
+
+// emergencyResult is a check's outcome. Matches win over an error: an error
+// processing the body leaves what the earlier phases matched to act on.
+func emergencyResult(matches []EmergencyMatch, err error, seconds float64) gateway.WAFEmergencyResult {
+	out := gateway.WAFEmergencyResult{Seconds: seconds, Outcome: gateway.WAFInlineClean}
 	switch {
-	case err != nil:
-		out.Outcome = gateway.WAFInlineError
 	case len(matches) > 0:
 		out.Outcome = gateway.WAFInlineDetected
 		for _, m := range matches {
@@ -229,6 +233,8 @@ func (i *Inspector) CheckEmergency(s gateway.WAFSample, exclude []string) gatewa
 				RuleUUID: m.UUID, SecLangID: m.Rule.SecLangID(),
 			})
 		}
+	case err != nil:
+		out.Outcome = gateway.WAFInlineError
 	}
 	return out
 }

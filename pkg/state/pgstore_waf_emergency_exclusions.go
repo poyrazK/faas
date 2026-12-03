@@ -3,19 +3,41 @@ package state
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
 )
 
-var _ WAFEmergencyExclusionStore = (*PgStore)(nil)
+var (
+	_ WAFEmergencyExclusionStore  = (*PgStore)(nil)
+	_ WAFEmergencyExclusionReader = (*publicHostPolicyReader)(nil)
+)
+
+// ListAppWAFEmergencyExclusions reads the app's exclusions inside the public
+// host policy snapshot, so a gateway on authoritative host policy resolves
+// an app with its exclusions too; they join the snapshot's revision.
+func (s *publicHostPolicyReader) ListAppWAFEmergencyExclusions(ctx context.Context, appID string) ([]AppWAFEmergencyExclusion, error) {
+	out, err := listAppWAFEmergencyExclusions(ctx, s.tx, appID)
+	ids := make([]string, 0, len(out))
+	for _, x := range out {
+		ids = append(ids, x.RuleID)
+	}
+	encoded, _ := json.Marshal(ids)
+	s.record("waf-emergency-exclusions:"+appID, encoded, err)
+	return out, err
+}
 
 func (s *PgStore) ListAppWAFEmergencyExclusions(ctx context.Context, appID string) ([]AppWAFEmergencyExclusion, error) {
+	return listAppWAFEmergencyExclusions(ctx, s.pool, appID)
+}
+
+func listAppWAFEmergencyExclusions(ctx context.Context, db sqlc.DBTX, appID string) ([]AppWAFEmergencyExclusion, error) {
 	app, err := parsePgUUID(appID)
 	if err != nil {
 		return nil, ErrNotFound
 	}
-	rows, err := sqlc.New().ListAppWAFEmergencyExclusions(ctx, s.pool, app)
+	rows, err := sqlc.New().ListAppWAFEmergencyExclusions(ctx, db, app)
 	if err != nil {
 		return nil, mapErr(err)
 	}

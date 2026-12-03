@@ -26,11 +26,11 @@ SecRule REQUEST_HEADERS|REQUEST_URI|ARGS "@rx (?i)\$\{jndi:" \
   "id:10001,phase:2,t:none,t:urlDecodeUni,t:lowercase,msg:'JNDI lookup'"
 ```
 
-Write rules with `gregalectl waf-emergency`, never `gregalectl config set`:
+Write rules with `gregalectl waf-emergency`, not `gregalectl config set`:
 apid checks each rule's frame but cannot compile SecLang, so a set with a
-bad regular expression written another way is stored, every gateway refuses
-it, and customers see a rule that does not run. Check it compiles before
-writing anything:
+bad regular expression written another way is stored and every gateway
+refuses it (customers keep seeing the rules the gateways still run, from
+their apply receipts). Check it compiles before writing anything:
 
 ```
 gregalectl waf-emergency check --id GM-0001 --rule-file log4shell.conf

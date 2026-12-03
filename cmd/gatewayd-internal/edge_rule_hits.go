@@ -10,6 +10,7 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/gateway"
 	"github.com/onebox-faas/faas/pkg/state"
 )
@@ -33,11 +34,9 @@ const (
 	// keeps them all then and bounds them in one.
 	edgeRulePenaltyEventsPerRule = 10
 	// ADR-20261202210153: WAF emergency rule matches are sampled per rule
-	// and app, and all of them together take at most a quarter of the
-	// queue, so a fleet-wide scan for one exploit cannot crowd out the
-	// events of customers' own rules.
-	edgeRuleEmergencyEventsPerRuleApp = 10
-	edgeRuleEmergencyEventsMax        = edgeRuleEventMaxQueued / 4
+	// and app under a cap on them all (pkg/api/limits.go).
+	edgeRuleEmergencyEventsPerRuleApp = api.EdgeWAFEmergencyEventsPerRuleApp
+	edgeRuleEmergencyEventsMax        = api.EdgeWAFEmergencyEventsMax
 )
 
 type edgeRuleHitCount struct {

@@ -80,4 +80,17 @@ func TestEdgeWAFEmergencyExclusionsAPI(t *testing.T) {
 		t.Fatalf("after include = %+v", got)
 	}
 	view("DELETE", base+"/GM-0001/exclusion", http.StatusOK)
+
+	// Customers see the rules the gateways run: once the gateways report
+	// that they refused every stored version, the view lists no rule.
+	if err := store.RecordRuntimeConfigApplyReceipt(t.Context(), state.RuntimeConfigApplyReceipt{
+		Key: api.EdgeWAFEmergencyRulesKey, Daemon: "gatewayd-internal", Instance: "gw-1", Version: 1,
+		Status: state.RuntimeConfigReceiptFailed, Error: "compile WAF emergency rules: bad regex",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := view("GET", base, http.StatusOK); len(got.Rules) != 0 {
+		t.Fatalf("view after the gateways refused the set = %+v, want no rules", got.Rules)
+	}
+	view("PUT", base+"/GM-0001/exclusion", http.StatusNotFound)
 }
