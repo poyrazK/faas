@@ -231,9 +231,7 @@ func resumeDebugIncidentCaptureIn(dir *debugIncidentDirectory, wait time.Duratio
 		environment = ""
 	}
 	destination := debugBundleOutput{path: dir.bundlePath(), dir: dir, resumeScope: &scope, resumeRetryAt: retryAt}
-	if beforeCheck != nil {
-		destination.beforeCapture = func() (int, bool) { return beforeCheck(active.incidentDigest, "") }
-	}
+	destination.beforeCapture = beforeCheck.guard(active.incidentDigest, "")
 	return exportScopedIncident(scope.App, environment, "", destination, mcpmanagement.RouteFindingWindow{}, true, "auto", "", wait, saved)
 }
 
@@ -242,13 +240,10 @@ func exportScopedIncident(slug, environment, route string, destination debugBund
 	if err != nil {
 		return printErr("Not logged in", err)
 	}
-	var stoppedCode *int
 	capture := func(ctx context.Context) (json.RawMessage, error) {
 		if check := destination.beforeCapture; check != nil {
-			destination.beforeCapture = nil
-			if code, stop := check(); stop {
-				stoppedCode = &code
-				return nil, errors.New("incident capture stopped before the live check")
+			if err := check(); err != nil {
+				return nil, err
 			}
 		}
 		readCtx, cancel := context.WithTimeout(ctx, api.DefaultClientTimeout)
@@ -274,8 +269,8 @@ func exportScopedIncident(slug, environment, route string, destination debugBund
 		}
 	}
 	bundle, timedOut, err := runDebugBundleCapture(wait, destination.resumeRetryAt, capture)
-	if stoppedCode != nil {
-		return *stoppedCode
+	if code, stop := debugIncidentPlanStopCode(err); stop {
+		return code
 	}
 	if err != nil {
 		return printErr("Could not capture scoped incident", err)
@@ -323,6 +318,9 @@ func exportScopedIncident(slug, environment, route string, destination debugBund
 		return printErr("Could not encode incident bundle", err)
 	}
 	if err := destination.save(data.Bytes()); err != nil {
+		if code, stop := debugIncidentPlanStopCode(err); stop {
+			return code
+		}
 		return printErr("Could not write debugger bundle", err)
 	}
 	if saved != nil {

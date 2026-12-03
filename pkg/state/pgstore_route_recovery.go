@@ -43,6 +43,10 @@ func (s *PgStore) ReadDebugRouteRecovery(ctx context.Context, accountID, appID, 
 	if out.Reason != "" {
 		return out, nil
 	}
+	if window.serviceAbortPending {
+		out.Reason = "serving_period_unconfirmed"
+		return out, nil
+	}
 	if duration > api.AppHealthMetricsWindow {
 		if err := checkExtendedRouteRecoveryWindow(ctx, tx, accountID, &out); err != nil || out.Reason != "" {
 			return out, err
@@ -130,6 +134,7 @@ type debugRouteWindow struct {
 	serving                  []string
 	reason                   string
 	fullTrafficPromotion     time.Time
+	serviceAbortPending      bool
 }
 
 func readDebugRouteWindow(ctx context.Context, tx pgx.Tx, accountID, appID, scope string, start, end time.Time) (debugRouteWindow, error) {
@@ -155,6 +160,7 @@ func readDebugRouteWindow(ctx context.Context, tx pgx.Tx, accountID, appID, scop
 	if err != nil {
 		return out, err
 	}
+	out.serviceAbortPending = ServiceAbortPending(deployments, scope)
 	for _, d := range deployments {
 		if cmp.Or(d.Scope, api.DefaultEnvScope) == scope && d.TrafficPercent > 0 {
 			out.serving = append(out.serving, d.ID)

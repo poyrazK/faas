@@ -8,6 +8,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/appmetrics"
+	"github.com/onebox-faas/faas/pkg/state"
 )
 
 func assessRequests(out *api.AppHealthResponse, e Evidence) {
@@ -24,6 +25,10 @@ func assessRequests(out *api.AppHealthResponse, e Evidence) {
 	}
 	if !e.DeploymentsKnown || len(out.ServingDeploymentIDs) == 0 {
 		requestCheck(out, Unknown, "request_scope_unavailable", "No confirmed serving releases are available to scope request evidence.", "deployments")
+		return
+	}
+	if state.ServiceAbortPending(e.Live, e.Scope) {
+		requestCheck(out, Unknown, "serving_period_unconfirmed", "Wait for the service abort routing handoff to complete before using request telemetry.", "deployments")
 		return
 	}
 	if e.Metrics.Source != appmetrics.SourcePrometheus && e.Metrics.Reason == appmetrics.RequestsUnobservedReason {

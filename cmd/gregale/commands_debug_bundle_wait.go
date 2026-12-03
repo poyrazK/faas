@@ -46,6 +46,9 @@ func waitDebugAutoCapture(ctx context.Context, capture func(context.Context) (js
 	var latest json.RawMessage
 	for ctx.Err() == nil {
 		bundle, err := capture(ctx)
+		if _, stop := debugIncidentPlanStopCode(err); stop {
+			return latest, err
+		}
 		if ctx.Err() != nil {
 			break
 		}

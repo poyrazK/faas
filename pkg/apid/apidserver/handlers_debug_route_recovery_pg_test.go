@@ -673,6 +673,57 @@ func TestPGHandler_DebugRouteRecovery(t *testing.T) {
 		successfulEvidence.Request.Route != pairRoute {
 		t.Fatalf("successful request did not resolve as an exact pair: %d %v %s", rec.Code, err, rec.Body)
 	}
+	serviceCandidate := createRelease()
+	handoff, err := json.Marshal(state.ServiceRolloutHandoff{
+		Action: state.ServiceRolloutActionAbort, Phase: state.ServiceRolloutPhaseRouting,
+		PredecessorDeploymentID: serving.ID, MissingGateways: []string{"pending-gateway"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.pool.Exec(ctx, `UPDATE deployments SET status = 'live', rollout_state = 'rolling_out',
+		traffic_percent = 0, service_rollout_handoff = $2 WHERE id = $1`, serviceCandidate.ID, handoff); err != nil {
+		t.Fatal(err)
+	}
+	if out := read(); out.Reason != "serving_period_unconfirmed" || out.RequestCount != 0 {
+		t.Fatalf("route verification used traffic before service abort acknowledgement: %+v", out)
+	}
+	params.Set("window_minutes", "10")
+	if out := read(); out.Reason != "serving_period_unconfirmed" || out.RequestCount != 0 {
+		t.Fatalf("extended verification used traffic before service abort acknowledgement: %+v", out)
+	}
+	params.Del("window_minutes")
+	healthResponse := e.do(t, http.MethodGet, "/v1/apps/route-recovery/health", nil, nil)
+	var health api.AppHealthResponse
+	if err := json.Unmarshal(healthResponse.Body.Bytes(), &health); healthResponse.Code != http.StatusOK || err != nil || health.Requests == nil || health.Requests.Known {
+		t.Fatalf("app health used request evidence during the service abort: %d %v %s", healthResponse.Code, err, healthResponse.Body)
+	}
+	var waitingForAbort bool
+	for _, check := range health.Checks {
+		if check.Code == "requests" && check.Reason == "serving_period_unconfirmed" {
+			waitingForAbort = true
+		}
+	}
+	if !waitingForAbort {
+		t.Fatalf("app health did not identify the pending service abort: %+v", health)
+	}
+	ack := time.Now().UTC()
+	if _, err := e.store.UpdateServiceRolloutHandoff(ctx, serviceCandidate.ID, state.ServiceRolloutHandoff{
+		Action: state.ServiceRolloutActionAbort, Phase: state.ServiceRolloutPhaseDraining,
+		PredecessorDeploymentID: serving.ID, AcknowledgedAt: &ack,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.store.AbortServiceRollout(ctx, serviceCandidate.ID, "fixture"); err != nil {
+		t.Fatal(err)
+	}
+	stable, err := e.store.DeploymentByID(ctx, serving.ID)
+	if err != nil || stable.PromotedAt == nil || stable.PromotedAt.Before(ack.Truncate(time.Microsecond)) {
+		t.Fatalf("service restoration did not advance its serving timestamp after acknowledgement: %+v %v", stable.PromotedAt, err)
+	}
+	if out := read(); out.Reason != "serving_period_unconfirmed" || out.RequestCount != 0 {
+		t.Fatalf("route verification used traffic from before service abort completion: %+v", out)
+	}
 	if _, err := e.pool.Exec(ctx, `UPDATE deployments SET traffic_percent = 80 WHERE id = $1`, serving.ID); err != nil {
 		t.Fatal(err)
 	}

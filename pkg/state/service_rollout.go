@@ -46,6 +46,22 @@ func (h ServiceRolloutHandoff) ActiveAbort() bool {
 	return h.Action == ServiceRolloutActionAbort && h.Phase != ServiceRolloutPhaseComplete
 }
 
+// ServiceAbortPending reports whether the scoped serving weights still depend
+// on an unfinished abort. The withdrawing deployment may have zero weight.
+func ServiceAbortPending(live []Deployment, scope string) bool {
+	for _, d := range live {
+		if d.Status == DeployLive && d.DeletedAt == nil && normalizedDeploymentScope(d.Scope) == normalizedDeploymentScope(scope) &&
+			d.ServiceRolloutHandoff.ActiveAbort() {
+			return true
+		}
+	}
+	return false
+}
+
+func (h ServiceRolloutHandoff) abortRoutingStarted() bool {
+	return h.ActiveAbort() && (h.Phase == ServiceRolloutPhaseRouting || h.Phase == ServiceRolloutPhaseDraining)
+}
+
 // A scheduler may finish a route-ACK wait after an operator has requested an
 // abort. Such stale progress must not replace the abort intent or a newer
 // routing generation.

@@ -30,6 +30,7 @@ type debugIncidentNote struct {
 	SchemaVersion      string                           `json:"schema_version"`
 	IncidentSHA256     string                           `json:"incident_sha256"`
 	RecordedAt         time.Time                        `json:"recorded_at"`
+	TransitionAt       *time.Time                       `json:"transition_at,omitempty"`
 	Kind               string                           `json:"kind"`
 	Text               string                           `json:"text"`
 	VerificationSHA256 string                           `json:"verification_sha256,omitempty"`
@@ -53,10 +54,18 @@ func (note *debugIncidentNote) reuseResult(result debugIncidentNote) {
 	note.Source = result.Source
 }
 
-func (note *debugIncidentNote) recordAfter(previous time.Time) {
-	// A received archive may come from a machine with a faster clock.
-	if !note.RecordedAt.After(previous) {
-		note.RecordedAt = previous.Add(time.Nanosecond)
+func (note debugIncidentNote) transitionTime() time.Time {
+	if note.TransitionAt != nil {
+		return *note.TransitionAt
+	}
+	return note.RecordedAt
+}
+
+func (note *debugIncidentNote) orderAfter(previous debugIncidentNote) {
+	// Causal order can cross clocks. Shift windows use the local recording time.
+	if at := previous.transitionTime(); !note.transitionTime().After(at) {
+		next := at.Add(time.Nanosecond)
+		note.TransitionAt = &next
 	}
 }
 
@@ -353,7 +362,7 @@ func (d *debugIncidentDirectory) prepareFollowUpCompletion(incident debugBundleR
 			return fmt.Errorf("no saved progress result %s for follow-up %s in this incident", note.FromResult, note.Completes)
 		}
 		note.reuseResult(notes[index].debugIncidentNote)
-		note.recordAfter(notes[index].RecordedAt)
+		note.orderAfter(notes[index].debugIncidentNote)
 	} else {
 		index := slices.IndexFunc(notes, func(saved debugHandoffNote) bool {
 			return saved.NoteID == note.Completes
@@ -364,15 +373,15 @@ func (d *debugIncidentDirectory) prepareFollowUpCompletion(incident debugBundleR
 		if notes[index].Kind != "next_step" {
 			return errors.New("the selected note is not a next step")
 		}
-		note.recordAfter(notes[index].RecordedAt)
+		note.orderAfter(notes[index].debugIncidentNote)
 	}
 	state := debugFollowUpStates(notes)[note.Completes]
 	if state.completed() {
 		return errors.New("the follow-up is already completed")
 	}
 	if state.reopening != nil {
-		note.recordAfter(state.completion.RecordedAt)
-		note.recordAfter(state.reopening.RecordedAt)
+		note.orderAfter(state.completion.debugIncidentNote)
+		note.orderAfter(state.reopening.debugIncidentNote)
 	}
 	return nil
 }
@@ -396,7 +405,7 @@ func (d *debugIncidentDirectory) prepareFollowUpReopening(incident debugBundleRe
 	if !state.completed() {
 		return errors.New("the follow-up is already open")
 	}
-	note.recordAfter(state.completion.RecordedAt)
+	note.orderAfter(state.completion.debugIncidentNote)
 	return nil
 }
 
@@ -489,6 +498,9 @@ func decodeDebugIncidentNote(data []byte) (debugIncidentNote, error) {
 			return note, err
 		}
 		note.Reopens = completionID
+	}
+	if note.TransitionAt != nil && ((note.Completes == "" && note.Reopens == "") || !note.TransitionAt.After(note.RecordedAt)) {
+		return note, errors.New("invalid follow-up transition time")
 	}
 	if note.Source != nil {
 		raw, _ := json.Marshal(note.Source)
@@ -640,7 +652,8 @@ func debugFollowUpStates(notes []debugHandoffNote) map[string]debugFollowUpState
 	reopenings := make(map[string]*debugHandoffNote)
 	for i := range notes {
 		note := &notes[i]
-		if note.Reopens != "" && reopenings[note.Reopens] == nil {
+		previous := reopenings[note.Reopens]
+		if note.Reopens != "" && (previous == nil || note.transitionTime().After(previous.transitionTime())) {
 			reopenings[note.Reopens] = note
 		}
 	}
@@ -654,7 +667,9 @@ func debugFollowUpStates(notes []debugHandoffNote) map[string]debugFollowUpState
 		}
 		state := states[note.Completes]
 		reopening := reopenings[note.NoteID]
-		if state.completion == nil || (state.reopening != nil && reopening == nil) {
+		sameState := (state.reopening == nil) == (reopening == nil)
+		if state.completion == nil || (state.reopening != nil && reopening == nil) ||
+			(sameState && note.transitionTime().After(state.completion.transitionTime())) {
 			states[note.Completes] = debugFollowUpState{completion: note, reopening: reopening}
 		}
 	}

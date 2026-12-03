@@ -109,8 +109,12 @@ func TestDebugIncidentMergeFollowUpTransitions(t *testing.T) {
 	firstID := debugVerificationIncidentDigest(futureCompletion)
 	reopened := save(peer, debugIncidentNote{Kind: "reopen", Reopens: firstID, Text: "New proxy timeouts appeared"})
 	completed := save(peer, debugIncidentNote{Kind: "test_result", Completes: skewedStep.NoteID, Text: "New proxy timeouts stopped"})
-	if !reopened.RecordedAt.After(future) || !completed.RecordedAt.After(reopened.RecordedAt) {
-		t.Fatalf("handoff transitions did not follow their predecessors: reopened=%s completed=%s", reopened.RecordedAt, completed.RecordedAt)
+	if !reopened.transitionTime().After(future) || !completed.transitionTime().After(reopened.transitionTime()) {
+		t.Fatalf("handoff transitions did not follow their predecessors: reopened=%s completed=%s", reopened.transitionTime(), completed.transitionTime())
+	}
+	until := time.Now().UTC().Add(time.Second)
+	if !reopened.RecordedAt.Before(until) || !completed.RecordedAt.Before(until) {
+		t.Fatalf("causal order changed the local recording time: reopened=%s completed=%s", reopened.RecordedAt, completed.RecordedAt)
 	}
 	if plan, _, err := output.dir.mergeIncidentReports("returned.json", archive(peer).Files, false, ""); err != nil || len(plan.Conflicts) != 0 {
 		t.Fatalf("merge rejected a continuation from a slower clock: %+v, %v", plan, err)
@@ -126,6 +130,17 @@ func TestDebugIncidentMergeFollowUpTransitions(t *testing.T) {
 	state := debugFollowUpStates(notes)[skewedStep.NoteID]
 	if !state.completed() || state.completion.NoteID != completed.NoteID {
 		t.Fatalf("merged completion did not close the follow-up: %+v", state)
+	}
+	handoff, err := archive(output.dir).handoff()
+	if err != nil {
+		t.Fatal(err)
+	}
+	shift := debugFollowUpArchiveRows(handoff, debugFollowUpActivityWindow{
+		Since: &reopened.RecordedAt, Until: &until,
+	}, "shift.incident.json")
+	if len(shift) != 1 || shift[0].Status != "completed" || shift[0].EventCount != 2 ||
+		shift[0].LatestEvent.FollowUpNoteID != skewedStep.NoteID {
+		t.Fatalf("shift export lost the local reopening or completion: %+v", shift)
 	}
 	// Earlier archives can already contain a continuation timestamped before
 	// the completion it replaced. The reopening still retires its exact target.

@@ -30,6 +30,7 @@ func TestCmdDebugIncidentDirectoryWorkflow(t *testing.T) {
 	var replacementCompleted atomic.Bool
 	var requestExpired atomic.Bool
 	var diffUnavailable atomic.Bool
+	var afterHealthRead atomic.Pointer[func()]
 	var completedAt, replacementCompletedAt time.Time
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		reads.Add(1)
@@ -45,6 +46,10 @@ func TestCmdDebugIncidentDirectoryWorkflow(t *testing.T) {
 			_ = enc.Encode(api.RollbackOperation{
 				ID: rollbackID, AppID: "app-1", Scope: "staging",
 				TargetDeploymentID: "rollback-release", Status: "preparing",
+			})
+		case "/v1/deployments/release-1":
+			_ = enc.Encode(api.DeploymentResponse{
+				ID: "release-1", AppID: "app-1", Scope: "staging", Status: "live", TrafficPercent: 100,
 			})
 		case "/v1/deployments/" + rolloutID:
 			deployment := api.DeploymentResponse{
@@ -116,6 +121,9 @@ func TestCmdDebugIncidentDirectoryWorkflow(t *testing.T) {
 				Requests: &api.AppHealthRequests{Known: true, Coverage: "serving_deployments", DeploymentIDs: serving,
 					WindowSeconds: 300, RequestCount: 100, ServerErrors: errors},
 			})
+			if hook := afterHealthRead.Swap(nil); hook != nil {
+				(*hook)()
+			}
 		default:
 			t.Errorf("unexpected API read: %s", r.URL)
 			http.NotFound(w, r)
@@ -273,6 +281,42 @@ func TestCmdDebugIncidentDirectoryWorkflow(t *testing.T) {
 	if err != nil || first.Resume == nil || first.Resume.After == nil || first.Resume.After.Format(time.RFC3339Nano) != after {
 		t.Fatalf("continue did not save the change time: %+v %v", first, err)
 	}
+	t.Run("recheck during publication", func(t *testing.T) {
+		secondPath := filepath.Join(t.TempDir(), "incident")
+		second, err := openDebugIncidentDirectory(secondPath, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer second.root.Close()
+		if err := second.writeArtifact(debugIncidentBundleName, original); err != nil {
+			t.Fatal(err)
+		}
+		args := []string{"--json", "debug", "continue", "--incident-dir", secondPath, "--after", after}
+		out.Reset()
+		if code := Run(append(args, "--dry-run")); code != 0 {
+			t.Fatalf("preview exit=%d stdout=%s stderr=%s", code, &out, &stderr)
+		}
+		var preview debugIncidentContinuationPreview
+		if err := json.Unmarshal(out.Bytes(), &preview); err != nil || preview.Fingerprint == "" {
+			t.Fatalf("missing preview fingerprint: %v %s", err, &out)
+		}
+		publish := func() {
+			if _, err := second.appendReport(first); err != nil {
+				t.Errorf("intervening verification could not be saved: %v", err)
+			}
+		}
+		afterHealthRead.Store(&publish)
+		out.Reset()
+		code := Run(append(args, "--expect-plan", preview.Fingerprint))
+		var stale debugIncidentContinuationPreview
+		if err := json.Unmarshal(out.Bytes(), &stale); err != nil || code != 1 ||
+			stale.Outcome != "plan_changed" || stale.ActionTaken != "none" || stale.Fingerprint == preview.Fingerprint {
+			t.Fatalf("in-flight verification published a stale report: exit=%d decode=%v stdout=%s", code, err, &out)
+		}
+		if names, err := second.reportNames(); err != nil || len(names) != 1 {
+			t.Fatalf("expected only the intervening report: %v %v", names, err)
+		}
+	})
 	out.Reset()
 	checksBefore = reads.Load()
 	code = Run(append(latestArgs, "--wait", "1ns"))

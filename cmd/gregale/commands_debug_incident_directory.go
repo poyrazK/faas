@@ -37,7 +37,7 @@ type debugBundleOutput struct {
 	dir           *debugIncidentDirectory
 	resumeScope   *debugCaptureScope
 	resumeRetryAt *time.Time
-	beforeCapture func() (int, bool)
+	beforeCapture func() error
 }
 
 func newDebugBundleOutput(path, directory string) (debugBundleOutput, error) {
@@ -68,7 +68,7 @@ func (o *debugBundleOutput) save(data []byte) error {
 			return err
 		}
 		if capture.Verification.Ready {
-			err := o.dir.writeArtifact(debugIncidentResumedBaseline, data)
+			err := o.dir.writeArtifactIf(debugIncidentResumedBaseline, data, o.beforeCapture)
 			if err == nil {
 				o.path = filepath.Join(o.dir.path, debugIncidentResumedBaseline)
 				return nil
@@ -79,7 +79,7 @@ func (o *debugBundleOutput) save(data []byte) error {
 		}
 		name := debugIncidentArtifactName(debugIncidentCapturePrefix)
 		o.path = filepath.Join(o.dir.path, name)
-		return o.dir.writeArtifact(name, data)
+		return o.dir.writeArtifactIf(name, data, o.beforeCapture)
 	}
 	if o.dir != nil {
 		return o.dir.writeArtifact(debugIncidentBundleName, data)
@@ -229,13 +229,14 @@ func (d *debugIncidentDirectory) latestReport(digest string) (debugVerificationR
 }
 
 func (d *debugIncidentDirectory) appendReport(report debugVerificationReport) (string, error) {
+	return d.appendReportIf(report, nil)
+}
+
+func (d *debugIncidentDirectory) appendReportIf(report debugVerificationReport, guard func() error) (string, error) {
 	name := debugIncidentArtifactName(debugIncidentVerificationPrefix)
-	lock, err := d.lockArtifacts(syscall.LOCK_EX)
-	if err != nil {
-		return "", err
-	}
-	defer func() { _ = lock.Close() }()
-	return filepath.Join(d.path, name), writeDebugVerificationReportAt(d.root, name, report)
+	return filepath.Join(d.path, name), d.publishArtifact(guard, func() error {
+		return writeDebugVerificationReportAt(d.root, name, report)
+	})
 }
 
 func debugIncidentArtifactName(prefix string) string {
@@ -356,12 +357,27 @@ func (d *debugIncidentDirectory) lockArtifacts(mode int) (*os.File, error) {
 }
 
 func (d *debugIncidentDirectory) writeArtifact(name string, data []byte) error {
+	return d.writeArtifactIf(name, data, nil)
+}
+
+func (d *debugIncidentDirectory) writeArtifactIf(name string, data []byte, guard func() error) error {
+	return d.publishArtifact(guard, func() error {
+		return writeNewDebugArtifact(d.root, name, data)
+	})
+}
+
+func (d *debugIncidentDirectory) publishArtifact(guard func() error, publish func() error) error {
 	lock, err := d.lockArtifacts(syscall.LOCK_EX)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = lock.Close() }()
-	return writeNewDebugArtifact(d.root, name, data)
+	if guard != nil {
+		if err := guard(); err != nil {
+			return err
+		}
+	}
+	return publish()
 }
 
 func writeNewDebugArtifact(root *os.Root, name string, data []byte) error {

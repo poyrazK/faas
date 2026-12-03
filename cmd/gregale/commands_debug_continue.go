@@ -37,6 +37,30 @@ type debugIncidentContinuationPlan struct {
 // A guarded stage validates its actual inputs before starting a live check.
 type debugIncidentContinuationCheck func(capture, verification string) (code int, stop bool)
 
+type debugIncidentPlanStopped int
+
+func (debugIncidentPlanStopped) Error() string {
+	return "incident continuation stopped by its plan guard"
+}
+
+func debugIncidentPlanStopCode(err error) (int, bool) {
+	var stopped debugIncidentPlanStopped
+	ok := errors.As(err, &stopped)
+	return int(stopped), ok
+}
+
+func (check debugIncidentContinuationCheck) guard(capture, verification string) func() error {
+	if check == nil {
+		return nil
+	}
+	return func() error {
+		if code, stop := check(capture, verification); stop {
+			return debugIncidentPlanStopped(code)
+		}
+		return nil
+	}
+}
+
 type debugIncidentContinuationPreview struct {
 	debugIncidentContinuation
 	debugIncidentContinuationPlan

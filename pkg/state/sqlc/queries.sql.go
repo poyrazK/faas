@@ -115983,17 +115983,22 @@ UPDATE deployments d SET status = CASE WHEN $1::integer>0
     OR EXISTS(SELECT 1 FROM project_release_members rm JOIN project_release_sets rs ON rs.id=rm.release_id
         WHERE rm.deployment_id=d.id AND (rs.active OR rs.expires_at>now()))
     OR EXISTS(SELECT 1 FROM durable_work_retained_deployment_refs retained WHERE retained.deployment_id=d.id)
-    THEN 'live' ELSE 'superseded' END, traffic_percent=$1::integer
-WHERE d.id=$2::uuid
+    THEN 'live' ELSE 'superseded' END, traffic_percent=$1::integer,
+    promoted_at=CASE WHEN $1::integer=100
+        AND (d.traffic_percent<100 OR $2::timestamptz IS NOT NULL)
+        THEN COALESCE($2::timestamptz, clock_timestamp())
+        ELSE d.promoted_at END
+WHERE d.id=$3::uuid
 `
 
 type SetRetainedServiceRolloutSiblingTrafficParams struct {
 	TrafficPercent int32
+	PromotionAt    pgtype.Timestamptz
 	DeploymentID   pgtype.UUID
 }
 
 func (q *Queries) SetRetainedServiceRolloutSiblingTraffic(ctx context.Context, db DBTX, arg SetRetainedServiceRolloutSiblingTrafficParams) (int64, error) {
-	result, err := db.Exec(ctx, setRetainedServiceRolloutSiblingTraffic, arg.TrafficPercent, arg.DeploymentID)
+	result, err := db.Exec(ctx, setRetainedServiceRolloutSiblingTraffic, arg.TrafficPercent, arg.PromotionAt, arg.DeploymentID)
 	if err != nil {
 		return 0, err
 	}

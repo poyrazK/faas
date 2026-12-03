@@ -187,7 +187,7 @@ func TestIncidentRecoveryRouteRetryGuidance(t *testing.T) {
 func TestIncidentRecoveryScopedReadAndConsent(t *testing.T) {
 	for _, mode := range []string{"native", "explicit time", "same release", "split traffic", "rolling out", "missing completion", "pending service handoff",
 		"pinned ongoing", "pinned split after completion", "pinned completed", "pinned aborted", "pinned failed", "pinned replaced",
-		"recent promotion", "pinned recent promotion", "earlier promotion",
+		"recent promotion", "pinned recent promotion", "earlier promotion", "explicit recent promotion", "rollback recent promotion",
 		"recreated environment", "health access denied", "MCP allowed", "MCP denied"} {
 		t.Run(mode, func(t *testing.T) {
 			now := time.Now().UTC().Truncate(time.Second)
@@ -222,6 +222,7 @@ func TestIncidentRecoveryScopedReadAndConsent(t *testing.T) {
 			}
 			fixAt := now.Add(-10 * time.Minute)
 			promotedAt := now.Add(-2 * time.Minute)
+			const rollbackID = "f83f2371-c5a8-4f97-9267-8cf19a41623a"
 			var rolloutReads atomic.Int32
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.Method != http.MethodGet {
@@ -247,7 +248,12 @@ func TestIncidentRecoveryScopedReadAndConsent(t *testing.T) {
 						return
 					}
 					_ = enc.Encode(health)
-				case "/v1/deployments/fixed-release":
+				case "/v1/apps/checkout/rollbacks/" + rollbackID:
+					_ = enc.Encode(api.RollbackOperation{
+						ID: rollbackID, AppID: prior.AppID, Scope: prior.Scope, TargetDeploymentID: d,
+						Status: "complete", AuditID: "audit-entry", CreatedAt: before, CompletedAt: &fixAt,
+					})
+				case "/v1/deployments/fixed-release", "/v1/deployments/old-release":
 					rolloutReads.Add(1)
 					deployment := api.DeploymentResponse{ID: d, AppID: prior.AppID, Scope: "staging", Status: "live",
 						TrafficPercent: 100, RolloutState: "complete", RolloutCompletedAt: &fixAt}
@@ -255,7 +261,7 @@ func TestIncidentRecoveryScopedReadAndConsent(t *testing.T) {
 						deployment.ServiceRolloutHandoff = &api.ServiceRolloutHandoffResponse{Action: "promote", MissingGateways: []string{"gateway-one"}}
 					}
 					switch mode {
-					case "recent promotion", "pinned recent promotion":
+					case "recent promotion", "pinned recent promotion", "explicit recent promotion", "rollback recent promotion":
 						deployment.PromotedAt = &promotedAt
 					case "earlier promotion":
 						deployment.PromotedAt = new(now.Add(-8 * time.Minute))
@@ -299,8 +305,11 @@ func TestIncidentRecoveryScopedReadAndConsent(t *testing.T) {
 				}
 			} else {
 				options := RecoveryVerificationOptions{}
-				if mode == "explicit time" {
+				if mode == "explicit time" || mode == "explicit recent promotion" {
 					options.After = fixAt.Format(time.RFC3339Nano)
+				}
+				if mode == "rollback recent promotion" {
+					options.RollbackOperationID = rollbackID
 				}
 				if strings.HasPrefix(mode, "pinned ") {
 					options.ExpectedRollout = &RecoveryRolloutReference{DeploymentID: d}
@@ -325,6 +334,14 @@ func TestIncidentRecoveryScopedReadAndConsent(t *testing.T) {
 				}
 				if err != nil {
 					t.Fatal(err)
+				}
+				if mode == "explicit recent promotion" || mode == "rollback recent promotion" {
+					if out.Verdict != "inconclusive" || out.Reason != "post_change_window_pending" ||
+						out.RetryAt == nil || !out.RetryAt.Equal(appRecoveryWindowEnd(promotedAt, api.AppHealthMetricsWindow)) ||
+						out.Change == nil || !out.Change.At.Equal(fixAt) || rolloutReads.Load() != 1 {
+						t.Fatalf("explicit verification reused traffic from before the latest promotion: %+v", out)
+					}
+					return
 				}
 				if mode == "recent promotion" || mode == "pinned recent promotion" {
 					pin := out.RolloutForResume()

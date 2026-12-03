@@ -22,6 +22,26 @@ import (
 )
 
 func TestWaitDebugVerification(t *testing.T) {
+	t.Run("stale plan stops later polls", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+			defer cancel()
+			stale := false
+			guard := debugIncidentContinuationCheck(func(_, _ string) (int, bool) { return 1, stale }).guard("capture", "report")
+			var liveChecks int
+			_, err := waitDebugVerification(ctx, func(context.Context) (mcpmanagement.RecoveryVerification, error) {
+				if err := guard(); err != nil {
+					return mcpmanagement.RecoveryVerification{}, err
+				}
+				liveChecks++
+				stale = true
+				return mcpmanagement.RecoveryVerification{Verdict: "inconclusive", Reason: "post_change_window_pending"}, nil
+			}, time.Second, io.Discard)
+			if code, stop := debugIncidentPlanStopCode(err); !stop || code != 1 || liveChecks != 1 {
+				t.Fatalf("stale continuation made %d live checks: %v", liveChecks, err)
+			}
+		})
+	})
 	t.Run("eligible time and decisive result", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)

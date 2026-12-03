@@ -412,6 +412,14 @@ func (m *management) verifyRecovery(ctx context.Context, args verifyRecoveryArgs
 				return nil, err
 			}
 		default:
+			if args.After != "" || args.RollbackOperationID != "" {
+				if err := m.confirmAppRecoveryServingPeriod(ctx, out, health, now); err != nil {
+					return nil, err
+				}
+				if out.Verdict != "" {
+					break
+				}
+			}
 			out.assess(health, now)
 			if out.Verdict == "still_failing" && m.requestReadAllowed(args.App, baseline.AppID) {
 				if action := health.CurrentTriage(now).Next; action != nil && action.Kind == api.AppHealthInspectRequest &&
@@ -770,6 +778,30 @@ func (o *RecoveryVerification) inconclusive(reason, summary string) {
 	o.Verdict, o.Reason, o.Summary = "inconclusive", reason, summary
 }
 
+// A supplied change establishes what to verify. The current deployment still
+// establishes when its uninterrupted full-traffic observation can start.
+func (m *management) confirmAppRecoveryServingPeriod(ctx context.Context, out *RecoveryVerification, health api.AppHealthResponse, now time.Time) error {
+	serving := health.ServingDeploymentIDs
+	if out.Change == nil || !health.Current(now) || health.Requests == nil || !health.Requests.Known ||
+		len(serving) != 1 || !validServingDeploymentIDs(serving) {
+		return nil
+	}
+	readCtx, cancel := context.WithTimeout(ctx, api.MCPIncidentSectionTimeout)
+	defer cancel()
+	d, err := m.client.GetDeployment(readCtx, serving[0])
+	if recoveryReadBlocked(err) {
+		return err
+	}
+	if err != nil || d.ID != serving[0] || d.AppID != out.AppID || normalizedScope(d.Scope) != out.Scope ||
+		d.Status != "live" || d.TrafficPercent != 100 {
+		out.ServingDeploymentIDs = serving
+		out.inconclusive("serving_period_unconfirmed", "The current serving period could not be verified. Refresh the scoped health assessment.")
+		return nil
+	}
+	out.Change.promotedAt = d.PromotedAt
+	return nil
+}
+
 func (o *RecoveryVerification) assess(health api.AppHealthResponse, now time.Time) {
 	o.ServingDeploymentIDs = health.ServingDeploymentIDs
 	if !health.Current(now) {
@@ -794,6 +826,8 @@ func (o *RecoveryVerification) assess(health api.AppHealthResponse, now time.Tim
 				continue
 			}
 			switch check.Reason {
+			case "serving_period_unconfirmed":
+				o.inconclusive(check.Reason, "Wait for the service abort routing handoff to complete.")
 			case "requests_unobserved", "requests_unexercised":
 				o.inconclusive("insufficient_traffic", "No post-change traffic could be measured.")
 			case "request_evidence_stale":
@@ -889,7 +923,11 @@ func (o *RecoveryVerification) setRetryGuidance() {
 			next = routeRecoveryWindowEligibleAt(o.Change.At, api.AppHealthMetricsWindow)
 		}
 	case "serving_period_unconfirmed":
-		next = api.DebugRouteClientWindowEnd(o.CheckedAt).Add(time.Minute + api.DebugRouteClientWindowDelay)
+		if o.Route == nil {
+			next = o.CheckedAt.Add(recoveryRolloutPollInterval)
+		} else {
+			next = api.DebugRouteClientWindowEnd(o.CheckedAt).Add(time.Minute + api.DebugRouteClientWindowDelay)
+		}
 	case "insufficient_traffic", "insufficient_error_samples":
 		if o.Latency != nil {
 			end := api.DebugRouteClientWindowEnd(o.CheckedAt)

@@ -285,6 +285,7 @@ func verifyDebugIncident(dir *debugIncidentDirectory, input debugVerificationInp
 		previous.IncidentSHA256 = digest
 		retryAt = previous.RetryAt
 	}
+	guard := input.beforeCheck.guard(digest, previous.artifactFingerprint)
 	retryCommand := func() string {
 		if dir != nil {
 			command := deployRecoveryCLI() + " debug verify --incident-dir " + recoveryArgument(dir.path) + " --resume-latest"
@@ -311,7 +312,7 @@ func verifyDebugIncident(dir *debugIncidentDirectory, input debugVerificationInp
 	finish := func(out *mcpmanagement.RecoveryVerification, timedOut bool) int {
 		if out == nil && resumeSet && previous.Reason != debugVerifyWaitExpired {
 			previous.WaitTimedOut = timedOut
-			return finishDebugVerificationReport(previous, dir, output, retryCommand(), true, nil, nil, render)
+			return finishDebugVerificationReport(previous, dir, output, retryCommand(), true, nil, nil, guard, render)
 		}
 		report := newDebugVerificationReport(out, timedOut, options.StartupGroup)
 		report.IncidentSHA256 = digest
@@ -340,7 +341,7 @@ func verifyDebugIncident(dir *debugIncidentDirectory, input debugVerificationInp
 				return dir.collectFailedVerificationEvidence(signalCtx, client, data, from, filepath.Base(path))
 			}
 		}
-		return finishDebugVerificationReport(report, dir, output, next, false, input.followUp, afterSave, render)
+		return finishDebugVerificationReport(report, dir, output, next, false, input.followUp, afterSave, guard, render)
 	}
 	ctx := signalCtx
 	var progress io.Writer = osStderr
@@ -353,11 +354,6 @@ func verifyDebugIncident(dir *debugIncidentDirectory, input debugVerificationInp
 		ctx, cancel = context.WithTimeout(signalCtx, wait)
 		defer cancel()
 		retryErr = waitForDebugRetry(ctx, retryAt, progress)
-	}
-	if input.beforeCheck != nil {
-		if code, stop := input.beforeCheck(digest, previous.artifactFingerprint); stop {
-			return code
-		}
 	}
 	if retryErr != nil {
 		if errors.Is(retryErr, context.DeadlineExceeded) && errors.Is(ctx.Err(), context.DeadlineExceeded) {
@@ -373,13 +369,18 @@ func verifyDebugIncident(dir *debugIncidentDirectory, input debugVerificationInp
 		if previous.shouldResumeRollout() {
 			next = retryCommand()
 		}
-		return finishDebugVerificationReport(previous, dir, output, next, true, nil, nil, render)
+		return finishDebugVerificationReport(previous, dir, output, next, true, nil, nil, guard, render)
 	}
 	client, err = authedClient()
 	if err != nil {
 		return printErr("Not logged in", err)
 	}
 	check := func(ctx context.Context) (mcpmanagement.RecoveryVerification, error) {
+		if guard != nil {
+			if err := guard(); err != nil {
+				return mcpmanagement.RecoveryVerification{}, err
+			}
+		}
 		readCtx, cancel := context.WithTimeout(ctx, api.DefaultClientTimeout)
 		defer cancel()
 		out, err := mcpmanagement.VerifyIncidentRecoveryWithOptions(readCtx, client, data, options)
@@ -392,12 +393,18 @@ func verifyDebugIncident(dir *debugIncidentDirectory, input debugVerificationInp
 	}
 	if wait == 0 {
 		out, err := check(ctx)
+		if code, stop := debugIncidentPlanStopCode(err); stop {
+			return code
+		}
 		if err != nil {
 			return printErr("Could not verify recovery", err)
 		}
 		return finish(&out, false)
 	}
 	out, err := waitDebugVerification(ctx, check, debugVerifyPollInterval, progress)
+	if code, stop := debugIncidentPlanStopCode(err); stop {
+		return code
+	}
 	if errors.Is(err, context.DeadlineExceeded) && errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		return finish(out, true)
 	}
@@ -412,6 +419,9 @@ func waitDebugVerification(ctx context.Context, check func(context.Context) (mcp
 	var previous string
 	for ctx.Err() == nil {
 		out, err := check(ctx)
+		if _, stop := debugIncidentPlanStopCode(err); stop {
+			return latest, err
+		}
 		if ctx.Err() != nil {
 			break
 		}

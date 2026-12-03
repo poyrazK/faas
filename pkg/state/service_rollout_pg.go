@@ -396,6 +396,11 @@ func (s *PgStore) AbortServiceRollout(ctx context.Context, id, reason string) (D
 		return target, err
 	}
 	previousID := previous.id
+	now := time.Now().UTC()
+	var restoredAt pgtype.Timestamptz
+	if target.ServiceRolloutHandoff.abortRoutingStarted() {
+		restoredAt = pgtype.Timestamptz{Time: now, Valid: true}
+	}
 	q := sqlc.New()
 	if previousID != "" {
 		previousUUID, parseErr := operationUUID(previousID)
@@ -411,19 +416,20 @@ func (s *PgStore) AbortServiceRollout(ctx context.Context, id, reason string) (D
 			continue
 		}
 		traffic := int32(0)
+		var promotion pgtype.Timestamptz
 		if row.id == previousID {
 			traffic = 100
+			promotion = restoredAt
 		}
 		deploymentID, parseErr := operationUUID(row.id)
 		if parseErr != nil {
 			return Deployment{}, parseErr
 		}
 		if _, err := q.SetRetainedServiceRolloutSiblingTraffic(ctx, tx, sqlc.SetRetainedServiceRolloutSiblingTrafficParams{
-			DeploymentID: deploymentID, TrafficPercent: traffic}); err != nil {
+			DeploymentID: deploymentID, TrafficPercent: traffic, PromotionAt: promotion}); err != nil {
 			return Deployment{}, fmt.Errorf("state: abort service rollout sibling %s: %w", row.id, err)
 		}
 	}
-	now := time.Now().UTC()
 	handoff := target.ServiceRolloutHandoff
 	handoff.Action = ServiceRolloutActionAbort
 	handoff.Phase = ServiceRolloutPhaseComplete
