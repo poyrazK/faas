@@ -494,7 +494,8 @@ func (m *management) setRecoveryBaseline(out *RecoveryVerification, baseline rec
 		return invalid("invalid_baseline", "request measurements are required to verify recovery")
 	}
 	base := *baseline.Observation
-	if !base.valid() || base.EvaluatedAt.After(now) || base.MetricsAsOf.After(now) {
+	latest := now.Add(api.AppHealthClockSkewAllowance)
+	if !base.valid() || base.EvaluatedAt.After(latest) || base.MetricsAsOf.After(latest) {
 		return invalid("invalid_baseline", "baseline request measurements do not match this verification")
 	}
 	base.setRate()
@@ -708,7 +709,7 @@ func observeRecoveryRequests(health api.AppHealthResponse, now time.Time) *recov
 	sampled, _ := time.Parse(time.RFC3339Nano, health.MetricsAsOf)
 	o := &recoveryObservation{ServingDeploymentIDs: health.ServingDeploymentIDs, EvaluatedAt: evaluated, MetricsAsOf: sampled,
 		WindowSeconds: requests.WindowSeconds, RequestCount: requests.RequestCount, ServerErrors: requests.ServerErrors}
-	if !o.valid() || sampled.After(now) || now.Sub(sampled) > api.AppHealthEvidenceMaxAge {
+	if !o.valid() || sampled.After(now.Add(api.AppHealthClockSkewAllowance)) || now.Sub(sampled) > api.AppHealthEvidenceMaxAge {
 		return nil
 	}
 	o.setRate()

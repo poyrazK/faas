@@ -6,6 +6,9 @@ import type { DebugRouteLatencySample } from './DebugRouteLatencySample.js';
 import type { DebugRouteLatencyStartupBreakdown } from './DebugRouteLatencyStartupBreakdown.js';
 import type { DebugRouteLatencyWindow } from './DebugRouteLatencyWindow.js';
 import type { DebugRouteSelector } from './DebugRouteSelector.js';
+/**
+ * The baseline and current latency observations for one route.
+ */
 export type DebugRouteLatencyFinding = {
   route: DebugRouteSelector;
   baseline_basis: 'preceding_window' | 'before_rollout';

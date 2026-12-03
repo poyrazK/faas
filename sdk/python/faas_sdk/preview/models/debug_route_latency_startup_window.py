@@ -15,6 +15,8 @@ T = TypeVar("T", bound="DebugRouteLatencyStartupWindow")
 
 @_attrs_define
 class DebugRouteLatencyStartupWindow:
+    """Warm and cold-start latency measurements in one window."""
+
     warm: DebugRouteLatencyCohortWindow
     cold_start: DebugRouteLatencyCohortWindow
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)

@@ -24,6 +24,27 @@ func recoveryHealthFixture(at time.Time, deployment string, requests, failures i
 	}
 }
 
+func TestRecoveryBaselineToleratesClockSkew(t *testing.T) {
+	now := time.Date(2026, time.December, 3, 10, 0, 0, 0, time.UTC)
+	health := recoveryHealthFixture(now.Add(2*time.Second), "release-one", 100, 20)
+	observation := observeRecoveryRequests(health, now)
+	if observation == nil {
+		t.Fatal("fresh request measurements were discarded")
+	}
+	if err := new(management).setRecoveryBaseline(&RecoveryVerification{}, recoveryBaseline{Observation: observation}, now); err != nil {
+		t.Fatalf("could not use the captured baseline: %v", err)
+	}
+	outside := now.Add(api.AppHealthClockSkewAllowance + time.Second)
+	health = recoveryHealthFixture(outside, "release-one", 100, 20)
+	if observeRecoveryRequests(health, now) != nil {
+		t.Fatal("accepted observations beyond the skew tolerance")
+	}
+	observation.EvaluatedAt, observation.MetricsAsOf = outside, outside
+	if err := new(management).setRecoveryBaseline(&RecoveryVerification{}, recoveryBaseline{Observation: observation}, now); err == nil {
+		t.Fatal("accepted a saved baseline beyond the skew tolerance")
+	}
+}
+
 func TestIncidentRecoveryVerdicts(t *testing.T) {
 	now := time.Now().UTC()
 	for _, tc := range []struct {

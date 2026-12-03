@@ -15,6 +15,8 @@ T = TypeVar("T", bound="DebugRouteLatencyCohort")
 
 @_attrs_define
 class DebugRouteLatencyCohort:
+    """The baseline and current measurements for one startup group."""
+
     baseline: DebugRouteLatencyCohortWindow
     current: DebugRouteLatencyCohortWindow
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)

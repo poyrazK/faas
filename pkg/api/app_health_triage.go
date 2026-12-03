@@ -26,8 +26,9 @@ type AppHealthNextAction struct {
 
 func (a AppHealthResponse) Current(now time.Time) bool {
 	at, err := time.Parse(time.RFC3339Nano, a.EvaluatedAt)
-	age := now.Sub(at).Seconds()
-	return err == nil && age >= 0 && age < float64(a.ValidForSeconds)
+	age := now.Sub(at)
+	return err == nil && a.ValidForSeconds > 0 &&
+		age >= -AppHealthClockSkewAllowance && age.Seconds() < float64(a.ValidForSeconds)
 }
 
 // CurrentTriage also works with assessments from servers that have not yet

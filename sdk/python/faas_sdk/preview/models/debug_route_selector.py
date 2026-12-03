@@ -11,6 +11,8 @@ T = TypeVar("T", bound="DebugRouteSelector")
 
 @_attrs_define
 class DebugRouteSelector:
+    """An HTTP method and exact normalized telemetry path."""
+
     method: str
     path: str
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)

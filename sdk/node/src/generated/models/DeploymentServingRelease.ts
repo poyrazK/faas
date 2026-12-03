@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * A release receiving traffic when the failure evidence was read.
+ */
 export type DeploymentServingRelease = {
   deployment_id: string;
   revision?: number;

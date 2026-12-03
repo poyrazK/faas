@@ -1029,3 +1029,62 @@ func TestDebugIncidentDirectoryConcurrentWrites(t *testing.T) {
 		}
 	}
 }
+
+func TestDebugIncidentConcurrentReopen(t *testing.T) {
+	output, err := newDebugBundleOutput("", filepath.Join(t.TempDir(), "incident"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer output.close()
+	bundle, err := json.Marshal(debugIncidentBundle{
+		SchemaVersion: debugIncidentBundleSchema,
+		AppSlug:       "checkout",
+		GeneratedAt:   time.Now().UTC().Format(time.RFC3339Nano),
+		Request:       api.DebugTelemetryRequestItem{RequestID: "retained-request"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := output.save(bundle); err != nil {
+		t.Fatal(err)
+	}
+	incident := debugVerificationIncidentDigest(bundle)
+	step, err := output.dir.appendNote(debugIncidentNote{
+		SchemaVersion: debugIncidentNoteSchema, IncidentSHA256: incident, Kind: "next_step", Text: "Review the request",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	completion, err := output.dir.appendNote(debugIncidentNote{
+		SchemaVersion: debugIncidentNoteSchema, IncidentSHA256: incident, Kind: "test_result",
+		Completes: step.NoteID, Text: "Reviewed the request",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := make(chan struct{})
+	results := make(chan error, 2)
+	for _, reason := range []string{"Timeout returned", "New errors appeared"} {
+		go func() {
+			<-start
+			_, err := output.dir.appendNote(debugIncidentNote{
+				SchemaVersion: debugIncidentNoteSchema, IncidentSHA256: incident, Kind: "reopen",
+				Reopens: completion.NoteID, Text: reason,
+			})
+			results <- err
+		}()
+	}
+	close(start)
+	successful := 0
+	for range 2 {
+		err := <-results
+		if err == nil {
+			successful++
+		} else if !strings.Contains(err.Error(), "already open") {
+			t.Fatal(err)
+		}
+	}
+	if successful != 1 {
+		t.Fatalf("saved %d reopenings of the same completion, want 1", successful)
+	}
+}

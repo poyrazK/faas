@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * A retained 2xx request paired with a 5xx from the same release.
+ */
 export type DebugRouteSuccessfulSample = {
   failure_request_id: string;
   request_id: string;

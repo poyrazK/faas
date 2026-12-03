@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * Request count and available p95 for one startup group and window.
+ */
 export type DebugRouteLatencyCohortWindow = {
   request_count: number;
   /**

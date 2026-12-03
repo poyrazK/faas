@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * One retained request with its deployment and measured latency.
+ */
 export type DebugRouteLatencySample = {
   request_id: string;
   deployment_id: string;

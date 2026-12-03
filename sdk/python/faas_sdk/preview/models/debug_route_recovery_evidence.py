@@ -38,6 +38,8 @@ T = TypeVar("T", bound="DebugRouteRecoveryEvidence")
 
 @_attrs_define
 class DebugRouteRecoveryEvidence:
+    """Request counts and retained evidence for one route and window."""
+
     app_id: UUID
     scope: str
     route: DebugRouteSelector

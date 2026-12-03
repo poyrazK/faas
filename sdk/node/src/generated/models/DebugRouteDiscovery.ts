@@ -5,6 +5,9 @@
 import type { DebugRouteFinding } from './DebugRouteFinding.js';
 import type { DebugRouteLatencyFinding } from './DebugRouteLatencyFinding.js';
 import type { DebugRouteStartupGroup } from './DebugRouteStartupGroup.js';
+/**
+ * Ranked route findings and attribution status for a closed window.
+ */
 export type DebugRouteDiscovery = {
   app_id: string;
   scope: string;

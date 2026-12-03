@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * Count-weighted latency for a route on one release and window.
+ */
 export type DebugRouteLatencyWindow = {
   window_start: string;
   window_end: string;

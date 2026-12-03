@@ -26,6 +26,8 @@ T = TypeVar("T", bound="DebugRouteLatencyFinding")
 
 @_attrs_define
 class DebugRouteLatencyFinding:
+    """The baseline and current latency observations for one route."""
+
     route: DebugRouteSelector
     baseline_basis: DebugRouteLatencyFindingBaselineBasis
     baseline: DebugRouteLatencyWindow

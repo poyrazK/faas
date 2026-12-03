@@ -15,6 +15,8 @@ T = TypeVar("T", bound="DebugRouteLatencyStartupBreakdown")
 
 @_attrs_define
 class DebugRouteLatencyStartupBreakdown:
+    """Baseline and current latency grouped by startup type."""
+
     warm: DebugRouteLatencyCohort
     cold_start: DebugRouteLatencyCohort
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)

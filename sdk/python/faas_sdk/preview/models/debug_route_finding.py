@@ -20,6 +20,8 @@ T = TypeVar("T", bound="DebugRouteFinding")
 
 @_attrs_define
 class DebugRouteFinding:
+    """Observed route failures and their confidence classification."""
+
     route: DebugRouteSelector
     request_count: int
     server_errors: int

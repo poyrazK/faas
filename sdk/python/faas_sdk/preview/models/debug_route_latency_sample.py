@@ -13,6 +13,8 @@ T = TypeVar("T", bound="DebugRouteLatencySample")
 
 @_attrs_define
 class DebugRouteLatencySample:
+    """One retained request with its deployment and measured latency."""
+
     request_id: UUID
     deployment_id: UUID
     status: int

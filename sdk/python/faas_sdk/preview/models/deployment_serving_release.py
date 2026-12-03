@@ -13,6 +13,8 @@ T = TypeVar("T", bound="DeploymentServingRelease")
 
 @_attrs_define
 class DeploymentServingRelease:
+    """A release receiving traffic when the failure evidence was read."""
+
     deployment_id: str
     traffic_percent: int
     revision: int | Unset = UNSET

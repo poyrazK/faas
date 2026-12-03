@@ -10,6 +10,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 	"unicode/utf8"
 )
@@ -200,11 +201,7 @@ func cmdDebugIncidentNote(args []string) int {
 	}
 	original := debugOriginalIncident(captures)
 	note.IncidentSHA256 = original.incidentDigest
-	if note.Reopens != "" {
-		if err := dir.validateDebugFollowUpReopening(original, note.Reopens); err != nil {
-			return printErr("Could not reopen the follow-up", err)
-		}
-	} else if note.FromResult != "" {
+	if note.FromResult != "" {
 		saved, err := dir.resultForCompletion(original, note.Completes, note.FromResult)
 		if err != nil {
 			return printErr("Could not complete the follow-up from the saved result", err)
@@ -236,6 +233,9 @@ func cmdDebugIncidentNote(args []string) int {
 	}
 	receipt, err := dir.appendNote(note)
 	if err != nil {
+		if note.Reopens != "" {
+			return printErr("Could not reopen the follow-up", err)
+		}
 		return printErr("Could not save the incident note", err)
 	}
 	if jsonOutput {
@@ -267,6 +267,24 @@ type debugIncidentNoteReceipt struct {
 }
 
 func (d *debugIncidentDirectory) appendNote(note debugIncidentNote) (debugIncidentNoteReceipt, error) {
+	lock, err := d.lockArtifacts(syscall.LOCK_EX)
+	if err != nil {
+		return debugIncidentNoteReceipt{}, err
+	}
+	defer func() { _ = lock.Close() }()
+	if note.Reopens != "" {
+		// Another writer or a merge can replace the active completion.
+		original, err := d.readBundleReview(debugIncidentBundleName)
+		if err != nil {
+			return debugIncidentNoteReceipt{}, err
+		}
+		if !note.belongsTo(original) {
+			return debugIncidentNoteReceipt{}, errors.New("the original incident capture changed")
+		}
+		if err := d.validateDebugFollowUpReopening(original, note.Reopens); err != nil {
+			return debugIncidentNoteReceipt{}, err
+		}
+	}
 	note.RecordedAt = time.Now().UTC()
 	data, err := json.Marshal(note)
 	if err != nil {
@@ -277,7 +295,7 @@ func (d *debugIncidentDirectory) appendNote(note debugIncidentNote) (debugIncide
 		return debugIncidentNoteReceipt{}, errors.New("the note exceeds the incident artifact size limit")
 	}
 	data = append(data, '\n')
-	if err := d.writeArtifact(name, data); err != nil {
+	if err := writeNewDebugArtifact(d.root, name, data); err != nil {
 		return debugIncidentNoteReceipt{}, err
 	}
 	return debugIncidentNoteReceipt{

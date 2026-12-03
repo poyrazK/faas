@@ -31854,11 +31854,11 @@ paths:
           in: query
           required: true
           schema: { type: string, format: date-time }
-          description: Exclusive end at a closed minute boundary, at least 30 seconds in the past.
+          description: End of the discovery window at a minute boundary at least 30 seconds ago.
         - name: environment
           in: query
           schema: { type: string }
-          description: Registered environment slug. Omit for the default scope.
+          description: Environment whose serving routes are ranked. Omit to rank the default scope.
         - name: signal
           in: query
           schema: { type: string, enum: [errors, latency], default: errors }
@@ -118621,6 +118621,7 @@ components:
 
     DeploymentServingRelease:
       type: object
+      description: A release receiving traffic when the failure evidence was read.
       required: [deployment_id, traffic_percent]
       properties:
         deployment_id: { type: string, pattern: '^[a-f0-9]{32}$' }
@@ -152587,6 +152588,7 @@ components:
 
     DebugRouteSelector:
       type: object
+      description: An HTTP method and exact normalized telemetry path.
       required: [method, path]
       properties:
         method: { type: string }
@@ -152594,6 +152596,7 @@ components:
 
     DebugRouteRecoveryExample:
       type: object
+      description: A retained 5xx request record from the route window.
       required: [request_id, deployment_id, status, received_at]
       properties:
         request_id: { type: string, format: uuid }
@@ -152603,6 +152606,7 @@ components:
 
     DebugRouteRecoveryEvidence:
       type: object
+      description: Request counts and retained evidence for one route and window.
       required: [app_id, scope, route, window_start, window_end, serving_deployment_ids, coverage, request_count, server_errors]
       properties:
         app_id: { type: string, format: uuid }
@@ -152641,6 +152645,7 @@ components:
 
     DebugRouteSuccessfulSample:
       type: object
+      description: A retained 2xx request paired with a 5xx from the same release.
       required: [failure_request_id, request_id, deployment_id, status, received_at]
       properties:
         failure_request_id: { type: string, format: uuid }
@@ -152662,6 +152667,7 @@ components:
 
     DebugRouteRolloutWindow:
       type: object
+      description: Observed route request and 5xx counts on one side of a rollout.
       required: [window_start, window_end, request_count, server_errors]
       properties:
         window_start: { type: string, format: date-time }
@@ -152672,6 +152678,7 @@ components:
 
     DebugRouteFinding:
       type: object
+      description: Observed route failures and their confidence classification.
       required: [route, request_count, server_errors, reason]
       properties:
         route: { $ref: '#/components/schemas/DebugRouteSelector' }
@@ -152681,6 +152688,7 @@ components:
 
     DebugRouteDiscovery:
       type: object
+      description: Ranked route findings and attribution status for a closed window.
       required: [app_id, scope, window_start, window_end, serving_deployment_ids, coverage, attribution_incomplete, findings, truncated]
       properties:
         app_id: { type: string, format: uuid }
@@ -152710,6 +152718,7 @@ components:
 
     DebugRouteLatencyFinding:
       type: object
+      description: The baseline and current latency observations for one route.
       required: [route, baseline_basis, baseline, current]
       properties:
         route: { $ref: '#/components/schemas/DebugRouteSelector' }
@@ -152724,6 +152733,7 @@ components:
 
     DebugRouteLatencyStartupBreakdown:
       type: object
+      description: Baseline and current latency grouped by startup type.
       required: [warm, cold_start]
       properties:
         warm: { $ref: '#/components/schemas/DebugRouteLatencyCohort' }
@@ -152731,6 +152741,7 @@ components:
 
     DebugRouteLatencyStartupWindow:
       type: object
+      description: Warm and cold-start latency measurements in one window.
       required: [warm, cold_start]
       properties:
         warm: { $ref: '#/components/schemas/DebugRouteLatencyCohortWindow' }
@@ -152745,6 +152756,7 @@ components:
 
     DebugRouteLatencyCohort:
       type: object
+      description: The baseline and current measurements for one startup group.
       required: [baseline, current]
       properties:
         baseline: { $ref: '#/components/schemas/DebugRouteLatencyCohortWindow' }
@@ -152752,6 +152764,7 @@ components:
 
     DebugRouteLatencyCohortWindow:
       type: object
+      description: Request count and available p95 for one startup group and window.
       required: [request_count]
       properties:
         request_count: { type: integer, format: int64, minimum: 0 }
@@ -152759,6 +152772,7 @@ components:
 
     DebugRouteLatencyWindow:
       type: object
+      description: Count-weighted latency for a route on one release and window.
       required: [window_start, window_end, deployment_id, request_count, p95_ms]
       properties:
         window_start: { type: string, format: date-time }
@@ -152769,6 +152783,7 @@ components:
 
     DebugRouteLatencySample:
       type: object
+      description: One retained request with its deployment and measured latency.
       required: [request_id, deployment_id, status, received_at, latency_ms]
       properties:
         request_id: { type: string, format: uuid }

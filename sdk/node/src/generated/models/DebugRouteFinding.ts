@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { DebugRouteSelector } from './DebugRouteSelector.js';
+/**
+ * Observed route failures and their confidence classification.
+ */
 export type DebugRouteFinding = {
   route: DebugRouteSelector;
   request_count: number;

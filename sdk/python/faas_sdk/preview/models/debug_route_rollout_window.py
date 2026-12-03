@@ -15,6 +15,8 @@ T = TypeVar("T", bound="DebugRouteRolloutWindow")
 
 @_attrs_define
 class DebugRouteRolloutWindow:
+    """Observed route request and 5xx counts on one side of a rollout."""
+
     window_start: datetime.datetime
     window_end: datetime.datetime
     request_count: int

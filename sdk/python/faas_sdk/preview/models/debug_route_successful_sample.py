@@ -13,6 +13,8 @@ T = TypeVar("T", bound="DebugRouteSuccessfulSample")
 
 @_attrs_define
 class DebugRouteSuccessfulSample:
+    """A retained 2xx request paired with a 5xx from the same release."""
+
     failure_request_id: UUID
     request_id: UUID
     deployment_id: UUID

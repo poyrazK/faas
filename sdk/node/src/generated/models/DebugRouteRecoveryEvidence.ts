@@ -11,6 +11,9 @@ import type { DebugRouteRolloutComparison } from './DebugRouteRolloutComparison.
 import type { DebugRouteSelector } from './DebugRouteSelector.js';
 import type { DebugRouteStartupGroup } from './DebugRouteStartupGroup.js';
 import type { DebugRouteSuccessfulSample } from './DebugRouteSuccessfulSample.js';
+/**
+ * Request counts and retained evidence for one route and window.
+ */
 export type DebugRouteRecoveryEvidence = {
   app_id: string;
   scope: string;

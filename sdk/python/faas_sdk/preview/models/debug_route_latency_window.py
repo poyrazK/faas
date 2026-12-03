@@ -13,6 +13,8 @@ T = TypeVar("T", bound="DebugRouteLatencyWindow")
 
 @_attrs_define
 class DebugRouteLatencyWindow:
+    """Count-weighted latency for a route on one release and window."""
+
     window_start: datetime.datetime
     window_end: datetime.datetime
     deployment_id: UUID

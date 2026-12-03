@@ -28,6 +28,8 @@ T = TypeVar("T", bound="DebugRouteDiscovery")
 
 @_attrs_define
 class DebugRouteDiscovery:
+    """Ranked route findings and attribution status for a closed window."""
+
     app_id: UUID
     scope: str
     window_start: datetime.datetime

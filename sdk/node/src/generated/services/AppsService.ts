@@ -7827,11 +7827,11 @@ export class AppsService {
      */
     slug: string,
     /**
-     * Exclusive end at a closed minute boundary, at least 30 seconds in the past.
+     * End of the discovery window at a minute boundary at least 30 seconds ago.
      */
     until: string,
     /**
-     * Registered environment slug. Omit for the default scope.
+     * Environment whose serving routes are ranked. Omit to rank the default scope.
      */
     environment?: string,
     /**

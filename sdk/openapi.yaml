@@ -41851,6 +41851,7 @@ components:
           items: {$ref: '#/components/schemas/DeploymentServingRelease'}
     DeploymentServingRelease:
       type: object
+      description: A release receiving traffic when the failure evidence was read.
       required: [deployment_id, traffic_percent]
       properties:
         deployment_id: {type: string, pattern: '^[a-f0-9]{32}$'}

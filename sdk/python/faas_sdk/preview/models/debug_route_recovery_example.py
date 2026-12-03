@@ -13,6 +13,8 @@ T = TypeVar("T", bound="DebugRouteRecoveryExample")
 
 @_attrs_define
 class DebugRouteRecoveryExample:
+    """A retained 5xx request record from the route window."""
+
     request_id: UUID
     deployment_id: UUID
     status: int
