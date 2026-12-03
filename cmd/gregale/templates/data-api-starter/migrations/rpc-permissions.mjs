@@ -49,13 +49,22 @@ async function rolePlan(client, requested) {
   return { role, owner: context.owner }
 }
 
+// Platform objects the Data API login is meant to reach (gregale data-api
+// history and search): history tables everyone may read (rows filtered by
+// gregale_history.visible), and the embedding queue functions ADR-20261129170000
+// grants the login, owned by the api schema owner with a pinned search_path.
+// Anything else outside api, or any write to history, still blocks.
+const platformOutsideRead = `NOT (n.nspname='gregale_history' AND c.relkind='r' AND NOT has_table_privilege($1,c.oid,'INSERT,UPDATE,DELETE'))`
+const platformDefiner = `NOT (n.nspname='api' AND p.proname IN ('gregale_embed_claim','gregale_embed_source','gregale_embed_store','gregale_embed_settle','gregale_embed_status')
+  AND p.proowner=(SELECT nspowner FROM pg_namespace WHERE nspname='api') AND p.proconfig @> ARRAY['search_path=pg_catalog, pg_temp'])`
+
 async function blockers(client, role) {
   const result = await client.query(`SELECT
     NOT has_database_privilege($1,current_database(),'CONNECT') OR has_database_privilege($1,current_database(),'CREATE,TEMPORARY') AS database_unsafe,
     NOT has_schema_privilege($1,'api','USAGE') OR EXISTS(SELECT 1 FROM pg_namespace n WHERE n.nspname !~ '^pg_' AND n.nspname<>'information_schema' AND has_schema_privilege($1,n.oid,'CREATE')) AS schema_unsafe,
     EXISTS(SELECT 1 FROM pg_shdepend WHERE refclassid='pg_authid'::regclass AND refobjid=$2::oid AND deptype='o') AS owns_objects,
-    EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname NOT IN ('api','information_schema') AND n.nspname !~ '^pg_' AND c.relkind IN ('r','p','v','m','f') AND has_table_privilege($1,c.oid,'SELECT,INSERT,UPDATE,DELETE')) AS outside_table_access,
-    EXISTS(SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname IN ('api','public') AND p.prosecdef AND has_function_privilege($1,p.oid,'EXECUTE')) AS definer_execution`, [role.name, role.oid])
+    EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname NOT IN ('api','information_schema') AND n.nspname !~ '^pg_' AND c.relkind IN ('r','p','v','m','f') AND has_table_privilege($1,c.oid,'SELECT,INSERT,UPDATE,DELETE') AND ${platformOutsideRead}) AS outside_table_access,
+    EXISTS(SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname IN ('api','public') AND p.prosecdef AND has_function_privilege($1,p.oid,'EXECUTE') AND ${platformDefiner}) AS definer_execution`, [role.name, role.oid])
   const problems = Object.entries(result.rows[0]).filter(([, value]) => value).map(([key]) => key)
   const relations = await client.query(`SELECT c.relname AS name FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
     WHERE n.nspname='api' AND ((c.relkind IN ('r','p','v','m','f') AND (
