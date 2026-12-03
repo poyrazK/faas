@@ -1154,8 +1154,8 @@ func TestEnsureBases_NilRefsIsNoOp(t *testing.T) {
 // runtime's row wasn't deleted; either trips Tier 1 PR 2's load-bearing
 // promise of "every runtime base auto-stages on imaged startup".
 //
-// ADR-053: 7 rows now (added RuntimeDebianParent at index 0). The
-// Debian-backed Node 24 and Python 3.12 rows declare ParentRef:
+// ADR-053: RuntimeDebianParent is at index 0. The Debian-backed Node 24,
+// Node 22 Debian (ADR-1500 amendment 5) and Python 3.12 rows declare ParentRef:
 // BaseRefDebianParent and pull the parent's tree via the parent-ref branch.
 // Node 22 (Alpine) and Python 3.13 (Wolfi) are standalone full-chain rows.
 // The parent row stays first so its stage failure aborts the loop before any
@@ -1163,7 +1163,7 @@ func TestEnsureBases_NilRefsIsNoOp(t *testing.T) {
 func TestDefaultRuntimeBaseRefs_HasExpectedRuntimes(t *testing.T) {
 	want := []string{
 		RuntimeDebianParent,
-		RuntimeNode22, RuntimeNode24,
+		RuntimeNode22, RuntimeNode24, RuntimeNode22Debian,
 		RuntimePython312, RuntimePython313,
 		RuntimeGo124, RuntimeGo124Alpine,
 	}
@@ -1182,7 +1182,7 @@ func TestDefaultRuntimeBaseRefs_HasExpectedRuntimes(t *testing.T) {
 		// ADR-053: only OCI chains derived from the Debian parent may use
 		// ParentRef. The Alpine and Wolfi runtimes are standalone.
 		switch r.Runtime {
-		case RuntimeNode24, RuntimePython312:
+		case RuntimeNode24, RuntimeNode22Debian, RuntimePython312:
 			if r.ParentRef != BaseRefDebianParent {
 				t.Errorf("row %d (%s) ParentRef = %q, want %q (ADR-053)",
 					i, r.Runtime, r.ParentRef, BaseRefDebianParent)

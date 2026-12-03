@@ -243,6 +243,7 @@ delivers it. Enforced by `pkg/daemonunitspec/envcontract_test.go` (ADR-143).
 | `FAAS_DEPLOY_BASE_REF_GO124_ALPINE` | shared | `envfile` |  |  | `` |  |
 | `FAAS_DEPLOY_BASE_REF_MINIMAL` | shared | `envfile` |  |  | `` |  |
 | `FAAS_DEPLOY_BASE_REF_NODE22` | shared | `envfile` |  |  | `` |  |
+| `FAAS_DEPLOY_BASE_REF_NODE22_DEBIAN` | shared | `envfile` |  |  | `` |  |
 | `FAAS_DEPLOY_BASE_REF_NODE24` | shared | `envfile` |  |  | `` |  |
 | `FAAS_DEPLOY_BASE_REF_PYTHON312` | shared | `envfile` |  |  | `` |  |
 | `FAAS_DEPLOY_BASE_REF_PYTHON313` | shared | `envfile` |  |  | `` |  |
