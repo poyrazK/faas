@@ -19221,6 +19221,7 @@
     "columns": [
       "account_id",
       "created_at",
+      "default_preview_mode",
       "id",
       "install_id",
       "org_id",

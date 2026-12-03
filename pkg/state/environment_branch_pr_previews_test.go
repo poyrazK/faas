@@ -18,8 +18,9 @@ func TestPgEnvironmentBranchPRPreviews(t *testing.T) {
 	environmentBranchPRPreviews(t, s)
 }
 
-// ADR-20261113121342: a project's GitHub policy stores its preview mode, app
-// by default, and a branch made for a pull request records its number.
+// ADR-20261113121342: a project's GitHub policy stores its preview mode, branch
+// for a new project and app for one with no row, and a branch made for a
+// pull request records its number.
 func environmentBranchPRPreviews(t *testing.T, s contractTestStore) {
 	t.Helper()
 	ctx := context.Background()
@@ -35,9 +36,14 @@ func environmentBranchPRPreviews(t *testing.T, s contractTestStore) {
 	if !ok {
 		t.Fatal("store has no GitHub deployment policies")
 	}
+	// A new project starts on branch previews (amendment 2026-12-03); a
+	// project with no policy row, made before, stays on app previews.
 	defaults, err := policies.GetGitHubDeployPolicy(ctx, project.ID, acct.ID)
-	if err != nil || defaults.PreviewMode != state.PreviewModeApp {
-		t.Fatalf("default policy = %+v, %v; want preview mode app", defaults, err)
+	if err != nil || defaults.PreviewMode != state.PreviewModeBranch {
+		t.Fatalf("new project's policy = %+v, %v; want preview mode branch", defaults, err)
+	}
+	if legacy := state.DefaultGitHubDeployPolicy(project.ID, acct.ID); legacy.PreviewMode != state.PreviewModeApp {
+		t.Fatalf("policy of a project with no row = %+v; want preview mode app", legacy)
 	}
 	unset := defaults
 	unset.PreviewMode = ""
