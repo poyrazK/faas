@@ -12,6 +12,8 @@ CREATE TABLE release_event_routing_deferred_retries (
     state text NOT NULL DEFAULT 'waiting' CHECK (state IN ('waiting','queued','stopped')),
     reason text NOT NULL DEFAULT '',
     next_attempt_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    -- Unexpected failures in a row; the worker backs off on each.
+    failed_attempts integer NOT NULL DEFAULT 0 CHECK (failed_attempts >= 0),
     PRIMARY KEY (job_id,outbox_id,generation),
     FOREIGN KEY (job_id,outbox_id) REFERENCES event_replay_job_items(job_id,outbox_id) ON DELETE CASCADE,
     CHECK ((state='stopped') = (reason<>''))

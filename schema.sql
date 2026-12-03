@@ -64182,7 +64182,9 @@ CREATE TABLE public.release_event_routing_deferred_retries (
     state text DEFAULT 'waiting'::text NOT NULL,
     reason text DEFAULT ''::text NOT NULL,
     next_attempt_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    failed_attempts integer DEFAULT 0 NOT NULL,
     CONSTRAINT release_event_routing_deferred_retries_check CHECK (((state = 'stopped'::text) = (reason <> ''::text))),
+    CONSTRAINT release_event_routing_deferred_retries_failed_attempts_check CHECK ((failed_attempts >= 0)),
     CONSTRAINT release_event_routing_deferred_retries_generation_check CHECK ((generation > 0)),
     CONSTRAINT release_event_routing_deferred_retries_state_check CHECK ((state = ANY (ARRAY['waiting'::text, 'queued'::text, 'stopped'::text])))
 );
@@ -64608,7 +64610,9 @@ CREATE TABLE public.release_event_routing_retry_batch_items (
     state text DEFAULT 'pending'::text NOT NULL,
     reason text DEFAULT ''::text NOT NULL,
     next_attempt_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    failed_attempts integer DEFAULT 0 NOT NULL,
     CONSTRAINT release_event_routing_retry_batch_items_check CHECK (((state = 'stopped'::text) = (reason <> ''::text))),
+    CONSTRAINT release_event_routing_retry_batch_items_failed_attempts_check CHECK ((failed_attempts >= 0)),
     CONSTRAINT release_event_routing_retry_batch_items_state_check CHECK ((state = ANY (ARRAY['pending'::text, 'waiting'::text, 'queued'::text, 'stopped'::text])))
 );
 

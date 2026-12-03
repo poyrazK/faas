@@ -699,7 +699,6 @@ type Querier interface {
 	ClaimQueuedProfileCapture(ctx context.Context, db DBTX, arg ClaimQueuedProfileCaptureParams) (ClaimQueuedProfileCaptureRow, error)
 	ClaimReadinessSubscriptions(ctx context.Context, db DBTX, arg ClaimReadinessSubscriptionsParams) ([]CustomerWorkflowReadinessSubscription, error)
 	ClaimRegressionActionReceipt(ctx context.Context, db DBTX, arg ClaimRegressionActionReceiptParams) error
-	ClaimReleaseEventRoutingDeferredRetry(ctx context.Context, db DBTX, nowAt pgtype.Timestamptz) (ClaimReleaseEventRoutingDeferredRetryRow, error)
 	ClaimReleaseEventRoutingHandlerRetryProtectionWarning(ctx context.Context, db DBTX, arg ClaimReleaseEventRoutingHandlerRetryProtectionWarningParams) (ClaimReleaseEventRoutingHandlerRetryProtectionWarningRow, error)
 	ClaimReleaseEventRoutingHandlerRetrySelectionItem(ctx context.Context, db DBTX, arg ClaimReleaseEventRoutingHandlerRetrySelectionItemParams) (ClaimReleaseEventRoutingHandlerRetrySelectionItemRow, error)
 	ClaimReleaseEventRoutingHandlerRetrySelectionNotice(ctx context.Context, db DBTX, nowAt pgtype.Timestamptz) (ClaimReleaseEventRoutingHandlerRetrySelectionNoticeRow, error)
@@ -5565,6 +5564,7 @@ type Querier interface {
 	// Acquire the outbox's FK owners before the watch row and acceptance fence.
 	LockReleaseEventLossWatchOwners(ctx context.Context, db DBTX, windowID pgtype.UUID) (pgtype.UUID, error)
 	LockReleaseEventRecoveryReceipts(ctx context.Context, db DBTX, arg LockReleaseEventRecoveryReceiptsParams) error
+	LockReleaseEventRoutingDeferredRetry(ctx context.Context, db DBTX, arg LockReleaseEventRoutingDeferredRetryParams) (int32, error)
 	LockReleaseEventRoutingFence(ctx context.Context, db DBTX, deploymentID pgtype.UUID) (pgtype.UUID, error)
 	LockReleaseEventRoutingHandlerRetrySelectionForCancellation(ctx context.Context, db DBTX, arg LockReleaseEventRoutingHandlerRetrySelectionForCancellationParams) (pgtype.UUID, error)
 	LockReleaseEventRoutingReceiptWatchAccount(ctx context.Context, db DBTX, accountID pgtype.UUID) error
@@ -5943,6 +5943,9 @@ type Querier interface {
 	// abuse hold, wait like its workflow schedules do; restoring the app or
 	// lifting the hold resumes them (async assessment 2026-11-28).
 	NextFairDueWorkflowRun(ctx context.Context, db DBTX, arg NextFairDueWorkflowRunParams) (NextFairDueWorkflowRunRow, error)
+	// Takes no lock: the worker locks the grant, then the job, then the row
+	// (LockReleaseEventRoutingDeferredRetry), the order every retry path uses.
+	NextReleaseEventRoutingDeferredRetry(ctx context.Context, db DBTX, nowAt pgtype.Timestamptz) (NextReleaseEventRoutingDeferredRetryRow, error)
 	NextStoredWorkflowVersion(ctx context.Context, db DBTX) (int64, error)
 	// ----------------------------------------------------------------------
 	// NodeLifecycleStore (Workstream B, issue #1184)

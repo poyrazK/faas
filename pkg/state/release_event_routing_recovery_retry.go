@@ -36,8 +36,8 @@ func (s *PgStore) RetryReleaseEventRoutingRecoveryItem(ctx context.Context, acco
 		return out, err
 	}
 	defer rollbackOrgAccess(ctx, tx)
-	// Re-check the grant and publisher org inside the transaction, in the same
-	// lock order as the deferred and batch retry paths.
+	// Re-check the grant and publisher org inside the transaction. Like every
+	// retry path, take the grant locks before the replay job's row lock.
 	if err := checkRoutingRetryAuthorization(ctx, sqlc.New(), tx, authorization, retry.scope.AccountID); err != nil {
 		return out, err
 	}

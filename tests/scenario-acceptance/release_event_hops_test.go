@@ -798,10 +798,13 @@ func assertReleaseRoutingRecoveryStatus(t *testing.T, pool *pgxpool.Pool, store 
 		!request.ExpectedAcceptedAt.Equal(acceptedAt) || request.ExpectedGeneration != strconv.FormatInt(work.Generation, 10) {
 		t.Fatalf("retry details lost the acceptance or generation: %+v", request)
 	}
+	publisher, err := store.AppByID(ctx, app)
+	mustOutputAssertion(t, err)
+	authorization := state.RoutingRecoveryRetryAuthorization{AppOrgID: publisher.OrgID, Actor: state.OrgAccessFence{AccountID: account}}
 	retry := func(request api.ReleaseEventRoutingRecoveryRetryRequest) (api.EventReplayBackfillRetryResponse, error) {
-		return store.RetryReleaseEventRoutingRecoveryItem(ctx, account, app, deployment, incident, request)
+		return store.RetryReleaseEventRoutingRecoveryItem(ctx, account, app, deployment, incident, request, authorization)
 	}
-	if _, err := store.RetryReleaseEventRoutingRecoveryItem(ctx, account, app, deployment, uuid.NewString(), request); !errors.Is(err, state.ErrNotFound) {
+	if _, err := store.RetryReleaseEventRoutingRecoveryItem(ctx, account, app, deployment, uuid.NewString(), request, authorization); !errors.Is(err, state.ErrNotFound) {
 		t.Fatalf("retry under an unrelated incident: %v", err)
 	}
 	wrongAcceptance := request
@@ -839,9 +842,6 @@ func assertReleaseRoutingRecoveryStatus(t *testing.T, pool *pgxpool.Pool, store 
 		t.Fatalf("new failed generation should have its own retry details: %+v", page)
 	}
 	request = *page.Items[0].Retry
-	publisher, err := store.AppByID(ctx, app)
-	mustOutputAssertion(t, err)
-	authorization := state.RoutingRecoveryRetryAuthorization{AppOrgID: publisher.OrgID, Actor: state.OrgAccessFence{AccountID: account}}
 	deferRetry := func(request api.ReleaseEventRoutingRecoveryRetryRequest) {
 		t.Helper()
 		if _, err := retry(request); !errors.Is(err, state.ErrEventReplayBackfillQuota) {

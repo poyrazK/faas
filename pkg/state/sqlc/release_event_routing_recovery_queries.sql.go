@@ -77,60 +77,21 @@ func (q *Queries) AuthorizeReleaseEventRoutingRecoveryAdmission(ctx context.Cont
 	return err
 }
 
-const claimReleaseEventRoutingDeferredRetry = `-- name: ClaimReleaseEventRoutingDeferredRetry :one
-SELECT d.job_id,d.outbox_id,d.generation,d.accepted_at,d.confirmed_access,j.account_id,w.app_id,w.deployment_id,r.incident_id
-FROM release_event_routing_deferred_retries d
-JOIN event_replay_jobs j ON j.id=d.job_id
-JOIN release_event_routing_recoveries r ON r.job_id=j.id
-JOIN release_event_routing_incidents i ON i.id=r.incident_id
-JOIN release_event_windows w ON w.id=i.window_id
-WHERE d.state='waiting' AND d.next_attempt_at<=$1::timestamptz
-ORDER BY d.next_attempt_at,d.job_id,d.outbox_id,d.generation
-LIMIT 1 FOR UPDATE OF j SKIP LOCKED
-`
-
-type ClaimReleaseEventRoutingDeferredRetryRow struct {
-	JobID           pgtype.UUID
-	OutboxID        int64
-	Generation      int64
-	AcceptedAt      pgtype.Timestamptz
-	ConfirmedAccess []byte
-	AccountID       pgtype.UUID
-	AppID           pgtype.UUID
-	DeploymentID    pgtype.UUID
-	IncidentID      pgtype.UUID
-}
-
-func (q *Queries) ClaimReleaseEventRoutingDeferredRetry(ctx context.Context, db DBTX, nowAt pgtype.Timestamptz) (ClaimReleaseEventRoutingDeferredRetryRow, error) {
-	row := db.QueryRow(ctx, claimReleaseEventRoutingDeferredRetry, nowAt)
-	var i ClaimReleaseEventRoutingDeferredRetryRow
-	err := row.Scan(
-		&i.JobID,
-		&i.OutboxID,
-		&i.Generation,
-		&i.AcceptedAt,
-		&i.ConfirmedAccess,
-		&i.AccountID,
-		&i.AppID,
-		&i.DeploymentID,
-		&i.IncidentID,
-	)
-	return i, err
-}
-
 const finishReleaseEventRoutingDeferredRetry = `-- name: FinishReleaseEventRoutingDeferredRetry :exec
 UPDATE release_event_routing_deferred_retries
-SET state=$1::text,reason=$2::text,next_attempt_at=$3::timestamptz
-WHERE job_id=$4::uuid AND outbox_id=$5::bigint AND generation=$6::bigint AND state='waiting'
+SET state=$1::text,reason=$2::text,next_attempt_at=$3::timestamptz,
+    failed_attempts=$4::integer
+WHERE job_id=$5::uuid AND outbox_id=$6::bigint AND generation=$7::bigint AND state='waiting'
 `
 
 type FinishReleaseEventRoutingDeferredRetryParams struct {
-	State         string
-	Reason        string
-	NextAttemptAt pgtype.Timestamptz
-	JobID         pgtype.UUID
-	OutboxID      int64
-	Generation    int64
+	State          string
+	Reason         string
+	NextAttemptAt  pgtype.Timestamptz
+	FailedAttempts int32
+	JobID          pgtype.UUID
+	OutboxID       int64
+	Generation     int64
 }
 
 func (q *Queries) FinishReleaseEventRoutingDeferredRetry(ctx context.Context, db DBTX, arg FinishReleaseEventRoutingDeferredRetryParams) error {
@@ -138,6 +99,7 @@ func (q *Queries) FinishReleaseEventRoutingDeferredRetry(ctx context.Context, db
 		arg.State,
 		arg.Reason,
 		arg.NextAttemptAt,
+		arg.FailedAttempts,
 		arg.JobID,
 		arg.OutboxID,
 		arg.Generation,
@@ -257,6 +219,32 @@ func (q *Queries) ListReleaseEventRoutingRecoveryStatusItems(ctx context.Context
 	return items, nil
 }
 
+const lockReleaseEventRoutingDeferredRetry = `-- name: LockReleaseEventRoutingDeferredRetry :one
+SELECT failed_attempts FROM release_event_routing_deferred_retries
+WHERE job_id=$1::uuid AND outbox_id=$2::bigint AND generation=$3::bigint
+    AND state='waiting' AND next_attempt_at<=$4::timestamptz
+FOR UPDATE
+`
+
+type LockReleaseEventRoutingDeferredRetryParams struct {
+	JobID      pgtype.UUID
+	OutboxID   int64
+	Generation int64
+	NowAt      pgtype.Timestamptz
+}
+
+func (q *Queries) LockReleaseEventRoutingDeferredRetry(ctx context.Context, db DBTX, arg LockReleaseEventRoutingDeferredRetryParams) (int32, error) {
+	row := db.QueryRow(ctx, lockReleaseEventRoutingDeferredRetry,
+		arg.JobID,
+		arg.OutboxID,
+		arg.Generation,
+		arg.NowAt,
+	)
+	var failed_attempts int32
+	err := row.Scan(&failed_attempts)
+	return failed_attempts, err
+}
+
 const lockReleaseEventRoutingRecoveryFence = `-- name: LockReleaseEventRoutingRecoveryFence :one
 SELECT revision FROM release_event_routing_fences WHERE account_id=$1 FOR SHARE
 `
@@ -328,6 +316,49 @@ func (q *Queries) LockReleaseEventRoutingRetryReceipt(ctx context.Context, db DB
 		&i.RecipientProgress,
 		&i.RecipientClaims,
 		&i.CustomerStorageBytes,
+	)
+	return i, err
+}
+
+const nextReleaseEventRoutingDeferredRetry = `-- name: NextReleaseEventRoutingDeferredRetry :one
+SELECT d.job_id,d.outbox_id,d.generation,d.accepted_at,d.confirmed_access,j.account_id,w.app_id,w.deployment_id,r.incident_id
+FROM release_event_routing_deferred_retries d
+JOIN event_replay_jobs j ON j.id=d.job_id
+JOIN release_event_routing_recoveries r ON r.job_id=j.id
+JOIN release_event_routing_incidents i ON i.id=r.incident_id
+JOIN release_event_windows w ON w.id=i.window_id
+WHERE d.state='waiting' AND d.next_attempt_at<=$1::timestamptz
+ORDER BY d.next_attempt_at,d.job_id,d.outbox_id,d.generation
+LIMIT 1
+`
+
+type NextReleaseEventRoutingDeferredRetryRow struct {
+	JobID           pgtype.UUID
+	OutboxID        int64
+	Generation      int64
+	AcceptedAt      pgtype.Timestamptz
+	ConfirmedAccess []byte
+	AccountID       pgtype.UUID
+	AppID           pgtype.UUID
+	DeploymentID    pgtype.UUID
+	IncidentID      pgtype.UUID
+}
+
+// Takes no lock: the worker locks the grant, then the job, then the row
+// (LockReleaseEventRoutingDeferredRetry), the order every retry path uses.
+func (q *Queries) NextReleaseEventRoutingDeferredRetry(ctx context.Context, db DBTX, nowAt pgtype.Timestamptz) (NextReleaseEventRoutingDeferredRetryRow, error) {
+	row := db.QueryRow(ctx, nextReleaseEventRoutingDeferredRetry, nowAt)
+	var i NextReleaseEventRoutingDeferredRetryRow
+	err := row.Scan(
+		&i.JobID,
+		&i.OutboxID,
+		&i.Generation,
+		&i.AcceptedAt,
+		&i.ConfirmedAccess,
+		&i.AccountID,
+		&i.AppID,
+		&i.DeploymentID,
+		&i.IncidentID,
 	)
 	return i, err
 }
@@ -738,7 +769,7 @@ JOIN event_fanout_recipients r ON r.outbox_id=i.outbox_id AND r.backfill_job_id=
 WHERE i.job_id=$3::uuid AND i.outbox_id=$4::bigint
     AND i.accepted_at=$5::timestamptz AND i.state='failed' AND i.retryable
 ON CONFLICT (job_id,outbox_id,generation) DO UPDATE
-    SET state='waiting',reason='',next_attempt_at=clock_timestamp(),confirmed_access=excluded.confirmed_access
+    SET state='waiting',reason='',next_attempt_at=clock_timestamp(),confirmed_access=excluded.confirmed_access,failed_attempts=0
     WHERE d.state='stopped'
 `
 

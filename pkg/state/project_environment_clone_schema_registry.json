@@ -19843,6 +19843,7 @@
     "columns": [
       "accepted_at",
       "confirmed_access",
+      "failed_attempts",
       "generation",
       "job_id",
       "next_attempt_at",
@@ -19874,6 +19875,7 @@
       "batch_id",
       "event_id",
       "event_source",
+      "failed_attempts",
       "generation",
       "job_id",
       "next_attempt_at",

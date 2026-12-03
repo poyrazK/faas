@@ -16352,6 +16352,7 @@ type ReleaseEventRoutingDeferredRetry struct {
 	State           string
 	Reason          string
 	NextAttemptAt   pgtype.Timestamptz
+	FailedAttempts  int32
 }
 
 type ReleaseEventRoutingFence struct {
@@ -16588,17 +16589,18 @@ type ReleaseEventRoutingRetryBatchHandlerReplay struct {
 }
 
 type ReleaseEventRoutingRetryBatchItem struct {
-	BatchID       pgtype.UUID
-	Position      int32
-	JobID         pgtype.UUID
-	OutboxID      int64
-	Generation    int64
-	AcceptedAt    pgtype.Timestamptz
-	EventSource   pgtype.Text
-	EventID       pgtype.Text
-	State         string
-	Reason        string
-	NextAttemptAt pgtype.Timestamptz
+	BatchID        pgtype.UUID
+	Position       int32
+	JobID          pgtype.UUID
+	OutboxID       int64
+	Generation     int64
+	AcceptedAt     pgtype.Timestamptz
+	EventSource    pgtype.Text
+	EventID        pgtype.Text
+	State          string
+	Reason         string
+	NextAttemptAt  pgtype.Timestamptz
+	FailedAttempts int32
 }
 
 type ReleaseEventRoutingRetryBatchNotice struct {

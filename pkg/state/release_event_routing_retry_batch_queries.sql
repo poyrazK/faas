@@ -163,7 +163,7 @@ SET cancelled_at=clock_timestamp(),cancelled_by_account_id=sqlc.arg(actor_accoun
 WHERE id=sqlc.arg(batch_id)::uuid;
 
 -- name: ClaimReleaseEventRoutingRetryBatchItem :one
-SELECT i.batch_id,i.position,i.job_id,i.outbox_id,i.generation,i.accepted_at,i.state,b.confirmed_access,
+SELECT i.batch_id,i.position,i.job_id,i.outbox_id,i.generation,i.accepted_at,i.state,i.failed_attempts,b.confirmed_access,
        b.incident_id,w.app_id,w.deployment_id,a.account_id
 FROM release_event_routing_retry_batch_items i
 JOIN release_event_routing_retry_batches b ON b.id=i.batch_id
@@ -176,7 +176,8 @@ LIMIT 1 FOR UPDATE OF i SKIP LOCKED;
 
 -- name: FinishReleaseEventRoutingRetryBatchItem :exec
 UPDATE release_event_routing_retry_batch_items
-SET state=sqlc.arg(state)::text,reason=sqlc.arg(reason)::text,next_attempt_at=sqlc.arg(next_attempt_at)::timestamptz
+SET state=sqlc.arg(state)::text,reason=sqlc.arg(reason)::text,next_attempt_at=sqlc.arg(next_attempt_at)::timestamptz,
+    failed_attempts=sqlc.arg(failed_attempts)::integer
 WHERE batch_id=sqlc.arg(batch_id)::uuid AND position=sqlc.arg(position)::integer;
 
 -- name: StartReleaseEventRoutingRetryBatchDelivery :exec

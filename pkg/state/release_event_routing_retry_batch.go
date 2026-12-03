@@ -387,9 +387,10 @@ func (s *PgStore) ProcessNextReleaseEventRoutingRetryBatchItem(ctx context.Conte
 	if retryErr != nil {
 		status = item.State
 	}
-	next := now.Add(api.PostReleaseWatchCheckIntervalSeconds * time.Second)
+	next, failedAttempts := routingRetryNextAttempt(now, item.FailedAttempts, retryErr)
 	if err := q.FinishReleaseEventRoutingRetryBatchItem(ctx, tx, sqlc.FinishReleaseEventRoutingRetryBatchItemParams{
 		BatchID: item.BatchID, Position: item.Position, State: status, Reason: reason, NextAttemptAt: pgtypeFromTime(next),
+		FailedAttempts: failedAttempts,
 	}); err != nil {
 		return false, err
 	}

@@ -219,19 +219,27 @@ func (h Handler) RetryRoutingRecoveryItem(w http.ResponseWriter, r *http.Request
 	}
 }
 
+// routingRecoveryRetryAuthorization records the grant that confirmed a retry.
+// An organization-owned key is kept with it, so a worker that runs the retry
+// later checks the key's own row rather than its minter's membership.
 func routingRecoveryRetryAuthorization(r *http.Request, acct state.Account, orgID string) state.RoutingRecoveryRetryAuthorization {
+	authorization := state.RoutingRecoveryRetryAuthorization{AppOrgID: orgID}
+	if p, ok := state.OrgKeyPrincipalFrom(r.Context()); ok {
+		authorization.OrgKey = &p
+	}
 	if grant, ok := appaccess.From(r); ok {
-		return state.RoutingRecoveryRetryAuthorization{AppOrgID: orgID, Actor: grant.Fence}
+		authorization.Actor = grant.Fence
+		return authorization
 	}
 	actor, key, ok := middleware.AccountFromContext(r)
 	if !ok {
 		actor = acct
 	}
-	fence := state.OrgAccessFence{AccountID: actor.ID}
+	authorization.Actor = state.OrgAccessFence{AccountID: actor.ID}
 	if key != nil {
-		fence.CredentialID, fence.CredentialOrgID, fence.AppID = key.ID, key.OrgID, key.AppID
+		authorization.Actor.CredentialID, authorization.Actor.CredentialOrgID, authorization.Actor.AppID = key.ID, key.OrgID, key.AppID
 	}
-	return state.RoutingRecoveryRetryAuthorization{AppOrgID: orgID, Actor: fence}
+	return authorization
 }
 
 func (h Handler) writeRoutingRecoveryProblem(w http.ResponseWriter, r *http.Request, err error) {

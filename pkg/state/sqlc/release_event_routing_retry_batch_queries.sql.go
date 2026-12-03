@@ -41,7 +41,7 @@ func (q *Queries) CaptureReleaseEventRoutingRetryBatchHandlerReplay(ctx context.
 }
 
 const claimReleaseEventRoutingRetryBatchItem = `-- name: ClaimReleaseEventRoutingRetryBatchItem :one
-SELECT i.batch_id,i.position,i.job_id,i.outbox_id,i.generation,i.accepted_at,i.state,b.confirmed_access,
+SELECT i.batch_id,i.position,i.job_id,i.outbox_id,i.generation,i.accepted_at,i.state,i.failed_attempts,b.confirmed_access,
        b.incident_id,w.app_id,w.deployment_id,a.account_id
 FROM release_event_routing_retry_batch_items i
 JOIN release_event_routing_retry_batches b ON b.id=i.batch_id
@@ -61,6 +61,7 @@ type ClaimReleaseEventRoutingRetryBatchItemRow struct {
 	Generation      int64
 	AcceptedAt      pgtype.Timestamptz
 	State           string
+	FailedAttempts  int32
 	ConfirmedAccess []byte
 	IncidentID      pgtype.UUID
 	AppID           pgtype.UUID
@@ -79,6 +80,7 @@ func (q *Queries) ClaimReleaseEventRoutingRetryBatchItem(ctx context.Context, db
 		&i.Generation,
 		&i.AcceptedAt,
 		&i.State,
+		&i.FailedAttempts,
 		&i.ConfirmedAccess,
 		&i.IncidentID,
 		&i.AppID,
@@ -231,16 +233,18 @@ func (q *Queries) FindReleaseEventRoutingRetryBatchSubmission(ctx context.Contex
 
 const finishReleaseEventRoutingRetryBatchItem = `-- name: FinishReleaseEventRoutingRetryBatchItem :exec
 UPDATE release_event_routing_retry_batch_items
-SET state=$1::text,reason=$2::text,next_attempt_at=$3::timestamptz
-WHERE batch_id=$4::uuid AND position=$5::integer
+SET state=$1::text,reason=$2::text,next_attempt_at=$3::timestamptz,
+    failed_attempts=$4::integer
+WHERE batch_id=$5::uuid AND position=$6::integer
 `
 
 type FinishReleaseEventRoutingRetryBatchItemParams struct {
-	State         string
-	Reason        string
-	NextAttemptAt pgtype.Timestamptz
-	BatchID       pgtype.UUID
-	Position      int32
+	State          string
+	Reason         string
+	NextAttemptAt  pgtype.Timestamptz
+	FailedAttempts int32
+	BatchID        pgtype.UUID
+	Position       int32
 }
 
 func (q *Queries) FinishReleaseEventRoutingRetryBatchItem(ctx context.Context, db DBTX, arg FinishReleaseEventRoutingRetryBatchItemParams) error {
@@ -248,6 +252,7 @@ func (q *Queries) FinishReleaseEventRoutingRetryBatchItem(ctx context.Context, d
 		arg.State,
 		arg.Reason,
 		arg.NextAttemptAt,
+		arg.FailedAttempts,
 		arg.BatchID,
 		arg.Position,
 	)

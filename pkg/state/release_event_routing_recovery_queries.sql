@@ -91,13 +91,15 @@ JOIN event_fanout_recipients r ON r.outbox_id=i.outbox_id AND r.backfill_job_id=
 WHERE i.job_id=sqlc.arg(job_id)::uuid AND i.outbox_id=sqlc.arg(outbox_id)::bigint
     AND i.accepted_at=sqlc.arg(accepted_at)::timestamptz AND i.state='failed' AND i.retryable
 ON CONFLICT (job_id,outbox_id,generation) DO UPDATE
-    SET state='waiting',reason='',next_attempt_at=clock_timestamp(),confirmed_access=excluded.confirmed_access
+    SET state='waiting',reason='',next_attempt_at=clock_timestamp(),confirmed_access=excluded.confirmed_access,failed_attempts=0
     WHERE d.state='stopped';
 
 -- name: ReadReleaseEventRoutingDeferredRetry :one
 SELECT state FROM release_event_routing_deferred_retries WHERE job_id=$1 AND outbox_id=$2 AND generation=$3;
 
--- name: ClaimReleaseEventRoutingDeferredRetry :one
+-- Takes no lock: the worker locks the grant, then the job, then the row
+-- (LockReleaseEventRoutingDeferredRetry), the order every retry path uses.
+-- name: NextReleaseEventRoutingDeferredRetry :one
 SELECT d.job_id,d.outbox_id,d.generation,d.accepted_at,d.confirmed_access,j.account_id,w.app_id,w.deployment_id,r.incident_id
 FROM release_event_routing_deferred_retries d
 JOIN event_replay_jobs j ON j.id=d.job_id
@@ -106,11 +108,18 @@ JOIN release_event_routing_incidents i ON i.id=r.incident_id
 JOIN release_event_windows w ON w.id=i.window_id
 WHERE d.state='waiting' AND d.next_attempt_at<=sqlc.arg(now_at)::timestamptz
 ORDER BY d.next_attempt_at,d.job_id,d.outbox_id,d.generation
-LIMIT 1 FOR UPDATE OF j SKIP LOCKED;
+LIMIT 1;
+
+-- name: LockReleaseEventRoutingDeferredRetry :one
+SELECT failed_attempts FROM release_event_routing_deferred_retries
+WHERE job_id=sqlc.arg(job_id)::uuid AND outbox_id=sqlc.arg(outbox_id)::bigint AND generation=sqlc.arg(generation)::bigint
+    AND state='waiting' AND next_attempt_at<=sqlc.arg(now_at)::timestamptz
+FOR UPDATE;
 
 -- name: FinishReleaseEventRoutingDeferredRetry :exec
 UPDATE release_event_routing_deferred_retries
-SET state=sqlc.arg(state)::text,reason=sqlc.arg(reason)::text,next_attempt_at=sqlc.arg(next_attempt_at)::timestamptz
+SET state=sqlc.arg(state)::text,reason=sqlc.arg(reason)::text,next_attempt_at=sqlc.arg(next_attempt_at)::timestamptz,
+    failed_attempts=sqlc.arg(failed_attempts)::integer
 WHERE job_id=sqlc.arg(job_id)::uuid AND outbox_id=sqlc.arg(outbox_id)::bigint AND generation=sqlc.arg(generation)::bigint AND state='waiting';
 
 -- name: LockReleaseEventRoutingRetryActor :one
