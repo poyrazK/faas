@@ -652,7 +652,7 @@ func TestPGHandler_DebugRouteRecovery(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := e.pool.Exec(ctx, `UPDATE deployments SET status='live', traffic_percent=25, service_rollout_handoff=$2 WHERE id=$1`, other.ID, handoff); err != nil {
+		if _, err := e.pool.Exec(ctx, `UPDATE deployments SET status='live', rollout_state='rolling_out', traffic_percent=25, service_rollout_handoff=$2 WHERE id=$1`, other.ID, handoff); err != nil {
 			t.Fatal(err)
 		}
 		out := read()
@@ -670,7 +670,8 @@ func TestPGHandler_DebugRouteRecovery(t *testing.T) {
 	if _, err := e.pool.Exec(ctx, `UPDATE deployments SET traffic_percent=100 WHERE id=$1`, serving.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.pool.Exec(ctx, `UPDATE deployments SET status=$2, traffic_percent=$3, service_rollout_handoff='{}'::jsonb WHERE id=$1`, other.ID, string(other.Status), other.TrafficPercent); err != nil {
+	if _, err := e.pool.Exec(ctx, `UPDATE deployments SET status=$2, traffic_percent=$3, rollout_state=$4, service_rollout_handoff='{}'::jsonb WHERE id=$1`,
+		other.ID, string(other.Status), other.TrafficPercent, state.NormalizeRolloutState(other.RolloutState)); err != nil {
 		t.Fatal(err)
 	}
 	params.Set("window_minutes", "15")
