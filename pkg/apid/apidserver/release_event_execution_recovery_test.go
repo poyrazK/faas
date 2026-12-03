@@ -41,12 +41,15 @@ func testReleaseEventExecutionRecoveryPostgres(t *testing.T, graphCutover bool) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	create := func(traffic int, watched bool, eventType string) string {
+	create := func(traffic int, watchAction, eventType string) string {
 		t.Helper()
 		intent := &state.DeploymentEventSubscriptionConfig{Subscriptions: []api.EventSubscriptionSpec{{Source: "billing.*", Type: eventType, Filter: json.RawMessage(`{"data":{"amount":{"$gt":100}}}`)}}}
-		if watched {
+		if watchAction != "" {
+			intent.EventExecutionWatch = &api.ReleaseEventExecutionWatchPolicy{MinEvents: 2, MaxFailedEvents: 10, OnBreach: watchAction}
+		}
+		if watchAction == api.ReleaseEventLossOnBreachRollback {
 			zero := 0
-			intent.EventExecutionWatch = &api.ReleaseEventExecutionWatchPolicy{MinEvents: 2, MaxFailedEvents: 10, OnBreach: "rollback", MaxTerminalFailedEvents: &zero}
+			intent.EventExecutionWatch.MaxTerminalFailedEvents = &zero
 		}
 		d, err := store.CreateDeployment(state.ContextWithDeploymentEventSubscriptionConfig(ctx, intent), state.Deployment{
 			AppID: app.ID, Scope: scope, Kind: state.DeploymentKindImage, Status: state.DeployPending, ImageDigest: "sha256:" + uuid.NewString(),
@@ -63,7 +66,8 @@ func testReleaseEventExecutionRecoveryPostgres(t *testing.T, graphCutover bool) 
 		}
 		return d.ID
 	}
-	stable, failed := create(100, false, "invoice.paid"), create(0, true, "invoice.paid")
+	stable := create(100, "", "invoice.paid")
+	failed := create(0, api.ReleaseEventLossOnBreachRollback, "invoice.paid")
 	if _, err := store.UpdateDeploymentTraffic(ctx, failed, 100, stable); err != nil {
 		t.Fatal(err)
 	}
@@ -195,7 +199,7 @@ func testReleaseEventExecutionRecoveryPostgres(t *testing.T, graphCutover bool) 
 	}
 	waiting := approve("awaiting-admission")
 	if graphCutover {
-		newer := create(0, true, "invoice.created")
+		newer := create(0, api.ReleaseEventLossOnBreachAlert, "invoice.created")
 		if _, err := store.PublishProjectReleaseSet(ctx, account.ID, app.ProjectID, scope, 1800,
 			[]state.ProjectReleaseMember{{AppID: app.ID, DeploymentID: newer}}); err != nil {
 			t.Fatal(err)
@@ -214,11 +218,16 @@ func testReleaseEventExecutionRecoveryPostgres(t *testing.T, graphCutover bool) 
 			t.Fatalf("subscriptions after publishing production graph = %v", enabledTypes)
 		}
 		watch, err := store.ReadReleaseEventExecutionWatch(ctx, newer)
-		if err != nil || watch == nil || watch.PredecessorID != stable {
+		if err != nil || watch == nil || watch.Rollback != nil {
 			t.Fatalf("execution watch after publishing production graph = %+v, %v", watch, err)
 		}
+		var predecessor string
+		if err := (*e.Pool()).QueryRow(ctx, `SELECT previous_deployment_id::text FROM release_event_windows
+			WHERE app_id = $1 AND deployment_id = $2 AND closed_at IS NULL`, app.ID, newer).Scan(&predecessor); err != nil || predecessor != stable {
+			t.Fatalf("production graph watch predecessor = %q, %v", predecessor, err)
+		}
 	} else {
-		newer := create(0, false, "invoice.paid")
+		newer := create(0, "", "invoice.paid")
 		if _, err := store.UpdateDeploymentTraffic(ctx, newer, 100, stable); err != nil {
 			t.Fatal(err)
 		}
