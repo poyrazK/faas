@@ -1542,11 +1542,12 @@ per-target usage isolation; the usage collector exposes skipped descendants as
 that can meter restores independently may instead declare that capability.
 Neon stops reporting a deleted project at the last hour that closed before the
 deletion, and may report nothing for the hour a project was created in when it
-was created in that hour's last seconds. The collector settles such a first or
-final, partial hour at zero once the provider has published the hour for
-another database on the same backend, or, for a deleted database, three hours
-after it closed when no other database exists there. Hours in between always
-wait for a report. Neon bills from the same consumption data, so the hour is
+was created in that hour's last seconds. The collector settles such a final
+hour, or a first hour the database was created in the last ten minutes of, at
+zero once the provider has published the hour for another database on the same
+backend, or three hours after it closed when no other database exists there.
+Other hours, a first hour the database spent longer in included, always wait
+for a report. Neon bills from the same consumption data, so the hour is
 zero on both sides; the correction tail asks again, and a late report replaces
 the zeros. The collector exposes these databases as `settled_unreported`.
 If a create response is lost, branch-name discovery recovers the accepted
