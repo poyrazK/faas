@@ -41,7 +41,7 @@ func TestDataAPISearchEmbedWithRendersTheQueueAndATextSearchFunction(t *testing.
 			t.Fatalf("migration lacks %q:\n%s", want, sql)
 		}
 	}
-	if strings.Contains(sql, "{{schema}}") || strings.Contains(sql, "CREATE EXTENSION") {
+	if strings.Contains(sql, "{{schema}}") || strings.Contains(strings.ReplaceAll(sql, main.DataAPIPgvectorHint, ""), "CREATE EXTENSION") {
 		t.Fatalf("migration must name the schema and leave enabling pgvector to the owner:\n%s", sql)
 	}
 }
