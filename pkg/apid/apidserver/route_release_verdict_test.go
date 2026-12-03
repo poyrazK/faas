@@ -34,9 +34,9 @@ func TestRouteReleaseVerdictComparesOnlyCoveredSamples(t *testing.T) {
 			out := api.RouteReleaseVerdict{Status: routeVerdictUnknown, Signals: newRouteVerdictSignals(budget)}
 			end := pgtype.Timestamptz{Time: now.Add(time.Duration(tc.minutes) * time.Minute), Valid: true}
 			rows := []sqlc.ReadRouteReleaseOverlapRow{
-				{DeploymentID: "candidate", ServerErrors: tc.errors, Requests: tc.requests, P95Ms: tc.p95, SharedMinutes: tc.minutes,
+				{DeploymentID: "candidate", ServerErrorRatePct: requestErrorRatePct(tc.requests, tc.errors), Requests: tc.requests, P95Ms: tc.p95, SharedMinutes: tc.minutes,
 					SharedFrom: start, SharedUntil: end, Unattributed: tc.unattributed},
-				{DeploymentID: "baseline", ServerErrors: tc.baselineErrors, Requests: 100, P95Ms: 110,
+				{DeploymentID: "baseline", ServerErrorRatePct: float64(tc.baselineErrors), Requests: 100, P95Ms: 110,
 					SharedMinutes: tc.minutes, SharedFrom: start, SharedUntil: end, Unattributed: tc.unattributed},
 			}
 			evaluateRouteReleaseVerdict(&out, rows, "baseline", "candidate")

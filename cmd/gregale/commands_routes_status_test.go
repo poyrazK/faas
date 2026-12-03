@@ -59,9 +59,9 @@ func routeStatusTestServer(t *testing.T, telemetryErr bool, graphDeploymentID st
 		case "/v1/apps/demo/route-monitor":
 			main.WriteJSONTest(w, api.RouteMonitorConfig{Enabled: true, OnViolation: "rollback", Revision: 2, Routes: []api.RouteMonitorRoute{{Method: "POST", Path: "/checkout", Max5xxRateBPS: &budget}}})
 		case "/v1/apps/demo/route-monitor/report":
-			main.WriteJSONTest(w, api.RouteMonitorReport{Routes: []api.RouteMonitorFinding{{Route: api.RouteMonitorRoute{Method: "POST", Path: "/checkout"}, Status: "healthy"}}})
+			main.WriteJSONTest(w, api.RouteMonitorReport{DeploymentID: "11111111-1111-4111-8111-111111111111", Routes: []api.RouteMonitorFinding{{Route: api.RouteMonitorRoute{Method: "POST", Path: "/checkout"}, Status: "healthy"}}})
 		case "/v1/apps/demo/route-monitor/incidents":
-			main.WriteJSONTest(w, api.RouteMonitorIncidentPage{Incidents: []api.RouteMonitorIncident{}})
+			main.WriteJSONTest(w, api.RouteMonitorIncidentPage{Incidents: []api.RouteMonitorIncident{{ID: "previous-incident", DeploymentID: "11111111-1111-4111-8111-111111111111"}}})
 		case "/v1/apps/demo/routes/advice":
 			main.WriteJSONTest(w, api.RouteAdviceResponse{Slug: "demo", Suggestions: []api.RouteAdviceSuggestion{
 				{ID: "a1", Kind: api.RouteAdviceKindCache, Method: "GET", Route: "/debug", Title: "Cache GET /debug"},
@@ -107,7 +107,7 @@ func TestRoutesStatusCLIJoinsReadOnlySources(t *testing.T) {
 	if len(s.Routes) != 2 || s.Routes[0].Path != "/checkout" || s.Routes[0].Protection != "rollback" || s.Routes[1].Path != "/debug" {
 		t.Fatalf("routes = %+v", s.Routes)
 	}
-	if s.Summary.Unprotected != 1 || len(s.Unavailable) != 0 {
+	if s.Summary.Unprotected != 1 || s.LatestIncident == nil || len(s.Unavailable) != 0 {
 		t.Fatalf("summary = %+v unavailable = %v (a missing requirements file is not an error)", s.Summary, s.Unavailable)
 	}
 	if s.Summary.Advice != 1 || !slices.Contains(s.Routes[1].Gaps, routestatus.GapAdviceAvailable) {
@@ -141,5 +141,8 @@ func TestRoutesStatusCLIUsesActiveProductionGraph(t *testing.T) {
 	}
 	if status.ServingDeploymentID != graphDeploymentID || status.CandidateDeployment != "" || len(status.Routes) == 0 {
 		t.Fatalf("status did not use the active graph member: %+v", status)
+	}
+	if status.Summary.Rollback != 0 || status.LatestIncident != nil || status.Unavailable["production_report"] == "" {
+		t.Fatalf("status used monitor evidence from the weighted deployment: %+v", status)
 	}
 }

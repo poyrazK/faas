@@ -45,8 +45,9 @@ func TestRouteReviewCanaryBounds(t *testing.T) {
 	}
 }
 
-func (s *routeReleaseTestStore) ReadRouteReleaseWindow(context.Context, sqlc.ReadRouteReleaseWindowParams) ([]sqlc.ReadRouteReleaseWindowRow, error) {
-	return nil, nil
+func (s *routeReleaseTestStore) ReadRouteReleaseWindow(_ context.Context, arg sqlc.ReadRouteReleaseWindowParams) ([]sqlc.ReadRouteReleaseWindowRow, error) {
+	s.windowReads = append(s.windowReads, arg)
+	return s.windowRows, nil
 }
 
 func TestRouteReviewWindowWaitsForPendingDelivery(t *testing.T) {

@@ -41,7 +41,10 @@ func (s routeComparisonHTTPStore) ReadRouteTraffic(_ context.Context, args sqlc.
 	return row, nil
 }
 
-func (s scopedRoutesTestStore) ListScopedObservedRoutes(_ context.Context, _ string, _ string, scope string, _ time.Time, _ time.Time) ([]string, error) {
+func (s scopedRoutesTestStore) ListScopedObservedRoutes(_ context.Context, _, _, scope, environmentID string, _, _ time.Time) ([]string, error) {
+	if scope == "production" && environmentID != "" {
+		return []string{"GET /default", "GET /production", "GET __route_other__"}, nil
+	}
 	return []string{"GET /" + scope, "GET __route_other__"}, nil
 }
 
@@ -99,8 +102,8 @@ func TestScopedTelemetryHTTP(t *testing.T) {
 	}
 	r = e.do(t, http.MethodGet, "/v1/apps/telemetry-app/routes?environment=production", nil, nil)
 	routes = api.AppRoutesResponse{}
-	if r.Code != 200 || json.Unmarshal(r.Body.Bytes(), &routes) != nil || routes.Scope != "production" || routes.EnvironmentID == "" || len(routes.Routes) != 1 || routes.Routes[0] != "GET /default" || !routes.CapHit || !routes.ObservedCapHit {
-		t.Fatalf("production should show the legacy route and report overflow: %d %s", r.Code, r.Body)
+	if r.Code != 200 || json.Unmarshal(r.Body.Bytes(), &routes) != nil || routes.Scope != "production" || routes.EnvironmentID == "" || len(routes.Routes) != 2 || routes.Routes[0] != "GET /default" || routes.Routes[1] != "GET /production" || !routes.CapHit || !routes.ObservedCapHit {
+		t.Fatalf("production should show both lanes and report overflow: %d %s", r.Code, r.Body)
 	}
 	compareUntil := time.Now().UTC().Add(-5 * time.Minute).Truncate(time.Second)
 	e.s.store = routeComparisonHTTPStore{MemStore: e.store, previousUntil: compareUntil.Add(-time.Hour)}

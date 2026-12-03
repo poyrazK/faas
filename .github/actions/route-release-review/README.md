@@ -44,9 +44,16 @@ To make an explicit comparison, supply the deployment IDs and RFC3339
 bounds directly to the review step.
 
 The check polls for up to five minutes for the exact requested window to
-settle and any pending telemetry to arrive. It saves the review on the
-candidate release before applying the selected gate. The job summary shows
-the mode, release link, and each route's verdict and reasons.
+settle and any pending telemetry to arrive. If the evidence changes during
+a save, the check reads the same window again within that time limit. It
+saves the review on the candidate release before applying the selected gate.
+The job summary shows the mode, release link, and each route's verdict and
+reasons.
+
+For each route, both releases' error rates and p95 use the same traffic mix.
+The combined request volume of both releases determines each shared minute's
+weight. Evidence thresholds and reported request counts use the actual
+number of requests observed for each release.
 
 | Mode | Release behavior |
 | --- | --- |

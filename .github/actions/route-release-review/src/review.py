@@ -38,6 +38,10 @@ class ReviewError(Exception):
     pass
 
 
+class StaleReview(ReviewError):
+    pass
+
+
 def timestamp(value):
     match = TIMESTAMP.fullmatch(value) if isinstance(value, str) else None
     if not match:
@@ -86,7 +90,9 @@ def write_summary(text):
         print(text)
 
 
-def cli_json(command, timeout, operation, token, allow_gate_failure=False):
+def cli_json(
+    command, timeout, operation, token, allow_gate_failure=False, retry_stale_review=False
+):
     try:
         result = subprocess.run(
             command,
@@ -103,6 +109,12 @@ def cli_json(command, timeout, operation, token, allow_gate_failure=False):
         raise ReviewError("Could not start the configured Gregale CLI.") from None
     statuses = (0, 1) if allow_gate_failure else (0,)
     if result.returncode not in statuses or token.encode() in result.stdout:
+        if (
+            retry_stale_review
+            and result.returncode == 5
+            and stale_review_problem(result.stderr)
+        ):
+            raise StaleReview("Route review evidence changed while saving.")
         raise ReviewError(
             f"Gregale CLI could not {operation}. Check the release pair and credential."
         )
@@ -117,6 +129,19 @@ def cli_json(command, timeout, operation, token, allow_gate_failure=False):
             f"Gregale CLI did not return a review when trying to {operation}."
         )
     return data, result.returncode
+
+
+def stale_review_problem(stderr):
+    try:
+        problem = json.loads(stderr)
+    except ValueError:
+        return False
+    return (
+        isinstance(problem, dict)
+        and problem.get("status") == 409
+        and problem.get("code") == "conflict"
+        and problem.get("title") == "Route review evidence changed"
+    )
 
 
 def validate_selection(report, environment, baseline, candidate, start, end):
@@ -351,17 +376,23 @@ def run():
             observed_end == end
             and valid_digest(report.get("evidence_sha256"))
             and not ingestion_pending(report)
+            and (remaining := deadline - time.monotonic()) > 0
         ):
-            snapshot, exit_code = cli_json(
-                [*command, "--save-review", *gate_flags],
-                CLI_TIMEOUT,
-                "save the review",
-                token,
-                allow_gate_failure=bool(gate_flags),
-            )
-            evidence = snapshot.get("evidence")
-            if not isinstance(evidence, dict) or not ingestion_pending(evidence):
-                break
+            try:
+                snapshot, exit_code = cli_json(
+                    [*command, "--save-review", *gate_flags],
+                    min(CLI_TIMEOUT, remaining),
+                    "save the review",
+                    token,
+                    allow_gate_failure=bool(gate_flags),
+                    retry_stale_review=True,
+                )
+            except StaleReview:
+                pass
+            else:
+                evidence = snapshot.get("evidence")
+                if not isinstance(evidence, dict) or not ingestion_pending(evidence):
+                    break
         time.sleep(max(0, min(POLL_INTERVAL, deadline - time.monotonic())))
     else:
         raise ReviewError(

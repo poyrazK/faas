@@ -5007,7 +5007,7 @@ export class AppsService {
   }
   /**
    * Review budgeted routes for one candidate release.
-   * Select an environment or scope=default. The review uses a shared settled window and one budget revision. The default baseline is the previous serving release. Reviews with a selected pair and budgeted routes return an evidence digest when their window has settled.
+   * Select an environment or scope=default. The review uses a shared settled window and one budget revision. The default baseline is the single release that shared settled whole minutes with the candidate. Reviews with a selected pair and budgeted routes return an evidence digest when their window has settled.
    * @returns RouteReleaseReview Scoped release options and advisory verdicts, with regressions first.
    * @throws ApiError
    */

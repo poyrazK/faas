@@ -196,6 +196,28 @@ class RouteReleaseReviewActionTest(unittest.TestCase):
         self.assertNotIn("evidence-path=", self.outputs.read_text())
         self.assertIn("could not save the review", self.summary.read_text())
 
+    def test_reloads_the_fixed_window_after_a_stale_save(self):
+        problem = {"status": 409, "code": "conflict", "title": "Route review evidence changed"}
+        conflict = subprocess.CompletedProcess([], 5, b"", json.dumps(problem).encode())
+        self.cli.side_effect = [
+            self.reply(self.ready), conflict, self.reply(self.ready), self.reply(self.snapshot)
+        ]
+        self.assertEqual(review.main(), 0)
+        self.sleep.assert_called_once()
+        read, save, read_again, save_again = [call.args[0] for call in self.cli.call_args_list]
+        self.assertEqual(read, read_again)
+        self.assertEqual(save, save_again)
+        self.assertIn("status=passed", self.outputs.read_text())
+
+    def test_does_not_retry_an_unrelated_save_conflict(self):
+        problem = {"status": 409, "code": "conflict", "title": "Environment changed"}
+        conflict = subprocess.CompletedProcess([], 5, b"", json.dumps(problem).encode())
+        self.cli.side_effect = [self.reply(self.ready), conflict]
+        self.assertEqual(review.main(), 1)
+        self.assertEqual(self.cli.call_count, 2)
+        self.sleep.assert_not_called()
+        self.assertIn("status=failed", self.outputs.read_text())
+
     def test_rejects_invalid_modes_before_running_cli(self):
         for mode in ("", "warn"):
             with self.subTest(mode=mode):

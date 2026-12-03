@@ -27,6 +27,8 @@ type routeReleaseTestStore struct {
 	coverageErr   error
 	trafficErr    error
 	environmentID string
+	windowRows    []sqlc.ReadRouteReleaseWindowRow
+	windowReads   []sqlc.ReadRouteReleaseWindowParams
 }
 
 func (s *routeReleaseTestStore) ListRouteTrafficReleases(_ context.Context, arg sqlc.ListRouteTrafficReleasesParams) ([]sqlc.ListRouteTrafficReleasesRow, error) {

@@ -131,7 +131,7 @@ func fetchRouteStatusInputs(ctx context.Context, client *api.Client, slug, deplo
 			}
 		}
 	}
-	fetchRouteStatusProduction(ctx, client, slug, &in, unavailable)
+	fetchRouteStatusProduction(ctx, client, slug, &in, graphDeploymentID != "" || deploymentRef != "", unavailable)
 	if advice, err := client.GetRouteAdvice(ctx, slug, api.RouteAdviceOptions{Since: since}); err != nil {
 		unavailable("advice", err)
 	} else {
@@ -150,7 +150,7 @@ func fetchRouteStatusInputs(ctx context.Context, client *api.Client, slug, deplo
 	return in, nil
 }
 
-func fetchRouteStatusProduction(ctx context.Context, client *api.Client, slug string, in *routestatus.Inputs, unavailable func(string, error)) {
+func fetchRouteStatusProduction(ctx context.Context, client *api.Client, slug string, in *routestatus.Inputs, requireDeploymentMatch bool, unavailable func(string, error)) {
 	monitor, err := client.GetRouteMonitor(ctx, slug)
 	if err != nil {
 		unavailable("production", err)
@@ -160,14 +160,21 @@ func fetchRouteStatusProduction(ctx context.Context, client *api.Client, slug st
 	if !monitor.Enabled {
 		return
 	}
-	if report, err := client.GetRouteMonitorReport(ctx, slug); err != nil {
+	report, err := client.GetRouteMonitorReport(ctx, slug)
+	if err == nil && (report.DeploymentID == "" || report.DeploymentID != in.ServingDeploymentID) {
+		err = errors.New("the production monitor report does not cover the selected deployment")
+	}
+	if err != nil {
 		unavailable("production_report", err)
+		if requireDeploymentMatch {
+			in.Monitor = nil
+		}
 	} else {
 		in.MonitorReport = &report
 	}
 	if page, err := client.ListRouteMonitorIncidents(ctx, slug, 1, ""); err != nil {
 		unavailable("incidents", err)
-	} else if len(page.Incidents) > 0 {
+	} else if len(page.Incidents) > 0 && in.ServingDeploymentID != "" && page.Incidents[0].DeploymentID == in.ServingDeploymentID {
 		in.LatestIncident = &page.Incidents[0]
 	}
 }

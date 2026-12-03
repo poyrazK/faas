@@ -2,6 +2,7 @@ package state_test
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -74,23 +75,47 @@ func scopedWorkerObservationSuite(t *testing.T, s state.Store, node string) {
 func TestScopedTelemetryPGFiltersBeforeLimitAndExcludesUnattributed(t *testing.T) {
 	s, pool, ctx := pgStoreWithPool(t)
 	acct, app, target, serving := checkedRollbackFixture(t, s, false)
-	now := time.Now().UTC()
-	// Add more neighboring route names than the route page permits.
-	for i := 0; i < api.RouteMetricsPerAppCap+2; i++ {
-		productionMonitorExec(t, pool, "INSERT INTO request_telemetry(account_id,app_id,deployment_id,route,method,status,latency_ms,received_at) VALUES($1,$2,$3,$4,'GET',200,1,$5)", acct.ID, app.ID, serving.ID, "/neighbor-"+uuid.NewString(), now)
-	}
-	other, err := s.CreateDeployment(ctx, state.Deployment{Kind: state.DeploymentKindImage, Status: state.DeployPending, AppID: app.ID, Scope: "staging", ImageDigest: "sha256:stage"})
+	project, err := s.CreateProject(ctx, state.Project{AccountID: acct.ID, Slug: "scoped-routes"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	productionMonitorExec(t, pool, "INSERT INTO request_telemetry(account_id,app_id,deployment_id,route,method,status,latency_ms,received_at) VALUES($1,$2,$3,'/stage','GET',200,1,$4)", acct.ID, app.ID, other.ID, now)
-	productionMonitorExec(t, pool, "INSERT INTO request_telemetry(account_id,app_id,deployment_id,route,method,status,latency_ms,received_at) VALUES($1,$2,$3,'GET /stage','GET',200,1,$4)", acct.ID, app.ID, other.ID, now)
-	productionMonitorExec(t, pool, "INSERT INTO request_telemetry(account_id,app_id,deployment_id,route,method,status,latency_ms,received_at) VALUES($1,$2,$3,'__route_other__','GET',504,1,$4)", acct.ID, app.ID, other.ID, now)
-	routes, err := s.ListScopedObservedRoutes(ctx, acct.ID, app.ID, "staging", now.Add(-time.Minute), now.Add(time.Minute))
+	scopedApp, err := s.CreateApp(ctx, state.App{AccountID: acct.ID, ProjectID: project.ID,
+		Slug: "scoped-routes", Type: state.AppTypeApp, RAMMB: 256, MaxConcurrency: 1, Status: state.AppActive})
+	if err != nil {
+		t.Fatal(err)
+	}
+	env, err := s.CreateProjectEnvironment(ctx, state.ProjectEnvironment{AccountID: acct.ID, ProjectID: project.ID, Slug: "staging"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings, err := state.WorkloadSettingsFromApp(scopedApp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.PutProjectEnvironmentWorkloadSpec(ctx, acct.ID, project.ID, env.Slug, scopedApp.ID, 0, settings); err != nil {
+		t.Fatal(err)
+	}
+	neighbor, err := s.CreateDeployment(ctx, state.Deployment{Kind: state.DeploymentKindImage, AppID: scopedApp.ID, ImageDigest: "sha256:neighbor"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	// Add more neighboring route names than the route page permits.
+	for i := 0; i < api.RouteMetricsPerAppCap+2; i++ {
+		productionMonitorExec(t, pool, "INSERT INTO request_telemetry(account_id,app_id,deployment_id,route,method,status,latency_ms,received_at) VALUES($1,$2,$3,$4,'GET',200,1,$5)", acct.ID, scopedApp.ID, neighbor.ID, "/neighbor-"+uuid.NewString(), now)
+	}
+	other, err := s.CreateDeployment(ctx, state.Deployment{Kind: state.DeploymentKindImage, Status: state.DeployPending, AppID: scopedApp.ID, Scope: env.Slug, ImageDigest: "sha256:stage"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, label := range []string{"/stage", "GET /stage", "__route_other__"} {
+		productionMonitorExec(t, pool, "INSERT INTO request_telemetry(account_id,app_id,deployment_id,route,method,status,latency_ms,received_at) VALUES($1,$2,$3,$4,'GET',200,1,$5)", acct.ID, scopedApp.ID, other.ID, label, now)
+	}
+	routes, err := s.ListScopedObservedRoutes(ctx, acct.ID, scopedApp.ID, env.Slug, env.ID, now.Add(-time.Minute), now.Add(time.Minute))
 	if err != nil || len(routes) != 2 || routes[0] != "__route_other__" || routes[1] != "GET /stage" {
 		t.Fatalf("scope filtered after limiting: %v %v", routes, err)
 	}
-	if _, err := s.ListScopedObservedRoutes(ctx, uuid.NewString(), app.ID, "staging", now.Add(-time.Minute), now); !errors.Is(err, state.ErrNotFound) {
+	if _, err := s.ListScopedObservedRoutes(ctx, uuid.NewString(), scopedApp.ID, env.Slug, env.ID, now.Add(-time.Minute), now); !errors.Is(err, state.ErrNotFound) {
 		t.Fatal("route ownership not checked")
 	}
 	operation, err := s.CreateCheckedRollback(ctx, acct.ID, app.ID, target.ID, serving.ID, "checked")
@@ -192,6 +217,21 @@ func TestRouteTrafficProductionCutoverPG(t *testing.T) {
 				window.from, window.until, row, err, window.count)
 		}
 	}
+	for _, sample := range []struct {
+		deployment, path string
+		at               time.Time
+	}{{legacy.ID, "/legacy", from}, {named.ID, "/named", cutover}, {legacy.ID, "/late", cutover}} {
+		productionMonitorExec(t, pool, `INSERT INTO request_telemetry(account_id,app_id,deployment_id,route,method,status,latency_ms,received_at)
+			VALUES($1,$2,$3,$4,'GET',200,10,$5)`, account.ID, app.ID, sample.deployment, sample.path, sample.at)
+	}
+	routes, err := store.ListScopedObservedRoutes(ctx, account.ID, app.ID, env.Slug, env.ID, from, until)
+	if err != nil || !slices.Equal(routes, []string{"GET /legacy", "GET /named", "GET /orders"}) {
+		t.Fatalf("production inventory mixed or lost route history: %v (%v)", routes, err)
+	}
+	routes, err = store.ListScopedObservedRoutes(ctx, account.ID, app.ID, env.Slug, uuid.NewString(), cutover, until)
+	if err != nil || len(routes) != 0 {
+		t.Fatalf("inventory included traffic from a different environment identity: %v (%v)", routes, err)
+	}
 
 	// The first named Production release has no same-scope predecessor.
 	// Its selection must outrank all 51 older legacy markers.
@@ -205,5 +245,61 @@ func TestRouteTrafficProductionCutoverPG(t *testing.T) {
 	})
 	if err != nil || len(releases) != 51 || releases[0].ID != named.ID {
 		t.Fatalf("selected candidate missing from release page: %+v (%v)", releases, err)
+	}
+}
+
+func TestRouteReleaseOverlapMatchesMinuteTrafficPG(t *testing.T) {
+	store, pool, ctx := pgStoreWithPool(t)
+	acct, app, baseline, candidate := checkedRollbackFixture(t, store, false)
+	from := time.Now().UTC().Truncate(time.Minute).Add(-10 * time.Minute)
+	until := from.Add(2 * time.Minute)
+	productionMonitorExec(t, pool, "UPDATE deployments SET created_at=$3 WHERE id IN ($1,$2)", baseline.ID, candidate.ID, from)
+	for i, path := range []string{"/same", "/worse"} {
+		for _, sample := range []struct {
+			deployment string
+			minute     int
+			requests   int
+			errors     [2]int
+		}{
+			{baseline.ID, 0, 900, [2]int{0, 90}}, {candidate.ID, 0, 100, [2]int{0, 12}},
+			{baseline.ID, 1, 500, [2]int{50, 0}}, {candidate.ID, 1, 500, [2]int{50, 10}},
+		} {
+			at := from.Add(time.Duration(sample.minute) * time.Minute)
+			productionMonitorExec(t, pool, `INSERT INTO request_telemetry(account_id,app_id,deployment_id,route,method,status,latency_ms,received_at,count)
+				SELECT $1,$2,$3,$4,'GET',status,latency,$5,requests
+				FROM (VALUES (200,20,$6::int),(500,300,$7::int)) AS sample(status,latency,requests)
+				WHERE requests>0`,
+				acct.ID, app.ID, sample.deployment, path, at, sample.requests-sample.errors[i], sample.errors[i])
+		}
+	}
+	rows, err := store.ReadRouteReleaseOverlap(ctx, sqlc.ReadRouteReleaseOverlapParams{
+		AccountID: state.NewPgtypeUUID(uuid.MustParse(acct.ID)), AppID: state.NewPgtypeUUID(uuid.MustParse(app.ID)),
+		BaselineID: state.NewPgtypeUUID(uuid.MustParse(baseline.ID)), CandidateID: state.NewPgtypeUUID(uuid.MustParse(candidate.ID)),
+		WindowFrom: state.NewPgtypeTime(from), WindowUntil: state.NewPgtypeTime(until),
+		Methods: []string{"GET", "GET"}, Paths: []string{"/same", "/worse"},
+	})
+	if err != nil || len(rows) != 4 {
+		t.Fatalf("overlap rows = %+v (%v)", rows, err)
+	}
+	for _, row := range rows {
+		requests, rate, p95 := int64(1400), 5.0, int32(20)
+		if row.DeploymentID == candidate.ID {
+			requests = 600
+			if row.RouteOrdinal == 2 {
+				rate, p95 = 7, 300
+			}
+		}
+		if row.Requests != requests || row.ServerErrorRatePct != rate || row.P95Ms != p95 || row.SharedMinutes != 2 {
+			t.Errorf("overlap row = %+v, want %d requests, %.1f%% 5xx and p95 %dms", row, requests, rate, p95)
+		}
+	}
+	bases, err := store.ReadRouteReleaseWindow(ctx, sqlc.ReadRouteReleaseWindowParams{
+		AccountID: state.NewPgtypeUUID(uuid.MustParse(acct.ID)), AppID: state.NewPgtypeUUID(uuid.MustParse(app.ID)),
+		CandidateID: state.NewPgtypeUUID(uuid.MustParse(candidate.ID)), Scope: api.DefaultEnvScope,
+		WindowFrom: state.NewPgtypeTime(from), WindowUntil: state.NewPgtypeTime(until),
+	})
+	if err != nil || len(bases) != 1 || bases[0].BaselineID != baseline.ID ||
+		!bases[0].WindowFrom.Time.Equal(from) || !bases[0].WindowUntil.Time.Equal(until) {
+		t.Fatalf("serving baseline = %+v (%v), want %s sharing both minutes", bases, err, baseline.ID)
 	}
 }

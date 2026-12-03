@@ -269,19 +269,31 @@ WITH observed AS (
   FROM request_telemetry t JOIN deployments d ON d.id=t.deployment_id AND d.app_id=t.app_id
   JOIN apps a ON a.id=d.app_id AND a.account_id=t.account_id
   WHERE a.id=$2 AND a.account_id=$3 AND a.status<>'deleted'
-  AND d.scope=$4 AND t.received_at>=$5 AND t.received_at<=$6
+  AND t.received_at>=$4 AND t.received_at<$5
+  AND (
+    (d.scope='default' AND ($6::text='default' OR (
+      $6::text='production' AND t.received_at>=date_bin('1 minute',d.created_at,'epoch'::timestamptz)
+      AND (d.serving_ended_at IS NULL OR t.received_at<d.serving_ended_at)
+    ))) OR (d.scope=$6::text AND EXISTS (
+      SELECT 1 FROM project_environment_workload_deployment_specs ds
+      JOIN project_environment_workload_specs spec ON spec.id=ds.spec_id
+      WHERE ds.deployment_id=d.id AND spec.app_id=d.app_id
+        AND spec.environment_id=nullif($7::text,'')::uuid
+    ))
+  )
   AND t.route<>'' AND t.method<>''
 )
 SELECT route FROM observed ORDER BY (route='__route_other__') DESC, route LIMIT $1
 `
 
 type ListScopedObservedRoutesParams struct {
-	RowLimit  int32
-	AppID     pgtype.UUID
-	AccountID pgtype.UUID
-	Scope     string
-	Since     pgtype.Timestamptz
-	Until     pgtype.Timestamptz
+	RowLimit      int32
+	AppID         pgtype.UUID
+	AccountID     pgtype.UUID
+	Since         pgtype.Timestamptz
+	Until         pgtype.Timestamptz
+	Scope         string
+	EnvironmentID string
 }
 
 // Keep an overflow marker ahead of the page limit so callers can report
@@ -291,9 +303,10 @@ func (q *Queries) ListScopedObservedRoutes(ctx context.Context, db DBTX, arg Lis
 		arg.RowLimit,
 		arg.AppID,
 		arg.AccountID,
-		arg.Scope,
 		arg.Since,
 		arg.Until,
+		arg.Scope,
+		arg.EnvironmentID,
 	)
 	if err != nil {
 		return nil, err
@@ -564,15 +577,22 @@ WITH routes AS (
   -- the requested window, bounded only by the deployment's creation.
   WHERE e.bucket>=date_bin('1 minute',d.created_at,'epoch'::timestamptz)
 ), shared AS (
-  SELECT route_ordinal, bucket FROM attributed GROUP BY route_ordinal, bucket HAVING count(DISTINCT deployment_id)=2
+  SELECT route_ordinal, bucket, sum(count)::numeric AS minute_requests
+  FROM attributed GROUP BY route_ordinal, bucket HAVING count(DISTINCT deployment_id)=2
+), weighted AS (
+  -- Give both releases the same combined traffic mix across shared minutes.
+  -- Keep the original counts for minimum sample checks.
+  SELECT a.route_ordinal, a.deployment_id, a.latency_ms, a.status, a.count, a.bucket, a.count::numeric * s.minute_requests
+    / sum(a.count) OVER (PARTITION BY a.route_ordinal,a.bucket,a.deployment_id) AS weight
+  FROM attributed a JOIN shared s USING (route_ordinal,bucket)
 ), latencies AS (
-  SELECT a.route_ordinal, a.deployment_id, a.latency_ms, sum(a.count)::bigint AS requests,
-         coalesce(sum(a.count) FILTER (WHERE a.status BETWEEN 500 AND 599),0)::bigint AS errors
-  FROM attributed a JOIN shared USING (route_ordinal,bucket)
-  GROUP BY a.route_ordinal,a.deployment_id,a.latency_ms
+  SELECT route_ordinal,deployment_id,latency_ms,sum(count)::bigint AS requests,
+         sum(weight) AS weighted_requests,
+         coalesce(sum(weight) FILTER (WHERE status BETWEEN 500 AND 599),0) AS weighted_errors
+  FROM weighted GROUP BY route_ordinal,deployment_id,latency_ms
 ), ranked AS (
-  SELECT route_ordinal, deployment_id, latency_ms, requests, errors, sum(requests) OVER (PARTITION BY route_ordinal,deployment_id ORDER BY latency_ms) AS cumulative,
-            sum(requests) OVER (PARTITION BY route_ordinal,deployment_id) AS total
+  SELECT route_ordinal, deployment_id, latency_ms, requests, weighted_requests, weighted_errors, sum(weighted_requests) OVER (PARTITION BY route_ordinal,deployment_id ORDER BY latency_ms) AS cumulative,
+            sum(weighted_requests) OVER (PARTITION BY route_ordinal,deployment_id) AS total
   FROM latencies
 ), coverage AS (
   SELECT s.route_ordinal, count(*)::bigint AS shared_minutes, min(s.bucket)::timestamptz AS shared_from,
@@ -582,8 +602,9 @@ WITH routes AS (
   FROM shared s GROUP BY s.route_ordinal
 )
 SELECT ranked.route_ordinal::bigint AS route_ordinal, deployment_id::text AS deployment_id,
-       sum(requests)::bigint AS requests, sum(errors)::bigint AS server_errors,
-       min(latency_ms) FILTER (WHERE cumulative >= total * 0.95)::int AS p95_ms,
+       sum(requests)::bigint AS requests,
+       round(100 * sum(weighted_errors) / sum(weighted_requests),12)::double precision AS server_error_rate_pct,
+       min(latency_ms) FILTER (WHERE round(cumulative / total,12) >= 0.95)::int AS p95_ms,
        shared_minutes,shared_from,shared_until,unattributed
 FROM ranked JOIN coverage USING (route_ordinal)
 GROUP BY ranked.route_ordinal,deployment_id,shared_minutes,shared_from,shared_until,unattributed
@@ -601,15 +622,15 @@ type ReadRouteReleaseOverlapParams struct {
 }
 
 type ReadRouteReleaseOverlapRow struct {
-	RouteOrdinal  int64
-	DeploymentID  string
-	Requests      int64
-	ServerErrors  int64
-	P95Ms         int32
-	SharedMinutes int64
-	SharedFrom    pgtype.Timestamptz
-	SharedUntil   pgtype.Timestamptz
-	Unattributed  bool
+	RouteOrdinal       int64
+	DeploymentID       string
+	Requests           int64
+	ServerErrorRatePct float64
+	P95Ms              int32
+	SharedMinutes      int64
+	SharedFrom         pgtype.Timestamptz
+	SharedUntil        pgtype.Timestamptz
+	Unattributed       bool
 }
 
 // Each requested route has its own shared UTC minutes. Keep route identity
@@ -637,7 +658,7 @@ func (q *Queries) ReadRouteReleaseOverlap(ctx context.Context, db DBTX, arg Read
 			&i.RouteOrdinal,
 			&i.DeploymentID,
 			&i.Requests,
-			&i.ServerErrors,
+			&i.ServerErrorRatePct,
 			&i.P95Ms,
 			&i.SharedMinutes,
 			&i.SharedFrom,
@@ -705,10 +726,11 @@ func (q *Queries) ReadRouteReleaseVerdictSnapshot(ctx context.Context, db DBTX, 
 const readRouteReleaseWindow = `-- name: ReadRouteReleaseWindow :many
 WITH candidate_minutes AS MATERIALIZED (
   SELECT DISTINCT date_bin('1 minute', t.received_at, 'epoch'::timestamptz) AS bucket
-  FROM request_telemetry t
+  FROM request_telemetry t JOIN deployments c ON c.id=t.deployment_id AND c.app_id=t.app_id
   WHERE t.app_id=$1::uuid AND t.account_id=$2::uuid
     AND t.deployment_id=$5::uuid
     AND t.received_at>=$3::timestamptz AND t.received_at<$4::timestamptz
+    AND t.received_at>=date_bin('1 minute',c.created_at,'epoch'::timestamptz)
     AND t.count>0 AND NOT t.deployment_pinned AND NOT t.platform_refusal AND NOT t.long_lived
 )
 SELECT d.id::text AS baseline_id, min(m.bucket)::timestamptz AS window_from,
@@ -719,7 +741,8 @@ JOIN deployments d ON d.id=t.deployment_id AND d.app_id=t.app_id
 WHERE t.app_id=$1::uuid AND t.account_id=$2::uuid
   AND t.received_at>=$3::timestamptz AND t.received_at<$4::timestamptz
   AND t.count>0 AND NOT t.deployment_pinned AND NOT t.platform_refusal AND NOT t.long_lived
-  AND d.id<>$5::uuid AND d.scope=$6::text AND d.deleted_at IS NULL
+  AND d.id<>$5::uuid AND d.deleted_at IS NULL
+  AND (d.scope=$6::text OR ($6::text='production' AND d.scope='default'))
   -- The baseline's traffic in the closed canary window is the serving
   -- evidence, even when its current weights or rollout timestamps changed.
   AND m.bucket>=date_bin('1 minute',d.created_at,'epoch'::timestamptz)

@@ -50,26 +50,8 @@ func (s *server) getAppRouteReleaseReviewWindow(w http.ResponseWriter, r *http.R
 func (s *server) readRouteReleaseReviewWindow(ctx context.Context, acct state.Account, target routeReleaseReviewTarget, now time.Time, retention time.Duration) (api.RouteReleaseReviewWindow, *api.Problem) {
 	d := target.candidate
 	out := api.RouteReleaseReviewWindow{AppID: target.app.ID, Scope: target.scope, EnvironmentID: target.env.ID, CandidateDeployment: d.ID}
-	storageScope := d.Scope
-	if storageScope == "" {
-		storageScope = api.DefaultEnvScope
-	}
-	legacyDefault := target.scope == "production" && storageScope == api.DefaultEnvScope
-	if storageScope != target.scope && !legacyDefault {
-		return out, api.NewProblem(http.StatusNotFound, api.CodeNotFound, "Release not found", "The candidate must belong to the selected environment")
-	}
-	if storageScope != api.DefaultEnvScope {
-		reader, ok := s.store.(state.DeploymentWorkloadSpecReader)
-		if !ok {
-			return out, api.ErrCapacity("could not verify the candidate's environment")
-		}
-		spec, err := reader.ProjectEnvironmentWorkloadSpecForDeployment(ctx, acct.ID, target.app.ProjectID, d.ID)
-		if err != nil && !errors.Is(err, state.ErrNotFound) {
-			return out, api.ErrCapacity("could not verify the candidate's environment")
-		}
-		if err != nil || spec.EnvironmentID != target.env.ID {
-			return out, api.NewProblem(http.StatusNotFound, api.CodeNotFound, "Release not found", "The candidate must belong to the selected environment")
-		}
+	if problem := s.verifyRouteReviewCandidate(ctx, acct, target); problem != nil {
+		return out, problem
 	}
 	start, end, status := routeReviewCanaryBounds(d, now, retention)
 	out.Status = status
@@ -96,11 +78,7 @@ func (s *server) readRouteReleaseReviewWindow(ctx context.Context, acct state.Ac
 		return out, nil
 	}
 	from, until := wholeRouteMinutes(start, end)
-	rows, err := reader.ReadRouteReleaseWindow(ctx, sqlc.ReadRouteReleaseWindowParams{
-		AccountID: stringToPgUUID(acct.ID), AppID: stringToPgUUID(target.app.ID),
-		CandidateID: stringToPgUUID(d.ID), Scope: storageScope, EnvironmentID: target.env.ID,
-		WindowFrom: pgtype.Timestamptz{Time: from, Valid: true}, WindowUntil: pgtype.Timestamptz{Time: until, Valid: true},
-	})
+	rows, err := readRouteReviewServingOverlap(ctx, reader, acct, target, from, until)
 	if err != nil {
 		return out, routeAnalyticsProblem(err, "canary traffic history")
 	}
@@ -115,6 +93,42 @@ func (s *server) readRouteReleaseReviewWindow(ctx context.Context, acct state.Ac
 		out.Status = api.RouteReleaseWindowAmbiguousBaseline
 	}
 	return out, nil
+}
+
+func (s *server) verifyRouteReviewCandidate(ctx context.Context, acct state.Account, target routeReleaseReviewTarget) *api.Problem {
+	storageScope := target.candidate.Scope
+	if storageScope == "" {
+		storageScope = api.DefaultEnvScope
+	}
+	missing := func() *api.Problem {
+		return api.NewProblem(http.StatusNotFound, api.CodeNotFound, "Release not found", "The candidate must belong to the selected environment")
+	}
+	if storageScope != target.scope && !(target.scope == "production" && storageScope == api.DefaultEnvScope) {
+		return missing()
+	}
+	if storageScope == api.DefaultEnvScope {
+		return nil
+	}
+	reader, ok := s.store.(state.DeploymentWorkloadSpecReader)
+	if !ok {
+		return api.ErrCapacity("could not verify the candidate's environment")
+	}
+	spec, err := reader.ProjectEnvironmentWorkloadSpecForDeployment(ctx, acct.ID, target.app.ProjectID, target.candidate.ID)
+	if err != nil && !errors.Is(err, state.ErrNotFound) {
+		return api.ErrCapacity("could not verify the candidate's environment")
+	}
+	if err != nil || spec.EnvironmentID != target.env.ID {
+		return missing()
+	}
+	return nil
+}
+
+func readRouteReviewServingOverlap(ctx context.Context, reader routeReleaseWindowReader, acct state.Account, target routeReleaseReviewTarget, from, until time.Time) ([]sqlc.ReadRouteReleaseWindowRow, error) {
+	return reader.ReadRouteReleaseWindow(ctx, sqlc.ReadRouteReleaseWindowParams{
+		AccountID: stringToPgUUID(acct.ID), AppID: stringToPgUUID(target.app.ID),
+		CandidateID: stringToPgUUID(target.candidate.ID), Scope: target.scope, EnvironmentID: target.env.ID,
+		WindowFrom: pgtype.Timestamptz{Time: from, Valid: true}, WindowUntil: pgtype.Timestamptz{Time: until, Valid: true},
+	})
 }
 
 func routeReviewCanaryBounds(d state.Deployment, now time.Time, retention time.Duration) (time.Time, time.Time, string) {

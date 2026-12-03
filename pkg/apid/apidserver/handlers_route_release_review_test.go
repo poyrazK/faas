@@ -47,8 +47,8 @@ func TestRouteReleaseReviewSharesPolicyAndKeepsRouteSamplesSeparate(t *testing.T
 					{Method: "GET", Path: "/orders", Max5xxRateBPS: &threshold},
 				}}},
 		rows: []sqlc.ReadRouteReleaseOverlapRow{
-			{RouteOrdinal: 2, DeploymentID: testRouteBaseline, Requests: 100, ServerErrors: 1, P95Ms: 80, SharedMinutes: 2, SharedFrom: completeFrom, SharedUntil: completeUntil},
-			{RouteOrdinal: 2, DeploymentID: testRouteCandidate, Requests: 100, ServerErrors: 9, P95Ms: 110, SharedMinutes: 2, SharedFrom: completeFrom, SharedUntil: completeUntil},
+			{RouteOrdinal: 2, DeploymentID: testRouteBaseline, Requests: 100, ServerErrorRatePct: 1, P95Ms: 80, SharedMinutes: 2, SharedFrom: completeFrom, SharedUntil: completeUntil},
+			{RouteOrdinal: 2, DeploymentID: testRouteCandidate, Requests: 100, ServerErrorRatePct: 9, P95Ms: 110, SharedMinutes: 2, SharedFrom: completeFrom, SharedUntil: completeUntil},
 		},
 	}
 	s := &server{store: store}
@@ -92,6 +92,48 @@ func TestRouteReleaseReviewWindowUsesCompletedRollout(t *testing.T) {
 	window, err := routeReleaseReviewWindow(request, candidate, now, 72*time.Hour)
 	if err != nil || !window.Until.Equal(completed) || !window.From.Equal(completed.Add(-time.Hour)) {
 		t.Fatalf("review missed the rollout: %+v %v", window, err)
+	}
+}
+
+func TestRouteReleaseReviewDefaultBaselineRequiresUniqueTrafficOverlap(t *testing.T) {
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	window := requestAnalyticsWindow{From: now.Add(-time.Hour + time.Second), Until: now.Add(-3*time.Minute - time.Second), AsOf: now}
+	const other = "44444444-4444-4444-8444-444444444444"
+	store := &routeReviewTestStore{
+		routeReleaseTestStore: routeReleaseTestStore{markers: []sqlc.ListRouteTrafficReleasesRow{
+			{ID: testRouteBaseline, Scope: api.DefaultEnvScope, Revision: 1, Status: "live"},
+			{ID: other, Scope: api.DefaultEnvScope, Revision: 2, Status: "superseded"},
+			{ID: testRouteCandidate, Scope: api.DefaultEnvScope, Revision: 3, Status: "live"},
+		}},
+		policy: api.EnvironmentRouteBudgets{AppID: testRouteEnvID, Scope: api.DefaultEnvScope, Config: api.RouteMonitorConfig{AppID: testRouteEnvID}},
+	}
+	s := &server{store: store}
+	acct, app := state.Account{ID: testRouteEnvID}, state.App{ID: testRouteEnvID}
+	candidate := state.Deployment{ID: testRouteCandidate, Scope: api.DefaultEnvScope}
+	for _, tc := range []struct {
+		implicitlyServing   []sqlc.ReadRouteReleaseWindowRow
+		explicit, want, why string
+	}{
+		{implicitlyServing: []sqlc.ReadRouteReleaseWindowRow{{BaselineID: testRouteBaseline}}, want: testRouteBaseline, why: "budgets_unconfigured"},
+		{implicitlyServing: []sqlc.ReadRouteReleaseWindowRow{{BaselineID: testRouteBaseline}, {BaselineID: other}}, why: "baseline_unavailable"},
+		{why: "baseline_unavailable"},
+		{explicit: other, want: other, why: "budgets_unconfigured"},
+	} {
+		store.windowRows, store.windowReads = tc.implicitlyServing, nil
+		out, problem := s.readAppRouteReleaseReview(t.Context(), acct, app, state.ProjectEnvironment{}, api.DefaultEnvScope, candidate, tc.explicit, window)
+		if problem != nil || out.BaselineDeployment != tc.want || out.Reason != tc.why {
+			t.Fatalf("serving releases %+v, explicit %q: review = %+v (%v)", tc.implicitlyServing, tc.explicit, out, problem)
+		}
+		if tc.explicit != "" {
+			if len(store.windowReads) != 0 {
+				t.Fatal("explicit baseline queried serving overlap")
+			}
+			continue
+		}
+		if len(store.windowReads) != 1 || !store.windowReads[0].WindowFrom.Time.Equal(now.Add(-59*time.Minute)) ||
+			!store.windowReads[0].WindowUntil.Time.Equal(now.Add(-4*time.Minute)) {
+			t.Fatalf("baseline selection used the wrong window: %+v", store.windowReads)
+		}
 	}
 }
 

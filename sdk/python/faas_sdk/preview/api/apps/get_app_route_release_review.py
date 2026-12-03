@@ -147,8 +147,9 @@ def sync_detailed(
     """Review budgeted routes for one candidate release.
 
      Select an environment or scope=default. The review uses a shared settled window and one budget
-    revision. The default baseline is the previous serving release. Reviews with a selected pair and
-    budgeted routes return an evidence digest when their window has settled.
+    revision. The default baseline is the single release that shared settled whole minutes with the
+    candidate. Reviews with a selected pair and budgeted routes return an evidence digest when their
+    window has settled.
 
     Args:
         slug (str):
@@ -198,8 +199,9 @@ def sync(
     """Review budgeted routes for one candidate release.
 
      Select an environment or scope=default. The review uses a shared settled window and one budget
-    revision. The default baseline is the previous serving release. Reviews with a selected pair and
-    budgeted routes return an evidence digest when their window has settled.
+    revision. The default baseline is the single release that shared settled whole minutes with the
+    candidate. Reviews with a selected pair and budgeted routes return an evidence digest when their
+    window has settled.
 
     Args:
         slug (str):
@@ -244,8 +246,9 @@ async def asyncio_detailed(
     """Review budgeted routes for one candidate release.
 
      Select an environment or scope=default. The review uses a shared settled window and one budget
-    revision. The default baseline is the previous serving release. Reviews with a selected pair and
-    budgeted routes return an evidence digest when their window has settled.
+    revision. The default baseline is the single release that shared settled whole minutes with the
+    candidate. Reviews with a selected pair and budgeted routes return an evidence digest when their
+    window has settled.
 
     Args:
         slug (str):
@@ -293,8 +296,9 @@ async def asyncio(
     """Review budgeted routes for one candidate release.
 
      Select an environment or scope=default. The review uses a shared settled window and one budget
-    revision. The default baseline is the previous serving release. Reviews with a selected pair and
-    budgeted routes return an evidence digest when their window has settled.
+    revision. The default baseline is the single release that shared settled whole minutes with the
+    candidate. Reviews with a selected pair and budgeted routes return an evidence digest when their
+    window has settled.
 
     Args:
         slug (str):

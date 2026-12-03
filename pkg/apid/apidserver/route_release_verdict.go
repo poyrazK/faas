@@ -212,7 +212,7 @@ func routeP95BucketLowerBound(latency int) int {
 
 func routeReleaseSignalValues(metric string, baseline, candidate sqlc.ReadRouteReleaseOverlapRow) (float64, float64) {
 	if metric == "server_error_rate_pct" {
-		return requestErrorRatePct(baseline.Requests, baseline.ServerErrors), requestErrorRatePct(candidate.Requests, candidate.ServerErrors)
+		return baseline.ServerErrorRatePct, candidate.ServerErrorRatePct
 	}
 	return float64(baseline.P95Ms), float64(candidate.P95Ms)
 }

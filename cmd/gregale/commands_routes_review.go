@@ -118,7 +118,7 @@ func renderRouteReleaseReview(slug string, review api.RouteReleaseReviewEvidence
 	}
 	switch reason {
 	case "baseline_unavailable":
-		_, _ = fmt.Fprintln(osStdout, "No previous serving release found. Select a baseline with --baseline.")
+		_, _ = fmt.Fprintln(osStdout, "No single serving release shared the comparison window. Select a baseline with --baseline.")
 	case "budgets_unconfigured":
 		_, _ = fmt.Fprintln(osStdout, "No enabled route budgets in this scope.")
 	}

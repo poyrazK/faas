@@ -136,13 +136,12 @@ func (s *server) readAppRouteReleaseReview(ctx context.Context, acct state.Accou
 	defer cancel()
 	explicitBaseline := baseline != ""
 	if !explicitBaseline {
-		previous, problem := s.releaseDiffBase(ctx, app, candidate, "")
+		target := routeReleaseReviewTarget{app: app, env: env, scope: scope, candidate: candidate}
+		selected, problem := s.routeReviewTrafficBaseline(ctx, acct, target, window)
 		if problem != nil {
 			return out, problem
 		}
-		if previous != nil {
-			baseline = previous.ID
-		}
+		baseline = selected
 	}
 	rows, err := loadRouteTrafficReleaseRows(ctx, reader, acct.ID, app.ID, env.ID, scope, baseline, candidate.ID, window.Until)
 	if err != nil {
@@ -163,6 +162,28 @@ func (s *server) readAppRouteReleaseReview(ctx context.Context, acct state.Accou
 	}
 	out.BaselineDeployment = baseline
 	return s.readBudgetedRouteReview(ctx, reader, acct.ID, out, window)
+}
+
+func (s *server) routeReviewTrafficBaseline(ctx context.Context, acct state.Account, target routeReleaseReviewTarget, window requestAnalyticsWindow) (string, *api.Problem) {
+	if problem := s.verifyRouteReviewCandidate(ctx, acct, target); problem != nil {
+		return "", problem
+	}
+	whole, problem := settledWholeRouteTrafficWindow(window)
+	if problem != nil {
+		return "", nil
+	}
+	reader, ok := s.store.(routeReleaseWindowReader)
+	if !ok {
+		return "", api.ErrCapacity("canary traffic history is unavailable")
+	}
+	rows, err := readRouteReviewServingOverlap(ctx, reader, acct, target, whole.From, whole.Until)
+	if err != nil {
+		return "", routeAnalyticsProblem(err, "canary traffic history")
+	}
+	if len(rows) == 1 {
+		return rows[0].BaselineID, nil
+	}
+	return "", nil
 }
 
 func (s *server) readBudgetedRouteReview(ctx context.Context, reader routeReleaseReader, accountID string, out api.RouteReleaseReview, window requestAnalyticsWindow) (api.RouteReleaseReview, *api.Problem) {

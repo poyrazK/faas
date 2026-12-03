@@ -7,7 +7,18 @@ WITH observed AS (
   FROM request_telemetry t JOIN deployments d ON d.id=t.deployment_id AND d.app_id=t.app_id
   JOIN apps a ON a.id=d.app_id AND a.account_id=t.account_id
   WHERE a.id=sqlc.arg(app_id) AND a.account_id=sqlc.arg(account_id) AND a.status<>'deleted'
-  AND d.scope=sqlc.arg(scope) AND t.received_at>=sqlc.arg(since) AND t.received_at<=sqlc.arg(until)
+  AND t.received_at>=sqlc.arg(since) AND t.received_at<sqlc.arg(until)
+  AND (
+    (d.scope='default' AND (sqlc.arg(scope)::text='default' OR (
+      sqlc.arg(scope)::text='production' AND t.received_at>=date_bin('1 minute',d.created_at,'epoch'::timestamptz)
+      AND (d.serving_ended_at IS NULL OR t.received_at<d.serving_ended_at)
+    ))) OR (d.scope=sqlc.arg(scope)::text AND EXISTS (
+      SELECT 1 FROM project_environment_workload_deployment_specs ds
+      JOIN project_environment_workload_specs spec ON spec.id=ds.spec_id
+      WHERE ds.deployment_id=d.id AND spec.app_id=d.app_id
+        AND spec.environment_id=nullif(sqlc.arg(environment_id)::text,'')::uuid
+    ))
+  )
   AND t.route<>'' AND t.method<>''
 )
 SELECT route FROM observed ORDER BY (route='__route_other__') DESC, route LIMIT sqlc.arg(row_limit);
@@ -109,15 +120,22 @@ WITH routes AS (
   -- the requested window, bounded only by the deployment's creation.
   WHERE e.bucket>=date_bin('1 minute',d.created_at,'epoch'::timestamptz)
 ), shared AS (
-  SELECT route_ordinal, bucket FROM attributed GROUP BY route_ordinal, bucket HAVING count(DISTINCT deployment_id)=2
+  SELECT route_ordinal, bucket, sum(count)::numeric AS minute_requests
+  FROM attributed GROUP BY route_ordinal, bucket HAVING count(DISTINCT deployment_id)=2
+), weighted AS (
+  -- Give both releases the same combined traffic mix across shared minutes.
+  -- Keep the original counts for minimum sample checks.
+  SELECT a.*, a.count::numeric * s.minute_requests
+    / sum(a.count) OVER (PARTITION BY a.route_ordinal,a.bucket,a.deployment_id) AS weight
+  FROM attributed a JOIN shared s USING (route_ordinal,bucket)
 ), latencies AS (
-  SELECT a.route_ordinal, a.deployment_id, a.latency_ms, sum(a.count)::bigint AS requests,
-         coalesce(sum(a.count) FILTER (WHERE a.status BETWEEN 500 AND 599),0)::bigint AS errors
-  FROM attributed a JOIN shared USING (route_ordinal,bucket)
-  GROUP BY a.route_ordinal,a.deployment_id,a.latency_ms
+  SELECT route_ordinal,deployment_id,latency_ms,sum(count)::bigint AS requests,
+         sum(weight) AS weighted_requests,
+         coalesce(sum(weight) FILTER (WHERE status BETWEEN 500 AND 599),0) AS weighted_errors
+  FROM weighted GROUP BY route_ordinal,deployment_id,latency_ms
 ), ranked AS (
-  SELECT *, sum(requests) OVER (PARTITION BY route_ordinal,deployment_id ORDER BY latency_ms) AS cumulative,
-            sum(requests) OVER (PARTITION BY route_ordinal,deployment_id) AS total
+  SELECT *, sum(weighted_requests) OVER (PARTITION BY route_ordinal,deployment_id ORDER BY latency_ms) AS cumulative,
+            sum(weighted_requests) OVER (PARTITION BY route_ordinal,deployment_id) AS total
   FROM latencies
 ), coverage AS (
   SELECT s.route_ordinal, count(*)::bigint AS shared_minutes, min(s.bucket)::timestamptz AS shared_from,
@@ -127,8 +145,9 @@ WITH routes AS (
   FROM shared s GROUP BY s.route_ordinal
 )
 SELECT ranked.route_ordinal::bigint AS route_ordinal, deployment_id::text AS deployment_id,
-       sum(requests)::bigint AS requests, sum(errors)::bigint AS server_errors,
-       min(latency_ms) FILTER (WHERE cumulative >= total * 0.95)::int AS p95_ms,
+       sum(requests)::bigint AS requests,
+       round(100 * sum(weighted_errors) / sum(weighted_requests),12)::double precision AS server_error_rate_pct,
+       min(latency_ms) FILTER (WHERE round(cumulative / total,12) >= 0.95)::int AS p95_ms,
        shared_minutes,shared_from,shared_until,unattributed
 FROM ranked JOIN coverage USING (route_ordinal)
 GROUP BY ranked.route_ordinal,deployment_id,shared_minutes,shared_from,shared_until,unattributed;
@@ -138,10 +157,11 @@ GROUP BY ranked.route_ordinal,deployment_id,shared_minutes,shared_from,shared_un
 -- possible baselines are enough to report ambiguity without picking one.
 WITH candidate_minutes AS MATERIALIZED (
   SELECT DISTINCT date_bin('1 minute', t.received_at, 'epoch'::timestamptz) AS bucket
-  FROM request_telemetry t
+  FROM request_telemetry t JOIN deployments c ON c.id=t.deployment_id AND c.app_id=t.app_id
   WHERE t.app_id=sqlc.arg(app_id)::uuid AND t.account_id=sqlc.arg(account_id)::uuid
     AND t.deployment_id=sqlc.arg(candidate_id)::uuid
     AND t.received_at>=sqlc.arg(window_from)::timestamptz AND t.received_at<sqlc.arg(window_until)::timestamptz
+    AND t.received_at>=date_bin('1 minute',c.created_at,'epoch'::timestamptz)
     AND t.count>0 AND NOT t.deployment_pinned AND NOT t.platform_refusal AND NOT t.long_lived
 )
 SELECT d.id::text AS baseline_id, min(m.bucket)::timestamptz AS window_from,
@@ -152,7 +172,8 @@ JOIN deployments d ON d.id=t.deployment_id AND d.app_id=t.app_id
 WHERE t.app_id=sqlc.arg(app_id)::uuid AND t.account_id=sqlc.arg(account_id)::uuid
   AND t.received_at>=sqlc.arg(window_from)::timestamptz AND t.received_at<sqlc.arg(window_until)::timestamptz
   AND t.count>0 AND NOT t.deployment_pinned AND NOT t.platform_refusal AND NOT t.long_lived
-  AND d.id<>sqlc.arg(candidate_id)::uuid AND d.scope=sqlc.arg(scope)::text AND d.deleted_at IS NULL
+  AND d.id<>sqlc.arg(candidate_id)::uuid AND d.deleted_at IS NULL
+  AND (d.scope=sqlc.arg(scope)::text OR (sqlc.arg(scope)::text='production' AND d.scope='default'))
   -- The baseline's traffic in the closed canary window is the serving
   -- evidence, even when its current weights or rollout timestamps changed.
   AND m.bucket>=date_bin('1 minute',d.created_at,'epoch'::timestamptz)
