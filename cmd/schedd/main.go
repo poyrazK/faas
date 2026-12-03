@@ -2227,7 +2227,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	// seals their credentials to it and the fleet key, and merges an update
 	// without opening the stored config.
 	deliveryReaders := domainReaders(deliveryIdentities, hostAgeIdentities)
-	if err := startCommitRelay(ctx, store, deliveryReaders, log, ops.Registry()); err != nil {
+	if err := startCommitRelay(ctx, store, deliveryReaders, log, ops.Registry(), capabilities.Enabled); err != nil {
 		return err
 	}
 	// ADR-098: app-delete handler. Built here (not via the

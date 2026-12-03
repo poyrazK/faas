@@ -310,6 +310,56 @@ keys a departing member made with `gregale org key delete` if they may still
 hold them. Transferring ownership and deleting the organization always need
 a signed-in browser. A key cannot make its creator leave the organization.
 
+### Moving a project or app into another organization
+
+A project moves with every app in it; an app that is not in a project moves
+on its own. Use this when work that started on a personal account belongs to
+a team organization now, or to move it back.
+
+```bash
+gregale project move shop --to-org acme
+gregale app move api --to-org acme
+gregale project move shop --from-org acme --to-org acme-labs
+```
+
+The command opens a confirm page in your browser. You must be an owner or
+admin of both organizations, signed in recently. The page lists the apps and
+managed PostgreSQL databases that move and asks you to type the project or
+app name. `--from-org` defaults to the app's own organization, or to your
+personal account for a project.
+
+What moves with the apps: their crons, custom domains, alert rules, object
+buckets, queue bindings, managed PostgreSQL databases (with their backup
+schedules), caches, secrets and environment variables. A database restored
+from one that is being deleted takes that source along. Storage namespaces, bucket contents and secret values do not change, and
+running instances keep running. Usage up to the move stays with the old
+organization; usage after it bills the new one.
+
+The target plan must fit what moves: app count, RAM per app, crons, alert
+rules and managed PostgreSQL databases and classes. Databases, crons and
+alert rules count against the same plan as ones created there: the
+organization's once it pays for its resources, otherwise the plan of the
+account that created them. Otherwise
+the move is refused with the limit it exceeds. Nothing moves out of an
+organization that is suspended, past due or being deleted. If an app or
+database is added or removed while the move runs, nothing moves and you can
+try again. These keep a move from happening until you
+deal with them, and the page names each one:
+
+- a database, cache grant, backup bucket or redirecting domain shared with an
+  app that stays behind;
+- a running restore drill, or a project held for an environment clone;
+- a static egress IP, an open pull request preview, an application standard
+  the old organization assigned, or a queue binding an enforcing Git source
+  manages;
+- a project slug the target organization already uses;
+- a personal account as the target for an app another member created: a
+  personal account holds only its owner's apps.
+
+There is no undo window. To undo a move, move the project or app back; the
+same checks apply. Both organizations' activity feeds record the move, and
+the owners of both organizations get an email about it.
+
 ### Require two-factor authentication
 
 The owner can require every member to use two-factor authentication with

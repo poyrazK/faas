@@ -390,8 +390,21 @@ func (c *PreviewClient) validateCommitReportResume(ctx context.Context, out Comm
 	for _, item := range out.Items {
 		a := item.Acceptance
 		p := a.Publication
-		if p == nil || !strings.EqualFold(a.SourceID, out.SourceID) || !commitSubscriberUUID.MatchString(a.EventID) || seen[strings.ToLower(a.EventID)] || p.Source != "app."+source.AppID || p.ID != "commit."+strings.ToLower(out.SourceID)+"."+strings.ToLower(a.EventID) || p.AcceptedAt.IsZero() {
+		if p == nil || !strings.EqualFold(a.SourceID, out.SourceID) || !commitSubscriberUUID.MatchString(a.EventID) || seen[strings.ToLower(a.EventID)] || p.ID != "commit."+strings.ToLower(out.SourceID)+"."+strings.ToLower(a.EventID) || p.AcceptedAt.IsZero() {
 			return ErrValidation("saved publication identity mismatch")
+		}
+		if p.Source != "app."+source.AppID {
+			// A retained publication keeps its original publisher across
+			// detach/restore. Verify that identity through the Commit receipt.
+			receipt, err := c.GetCommitReceipt(ctx, out.SourceID, a.EventID)
+			if err != nil {
+				return err
+			}
+			current := receipt.Publication
+			if current == nil || current.Source != p.Source || current.ID != p.ID ||
+				current.AcceptanceID != p.AcceptanceID || !current.AcceptedAt.Equal(p.AcceptedAt) {
+				return ErrValidation("saved publication identity mismatch")
+			}
 		}
 		seen[strings.ToLower(a.EventID)] = true
 		switch item.EvidenceStatus {

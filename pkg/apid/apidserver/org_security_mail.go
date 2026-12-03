@@ -23,11 +23,49 @@ func (s *server) mailOrgSecurityEvent(ctx context.Context, kind, orgID, change s
 		s.log.Warn("org_security_mail.org", "org", orgID, "err", err)
 		return
 	}
+	s.sendOrgSecurityEvent(ctx, kind, org, change, s.orgSecurityRecipients(ctx, orgID, also...))
+}
+
+// mailOrgSecurityEventTo mails change to exactly these accounts, those with
+// a mail address, for a caller that already chose who hears about it.
+func (s *server) mailOrgSecurityEventTo(ctx context.Context, kind, orgID, change string, accountIDs []string) {
+	ctx = state.WithoutOrgAccessFence(ctx)
+	org, err := s.store.OrgByID(ctx, orgID)
+	if err != nil {
+		s.log.Warn("org_security_mail.org", "org", orgID, "err", err)
+		return
+	}
+	var to []state.Account
+	for _, id := range accountIDs {
+		if acct, err := s.store.AccountByID(ctx, id); err == nil && acct.Email != "" {
+			to = append(to, acct)
+		}
+	}
+	s.sendOrgSecurityEvent(ctx, kind, org, change, to)
+}
+
+func (s *server) sendOrgSecurityEvent(ctx context.Context, kind string, org state.Org, change string, to []state.Account) {
 	now := time.Now()
-	for _, acct := range s.orgSecurityRecipients(ctx, orgID, also...) {
+	for _, acct := range to {
 		subject, body := mailpkg.OrgSecurityEventBody(acct.Email, orgDisplayName(org), change, now)
 		s.sendSecurityNotice(ctx, acct, kind, subject, body)
 	}
+}
+
+// orgOwnerIDs lists the organization's current owners.
+func (s *server) orgOwnerIDs(ctx context.Context, orgID string) []string {
+	members, err := s.store.ListOrgMembers(state.WithoutOrgAccessFence(ctx), orgID)
+	if err != nil {
+		s.log.Warn("org_security_mail.members", "org", orgID, "err", err)
+		return nil
+	}
+	var out []string
+	for _, m := range members {
+		if m.Role == state.OrgRoleOwner && m.RemovedAt == nil {
+			out = append(out, m.AccountID)
+		}
+	}
+	return out
 }
 
 // orgSecurityRecipients is the organization's owners plus also, each once,

@@ -21,8 +21,8 @@ type sourceRefQueueBindingChange struct {
 }
 
 // applySourceRefQueueBindings makes the app's production queue bindings match
-// the manifest's queue_bindings block by name, as `gregale deploy` does: an
-// omitted mode or workload class is pull/worker. A binding the block no longer
+// the manifest's queue_bindings block by name, using the queue API's defaults
+// for omitted modes and workload classes. A binding the block no longer
 // names is disabled, not deleted, so a deploy that is not accepted can restore
 // it; delete it with `gregale queue bindings delete`. An omitted block leaves
 // the bindings alone (ADR-20261018101500 amendment 2026-10-31).
@@ -110,13 +110,14 @@ func (s *server) updateSourceRefQueueBinding(ctx context.Context, consumers stat
 // checks to one manifest entry.
 func sourceRefQueueBindingSpec(acct state.Account, app state.App, binding gregalemanifest.QueueBinding) (state.QueueBinding, *api.Problem) {
 	field := fmt.Sprintf("queue_bindings %q: ", binding.Name)
+	defaultMode, defaultClass := queueBindingDefaults(app)
 	mode := binding.Mode
 	if mode == "" {
-		mode = "pull"
+		mode = defaultMode
 	}
 	class := binding.WorkloadClass
 	if class == "" {
-		class = string(state.WorkloadClassWorker)
+		class = defaultClass
 	}
 	concurrency := binding.MaxConcurrency
 	if concurrency == 0 {

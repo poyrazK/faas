@@ -3634,6 +3634,23 @@ type CommitBlockedEvent struct {
 	ObservedAt  pgtype.Timestamptz
 }
 
+type CommitChangesActivatedCapture struct {
+	SourceID  pgtype.UUID
+	CaptureID pgtype.UUID
+}
+
+type CommitChangesReceiptLimitOverride struct {
+	AccountID         pgtype.UUID
+	ReceiptLimit      int64
+	PayloadBytesLimit int64
+}
+
+type CommitChangesReceiptUsage struct {
+	AccountID    pgtype.UUID
+	ReceiptCount int64
+	PayloadBytes int64
+}
+
 type CommitReceipt struct {
 	ID                      pgtype.UUID
 	AccountID               pgtype.UUID
@@ -3651,6 +3668,17 @@ type CommitReceipt struct {
 	PublicationSource       pgtype.Text
 	PublicationEventID      pgtype.Text
 	SchemaVersion           string
+	CountsTowardCommitLimit pgtype.Bool
+}
+
+type CommitReceiptAccountUsage struct {
+	AccountID    pgtype.UUID
+	ReceiptCount int64
+}
+
+type CommitReceiptLimitOverride struct {
+	AccountID    pgtype.UUID
+	ReceiptLimit int32
 }
 
 type CommitReceiptUsage struct {
@@ -3707,6 +3735,11 @@ type CommitSource struct {
 	RelayReservedDeferredCheckAt pgtype.Timestamptz
 	RelayConnectMs               pgtype.Int4
 	RelayConnectObservedAt       pgtype.Timestamptz
+	ChangesPendingInstall        []byte
+	ChangesCaptureID             pgtype.UUID
+	ChangesManifestManaged       bool
+	ChangesManifestPaused        bool
+	ChangesOperatorPaused        bool
 }
 
 // Accounts given a paid plan without a subscription; not billed, held to the plan allowance; written only by apid (ADR-20261111140000).
@@ -4993,6 +5026,9 @@ type Deployment struct {
 	RollbackReleaseReview      []byte
 	BeforeCheckpointHook       pgtype.Bool
 	BuildRegistryScope         []string
+	CommitChangesIntent        []byte
+	CommitChangesReconciledAt  pgtype.Timestamptz
+	CommitChangesAttemptAt     pgtype.Timestamptz
 }
 
 type DeploymentAlias struct {
@@ -12731,6 +12767,18 @@ type OrgMembership struct {
 	AccessRevision     int64
 }
 
+type OrgResourceMove struct {
+	ID             pgtype.UUID
+	Kind           string
+	SubjectID      pgtype.UUID
+	FromOrgID      pgtype.UUID
+	ToOrgID        pgtype.UUID
+	ActorAccountID pgtype.UUID
+	AppIds         []pgtype.UUID
+	DatabaseIds    []pgtype.UUID
+	CreatedAt      pgtype.Timestamptz
+}
+
 type OrgSecurityPolicy struct {
 	OrgID              pgtype.UUID
 	RequireMfa         bool
@@ -14473,16 +14521,17 @@ type ProfileRouteAlertState struct {
 }
 
 type Project struct {
-	ID               pgtype.UUID
-	AccountID        pgtype.UUID
-	Slug             string
-	RepoFullName     pgtype.Text
-	ProductionBranch pgtype.Text
-	InstallID        pgtype.Int8
-	ScanSource       string
-	CreatedAt        pgtype.Timestamptz
-	UpdatedAt        pgtype.Timestamptz
-	OrgID            pgtype.UUID
+	ID                 pgtype.UUID
+	AccountID          pgtype.UUID
+	Slug               string
+	RepoFullName       pgtype.Text
+	ProductionBranch   pgtype.Text
+	InstallID          pgtype.Int8
+	ScanSource         string
+	CreatedAt          pgtype.Timestamptz
+	UpdatedAt          pgtype.Timestamptz
+	OrgID              pgtype.UUID
+	DefaultPreviewMode string
 }
 
 type ProjectAppStageAdmission struct {

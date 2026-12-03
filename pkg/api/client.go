@@ -6984,6 +6984,14 @@ func (c *Client) TransferOrgOwnership(ctx context.Context, slug string, req Tran
 	return out, c.do(ctx, "POST", "/v1/orgs/"+slug+"/transfer_ownership", req, &out)
 }
 
+// MoveIntoOrg moves a project with its apps, or a standalone app, from
+// req.FromOrg into the organization slug. It needs a browser session, so an
+// API key is refused; moving back is the undo.
+func (c *Client) MoveIntoOrg(ctx context.Context, slug string, req OrgMoveRequest) (OrgMoveResponse, error) {
+	var out OrgMoveResponse
+	return out, c.do(ctx, "POST", "/v1/orgs/"+slug+"/moves", req, &out)
+}
+
 // AddOrgOwner makes an active member another owner (ADR-20261201201442).
 // The API takes it only from a signed-in browser session, so an API-key
 // client gets browser_session_required.

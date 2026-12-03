@@ -8301,17 +8301,25 @@ type ApplyResponseApp struct {
 // On staging or enqueue failure, Error is non-empty and the
 // deployment/build IDs are empty. Partial failure is by design.
 type AppliedBuild struct {
-	Configuration *DeploymentConfigurationStatus `json:"configuration,omitempty"`
-	Slug          string                         `json:"slug"`
-	AppID         string                         `json:"app_id"`
-	DeploymentID  string                         `json:"deployment_id,omitempty"`
-	BuildID       string                         `json:"build_id,omitempty"`
+	Configuration   *DeploymentConfigurationStatus `json:"configuration,omitempty"`
+	PostgresChanges *ProjectPostgresChangesInstall `json:"postgres_changes,omitempty"`
+	Slug            string                         `json:"slug"`
+	AppID           string                         `json:"app_id"`
+	DeploymentID    string                         `json:"deployment_id,omitempty"`
+	BuildID         string                         `json:"build_id,omitempty"`
 	// DeploymentStatus and BuildStatus are populated by clients that wait for
 	// project readiness. They are omitted in the immediate server enqueue
 	// response, preserving the original apply wire shape for --no-wait users.
 	DeploymentStatus string `json:"deployment_status,omitempty"`
 	BuildStatus      string `json:"build_status,omitempty"`
 	Error            string `json:"error,omitempty"`
+}
+
+// ProjectPostgresChangesInstall lets a CLI finish a workload's owner-side
+// installation after production rollout. It contains no connection URL.
+type ProjectPostgresChangesInstall struct {
+	OwnerEnv string                    `json:"owner_env"`
+	Request  PutPostgresChangesRequest `json:"request"`
 }
 
 // --- cosign trusted-publisher wire types (issue #472 / ADR-054) -------------

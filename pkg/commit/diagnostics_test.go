@@ -58,13 +58,24 @@ func TestPostgresCommitDoctorReadOnly(t *testing.T) {
 	if len(checks) != 4 || checks[3].Code != "permissions_unqualified" {
 		t.Fatalf("missing grant qualified: %+v", checks)
 	}
-	if _, err := cluster.Admin.Exec(ctx, `GRANT INSERT,UPDATE,DELETE ON public.gregale_outbox TO doctor`); err != nil {
+	if _, err := cluster.Admin.Exec(ctx, `GRANT DELETE ON public.gregale_outbox TO doctor; GRANT UPDATE (`+strings.Join(relayUpdateColumns, ",")+`) ON public.gregale_outbox TO doctor`); err != nil {
 		t.Fatal(err)
 	}
 	for _, check := range CheckDatabase(ctx, cluster.URL("doctor", "private-doctor-fixture"), source) {
 		if check.State != "pass" {
 			t.Fatalf("qualified check=%+v", check)
 		}
+	}
+	checks = CheckDatabaseVersion(ctx, cluster.URL("doctor", "private-doctor-fixture"), source, 3)
+	if len(checks) != 4 || checks[3].Code != "permissions_unqualified" {
+		t.Fatalf("missing publication checkpoint grant qualified: %+v", checks)
+	}
+	if _, err := cluster.Admin.Exec(ctx, `GRANT UPDATE (publication_acceptance_id) ON public.gregale_outbox TO doctor`); err != nil {
+		t.Fatal(err)
+	}
+	checks = CheckDatabaseVersion(ctx, cluster.URL("doctor", "private-doctor-fixture"), source, 3)
+	if len(checks) != 4 || checks[3].State != "pass" {
+		t.Fatalf("version 3 metadata grants did not qualify: %+v", checks)
 	}
 	checks = CheckDatabase(ctx, cluster.URL("doctor", "private-doctor-fixture"), uuid.NewString())
 	if len(checks) != 4 || checks[2].Code != "source_binding_unqualified" {
