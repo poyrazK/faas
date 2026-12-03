@@ -153,6 +153,16 @@ const defaultAppLogsBackstop = 10 * time.Minute
 // rate-limit by switching gateways.
 func (h *AppLogsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	slug := r.PathValue("slug")
+	if r.URL.Query().Has("window") {
+		inner := mwauth.AccountHandler(func(w http.ResponseWriter, r *http.Request, acct state.Account) {
+			h.window(w, r, acct, slug)
+		})
+		chain := h.Auth.RequireScope(api.ScopeAppsRead, api.ScopeAdmin, api.ScopeLogsWindowRead)(
+			h.Auth.RequireMFA(logsReleased(h.CapabilityAllowed, appaccess.Wrap(h.Store, h.Auth.Audit, inner))))
+		h.Auth.RequireLimited(chain)(w, r)
+		return
+	}
+
 	inner := mwauth.AccountHandler(func(w http.ResponseWriter, r *http.Request, acct state.Account) {
 		h.stream(w, r, acct, slug)
 	})

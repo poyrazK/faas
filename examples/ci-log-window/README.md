@@ -1,0 +1,57 @@
+# Read one runtime log window from CI
+
+This is a read of the **retained live ring**, not a durable archive or an
+assertion that every line the program wrote was captured. It doesn't start or
+wake an app. Use the instance that actually served the acceptance request
+(`X-Faas-Instance-Id` as seen by the app), not the startup environment after
+snapshot restore.
+
+`GET /v1/apps/{slug}/logs?window=1` takes one `instance` UUID, `start` and
+`end` (RFC3339 timestamps; start inclusive, end exclusive), and optional
+`limit` (1 to 500, default 500). The window must have ended already and be no
+longer than one hour. Do not send tail, archive, or other filter parameters.
+It reads at most 4,096 frames in 20 seconds. Lines are capped at 4 KiB each.
+Output is JSON, not SSE. Counted severities refer to the returned lines only;
+unclassified lines are counted as `unknown`.
+
+```sh
+# GREGALE_TOKEN is your scoped read-only CI credential, not a deployment key.
+# Bound the request; quote the header through curl's stdin configuration.
+export API=https://api.gregale.dev
+printf 'header = "Authorization: Bearer %s"\n' "$GREGALE_TOKEN" |
+  curl --silent --show-error --fail-with-body --max-time 25 --config - \
+    --get "$API/v1/apps/$APP/logs" \
+    --data 'window=1' \
+    --data-urlencode "instance=$INSTANCE" \
+    --data-urlencode "start=$START" \
+    --data-urlencode "end=$END" \
+    --data 'limit=100' > log-window.json
+jq -e '.complete == true' log-window.json >/dev/null
+```
+
+A gap, cap, unavailable upstream, or unobserved instance produces
+`complete: false` with a reason. A parked instance's window does not silently
+fall back to the archive and is never a clean empty result. For a parked
+instance use the existing per-instance, per-day archive with its normal
+read credential, after its archive is available.
+
+## GitHub OIDC pilot
+
+For the short-lived credential, a platform operator must configure the
+account's **explicit GitHub trust policy** with audience `gregale-ci-logs`
+and an exact `required_claims.workflow_ref`, such as
+`owner/repo/.github/workflows/acceptance.yml@refs/heads/main`. This is not
+enabled by automatically created deployment trust. Keep existing policy
+restrictions and any existing audiences when making an additive change.
+The app must already be bound to this repository, and the ref must be an
+app deploy branch. Only push, scheduled, and manually triggered branch runs
+are admitted; PR and PR-target jobs cannot request the credential.
+
+Request an IdP token for the dedicated audience in that workflow
+(`permissions: id-token: write`). Exchange it through the JSON profile of
+`POST /v1/auth/oidc/exchange` with `provider: github`, `token: <IdP JWT>`,
+`aud: gregale-ci-logs`, `app: <slug>`, and `capability: log-window-read`.
+Use the returned bearer as `GREGALE_TOKEN`; never print it in job output.
+It expires in at most five minutes or sooner if the IdP assertion expires.
+It cannot deploy, tail, read archives, read other APIs, or access sibling apps.
+A log-audience assertion cannot be exchanged for a deployment bearer.
