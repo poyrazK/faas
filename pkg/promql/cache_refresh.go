@@ -13,13 +13,15 @@ func CacheRefreshWakeIncrease(appID, ruleID, window string, from time.Time) stri
 	return cacheActivityIncrease(appID, ruleID, `,outcome="automatic_refresh_wake"`, window, fmt.Sprintf("%f", start))
 }
 
-// CacheRefreshWakeAlertQuery returns the wake total while the internal
-// gateways have scrape coverage. Split fleets require discovery coverage.
+// CacheRefreshWakeAlertQuery requires scrape health and automatic-wake
+// telemetry support across the serving gateways. Split fleets also require
+// discovery coverage.
 func CacheRefreshWakeAlertQuery(appID, ruleID, window string, from time.Time) string {
 	const splitTargets = `up{job="gatewayd-internal",gateway_topology!="single-box"}`
 	const split = `(min(` + splitTargets + `) == 1 and on() (faas_compute_metrics_scrape_coverage:by_job{job="gatewayd-internal"} >= 1))`
 	const singleBox = `(min(up{job="gatewayd-internal",gateway_topology="single-box"}) == 1 unless on() ` + splitTargets + `)`
-	return "sum(" + CacheRefreshWakeIncrease(appID, ruleID, window, from) + ") and on() (" + split + " or on() " + singleBox + ")"
+	const unsupported = `(up{job="gatewayd-internal"} unless (gateway_response_cache_automatic_wake_telemetry_supported{job="gatewayd-internal"} == 1))`
+	return "sum(" + CacheRefreshWakeIncrease(appID, ruleID, window, from) + ") and on() ((" + split + " or on() " + singleBox + ") unless on() " + unsupported + ")"
 }
 
 // CacheActivityIncrease returns counts for every outcome in the cache activity view.

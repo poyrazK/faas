@@ -6,11 +6,15 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 )
 
 const (
 	CacheInspectControlSuffix      = "/cache-inspect"
 	CacheInspectBatchControlSuffix = "/cache-inspect-batch"
+
+	// CacheInspectProbeTimeout bounds gateway inspection work within a probe.
+	CacheInspectProbeTimeout = 2 * time.Second
 )
 
 // InspectEdgeRuleCache reads cache metadata for a public URL without waking the app.

@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
 )
@@ -62,5 +63,51 @@ func TestServeCacheInspectionBatch(t *testing.T) {
 	}
 	if invalid := send(api.CacheInspectBatchControlSuffix, tooMany); invalid.Code != http.StatusBadRequest || reads.Load() != 3 {
 		t.Fatalf("oversize batch returned %d, total inspections %d", invalid.Code, reads.Load())
+	}
+}
+
+func TestServeCacheInspectionBatchReturnsCompletedRoutesAtDeadline(t *testing.T) {
+	const app = "11111111-1111-1111-1111-111111111111"
+	inputs := []api.CacheInspectControlRequest{
+		{AppID: app, RuleID: "22222222-2222-2222-2222-222222222222", CacheInspectRequest: api.CacheInspectRequest{Path: "/plans"}},
+		{AppID: app, RuleID: "33333333-3333-3333-3333-333333333333", CacheInspectRequest: api.CacheInspectRequest{Path: "/pricing"}},
+	}
+	body, err := json.Marshal(inputs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	releaseSlow := make(chan struct{})
+	defer close(releaseSlow)
+	inspect := func(_ context.Context, _ string, input api.CacheInspectControlRequest) api.CacheInspectResult {
+		if input.Path == "/plans" {
+			<-releaseSlow
+			return api.CacheInspectResult{State: "missing", Tier: "local"}
+		}
+		freshness, age := int64(45), int64(15)
+		return api.CacheInspectResult{State: "fresh", Tier: "local", ContentVersion: "older-release",
+			FreshForSeconds: &freshness, AgeSeconds: &age}
+	}
+	path := "/v1/internal/apps/shop" + api.CacheInspectBatchControlSuffix
+	rec := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(body))
+	response := make(chan struct{})
+	go func() {
+		serveCacheInspection(rec, request, inspect)
+		close(response)
+	}()
+	select {
+	case <-response:
+	case <-time.After(api.CacheInspectProbeTimeout + time.Second):
+		t.Fatal("batch waited for the blocked route")
+	}
+
+	var results []api.CacheInspectControlResponse
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &results) != nil || len(results) != len(inputs) {
+		t.Fatalf("unexpected partial batch response: %d %s", rec.Code, rec.Body)
+	}
+	if results[0].AppID != app || results[0].RuleID != inputs[0].RuleID ||
+		results[0].Result.State != "unavailable" || results[0].Result.Reason != "gateway_unavailable" ||
+		results[1].RuleID != inputs[1].RuleID || results[1].Result.ContentVersion != "older-release" {
+		t.Fatalf("batch failed to preserve the completed route: %+v", results)
 	}
 }

@@ -143,3 +143,21 @@ func cacheActivitySample(t *testing.T, m *Metrics, app, rule, outcome string) (s
 	}
 	return generation, count
 }
+
+func TestCacheAutomaticWakeTelemetryAdvertisedBeforeTraffic(t *testing.T) {
+	families, err := NewMetrics().Registry().Gather()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, family := range families {
+		if family.GetName() != "gateway_response_cache_automatic_wake_telemetry_supported" {
+			continue
+		}
+		series := family.GetMetric()
+		if len(series) != 1 || len(series[0].GetLabel()) != 0 || series[0].GetGauge().GetValue() != 1 {
+			t.Fatalf("unexpected automatic-wake telemetry marker: %v", family)
+		}
+		return
+	}
+	t.Fatal("automatic-wake telemetry marker is missing")
+}

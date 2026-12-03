@@ -28,7 +28,8 @@ func InspectCacheGateways(ctx context.Context, targets []string, slug string, in
 // InspectCacheGatewayBatch sends one request per gateway. Results retain the
 // input-route and gateway order, including observations from legacy gateways.
 func InspectCacheGatewayBatch(ctx context.Context, targets []string, slug string, inputs []api.CacheInspectControlRequest) [][]api.CacheSavedCheckGatewayResult {
-	const gatewayTimeout = 2 * time.Second
+	// Allow the gateway to return partial results after its route deadline.
+	const batchRequestTimeout = api.CacheInspectProbeTimeout + time.Second
 	results := make([][]api.CacheSavedCheckGatewayResult, len(inputs))
 	for i := range inputs {
 		results[i] = make([]api.CacheSavedCheckGatewayResult, len(targets))
@@ -40,13 +41,13 @@ func InspectCacheGatewayBatch(ctx context.Context, targets []string, slug string
 	parallel := max(8, min(len(targets), 32))
 	// Leave time for the individual probes used during a gateway rollout.
 	waves := (count + parallel - 1) / parallel
-	budget := min(20*time.Second, max(8*time.Second, time.Duration(waves)*gatewayTimeout+time.Second))
+	budget := min(20*time.Second, max(8*time.Second, time.Duration(waves)*api.CacheInspectProbeTimeout+time.Second))
 	ctx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
 
 	probeRoute := func(route, gateway int) {
 		started := time.Now()
-		probeCtx, cancel := context.WithTimeout(ctx, gatewayTimeout)
+		probeCtx, cancel := context.WithTimeout(ctx, api.CacheInspectProbeTimeout)
 		result, responded := inspectCache(probeCtx, targets[gateway], slug, inputs[route])
 		cancel()
 		results[route][gateway] = api.CacheSavedCheckGatewayResult{CheckedAt: started, Responded: responded, Result: result}
@@ -58,7 +59,7 @@ func InspectCacheGatewayBatch(ctx context.Context, targets []string, slug string
 			return
 		}
 		started := time.Now()
-		probeCtx, cancel := context.WithTimeout(ctx, gatewayTimeout)
+		probeCtx, cancel := context.WithTimeout(ctx, batchRequestTimeout)
 		var responses []api.CacheInspectControlResponse
 		status := requestCacheInspection(probeCtx, targets[gateway], slug, api.CacheInspectBatchControlSuffix,
 			inputs, &responses, api.CacheRefreshMaxRoutes*cacheInspectionResponseBytes+32)

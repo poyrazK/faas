@@ -6,7 +6,6 @@ import (
 	"io"
 	"net/http"
 	"strings"
-	"sync"
 
 	"github.com/onebox-faas/faas/pkg/api"
 )
@@ -58,16 +57,44 @@ func serveCacheInspection(w http.ResponseWriter, r *http.Request, inspect func(c
 		return
 	}
 
-	results := make([]api.CacheInspectControlResponse, len(inputs))
-	var workers sync.WaitGroup
-	for i, input := range inputs {
-		workers.Go(func() {
-			results[i] = api.CacheInspectControlResponse{
-				AppID: input.AppID, RuleID: input.RuleID, Result: inspect(ctx, slug, input),
-			}
-		})
-	}
-	workers.Wait()
+	results := inspectCacheBatch(ctx, slug, inputs, inspect)
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(results)
+}
+
+func inspectCacheBatch(ctx context.Context, slug string, inputs []api.CacheInspectControlRequest, inspect func(context.Context, string, api.CacheInspectControlRequest) api.CacheInspectResult) []api.CacheInspectControlResponse {
+	ctx, cancel := context.WithTimeout(ctx, api.CacheInspectProbeTimeout)
+	defer cancel()
+
+	type observation struct {
+		index  int
+		result api.CacheInspectResult
+	}
+	// Every route can publish its result even after collection ends.
+	completed := make(chan observation, len(inputs))
+	results := make([]api.CacheInspectControlResponse, len(inputs))
+	for i, input := range inputs {
+		results[i] = api.CacheInspectControlResponse{
+			AppID: input.AppID, RuleID: input.RuleID,
+			Result: api.CacheInspectResult{State: "unavailable", Reason: "gateway_unavailable"},
+		}
+		go func() {
+			completed <- observation{index: i, result: inspect(ctx, slug, input)}
+		}()
+	}
+collect:
+	for range inputs {
+		select {
+		case result := <-completed:
+			results[result.index].Result = result.result
+		case <-ctx.Done():
+			break collect
+		}
+	}
+	// Keep any results that were already queued when the deadline won the select.
+	for range len(completed) {
+		result := <-completed
+		results[result.index].Result = result.result
+	}
+	return results
 }
