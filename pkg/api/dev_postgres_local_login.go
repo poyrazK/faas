@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"time"
 )
 
 // CodeDevPostgresLocalLoginLimit is returned when a developer session
@@ -17,25 +16,6 @@ const CodeDevPostgresLocalLoginLimit = "dev_postgres_local_login_limit"
 // CodeDevPostgresNotProvisioned is returned when a developer session has
 // no developer database to issue a local login for.
 const CodeDevPostgresNotProvisioned = "dev_postgres_not_provisioned"
-
-// DevPostgresLocalLoginRequest asks for a local login on the developer
-// session's database (ADR-20261203140817).
-type DevPostgresLocalLoginRequest struct {
-	WorkspaceID string `json:"workspace_id"`
-}
-
-// DevPostgresLocalLoginResponse carries a local login's connection URLs.
-// They are returned once and never stored.
-type DevPostgresLocalLoginResponse struct {
-	ID         string    `json:"id"`
-	DatabaseID string    `json:"database_id"`
-	ExpiresAt  time.Time `json:"expires_at"`
-	// DatabaseURL is a read_write login, as the session app's DATABASE_URL.
-	DatabaseURL string `json:"database_url"`
-	// MigrationDatabaseURL can change the schema, as the session app's
-	// MIGRATION_DATABASE_URL.
-	MigrationDatabaseURL string `json:"migration_database_url"`
-}
 
 // ErrDevPostgresLocalLoginLimit is the 409 for a session that already holds
 // its limit of open local logins.
