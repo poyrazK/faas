@@ -262,6 +262,18 @@ func TestColdBootBootArgsAllowUnprivilegedLowPorts(t *testing.T) {
 	}
 }
 
+// The tap guard drops all IPv6; a guest with IPv6 on eth0 sent MLD and DAD
+// frames of its own that the guard counted as spoofing (2026-12-03).
+func TestColdBootBootArgsDisableIPv6OnEth0(t *testing.T) {
+	args := strings.Fields(BuildColdBootConfig(validColdSpec(), 0).BootSource.BootArgs)
+	if !slices.Contains(args, "sysctl.net.ipv6.conf.eth0.disable_ipv6=1") {
+		t.Fatalf("cold boot args leave IPv6 on eth0: %q", args)
+	}
+	if slices.ContainsFunc(args, func(a string) bool { return strings.HasPrefix(a, "ipv6.disable") || strings.Contains(a, "conf.all.disable_ipv6") }) {
+		t.Fatalf("cold boot args disable IPv6 beyond eth0 (loopback must keep ::1): %q", args)
+	}
+}
+
 func TestColdBootBootArgsDisableConsole(t *testing.T) {
 	cfg := BuildColdBootConfig(validColdSpec(), 0)
 	if !strings.Contains(cfg.BootSource.BootArgs, "console=ttyS0,115200n8") {
