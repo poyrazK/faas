@@ -47,6 +47,7 @@ func open(t *testing.T) *pgxpool.Pool {
 		CREATE TABLE workflow_runs (id uuid PRIMARY KEY, status text NOT NULL);
 		CREATE TABLE workflow_events (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), run_id uuid NOT NULL, event_name text NOT NULL);
 		CREATE TABLE managed_realtime_endpoints (id uuid PRIMARY KEY);
+		CREATE TABLE notification_channels (id uuid PRIMARY KEY, account_id uuid NOT NULL);
 		CREATE TABLE jobs (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), account_id uuid NOT NULL, status text NOT NULL DEFAULT 'active',
 			image_storage_key text, image_materialization_status text NOT NULL DEFAULT 'pending', image_materialization_error text);
 		CREATE TABLE apps (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), account_id uuid NOT NULL, slug text NOT NULL, status text NOT NULL DEFAULT 'active');
@@ -80,6 +81,7 @@ func open(t *testing.T) *pgxpool.Pool {
 		"20261202085353200_sandbox_actions_desktop.sql", "20261202085353300_sandbox_actions_desktop_validate.sql",
 		// ADR-20261202083459: browser challenges, egress proxies.
 		"20261203080756100_sandbox_browser_challenges.sql", "20261203080756200_sandbox_egress_proxies.sql",
+		"20261203101757100_sandbox_browser_challenge_channels.sql",
 		// ADR-20261124075005 amendment 10: desktop profiles.
 		"20261203145753100_sandbox_desktop_profiles.sql", "20261203145753200_sandbox_desktop_profiles_validate.sql"} {
 		raw, err := migrations.FS.ReadFile(name)

@@ -98,6 +98,11 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 	}
 	h.EnsureImage = s.ensureSessionImage
 	h.TemplateApps = s.sandboxTemplateApps()
+	if s.store != nil {
+		if l, ok := s.store.(sandboxes.ChannelLister); ok {
+			h.Channels = l
+		}
+	}
 	if s.sessions != nil {
 		// Ed25519, derived from apid's session key: gateways verify with
 		// the public key from Auth.SandboxTokenKeys and cannot mint.

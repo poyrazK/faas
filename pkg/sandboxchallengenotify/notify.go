@@ -1,7 +1,10 @@
 // Package sandboxchallengenotify emails an account when one of its sandbox
-// browser sessions reaches a CAPTCHA, so a person can solve it in the live
-// view (ADR-20261202083459 §3). Gregale never solves one. agentd records the
-// challenges; meterd runs this notifier.
+// browser sessions reaches a CAPTCHA, and sends it to the notification
+// channels the account binds to these alerts, so a person can solve it in
+// the live view (ADR-20261202083459 §3). Gregale never solves one. agentd
+// records the challenges; meterd runs this notifier. A sandbox session
+// belongs to an account, never to an organization, so there are no org
+// owners or admins to tell.
 package sandboxchallengenotify
 
 import (
@@ -12,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/onebox-faas/faas/pkg/alertchannels"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
@@ -22,6 +26,20 @@ type Challenges interface {
 	ClaimSandboxBrowserChallenges(ctx context.Context, limit int, lease time.Duration) ([]agentstore.BrowserChallenge, error)
 	FinishSandboxBrowserChallenge(ctx context.Context, id, outcome, reason string) error
 	RetrySandboxBrowserChallenge(ctx context.Context, id, reason string, delay time.Duration, maxAttempts int) error
+	MarkSandboxBrowserChallengeChannelsNotified(ctx context.Context, id string, delivered bool) error
+	SandboxBrowserChallengeChannelIDs(ctx context.Context, accountID string) ([]string, error)
+}
+
+// ChannelLister reads an account's notification channels; state.Store
+// implements it.
+type ChannelLister interface {
+	ListNotificationChannels(ctx context.Context, accountID string) ([]state.NotificationChannel, error)
+}
+
+// ChannelSender delivers a message to notification channels; the alert
+// evaluator implements it.
+type ChannelSender interface {
+	SendToChannels(ctx context.Context, chans []state.NotificationChannel, msg alertchannels.Message, now time.Time) (attempted, delivered int)
 }
 
 // Accounts finds who to email.
@@ -56,7 +74,11 @@ type Notifier struct {
 	Challenges Challenges
 	Accounts   Accounts
 	Mail       Mailer
-	Log        *slog.Logger
+	// ChannelList and Channels, when both set, send each challenge to the
+	// account's bound channels once.
+	ChannelList ChannelLister
+	Channels    ChannelSender
+	Log         *slog.Logger
 	// Outcome, when set, counts each challenge's outcome.
 	Outcome func(outcome string)
 }
@@ -97,14 +119,87 @@ func (n *Notifier) deliver(ctx context.Context, c agentstore.BrowserChallenge) s
 	if err != nil {
 		return n.retry(ctx, c, err)
 	}
-	if acct.Email == "" || !acct.EmailVerified() {
+	// A channel that took it now or on an earlier attempt told a person.
+	toldByChannel, err := n.notifyChannels(ctx, c)
+	if err != nil {
+		return n.retry(ctx, c, err)
+	}
+	toldByChannel = toldByChannel || c.ChannelsDelivered
+	if n.Mail == nil || acct.Email == "" || !acct.EmailVerified() {
+		if toldByChannel {
+			return n.finish(ctx, c, agentstore.BrowserChallengeSent, "no verified email; sent to channels")
+		}
 		return n.finish(ctx, c, agentstore.BrowserChallengeSkipped, "no verified email")
 	}
 	subject, body := Message(c)
 	if err := n.Mail.SendEmail(ctx, acct.Email, subject, body, "sandbox-browser-challenge-"+c.ID); err != nil {
+		if toldByChannel && c.Attempts+1 >= maxAttempts {
+			// Out of email attempts, but a channel told a person.
+			return n.finish(ctx, c, agentstore.BrowserChallengeSent, "sent to channels; email failed: "+err.Error())
+		}
 		return n.retry(ctx, c, err)
 	}
 	return n.finish(ctx, c, agentstore.BrowserChallengeSent, "")
+}
+
+// notifyChannels sends a challenge to the account's bound channels once,
+// reporting whether any took it. A failed read is an error, so the
+// challenge is retried rather than finished without its channels. A send
+// is recorded only when one was attempted: with channel delivery off,
+// a later attempt tries again. Channels that refused it are not tried
+// again, as with approval requests (ADR-20261107140000 §3).
+func (n *Notifier) notifyChannels(ctx context.Context, c agentstore.BrowserChallenge) (bool, error) {
+	if n.ChannelList == nil || n.Channels == nil || c.ChannelsNotified {
+		return false, nil
+	}
+	ids, err := n.Challenges.SandboxBrowserChallengeChannelIDs(ctx, c.AccountID)
+	if err != nil {
+		return false, fmt.Errorf("list bound channels: %w", err)
+	}
+	if len(ids) == 0 {
+		return false, nil
+	}
+	all, err := n.ChannelList.ListNotificationChannels(ctx, c.AccountID)
+	if err != nil {
+		return false, fmt.Errorf("list channels: %w", err)
+	}
+	bound := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		bound[id] = true
+	}
+	var chans []state.NotificationChannel
+	for _, ch := range all {
+		if bound[ch.ID] {
+			chans = append(chans, ch)
+		}
+	}
+	if len(chans) == 0 {
+		return false, nil
+	}
+	attempted, delivered := n.Channels.SendToChannels(ctx, chans, ChannelMessage(c), time.Now())
+	if attempted == 0 {
+		return false, nil
+	}
+	if err := n.Challenges.MarkSandboxBrowserChallengeChannelsNotified(ctx, c.ID, delivered > 0); err != nil {
+		n.log().Warn("sandbox browser challenges: mark channels", "challenge_id", c.ID, "err", err)
+	}
+	return delivered > 0, nil
+}
+
+// ChannelMessage is the alert for channels: the same facts as the email,
+// with no token and no page path.
+func ChannelMessage(c agentstore.BrowserChallenge) alertchannels.Message {
+	site := c.PageOrigin
+	if site == "" {
+		site = "a page"
+	}
+	return alertchannels.Message{
+		Event: alertchannels.EventFire, RuleName: "Sandbox browser waiting on a CAPTCHA", Severity: "warning",
+		Summary: fmt.Sprintf("Sandbox %s reached a CAPTCHA (%s) on %s. Gregale does not solve CAPTCHAs: a person opens the live view "+
+			"with `gregale sandbox browser watch %s --control`, solves it and hands back.", c.SandboxID, c.Provider, site, c.SandboxID),
+		OccurredAt: c.CreatedAt, DedupKey: "sandbox-browser-challenge-" + c.ID, IdempotencyKey: "sandbox-browser-challenge-channel-" + c.ID,
+		Footer: "You receive this because this channel gets CAPTCHA alerts from your Gregale sandbox browsers. Change it with `gregale sandbox browser captcha-channels`.",
+	}
 }
 
 // Message is the email: which session, which site, and how to open the

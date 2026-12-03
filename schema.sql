@@ -65465,6 +65465,24 @@ COMMENT ON COLUMN public.sandbox_actions.idempotency_key IS 'ADR-20261128180713 
 
 
 --
+-- Name: sandbox_browser_challenge_channels; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_browser_challenge_channels (
+    account_id uuid NOT NULL,
+    channel_id uuid NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+--
+-- Name: TABLE sandbox_browser_challenge_channels; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.sandbox_browser_challenge_channels IS 'ADR-20261202083459 notification channels that get sandbox browser CAPTCHA alerts; apid is the only writer.';
+
+
+--
 -- Name: sandbox_browser_challenges; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -65481,6 +65499,8 @@ CREATE TABLE public.sandbox_browser_challenges (
     finished_at timestamp with time zone,
     last_error text,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
+    channels_notified_at timestamp with time zone,
+    channels_delivered boolean DEFAULT false NOT NULL,
     CONSTRAINT sandbox_browser_challenges_attempts_check CHECK (((attempts >= 0) AND (attempts <= 10))),
     CONSTRAINT sandbox_browser_challenges_finished_check CHECK (((state = 'pending'::text) = (finished_at IS NULL))),
     CONSTRAINT sandbox_browser_challenges_last_error_check CHECK (((last_error IS NULL) OR (char_length(last_error) <= 256))),
@@ -83627,6 +83647,14 @@ ALTER TABLE ONLY public.sandbox_actions
 
 
 --
+-- Name: sandbox_browser_challenge_channels sandbox_browser_challenge_channels_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_browser_challenge_channels
+    ADD CONSTRAINT sandbox_browser_challenge_channels_pkey PRIMARY KEY (account_id, channel_id);
+
+
+--
 -- Name: sandbox_browser_challenges sandbox_browser_challenges_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -96854,6 +96882,13 @@ CREATE INDEX sandbox_actions_screenshots_idx ON public.sandbox_actions USING btr
 --
 
 CREATE INDEX sandbox_actions_undelivered_idx ON public.sandbox_actions USING btree (finished_at) WHERE ((state = 'done'::text) AND (delivered_at IS NULL));
+
+
+--
+-- Name: sandbox_browser_challenge_channels_channel_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_browser_challenge_channels_channel_idx ON public.sandbox_browser_challenge_channels USING btree (channel_id);
 
 
 --
@@ -123763,6 +123798,22 @@ ALTER TABLE ONLY public.sandbox_actions
 
 ALTER TABLE ONLY public.sandbox_actions
     ADD CONSTRAINT sandbox_actions_session_id_fkey FOREIGN KEY (session_id) REFERENCES public.sandbox_sessions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_browser_challenge_channels sandbox_browser_challenge_channels_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_browser_challenge_channels
+    ADD CONSTRAINT sandbox_browser_challenge_channels_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_browser_challenge_channels sandbox_browser_challenge_channels_channel_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_browser_challenge_channels
+    ADD CONSTRAINT sandbox_browser_challenge_channels_channel_id_fkey FOREIGN KEY (channel_id) REFERENCES public.notification_channels(id) ON DELETE CASCADE;
 
 
 --

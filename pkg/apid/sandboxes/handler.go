@@ -70,6 +70,9 @@ type Handler struct {
 	EnsureImage func(ctx context.Context, acct state.Account, src api.SandboxImageSource) (jobID, ref string, prob *api.Problem)
 	// TemplateApps creates and deletes sandbox templates' build apps.
 	TemplateApps TemplateApps
+	// Channels reads the account's notification channels, which CAPTCHA
+	// alerts bind to (ADR-20261202083459 §3).
+	Channels ChannelLister
 	// Browser is FAAS_SANDBOX_BROWSER: it admits browser: true
 	// (ADR-20261116182615 §1). Off, browser is sandbox_unsupported.
 	Browser bool
@@ -568,6 +571,9 @@ func (h *Handler) problem(acct state.Account, operation string, err error) *api.
 		return api.NewProblem(http.StatusConflict, api.CodeSandboxEnded, "Sandbox ended", "the session closed, expired or failed")
 	case errors.Is(err, agentstore.ErrTenantNotFound):
 		return api.NewProblem(http.StatusNotFound, api.CodeAgentTenantNotFound, "Tenant not found", "the account has no such platform tenant")
+	case errors.Is(err, agentstore.ErrEgressProxyGone):
+		return api.NewProblem(http.StatusUnprocessableEntity, api.CodeSandboxEgressProxyNotFound, "Egress proxy not found",
+			"the session's egress proxy was deleted while it was being created; list them with GET /v1/sandbox-egress-proxies")
 	case errors.Is(err, agentstore.ErrSnapshotUnavailable):
 		return api.NewProblem(http.StatusNotFound, api.CodeSandboxSnapshotNotFound, "Snapshot not found",
 			"the account has no such snapshot ready to start from; it may have expired or been deleted")
