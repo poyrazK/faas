@@ -2472,6 +2472,7 @@ export class OrgsService {
   public static getOrgFinancialCosts({
     slug,
     month,
+    by,
   }: {
     /**
      * Org slug. Lowercase letters, digits, hyphens; must start
@@ -2484,6 +2485,10 @@ export class OrgsService {
      * UTC usage month of the organization's report; defaults to the current month.
      */
     month?: string,
+    /**
+     * Also group the organization's usage: `project`, `creator` (the member who created each app) or `deployer` (the member who made the deployment that ran). `creator` and `deployer` need an owner, admin or billing member.
+     */
+    by?: 'project' | 'creator' | 'deployer',
   }): CancelablePromise<FinancialCostsResponse> {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
@@ -2493,6 +2498,7 @@ export class OrgsService {
       },
       query: {
         'month': month,
+        'by': by,
       },
       errors: {
         400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
