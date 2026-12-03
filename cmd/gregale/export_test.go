@@ -14,11 +14,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"sync"
 	"time"
 
@@ -26,6 +28,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/bindingrun"
 	"github.com/onebox-faas/faas/pkg/chaos"
 	"github.com/onebox-faas/faas/pkg/mcphosting"
+	"github.com/onebox-faas/faas/pkg/reposcan"
 )
 
 // Package-level types
@@ -3479,6 +3482,47 @@ func ComposeBootDatastoreURL(service, kind string, env map[string]string) string
 
 // ReadDockerEnvFile reads a boot env file as a Compose project boot does.
 func ReadDockerEnvFile(path string) ([]string, error) { return readDockerEnvFile(path) }
+
+// DevComposeApplies reports whether `dev --local` runs dir as a Compose
+// project (ADR-20261202123558).
+var DevComposeApplies = devComposeApplies
+
+// RunDevCompose runs `dev --local` in the Compose project dir without the
+// developer session until ctx ends; ready is called once everything started.
+func RunDevCompose(ctx context.Context, dir string, port int, reset bool, envPath string, out, errOut io.Writer, ready func()) error {
+	return cmdDevCompose(ctx, devComposeFlags{dir: dir, port: port, offline: true, noRemote: true, reset: reset, envPath: envPath, out: out, errOut: errOut, beforeServe: ready})
+}
+
+// DevComposeBase is the name prefix of a Compose dev run's network,
+// containers and volumes.
+var DevComposeBase = devComposeBase
+
+// DevComposeSessionEnv is the env a container service of the Compose project
+// in dir (resolved config cfgJSON) gets when the developer session has
+// sessionEnv, with its Postgres URL under postgresKey.
+func DevComposeSessionEnv(dir string, cfgJSON []byte, sessionEnv map[string]string, postgresKey, service string) (map[string]string, error) {
+	r := &devComposeRun{base: devComposeBase(dir), containers: map[string]*devComposeContainer{},
+		hostPorts: map[string]int{}, servePorts: map[string]int{}, hostAddrs: map[string]string{}, images: map[string]composeBootImage{}}
+	if err := json.Unmarshal(cfgJSON, &r.cfg); err != nil {
+		return nil, err
+	}
+	var err error
+	if r.scan, err = reposcan.Scan(os.DirFS(dir)); err != nil {
+		return nil, err
+	}
+	if r.composeEnv, err = reposcan.ReadComposeEnv(os.DirFS(dir)); err != nil {
+		return nil, err
+	}
+	r.plan = planComposeBoot(r.cfg, r.scan, nil, nil)
+	r.remote = &devLocalRemote{Env: sessionEnv, postgresKey: postgresKey}
+	r.splitDatastores()
+	for _, app := range r.plan.apps {
+		if strings.EqualFold(app.workload.Name, service) {
+			return r.devComposeEnv(app.workload, app.service, devComposeInContainer, nil), nil
+		}
+	}
+	return nil, fmt.Errorf("no container service %s", service)
+}
 
 // DataAPIPgvectorHint is the generated migration's pgvector hint.
 const DataAPIPgvectorHint = dataAPIPgvectorHint
