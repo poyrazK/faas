@@ -412,7 +412,7 @@ UPDATE sandbox_browser_challenges c SET lease_until=now() + make_interval(secs =
                  WHERE d.state='pending' AND d.available_at <= now() AND (d.lease_until IS NULL OR d.lease_until < now())
                  ORDER BY d.available_at LIMIT $2::integer FOR UPDATE SKIP LOCKED)
 RETURNING c.id::text AS id, c.account_id::text AS account_id, c.sandbox_id::text AS sandbox_id, c.provider, c.page_origin, c.attempts, c.created_at,
-  (c.channels_notified_at IS NOT NULL)::boolean AS channels_notified
+  (c.channels_notified_at IS NOT NULL)::boolean AS channels_notified, c.channels_delivered
 `
 
 type ClaimSandboxBrowserChallengesParams struct {
@@ -421,14 +421,15 @@ type ClaimSandboxBrowserChallengesParams struct {
 }
 
 type ClaimSandboxBrowserChallengesRow struct {
-	ID               string
-	AccountID        string
-	SandboxID        string
-	Provider         string
-	PageOrigin       string
-	Attempts         int32
-	CreatedAt        pgtype.Timestamptz
-	ChannelsNotified bool
+	ID                string
+	AccountID         string
+	SandboxID         string
+	Provider          string
+	PageOrigin        string
+	Attempts          int32
+	CreatedAt         pgtype.Timestamptz
+	ChannelsNotified  bool
+	ChannelsDelivered bool
 }
 
 // meterd leases due challenge notifications.
@@ -450,6 +451,7 @@ func (q *Queries) ClaimSandboxBrowserChallenges(ctx context.Context, db DBTX, ar
 			&i.Attempts,
 			&i.CreatedAt,
 			&i.ChannelsNotified,
+			&i.ChannelsDelivered,
 		); err != nil {
 			return nil, err
 		}
@@ -5526,13 +5528,18 @@ func (q *Queries) MarkSandboxActionDelivered(ctx context.Context, db DBTX, id st
 }
 
 const markSandboxBrowserChallengeChannelsNotified = `-- name: MarkSandboxBrowserChallengeChannelsNotified :exec
-UPDATE sandbox_browser_challenges SET channels_notified_at=now()
- WHERE id=$1::text::uuid AND channels_notified_at IS NULL
+UPDATE sandbox_browser_challenges SET channels_notified_at=now(), channels_delivered=$1::boolean
+ WHERE id=$2::text::uuid AND channels_notified_at IS NULL
 `
 
+type MarkSandboxBrowserChallengeChannelsNotifiedParams struct {
+	Delivered bool
+	ID        string
+}
+
 // meterd sent the challenge to its channels; a retried email does not again.
-func (q *Queries) MarkSandboxBrowserChallengeChannelsNotified(ctx context.Context, db DBTX, id string) error {
-	_, err := db.Exec(ctx, markSandboxBrowserChallengeChannelsNotified, id)
+func (q *Queries) MarkSandboxBrowserChallengeChannelsNotified(ctx context.Context, db DBTX, arg MarkSandboxBrowserChallengeChannelsNotifiedParams) error {
+	_, err := db.Exec(ctx, markSandboxBrowserChallengeChannelsNotified, arg.Delivered, arg.ID)
 	return err
 }
 

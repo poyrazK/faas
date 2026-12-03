@@ -146,13 +146,15 @@ func startFlagNotifications(ctx context.Context, store any, channels flagnotify.
 
 // startSandboxChallengeNotifications emails accounts whose sandbox browser
 // reached a CAPTCHA, with how to open the live view, and sends it to the
-// channels they bound (ADR-20261202083459 §3). Without a mail transport the
-// rows wait.
+// channels they bound (ADR-20261202083459 §3). Without a mail transport
+// only channels are told; with neither the rows wait.
 func startSandboxChallengeNotifications(ctx context.Context, challenges sandboxchallengenotify.Challenges, store any, m mail.Sender,
 	channels sandboxchallengenotify.ChannelSender, reg prometheus.Registerer, log *slog.Logger) {
 	accounts, ok := store.(sandboxchallengenotify.Accounts)
-	if !ok || m == nil {
-		log.Info("meterd: sandbox browser challenge notifications off", "store", ok, "mail", m != nil)
+	lister, listOK := store.(sandboxchallengenotify.ChannelLister)
+	hasChannels := listOK && channels != nil
+	if !ok || (m == nil && !hasChannels) {
+		log.Info("meterd: sandbox browser challenge notifications off", "store", ok, "mail", m != nil, "channels", hasChannels)
 		return
 	}
 	c := prometheus.NewCounterVec(prometheus.CounterOpts{
@@ -165,9 +167,12 @@ func startSandboxChallengeNotifications(ctx context.Context, challenges sandboxc
 	if reg != nil {
 		reg.MustRegister(c)
 	}
-	n := &sandboxchallengenotify.Notifier{Challenges: challenges, Accounts: accounts, Mail: meterdChannelMailer{m}, Log: log,
+	n := &sandboxchallengenotify.Notifier{Challenges: challenges, Accounts: accounts, Log: log,
 		Outcome: func(outcome string) { c.WithLabelValues(outcome).Inc() }}
-	if lister, ok := store.(sandboxchallengenotify.ChannelLister); ok && channels != nil {
+	if m != nil {
+		n.Mail = meterdChannelMailer{m}
+	}
+	if hasChannels {
 		n.ChannelList, n.Channels = lister, channels
 	}
 	go n.Run(ctx)

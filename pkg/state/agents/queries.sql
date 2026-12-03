@@ -1846,11 +1846,11 @@ UPDATE sandbox_browser_challenges c SET lease_until=now() + make_interval(secs =
                  WHERE d.state='pending' AND d.available_at <= now() AND (d.lease_until IS NULL OR d.lease_until < now())
                  ORDER BY d.available_at LIMIT sqlc.arg(max_rows)::integer FOR UPDATE SKIP LOCKED)
 RETURNING c.id::text AS id, c.account_id::text AS account_id, c.sandbox_id::text AS sandbox_id, c.provider, c.page_origin, c.attempts, c.created_at,
-  (c.channels_notified_at IS NOT NULL)::boolean AS channels_notified;
+  (c.channels_notified_at IS NOT NULL)::boolean AS channels_notified, c.channels_delivered;
 
 -- name: MarkSandboxBrowserChallengeChannelsNotified :exec
 -- meterd sent the challenge to its channels; a retried email does not again.
-UPDATE sandbox_browser_challenges SET channels_notified_at=now()
+UPDATE sandbox_browser_challenges SET channels_notified_at=now(), channels_delivered=sqlc.arg(delivered)::boolean
  WHERE id=sqlc.arg(id)::text::uuid AND channels_notified_at IS NULL;
 
 -- name: SandboxBrowserChallengeChannelIDs :many

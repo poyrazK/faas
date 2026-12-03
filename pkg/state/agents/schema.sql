@@ -494,7 +494,8 @@ CREATE TABLE sandbox_browser_challenges (
  finished_at timestamptz,
  last_error text,
  created_at timestamptz NOT NULL DEFAULT now(),
- channels_notified_at timestamptz
+ channels_notified_at timestamptz,
+ channels_delivered boolean NOT NULL DEFAULT false
 );
 CREATE TABLE sandbox_browser_challenge_channels (
  account_id uuid NOT NULL,

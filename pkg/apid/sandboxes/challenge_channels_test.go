@@ -48,6 +48,12 @@ func TestChallengeChannels(t *testing.T) {
 	if got := f.store.challengeChannels[account]; len(got) != 2 || got[0] != "ch-1" || got[1] != "ch-2" {
 		t.Fatalf("bound %v", got)
 	}
+	for _, body := range []string{`{}`, `{"channel":["ops-slack"]}`} {
+		if code := f.call(t, f.h.PutChallengeChannels, pro(), http.MethodPut, "/v1/sandbox-browser-challenge-channels",
+			body, "", nil); code < 400 || len(f.store.challengeChannels[account]) != 2 {
+			t.Fatalf("%s = %d, bound %v; want a refusal that keeps the bindings", body, code, f.store.challengeChannels[account])
+		}
+	}
 	if code := f.call(t, f.h.PutChallengeChannels, pro(), http.MethodPut, "/v1/sandbox-browser-challenge-channels",
 		`{"channels":["nope"]}`, "", nil); code != api.ErrValidation("").Status || len(f.store.challengeChannels[account]) != 2 {
 		t.Fatalf("unknown channel = %d", code)

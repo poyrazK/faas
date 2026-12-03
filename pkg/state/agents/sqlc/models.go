@@ -325,6 +325,7 @@ type SandboxBrowserChallenge struct {
 	LastError          pgtype.Text
 	CreatedAt          pgtype.Timestamptz
 	ChannelsNotifiedAt pgtype.Timestamptz
+	ChannelsDelivered  bool
 }
 
 type SandboxBrowserChallengeChannel struct {

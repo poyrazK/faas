@@ -26,7 +26,7 @@ type Challenges interface {
 	ClaimSandboxBrowserChallenges(ctx context.Context, limit int, lease time.Duration) ([]agentstore.BrowserChallenge, error)
 	FinishSandboxBrowserChallenge(ctx context.Context, id, outcome, reason string) error
 	RetrySandboxBrowserChallenge(ctx context.Context, id, reason string, delay time.Duration, maxAttempts int) error
-	MarkSandboxBrowserChallengeChannelsNotified(ctx context.Context, id string) error
+	MarkSandboxBrowserChallengeChannelsNotified(ctx context.Context, id string, delivered bool) error
 	SandboxBrowserChallengeChannelIDs(ctx context.Context, accountID string) ([]string, error)
 }
 
@@ -119,40 +119,49 @@ func (n *Notifier) deliver(ctx context.Context, c agentstore.BrowserChallenge) s
 	if err != nil {
 		return n.retry(ctx, c, err)
 	}
-	sentToChannels := n.notifyChannels(ctx, c)
-	if acct.Email == "" || !acct.EmailVerified() {
-		if sentToChannels || c.ChannelsNotified {
+	// A channel that took it now or on an earlier attempt told a person.
+	toldByChannel, err := n.notifyChannels(ctx, c)
+	if err != nil {
+		return n.retry(ctx, c, err)
+	}
+	toldByChannel = toldByChannel || c.ChannelsDelivered
+	if n.Mail == nil || acct.Email == "" || !acct.EmailVerified() {
+		if toldByChannel {
 			return n.finish(ctx, c, agentstore.BrowserChallengeSent, "no verified email; sent to channels")
 		}
 		return n.finish(ctx, c, agentstore.BrowserChallengeSkipped, "no verified email")
 	}
 	subject, body := Message(c)
 	if err := n.Mail.SendEmail(ctx, acct.Email, subject, body, "sandbox-browser-challenge-"+c.ID); err != nil {
+		if toldByChannel && c.Attempts+1 >= maxAttempts {
+			// Out of email attempts, but a channel told a person.
+			return n.finish(ctx, c, agentstore.BrowserChallengeSent, "sent to channels; email failed: "+err.Error())
+		}
 		return n.retry(ctx, c, err)
 	}
 	return n.finish(ctx, c, agentstore.BrowserChallengeSent, "")
 }
 
 // notifyChannels sends a challenge to the account's bound channels once,
-// reporting whether any took it. A failed listing leaves it for the next
-// attempt; channels that refused it are not tried again, as with approval
-// requests (ADR-20261107140000 §3).
-func (n *Notifier) notifyChannels(ctx context.Context, c agentstore.BrowserChallenge) bool {
+// reporting whether any took it. A failed read is an error, so the
+// challenge is retried rather than finished without its channels. A send
+// is recorded only when one was attempted: with channel delivery off,
+// a later attempt tries again. Channels that refused it are not tried
+// again, as with approval requests (ADR-20261107140000 §3).
+func (n *Notifier) notifyChannels(ctx context.Context, c agentstore.BrowserChallenge) (bool, error) {
 	if n.ChannelList == nil || n.Channels == nil || c.ChannelsNotified {
-		return false
+		return false, nil
 	}
 	ids, err := n.Challenges.SandboxBrowserChallengeChannelIDs(ctx, c.AccountID)
 	if err != nil {
-		n.log().Warn("sandbox browser challenges: list bound channels", "challenge_id", c.ID, "err", err)
-		return false
+		return false, fmt.Errorf("list bound channels: %w", err)
 	}
 	if len(ids) == 0 {
-		return false
+		return false, nil
 	}
 	all, err := n.ChannelList.ListNotificationChannels(ctx, c.AccountID)
 	if err != nil {
-		n.log().Warn("sandbox browser challenges: list channels", "challenge_id", c.ID, "err", err)
-		return false
+		return false, fmt.Errorf("list channels: %w", err)
 	}
 	bound := make(map[string]bool, len(ids))
 	for _, id := range ids {
@@ -164,14 +173,17 @@ func (n *Notifier) notifyChannels(ctx context.Context, c agentstore.BrowserChall
 			chans = append(chans, ch)
 		}
 	}
-	delivered := 0
-	if len(chans) > 0 {
-		_, delivered = n.Channels.SendToChannels(ctx, chans, ChannelMessage(c), time.Now())
+	if len(chans) == 0 {
+		return false, nil
 	}
-	if err := n.Challenges.MarkSandboxBrowserChallengeChannelsNotified(ctx, c.ID); err != nil {
+	attempted, delivered := n.Channels.SendToChannels(ctx, chans, ChannelMessage(c), time.Now())
+	if attempted == 0 {
+		return false, nil
+	}
+	if err := n.Challenges.MarkSandboxBrowserChallengeChannelsNotified(ctx, c.ID, delivered > 0); err != nil {
 		n.log().Warn("sandbox browser challenges: mark channels", "challenge_id", c.ID, "err", err)
 	}
-	return delivered > 0
+	return delivered > 0, nil
 }
 
 // ChannelMessage is the alert for channels: the same facts as the email,

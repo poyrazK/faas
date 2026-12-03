@@ -32,8 +32,10 @@ type BrowserChallenge struct {
 	Attempts   int
 	CreatedAt  time.Time
 	// ChannelsNotified is set once meterd sent the challenge to the
-	// account's bound notification channels.
-	ChannelsNotified bool
+	// account's bound notification channels, and ChannelsDelivered when one
+	// of them took it.
+	ChannelsNotified  bool
+	ChannelsDelivered bool
 }
 
 // RecordSandboxBrowserChallenge records that a session's action reached a
@@ -58,7 +60,8 @@ func (s *Store) ClaimSandboxBrowserChallenges(ctx context.Context, limit int, le
 	out := make([]BrowserChallenge, 0, len(rows))
 	for _, r := range rows {
 		out = append(out, BrowserChallenge{ID: r.ID, AccountID: r.AccountID, SandboxID: r.SandboxID, Provider: r.Provider,
-			PageOrigin: r.PageOrigin, Attempts: int(r.Attempts), CreatedAt: r.CreatedAt.Time, ChannelsNotified: r.ChannelsNotified})
+			PageOrigin: r.PageOrigin, Attempts: int(r.Attempts), CreatedAt: r.CreatedAt.Time, ChannelsNotified: r.ChannelsNotified,
+			ChannelsDelivered: r.ChannelsDelivered})
 	}
 	return out, nil
 }
@@ -87,8 +90,9 @@ func (s *Store) RetrySandboxBrowserChallenge(ctx context.Context, id, reason str
 
 // MarkSandboxBrowserChallengeChannelsNotified records that a challenge went
 // to its channels, so a retried email does not send it to them again.
-func (s *Store) MarkSandboxBrowserChallengeChannelsNotified(ctx context.Context, id string) error {
-	if err := s.q.MarkSandboxBrowserChallengeChannelsNotified(ctx, s.pool, id); err != nil {
+func (s *Store) MarkSandboxBrowserChallengeChannelsNotified(ctx context.Context, id string, delivered bool) error {
+	if err := s.q.MarkSandboxBrowserChallengeChannelsNotified(ctx, s.pool,
+		sqlc.MarkSandboxBrowserChallengeChannelsNotifiedParams{ID: id, Delivered: delivered}); err != nil {
 		return fmt.Errorf("mark sandbox browser challenge channels: %w", err)
 	}
 	return nil

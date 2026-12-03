@@ -22,9 +22,12 @@ CREATE INDEX IF NOT EXISTS sandbox_browser_challenge_channels_channel_idx
 COMMENT ON TABLE sandbox_browser_challenge_channels IS
     'ADR-20261202083459 notification channels that get sandbox browser CAPTCHA alerts; apid is the only writer.';
 -- When meterd sent the challenge to its channels, so an email retry does not
--- send it to them again. NULL on rows older binaries wrote.
+-- send it to them again, and whether one of them took it. NULL and false on
+-- rows older binaries wrote.
 ALTER TABLE sandbox_browser_challenges ADD COLUMN IF NOT EXISTS channels_notified_at timestamptz;
+ALTER TABLE sandbox_browser_challenges ADD COLUMN IF NOT EXISTS channels_delivered boolean NOT NULL DEFAULT false;
 
 -- +goose Down
+ALTER TABLE sandbox_browser_challenges DROP COLUMN IF EXISTS channels_delivered;
 ALTER TABLE sandbox_browser_challenges DROP COLUMN IF EXISTS channels_notified_at;
 DROP TABLE IF EXISTS sandbox_browser_challenge_channels;
