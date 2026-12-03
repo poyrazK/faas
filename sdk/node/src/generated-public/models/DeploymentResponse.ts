@@ -25,6 +25,7 @@ import type { ScanResult } from './ScanResult.js';
 import type { ScheduledRelease } from './ScheduledRelease.js';
 import type { SecretScanResult } from './SecretScanResult.js';
 import type { ServiceRolloutHandoffResponse } from './ServiceRolloutHandoffResponse.js';
+import type { StartupProbeFailure } from './StartupProbeFailure.js';
 import type { WorkflowSpec } from './WorkflowSpec.js';
 import type { WorkloadDependency } from './WorkloadDependency.js';
 /**
@@ -92,6 +93,7 @@ export type DeploymentResponse = {
    * Prescriptive remediation (1-3 lines).
    */
   error_fix?: string | null;
+  startup_probe_failure?: StartupProbeFailure;
   /**
    * Per-line log excerpts explaining the failure (error-explanations cluster). Capped at 20 entries × 512 bytes by the CLI tripwire.
    */
