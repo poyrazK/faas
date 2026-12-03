@@ -29,6 +29,19 @@ func (c *Client) DeleteBrowserProfile(ctx context.Context, name string) error {
 	return c.do(ctx, "DELETE", "/v1/browser-profiles/"+url.PathEscape(name), nil, nil)
 }
 
+// ListDesktopProfiles lists the account's saved desktop profiles by name
+// (ADR-20261124075005 amendment 10).
+func (c *Client) ListDesktopProfiles(ctx context.Context) (SandboxDesktopProfileList, error) {
+	var out SandboxDesktopProfileList
+	return out, c.do(ctx, "GET", "/v1/desktop-profiles", nil, &out)
+}
+
+// DeleteDesktopProfile deletes a saved desktop profile; it is refused
+// while a live session holds it.
+func (c *Client) DeleteDesktopProfile(ctx context.Context, name string) error {
+	return c.do(ctx, "DELETE", "/v1/desktop-profiles/"+url.PathEscape(name), nil, nil)
+}
+
 // SandboxBrowserRecording reads a browser session's recording and its
 // segments (ADR-20261201081510 §5).
 func (c *Client) SandboxBrowserRecording(ctx context.Context, sandboxID string) (SandboxBrowserRecording, error) {

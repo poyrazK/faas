@@ -1,13 +1,17 @@
 """Unit tests for gregale-desktop's argument checks (ADR-20261124075005 §4),
-recorder (amendment 7) and live view server (amendment 8).
+recorder (amendment 7), live view server (amendment 8), accessibility tree
+(amendment 9) and desktop profiles (amendment 10).
 
 They need no X server: they check the xdotool argv each input command
 builds and the input each command refuses. The image smoke test runs the
 real desktop.
 """
 
+import contextlib
 import importlib.machinery
 import importlib.util
+import io
+import json
 import os
 import struct
 import unittest
@@ -793,6 +797,145 @@ class Recording(unittest.TestCase):
     def test_recorder_is_supervised(self):
         procs = dict(gd.desktop_processes())
         self.assertEqual(procs["recorder"][-1], "record-loop")
+
+
+class Profile(unittest.TestCase):
+    """Desktop profiles (ADR-20261124075005 amendment 10)."""
+
+    def setUp(self):
+        import tempfile
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.home = os.path.join(self.tmp.name, "home")
+        self.area = os.path.join(self.tmp.name, "area")
+        os.makedirs(self.area)
+        saved = (gd.RELOAD_REQUEST, gd.RELOAD_DONE, gd.HANDBACK_MARKER)
+        gd.RELOAD_REQUEST = os.path.join(self.tmp.name, "reload.json")
+        gd.RELOAD_DONE = os.path.join(self.tmp.name, "reloaded.json")
+        gd.HANDBACK_MARKER = os.path.join(self.tmp.name, "logs", "handback")
+        self.addCleanup(lambda: setattr(gd, "RELOAD_REQUEST", saved[0]) or setattr(gd, "RELOAD_DONE", saved[1])
+                        or setattr(gd, "HANDBACK_MARKER", saved[2]))
+
+    def write(self, rel, data=b"x"):
+        path = os.path.join(self.home, rel)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as f:
+            f.write(data)
+
+    def files(self, root):
+        out = []
+        for d, _dirs, names in os.walk(root):
+            out += [os.path.relpath(os.path.join(d, n), root) for n in names]
+        return sorted(out)
+
+    def test_save_keeps_home_without_caches_and_links(self):
+        self.write("Desktop/notes.txt", b"hello")
+        self.write(".config/chromium/Default/Cookies", b"c" * 10)
+        self.write(".config/chromium/Default/Cache/data_0")
+        self.write(".config/chromium/SingletonLock")
+        self.write(".cache/fontconfig/x")
+        self.write(".local/share/Trash/files/old")
+        self.write(".xsession-errors")
+        self.write("Documents/Cache/kept")
+        os.symlink("/etc/passwd", os.path.join(self.home, "link"))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            gd.cmd_profile_save(None, area=self.area, home=self.home)
+        save = os.path.join(self.area, "save")
+        self.assertEqual(self.files(save), [".config/chromium/Default/Cookies", "Desktop/notes.txt", "Documents/Cache/kept"])
+        counts = json.loads(out.getvalue())
+        self.assertEqual(counts["bytes"], 5 + 10 + 1)
+        self.assertEqual(counts["files"], 3)
+        # Files plus .config, .config/chromium, Default, Desktop, Documents,
+        # Documents/Cache, and .local and .local/share (Trash left out).
+        self.assertEqual(counts["entries"], 3 + 8)
+        gd.cmd_profile_save_clear(None, area=self.area)
+        self.assertFalse(os.path.exists(save))
+
+    def test_put_profile_replaces_home(self):
+        self.write("old.txt")
+        load = os.path.join(self.area, "load")
+        os.makedirs(os.path.join(load, "Desktop"))
+        with open(os.path.join(load, "Desktop", "kept.txt"), "w") as f:
+            f.write("k")
+        gd.put_profile(load, self.home)
+        self.assertEqual(self.files(self.home), ["Desktop/kept.txt"])
+        self.assertFalse(os.path.exists(load))
+
+    def test_stop_keeps_the_desktop_helpers(self):
+        class P:
+            def __init__(self, pid):
+                self.pid = pid
+
+            def poll(self):
+                return None
+
+        procs = {"xfce": [[], P(20), 0.0], "x11vnc": [[], P(30), 0.0], "novnc": [[], P(40), 0.0]}
+        # 10 Xvfb; 20 xfce with 21 panel; 30 x11vnc; 40 novnc with 41 its
+        # worker; 50 an app started from the panel; 60 profile-load.
+        alive = {10: 1, 20: 5, 21: 20, 30: 5, 40: 5, 41: 40, 50: 1, 60: 1}
+        killed = []
+
+        def kill(pid, sig):
+            killed.append((pid, sig))
+            alive.pop(pid, None)
+
+        gd.stop_session_programs(procs, 10, 60, own=lambda: sorted(alive), parents=lambda: dict(alive), kill=kill, grace=0.2)
+        self.assertEqual(sorted(p for p, _ in killed), [20, 21, 50])
+        self.assertEqual(sorted(alive), [10, 30, 40, 41, 60])
+
+    def test_reload_session_puts_the_profile_and_restarts_xfce(self):
+        self.write("old.txt")
+        load = os.path.join(self.area, "load")
+        os.makedirs(load)
+        with open(os.path.join(load, "new.txt"), "w") as f:
+            f.write("n")
+        gd.write_json_atomic(gd.RELOAD_REQUEST, {"pid": 60})
+
+        class P:
+            pid, terminated = 20, False
+
+            def poll(self):
+                return None
+
+            def terminate(self):
+                P.terminated = True
+
+        procs = {"xfce": [["xfce-argv"], P(), 0.0]}
+        stopped, spawned = [], []
+        gd.reload_session(procs, 10, area=self.area, home=self.home, stop=lambda p, x, loader: stopped.append((x, loader)),
+                          spawner=lambda name, argv: (spawned.append((name, argv)), "new-xfce")[1])
+        self.assertEqual(stopped, [(10, 60)])
+        self.assertTrue(P.terminated)
+        self.assertEqual(spawned, [("xfce", ["xfce-argv"])])
+        self.assertEqual(procs["xfce"][1], "new-xfce")
+        self.assertEqual(self.files(self.home), ["new.txt"])
+        self.assertEqual(gd.read_json(gd.RELOAD_DONE, {}), {"ok": True})
+        self.assertFalse(os.path.exists(gd.RELOAD_REQUEST))
+
+    def test_handback_marks_a_client_leaving(self):
+        states = [False, True, True, False, False]
+        clock = [0.0]
+
+        def now():
+            clock[0] += 1.0
+            return clock[0]
+
+        w = gd.HandbackWatch(connected=lambda: states.pop(0), now=now)
+        for _ in range(3):
+            w.check()
+        self.assertFalse(os.path.exists(gd.HANDBACK_MARKER))
+        w.check()
+        self.assertTrue(os.path.exists(gd.HANDBACK_MARKER))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            gd.cmd_profile_handback(None)
+            gd.cmd_profile_handback(None)
+        self.assertEqual(out.getvalue().split(), ['{"handback":', "true}", '{"handback":', "false}"])
+
+    def test_profile_commands_parse(self):
+        for name in ("profile-save", "profile-save-clear", "profile-load", "profile-handback"):
+            self.assertIn(gd.parse([name]).cmd, gd.COMMANDS)
 
 
 if __name__ == "__main__":

@@ -5295,6 +5295,18 @@ var cliCommands = []cliCommand{
 		},
 	},
 	{
+		// ADR-20261124075005 amendment 10: saved desktop profiles.
+		Name:    "sandbox-desktop",
+		DocSlug: "sandbox-desktop",
+		Short:   "Manage sandbox desktop profiles",
+		Subcommands: []cliSub{
+			{Name: "profiles", Short: "List or delete saved desktop profiles (a desktop's home between sessions)", Subcommands: []cliSub{
+				{Name: subList, Short: "List saved desktop profiles and the session holding each"},
+				{Name: subRm, Short: "Delete a profile; refused while a live session holds it", Positionals: []string{"<name>"}},
+			}},
+		},
+	},
+	{
 		// ADR-20261027090016 amendment 2. The internal agents capability
 		// (pkg/productcap/catalog.json) keeps it out of customer discovery.
 		Name:    "agents",

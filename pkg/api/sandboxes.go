@@ -354,6 +354,11 @@ type CreateSandboxRequest struct {
 	// (ADR-20261128180713 §2): created on first use, saved back on close
 	// when its mode is read_write (the default). It needs Browser.
 	BrowserProfile *SandboxBrowserProfileRef `json:"browser_profile,omitempty"`
+	// DesktopProfile starts a preset desktop session on a saved desktop
+	// profile, its user's home (ADR-20261124075005 amendment 10): created
+	// on first use, saved back on close and on hand-back when its mode is
+	// read_write (the default). It needs preset desktop.
+	DesktopProfile *SandboxBrowserProfileRef `json:"desktop_profile,omitempty"`
 	// Record records the browser session (ADR-20261201081510), or the
 	// desktop of a preset desktop session (ADR-20261124075005 amendment 7):
 	// its frames, paused while a person holds control, and a timeline of
@@ -1063,6 +1068,13 @@ type SandboxBrowserProfileList struct {
 	Items []SandboxBrowserProfile `json:"items"`
 }
 
+// SandboxDesktopProfileList is an account's desktop profiles, by name
+// (ADR-20261124075005 amendment 10); each item has a browser profile's
+// fields.
+type SandboxDesktopProfileList struct {
+	Items []SandboxBrowserProfile `json:"items"`
+}
+
 // SandboxBrowserRecording is a browser session's recording: state is
 // recording while the session runs and finished once it ended; truncated
 // says it reached its size and kept only its timeline after that.
@@ -1195,6 +1207,11 @@ const (
 	CodeBrowserProfileInUse       = "browser_profile_in_use"
 	CodeBrowserProfileNotFound    = "browser_profile_not_found"
 	CodeBrowserProfileUnavailable = "browser_profile_unavailable"
+	// The desktop profile codes, as the browser ones (ADR-20261124075005
+	// amendment 10).
+	CodeDesktopProfileInUse       = "desktop_profile_in_use"
+	CodeDesktopProfileNotFound    = "desktop_profile_not_found"
+	CodeDesktopProfileUnavailable = "desktop_profile_unavailable"
 	CodeBrowserRecordingNotFound  = "browser_recording_not_found"
 	// CodeSandboxEgressProxyNotFound: no proxy of that name.
 	// CodeSandboxEgressProxyExists: a proxy of that name is registered.

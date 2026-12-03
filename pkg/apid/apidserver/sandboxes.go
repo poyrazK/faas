@@ -67,6 +67,9 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 		// loads and saves them and agentd reserves their saves.
 		BrowserProfiles: strings.TrimSpace(getenv("FAAS_SANDBOX_BROWSER")) == "1" &&
 			strings.TrimSpace(getenv("FAAS_SANDBOX_BROWSER_PROFILES")) == "1",
+		// ADR-20261124075005 amendment 10 rollout: desktop profiles are on
+		// once the desktop image, vmmd and agentd load and save them.
+		DesktopProfiles: strings.TrimSpace(getenv("FAAS_SANDBOX_DESKTOP_PROFILES")) == "1",
 		// ADR-20261201081510 rollout: browser recordings are on once vmmd
 		// uploads them and agentd reserves their segments.
 		BrowserRecording: strings.TrimSpace(getenv("FAAS_SANDBOX_BROWSER")) == "1" &&

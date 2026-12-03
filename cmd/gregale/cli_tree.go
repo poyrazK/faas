@@ -181,6 +181,7 @@ var cliTreeAliases = []cliTreeAlias{
 	{"sandbox session", "sandbox-sessions"},
 	{"sandbox browser watch", "sandbox-browser live"},
 	{"sandbox browser", "sandbox-browser"},
+	{"sandbox desktop", "sandbox-desktop"},
 	{"sandbox", "runs"},
 	{"invocation run", "invoke"},
 	{"invocation watch", "tail"},

@@ -40,6 +40,10 @@ operation with an argv, never shell text:
   clipboard get / clipboard set -- TEXT          the desktop's clipboard
   view --listen PORT --vnc PORT [--view-only]    one live view port's server
                                                  (amendment 8), run by start
+  profile-save / profile-save-clear / profile-load / profile-handback
+                                                 the desktop profile's guest
+                                                 side, run by vmmd
+                                                 (amendment 10)
 
 Bad input exits 2 with a message on stderr; a failed X call exits 1.
 """
@@ -489,6 +493,7 @@ def cmd_start(args):
             raise RuntimeError("Xvfb did not start; see /tmp/gregale-desktop/xvfb.log")
         time.sleep(0.05)
     procs = {name: [argv, spawn(name, argv), 0.0] for name, argv in desktop_processes()}
+    reload_asked = []
 
     def stop(*_):
         for _argv, p, _t in procs.values():
@@ -499,12 +504,21 @@ def cmd_start(args):
 
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
+    # profile-load asks for the session to start again on a loaded profile
+    # (amendment 10); the loop does it, never the handler.
+    signal.signal(signal.SIGUSR2, lambda *_: reload_asked.append(True))
+    write_json_atomic(START_PID, {"pid": os.getpid()})
+    handback = HandbackWatch()
     while xvfb.poll() is None:
+        if reload_asked:
+            reload_asked.clear()
+            reload_session(procs, xvfb.pid)
         now = time.monotonic()
         for name, entry in procs.items():
             argv, p, restarted = entry
             if p.poll() is not None and now - restarted > 2:
                 entry[1], entry[2] = spawn(name, argv), now
+        handback.check()
         time.sleep(0.5)
     for _argv, p, _t in procs.values():
         if p.poll() is None:
@@ -599,6 +613,244 @@ def cmd_prewarm(_args):
             shutil.rmtree(path, ignore_errors=True)
         elif os.path.lexists(path):
             os.unlink(path)
+
+
+# --- Desktop profiles (ADR-20261124075005 amendment 10) ----------------------
+#
+# A desktop profile is the desktop user's home without caches. vmmd uses the
+# browser profile's guest area and commands: profile-save copies home into
+# the area's save/, which vmmd archives; vmmd unpacks a saved profile into
+# the area's load/ and runs profile-load, which has start stop the
+# session's programs, put load/ in home's place and start Xfce again.
+# profile-handback reports the live view's input port losing its client.
+
+START_PID = os.path.join(LOG_DIR, "start.json")
+RELOAD_REQUEST = os.path.join(LOG_DIR, "profile-reload.json")
+RELOAD_DONE = os.path.join(LOG_DIR, "profile-reloaded.json")
+HANDBACK_MARKER = os.path.join(LOG_DIR, "handback")
+PROFILE_LOAD_SEC = 90
+PROFILE_READY_SEC = 30
+# What a desktop profile leaves out, by its path from home: caches, the
+# trash, and X and D-Bus session files that name this VM's session.
+PROFILE_SKIP_PATHS = {".cache", ".local/share/Trash", ".Xauthority", ".ICEauthority", ".dbus", ".pki/nssdb/.lock"}
+PROFILE_SKIP_PREFIXES = (".xsession-errors",)
+# Inside a Chromium profile, its caches and locks anywhere, as
+# gregale-browser's PROFILE_SKIP (ADR-20261128180713 §2).
+CHROMIUM_DIRS = (".config/chromium", ".config/google-chrome")
+CHROMIUM_SKIP = {"Cache", "Code Cache", "GPUCache", "ShaderCache", "GrShaderCache", "GraphiteDawnCache", "DawnCache",
+                 "DawnGraphiteCache", "DawnWebGPUCache", "Crashpad", "component_crx_cache", "SingletonLock",
+                 "SingletonSocket", "SingletonCookie", "BrowserMetrics", "Crash Reports"}
+
+
+def profile_area():
+    return os.environ.get("GREGALE_BROWSER_PROFILE_AREA") or "/run/faas/browser-profile"
+
+
+def home_dir():
+    return os.environ.get("HOME") or "/home/app"
+
+
+def profile_skips(rel):
+    """Whether a path from home (with / separators) stays out of a profile."""
+    if rel in PROFILE_SKIP_PATHS or rel.startswith(PROFILE_SKIP_PREFIXES):
+        return True
+    for d in CHROMIUM_DIRS:
+        if rel.startswith(d + "/") and os.path.basename(rel) in CHROMIUM_SKIP:
+            return True
+    return False
+
+
+def copy_profile(src, dst, rel="", skip=profile_skips):
+    """Copies src into dst without what skip names and without anything but
+    regular files and directories (links, sockets and pipes stay out). A
+    file a running program removed mid-copy is simply not in the copy. It
+    answers the copy's file bytes, files, and entries (files and
+    directories under dst), which the load bounds."""
+    os.makedirs(dst, mode=0o700, exist_ok=True)
+    total = {"bytes": 0, "files": 0, "entries": 0}
+    try:
+        entries = sorted(os.scandir(src), key=lambda e: e.name)
+    except FileNotFoundError:
+        return total
+    for entry in entries:
+        sub = f"{rel}/{entry.name}" if rel else entry.name
+        if skip(sub):
+            continue
+        target = os.path.join(dst, entry.name)
+        try:
+            if entry.is_dir(follow_symlinks=False):
+                inner = copy_profile(entry.path, target, sub, skip)
+                for k in total:
+                    total[k] += inner[k]
+                total["entries"] += 1
+            elif entry.is_file(follow_symlinks=False):
+                shutil.copy2(entry.path, target, follow_symlinks=False)
+                total["bytes"] += os.stat(target).st_size
+                total["files"] += 1
+                total["entries"] += 1
+        except FileNotFoundError:
+            continue
+    return total
+
+
+def remove_path(path):
+    if os.path.isdir(path) and not os.path.islink(path):
+        shutil.rmtree(path, ignore_errors=True)
+    elif os.path.lexists(path):
+        os.unlink(path)
+
+
+def cmd_profile_save(_args, area=None, home=None):
+    """Copies home, without what a profile leaves out, into the area's save/
+    and prints its size for vmmd's check against the plan."""
+    out = os.path.join(area or profile_area(), "save")
+    remove_path(out)
+    copied = copy_profile(home or home_dir(), out)
+    print(json.dumps(copied, separators=(",", ":")))
+
+
+def cmd_profile_save_clear(_args, area=None):
+    remove_path(os.path.join(area or profile_area(), "save"))
+
+
+def put_profile(load, home):
+    """Replaces home's contents with the loaded profile's, and removes it."""
+    os.makedirs(home, exist_ok=True)
+    for name in os.listdir(home):
+        remove_path(os.path.join(home, name))
+    if os.path.isdir(load):
+        copy_profile(load, home, skip=lambda _rel: False)
+        remove_path(load)
+
+
+def process_parents():
+    """Every live process's parent, by pid."""
+    parents = {}
+    for name in os.listdir("/proc"):
+        if not name.isdigit():
+            continue
+        try:
+            with open(f"/proc/{name}/stat", "rb") as f:
+                parents[int(name)] = int(f.read().rsplit(b")", 1)[1].split()[1])
+        except (OSError, ValueError, IndexError):
+            continue
+    return parents
+
+
+def with_descendants(roots, parents):
+    """roots and every process under them."""
+    keep, grew = set(roots), True
+    while grew:
+        grew = False
+        for pid, ppid in parents.items():
+            if ppid in keep and pid not in keep:
+                keep.add(pid)
+                grew = True
+    return keep
+
+
+def stop_session_programs(procs, xvfb_pid, loader_pid, own=own_processes, parents=process_parents, kill=os.kill,
+                          grace=5.0):
+    """Stops Xfce and every program started in the session, keeping the X
+    server, the live view, the VNC servers, the recorder and the waiting
+    profile-load: SIGTERM, then SIGKILL after grace seconds."""
+    helpers = [p.pid for name, (_argv, p, _t) in procs.items() if name != "xfce" and p.poll() is None]
+    for sig, wait in ((signal.SIGTERM, grace), (signal.SIGKILL, 2.0)):
+        keep = with_descendants([xvfb_pid, *helpers], parents()) | {loader_pid}
+        victims = [pid for pid in own() if pid not in keep]
+        for pid in victims:
+            try:
+                kill(pid, sig)
+            except OSError:
+                pass
+        deadline = time.monotonic() + wait
+        while victims and time.monotonic() < deadline:
+            keep = with_descendants([xvfb_pid, *helpers], parents()) | {loader_pid}
+            victims = [pid for pid in own() if pid not in keep]
+            time.sleep(0.05)
+        if not victims:
+            return
+
+
+def reload_session(procs, xvfb_pid, area=None, home=None, stop=stop_session_programs, spawner=None):
+    """start's half of profile-load: stops the session's programs, puts the
+    loaded profile in home's place and starts Xfce again, then tells the
+    waiting profile-load how it went."""
+    request = read_json(RELOAD_REQUEST, {})
+    remove_path(RELOAD_REQUEST)
+    status = {"ok": True}
+    try:
+        stop(procs, xvfb_pid, int(request.get("pid") or 0))
+        put_profile(os.path.join(area or profile_area(), "load"), home or home_dir())
+    except (OSError, RuntimeError, ValueError) as e:
+        status = {"ok": False, "error": f"the profile was not loaded: {e}"}
+    entry = procs["xfce"]
+    if entry[1].poll() is None:
+        entry[1].terminate()
+    entry[1], entry[2] = (spawner or spawn)("xfce", entry[0]), time.monotonic()
+    write_json_atomic(RELOAD_DONE, status)
+
+
+def cmd_profile_load(_args):
+    """Asks the running desktop to start again on the area's load/ and waits
+    for it and for the desktop to answer; with no desktop running it puts
+    the profile in place itself."""
+    start = read_json(START_PID, {})
+    pid = int(start.get("pid") or 0) if isinstance(start, dict) else 0
+    if pid <= 0 or not os.path.exists(f"/proc/{pid}"):
+        put_profile(os.path.join(profile_area(), "load"), home_dir())
+        print(json.dumps({"ok": True, "running": False}))
+        return
+    remove_path(RELOAD_DONE)
+    write_json_atomic(RELOAD_REQUEST, {"pid": os.getpid()})
+    os.kill(pid, signal.SIGUSR2)
+    deadline = time.monotonic() + PROFILE_LOAD_SEC
+    while not os.path.exists(RELOAD_DONE):
+        if time.monotonic() > deadline:
+            raise RuntimeError(f"the desktop did not load the profile within {PROFILE_LOAD_SEC} s")
+        time.sleep(0.1)
+    status = read_json(RELOAD_DONE, {"ok": False, "error": "unreadable status"})
+    remove_path(RELOAD_DONE)
+    if not status.get("ok"):
+        raise RuntimeError(status.get("error") or "the profile was not loaded")
+    deadline = time.monotonic() + PROFILE_READY_SEC
+    while not desktop_ready():
+        if time.monotonic() > deadline:
+            raise RuntimeError(f"the desktop did not come back within {PROFILE_READY_SEC} s of the profile load")
+        time.sleep(0.1)
+    print(json.dumps({"ok": True, "running": True}))
+
+
+class HandbackWatch:
+    """start's watch for a hand-back: the live view's input VNC port losing
+    its last client, the desktop's counterpart of a browser's control lease
+    ending. It marks it for profile-handback, which vmmd asks every 15 s."""
+
+    def __init__(self, connected=None, marker=None, every=1.0, now=time.monotonic):
+        self.connected = connected or vnc_client_connected
+        self.marker, self.every, self.now = marker or HANDBACK_MARKER, every, now
+        self.held, self.last = False, None
+
+    def check(self):
+        t = self.now()
+        if self.last is not None and t - self.last < self.every:
+            return
+        self.last = t
+        held = self.connected()
+        if self.held and not held:
+            os.makedirs(os.path.dirname(self.marker), exist_ok=True)
+            with open(self.marker, "w", encoding="ascii"):
+                pass
+        self.held = held
+
+
+def cmd_profile_handback(_args, marker=None):
+    """Prints whether a person handed back control since the last call, and
+    clears it."""
+    marker = marker or HANDBACK_MARKER
+    handed = os.path.exists(marker)
+    remove_path(marker)
+    print(json.dumps({"handback": handed}))
 
 
 # --- Session recording (ADR-20261124075005 amendment 7) ----------------------
@@ -1665,6 +1917,8 @@ def parser():
     s = sub.add_parser("clipboard")
     s.add_argument("action", choices=["get", "set"])
     s.add_argument("text", nargs="?")
+    for name in ("profile-save", "profile-save-clear", "profile-load", "profile-handback"):
+        sub.add_parser(name)
     s = sub.add_parser("view")
     s.add_argument("--listen", type=int, required=True)
     s.add_argument("--vnc", type=int, required=True)
@@ -1724,6 +1978,8 @@ COMMANDS = {
     "act": cmd_act, "record-on": cmd_record_on, "recording-take": cmd_recording_take,
     "recording-ack": cmd_recording_ack, "record-loop": cmd_record_loop, "clipboard": cmd_clipboard,
     "view": cmd_view, "tree": cmd_tree, "element": cmd_element,
+    "profile-save": cmd_profile_save, "profile-save-clear": cmd_profile_save_clear,
+    "profile-load": cmd_profile_load, "profile-handback": cmd_profile_handback,
 }
 
 

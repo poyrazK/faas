@@ -335,6 +335,7 @@ type SandboxBrowserProfile struct {
 	CreatedAt         pgtype.Timestamptz
 	UpdatedAt         pgtype.Timestamptz
 	LastUsedAt        pgtype.Timestamptz
+	Kind              string
 }
 
 type SandboxBrowserProfileSafe struct {

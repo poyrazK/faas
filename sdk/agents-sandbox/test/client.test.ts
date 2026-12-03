@@ -65,6 +65,8 @@ class FakeGregale {
   lives: Record<string, unknown>[] = [];
   profileSaves = 0;
   profilesDeleted: string[] = [];
+  desktopProfilesDeleted: string[] = [];
+  desktopProfileSaves = 0;
   recordingListBefore: string | null = null;
   recordingsDeleted = 0;
 
@@ -144,6 +146,13 @@ class FakeGregale {
       this.lives.push(JSON.parse(text));
       return json(201, { url: `https://9223-${ID}.preview.test/?t=sbxp1.live`, mode: JSON.parse(text).control ? 'control' : 'view', expires_at: '2026-11-05T01:00:00Z' });
     }
+    if (control && method === 'GET' && path === '/v1/desktop-profiles') {
+      return json(200, { items: [{ name: 'home', bytes: 4096, generation: 1, created_at: 'c', updated_at: 'u', last_used_at: 'l' }] });
+    }
+    if (control && method === 'DELETE' && path.startsWith('/v1/desktop-profiles/')) {
+      this.desktopProfilesDeleted.push(decodeURIComponent(path.slice('/v1/desktop-profiles/'.length)));
+      return new Response(null, { status: 204 });
+    }
     if (control && method === 'GET' && path === '/v1/browser-profiles') {
       return json(200, {
         items: [{ name: 'shop', bytes: 2048, generation: 3, created_at: 'c', updated_at: 'u', last_used_at: 'l', in_use_by: ID }],
@@ -218,6 +227,9 @@ class FakeGregale {
       case 'POST /browser-profile:save':
         this.profileSaves++;
         return json(200, { bytes: 2048, sha256: 'cd' });
+      case 'POST /desktop-profile:save':
+        this.desktopProfileSaves++;
+        return json(200, { bytes: 4096, sha256: 'ef' });
       case 'POST /workspace:hydrate':
         this.hydrated.push(new Uint8Array(body as Uint8Array));
         return json(200, { bytes: 1, entries: 1 });
@@ -565,6 +577,18 @@ test('browser actions, the live view and profiles', async () => {
   assert.deepEqual(profiles, [{ name: 'shop', bytes: 2048, generation: 3, createdAt: 'c', updatedAt: 'u', lastUsedAt: 'l', inUseBy: ID }]);
   await client.deleteBrowserProfile('shop/x');
   assert.deepEqual(fake.profilesDeleted, ['shop/x']);
+});
+
+test('desktop profiles', async () => {
+  const { fake, client } = setup();
+  const session = await client.create({ options: { preset: 'desktop', desktopProfile: { name: 'home', mode: 'read_only' } } });
+  assert.deepEqual(fake.created?.desktop_profile, { name: 'home', mode: 'read_only' });
+  assert.equal(fake.created?.browser_profile, undefined);
+  assert.deepEqual(await session.saveDesktopProfile(), { bytes: 4096, sha256: 'ef' });
+  assert.equal(fake.desktopProfileSaves, 1);
+  assert.deepEqual(await client.listDesktopProfiles(), [{ name: 'home', bytes: 4096, generation: 1, createdAt: 'c', updatedAt: 'u', lastUsedAt: 'l' }]);
+  await client.deleteDesktopProfile('home');
+  assert.deepEqual(fake.desktopProfilesDeleted, ['home']);
 });
 
 test('browser recordings', async () => {
