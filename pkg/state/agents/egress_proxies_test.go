@@ -38,3 +38,26 @@ func TestEgressProxyDeleteAndAdmission(t *testing.T) {
 		t.Fatalf("admission after delete = %v", err)
 	}
 }
+
+// adr: 20261202083459 §3 — an account binds only its own channels to its
+// CAPTCHA alerts; a challenge records when it went to them.
+func TestBrowserChallengeChannels(t *testing.T) {
+	pool, s := agentdFixture(t)
+	ctx := context.Background()
+	mine, theirs := uuid.NewString(), uuid.NewString()
+	if _, err := pool.Exec(ctx, `INSERT INTO notification_channels VALUES ($1, $2), ($3, $4)`, mine, account, theirs, other); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetSandboxBrowserChallengeChannels(ctx, account, []string{mine, theirs}); err != nil {
+		t.Fatal(err)
+	}
+	if ids, err := s.SandboxBrowserChallengeChannelIDs(ctx, account); err != nil || len(ids) != 1 || ids[0] != mine {
+		t.Fatalf("bound %v, %v; want only the account's own channel", ids, err)
+	}
+	if err := s.SetSandboxBrowserChallengeChannels(ctx, account, nil); err != nil {
+		t.Fatal(err)
+	}
+	if ids, _ := s.SandboxBrowserChallengeChannelIDs(ctx, account); len(ids) != 0 {
+		t.Fatalf("cleared, still bound %v", ids)
+	}
+}
