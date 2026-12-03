@@ -63,7 +63,8 @@ func TestMetalSandboxWorkspaceDisk(t *testing.T) {
 	// workspaceBytes is /workspace's filesystem size as the guest sees it.
 	workspaceBytes := func(t *testing.T, instance string) int64 {
 		t.Helper()
-		out, code := userExec(t, m, instance, instance+"-session", "df -B1 --output=size /workspace | tail -1")
+		out, code := userExec(t, m, instance, instance+"-session",
+			`python3 -c 'import os; s = os.statvfs("/workspace"); print(s.f_blocks * s.f_frsize)'`)
 		var size int64
 		if _, err := fmt.Sscan(strings.TrimSpace(out), &size); code != 0 || err != nil {
 			t.Fatalf("%s: df %q exit %d", instance, out, code)
